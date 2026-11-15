@@ -1,26 +1,42 @@
-<script>
-  import { colorName, colorHex } from '../lib/config.js'
-  import { getGameStart, elapsedMinutes, decayedPoints, fmtCountdown, HARD_STOP_MIN } from '../lib/game.js'
+<script lang="ts">
+  import { colorName, colorHex, type TaskRow, type TeamInfo } from '../lib/config'
+  import { getGameStart, elapsedMinutes, decayedPoints, fmtCountdown, HARD_STOP_MIN } from '../lib/game'
+  import type { Supabase } from '../lib/supabase'
 
-  let { supabase, team, personName, onopen, onsignout } = $props()
+  let {
+    supabase,
+    team,
+    personName,
+    onopen,
+    onsignout,
+  }: {
+    supabase: Supabase
+    team: TeamInfo
+    personName: string
+    onopen: (task: TaskRow) => void
+    onsignout: () => void
+  } = $props()
 
-  const CATEGORY_META = {
+  type Category = 'fetch' | 'landmark' | 'action'
+
+  const CATEGORY_META: Record<Category, { label: string; emoji: string }> = {
     fetch: { label: '🎯 Fetch Quest', emoji: '🎯' },
     landmark: { label: '📍 Landmarks', emoji: '📍' },
     action: { label: '🎭 Actions', emoji: '🎭' },
   }
-  const ORDER = ['fetch', 'landmark', 'action']
+  const ORDER: Category[] = ['fetch', 'landmark', 'action']
 
-  let tasks = $state([])
-  let doneTaskIds = $state(new Set())
+  let tasks = $state<TaskRow[]>([])
+  let doneTaskIds = $state<Set<string>>(new Set())
   let loading = $state(true)
-  let loadError = $state(null)
-  let gameStart = $state(null)
+  let loadError = $state<string | null>(null)
+  let gameStart = $state<number | null>(null)
   let now = $state(Date.now())
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
-  const inDecay = $derived(gameStart && minutes >= 60 && minutes < HARD_STOP_MIN)
-  const hardStopped = $derived(gameStart && minutes >= HARD_STOP_MIN)
+  const notStarted = $derived(gameStart !== null && now < gameStart)
+  const inDecay = $derived(gameStart !== null && minutes >= 60 && minutes < HARD_STOP_MIN)
+  const hardStopped = $derived(gameStart !== null && minutes >= HARD_STOP_MIN)
 
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 1000)
@@ -38,12 +54,12 @@
         .eq('team_id', team.id)
         .neq('status', 'rejected'),
     ])
-    if (tasksRes.error) {
+    if (tasksRes.error || subsRes.error) {
       loadError = "Couldn't load the tasks. Check your connection and try again."
       loading = false
       return
     }
-    tasks = tasksRes.data
+    tasks = tasksRes.data ?? []
     doneTaskIds = new Set((subsRes.data ?? []).filter((s) => s.status === 'approved').map((s) => s.task_id))
     loading = false
     gameStart = await getGameStart(supabase)
@@ -59,11 +75,11 @@
     })).filter((g) => g.tasks.length > 0),
   )
 
-  function currentPoints(task) {
+  function currentPoints(task: TaskRow): number {
     return decayedPoints(task.points, minutes)
   }
 
-  function badgeClass(difficulty) {
+  function badgeClass(difficulty: string): string {
     return `badge badge-${difficulty}`
   }
 </script>
@@ -76,7 +92,9 @@
   <p class="muted">Hi {personName} · <button class="link" type="button" onclick={onsignout}>switch</button></p>
   {#if gameStart}
     <div class="clock" class:decay={inDecay} class:stopped={hardStopped}>
-      {#if hardStopped}
+      {#if notStarted}
+        ⏱ Starting soon
+      {:else if hardStopped}
         ⏱ Time's up — submissions closed
       {:else if inDecay}
         ⏱ {fmtCountdown(minutes)} left · points are decaying!
@@ -126,7 +144,7 @@
   .header {
     background: var(--green);
     color: #fff;
-    padding: 20px 16px calc(16px + env(safe-area-inset-bottom));
+    padding: calc(20px + env(safe-area-inset-top)) 16px 16px;
     border-radius: 0 0 20px 20px;
   }
 

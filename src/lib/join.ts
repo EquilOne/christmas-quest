@@ -1,11 +1,13 @@
-import { supabase } from './supabase.js'
-import { KIDS, colorName } from './config.js'
+import { supabase } from './supabase'
+import { KIDS, colorName, type TeamInfo } from './config'
 
-export async function joinTeam(code, personName) {
+export type JoinResult = { ok: false; message: string } | { ok: true; team: TeamInfo }
+
+export async function joinTeam(code: string, personName: string): Promise<JoinResult> {
   const joinCode = code.trim().toUpperCase()
   const [teamsRes, peopleRes] = await Promise.all([
-    supabase.from('teams').select('id, join_code, color, name'),
-    supabase.from('people').select('id, name, team_id'),
+    supabase!.from('teams').select('id, join_code, color, name'),
+    supabase!.from('people').select('id, name, team_id'),
   ])
 
   if (teamsRes.error || peopleRes.error) {
@@ -51,28 +53,46 @@ export async function joinTeam(code, personName) {
   if (kid) {
     const mom = people.find((p) => p.name === kid.mom)
     if (mom && !mom.team_id) {
-      const { error } = await supabase.from('people').update({ team_id: team.id }).eq('id', mom.id)
+      const { error } = await supabase!.from('people').update({ team_id: team.id }).eq('id', mom.id)
       if (error) {
         return { ok: false, message: `Couldn't seat ${kid.mom} with you. Try again.` }
       }
     }
   }
 
-  if (me) {
-    if (!me.team_id) {
-      const { error } = await supabase.from('people').update({ team_id: team.id }).eq('id', me.id)
-      if (error) return { ok: false, message: "Couldn't save your spot. Try again." }
-    }
-  } else {
-    const { error } = await supabase.from('people').insert({ name: personName, team_id: team.id })
+  if (!me) {
+    return { ok: false, message: "That name isn't on the roster — double-check and pick again." }
+  }
+
+  if (!me.team_id) {
+    // Guarded on team_id IS NULL: two devices picking the same name at once
+    // can't silently overwrite each other. Re-join-resume (same person, same
+    // team) never reaches this branch — it returns early above.
+    const { error, count } = await supabase!
+      .from('people')
+      .update({ team_id: team.id }, { count: 'exact' })
+      .eq('id', me.id)
+      .is('team_id', null)
     if (error) return { ok: false, message: "Couldn't save your spot. Try again." }
+    if ((count ?? 0) === 0) {
+      return {
+        ok: false,
+        message: `${personName} looks like they were just picked on another device — try again.`,
+      }
+    }
   }
 
   return { ok: true, team }
 }
 
-export async function fetchTeam(teamId) {
-  const { data, error } = await supabase.from('teams').select('*').eq('id', teamId).maybeSingle()
-  if (error || !data) return null
-  return data
+export type FetchTeamResult =
+  | { status: 'ok'; team: TeamInfo }
+  | { status: 'missing' }
+  | { status: 'error' }
+
+export async function fetchTeam(teamId: string): Promise<FetchTeamResult> {
+  const { data, error } = await supabase!.from('teams').select('*').eq('id', teamId).maybeSingle()
+  if (error) return { status: 'error' }
+  if (!data) return { status: 'missing' }
+  return { status: 'ok', team: data }
 }

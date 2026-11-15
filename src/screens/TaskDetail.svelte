@@ -1,4 +1,4 @@
-<script>
+<script lang="ts">
   import {
     compressImage,
     videoDurationSeconds,
@@ -7,25 +7,49 @@
     uploadToBucket,
     MAX_VIDEO_BYTES,
     MAX_VIDEO_SECONDS,
-  } from '../lib/media.js'
-  import { getGameStart, elapsedMinutes, decayedPoints, HARD_STOP_MIN } from '../lib/game.js'
-  import { colorName } from '../lib/config.js'
+  } from '../lib/media'
+  import { getGameStart, elapsedMinutes, decayedPoints, HARD_STOP_MIN } from '../lib/game'
+  import { colorName, type TaskRow, type TeamInfo } from '../lib/config'
+  import type { Supabase } from '../lib/supabase'
 
-  let { supabase, team, task, personName, onclose } = $props()
+  let {
+    supabase,
+    team,
+    task,
+    personName,
+    onclose,
+  }: {
+    supabase: Supabase
+    team: TeamInfo
+    task: TaskRow
+    personName: string
+    onclose: () => void
+  } = $props()
 
-  let gameStart = $state(null)
+  let gameStart = $state<number | null>(null)
   let now = $state(Date.now())
-  let file = $state(null) // ready-to-upload Blob/File
-  let previewUrl = $state(null)
-  let kind = $state(null) // 'image' | 'video'
+  let file = $state<Blob | File | null>(null) // ready-to-upload Blob/File
+  let previewUrl = $state<string | null>(null)
+  let kind = $state<'image' | 'video' | null>(null)
   let busy = $state(false)
   let stage = $state('')
-  let error = $state(null)
+  let error = $state<string | null>(null)
   let done = $state(false)
 
+  let photoInput = $state<HTMLInputElement | null>(null)
+  let videoInput = $state<HTMLInputElement | null>(null)
+
   const minutes = $derived(elapsedMinutes(gameStart, now))
-  const hardStopped = $derived(gameStart && minutes >= HARD_STOP_MIN)
+  const hardStopped = $derived(gameStart !== null && minutes >= HARD_STOP_MIN)
   const currentPoints = $derived(decayedPoints(task.points, minutes))
+
+  // Revoke the object URL whenever it changes or the screen unmounts.
+  $effect(() => {
+    const url = previewUrl
+    return () => {
+      if (url) URL.revokeObjectURL(url)
+    }
+  })
 
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 1000)
@@ -33,10 +57,11 @@
     return () => clearInterval(t)
   })
 
-  async function onPhotoPick(e) {
+  async function onPhotoPick(e: Event) {
+    const input = e.target as HTMLInputElement
     reset()
-    const f = e.target.files?.[0]
-    e.target.value = ''
+    const f = input.files?.[0]
+    input.value = ''
     if (!f) return
     busy = true
     stage = 'Compressing photo…'
@@ -51,10 +76,11 @@
     stage = ''
   }
 
-  async function onVideoPick(e) {
+  async function onVideoPick(e: Event) {
+    const input = e.target as HTMLInputElement
     reset()
-    const f = e.target.files?.[0]
-    e.target.value = ''
+    const f = input.files?.[0]
+    input.value = ''
     if (!f) return
     busy = true
     stage = 'Checking video…'
@@ -77,7 +103,6 @@
   }
 
   function reset() {
-    if (previewUrl) URL.revokeObjectURL(previewUrl)
     file = null
     previewUrl = null
     kind = null
@@ -86,7 +111,7 @@
   }
 
   async function submit() {
-    if (!file || busy) return
+    if (!file || !kind || busy) return
     if (hardStopped) {
       error = "Time's up — submissions are closed for this game."
       return
@@ -96,7 +121,10 @@
     stage = kind === 'video' ? 'Uploading video…' : 'Uploading photo…'
     try {
       const bucket = kind === 'video' ? 'media' : 'images'
-      const ext = kind === 'video' ? (file.name?.split('.').pop()?.toLowerCase() ?? 'mp4') : 'jpg'
+      const ext =
+        kind === 'video' && 'name' in file
+          ? (file.name.split('.').pop()?.toLowerCase() ?? 'mp4')
+          : 'jpg'
       const path = `${team.id}/${task.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
       await uploadToBucket(bucket, path, file)
 
@@ -116,18 +144,17 @@
         })
         .select('id')
         .single()
-      if (subErr) throw new Error("Couldn't save the submission — try again.")
+      if (subErr || !sub) throw new Error("Couldn't save the submission — try again.")
 
       const { error: mediaErr } = await supabase
         .from('media')
         .insert({ submission_id: sub.id, type: kind, storage_path: path })
       if (mediaErr) throw new Error('Submitted, but the evidence file may be missing. Show your host.')
 
-      done = true
       reset()
       done = true
     } catch (e) {
-      error = e?.message ?? 'Something went wrong — try again.'
+      error = e instanceof Error ? e.message : 'Something went wrong — try again.'
     }
     busy = false
     stage = ''
@@ -163,10 +190,10 @@
   {:else if !hardStopped}
     <div class="card">
       {#if !file}
-        <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => photoInput.click()}>
+        <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => photoInput!.click()}>
           📷 Take / pick a photo
         </button>
-        <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => videoInput.click()}>
+        <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => videoInput!.click()}>
           🎥 Pick a video (≤{MAX_VIDEO_SECONDS}s)
         </button>
         <input
@@ -212,7 +239,7 @@
   .header {
     background: var(--green);
     color: #fff;
-    padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+    padding: calc(12px + env(safe-area-inset-top)) 16px 16px;
     border-radius: 0 0 20px 20px;
   }
 

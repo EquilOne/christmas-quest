@@ -1,44 +1,47 @@
-<script>
-  import { ENV_MISSING, supabase } from './lib/supabase.js'
-  import { CONFIG_LOADED } from './lib/config.js'
-  import { session, setSession, clearSession } from './lib/session.svelte.js'
-  import { fetchTeam } from './lib/join.js'
+<script lang="ts">
+  import { ENV_MISSING, supabase, type Supabase } from './lib/supabase'
+  import { CONFIG_LOADED } from './lib/config'
+  import { session, setSession, clearSession } from './lib/session.svelte'
+  import { fetchTeam } from './lib/join'
+  import type { TaskRow, TeamInfo } from './lib/config'
   import Join from './screens/Join.svelte'
   import TaskList from './screens/TaskList.svelte'
   import TaskDetail from './screens/TaskDetail.svelte'
 
-  let screen = $state('list')
-  let currentTask = $state(null)
-  let team = $state(null)
+  let screen = $state<'list' | 'detail'>('list')
+  let currentTask = $state<TaskRow | null>(null)
+  let team = $state<TeamInfo | null>(null)
+  let teamLoadFailed = $state(false)
 
   const joined = $derived(Boolean(session.teamId && session.personName))
 
   $effect(() => {
-    if (session.teamId && !team) {
-      fetchTeam(session.teamId).then((t) => {
-        if (t) team = t
-        else clearSession()
-      })
-    }
+    if (!session.teamId || team || teamLoadFailed) return
+    fetchTeam(session.teamId).then((r) => {
+      if (r.status === 'ok') team = r.team
+      else if (r.status === 'missing') clearSession()
+      else teamLoadFailed = true
+    })
   })
 
-  function handleJoined(t) {
+  function handleJoined(t: TeamInfo, personName: string) {
     team = t
     setSession({
       teamCode: t.join_code,
       teamId: t.id,
-      personName: session.personName,
+      personName,
     })
   }
 
   function signOut() {
     clearSession()
     team = null
+    teamLoadFailed = false
     currentTask = null
     screen = 'list'
   }
 
-  function openTask(task) {
+  function openTask(task: TaskRow) {
     currentTask = task
     screen = 'detail'
   }
@@ -71,17 +74,38 @@
     </div>
   </main>
 {:else if !joined}
-  <Join {supabase} onjoined={handleJoined} />
+  <Join supabase={supabase!} onjoined={handleJoined} />
+{:else if !team}
+  <main class="screen">
+    <div class="card center">
+      {#if teamLoadFailed}
+        <h1>⚠️ Connection trouble</h1>
+        <p class="muted">Couldn't load your team. Check your connection and try again.</p>
+        <button class="btn btn-secondary" type="button" onclick={() => (teamLoadFailed = false)}>
+          Retry
+        </button>
+      {:else}
+        <h1>⏳ One moment…</h1>
+        <p class="muted">Loading your team…</p>
+      {/if}
+    </div>
+  </main>
 {:else if screen === 'detail' && currentTask}
   <TaskDetail
-    {supabase}
-    {team}
+    supabase={supabase!}
+    team={team!}
     task={currentTask}
-    personName={session.personName}
+    personName={session.personName!}
     onclose={closeTask}
   />
 {:else}
-  <TaskList {supabase} {team} personName={session.personName} onopen={openTask} onsignout={signOut} />
+  <TaskList
+    supabase={supabase!}
+    team={team!}
+    personName={session.personName!}
+    onopen={openTask}
+    onsignout={signOut}
+  />
 {/if}
 
 <style>

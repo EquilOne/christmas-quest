@@ -1,19 +1,20 @@
-<script>
-  import { ROSTER, KIDS } from '../lib/config.js'
-  import { joinTeam } from '../lib/join.js'
+<script lang="ts">
+  import { ROSTER, KIDS, type TeamInfo } from '../lib/config'
+  import { joinTeam } from '../lib/join'
+  import type { Supabase } from '../lib/supabase'
 
-  let { supabase, onjoined } = $props()
+  let { supabase, onjoined }: { supabase: Supabase; onjoined: (team: TeamInfo, personName: string) => void } = $props()
 
-  let step = $state('code') // 'code' | 'name'
+  let step = $state<'code' | 'name'>('code')
   let code = $state('')
   let name = $state('')
   let busy = $state(false)
-  let error = $state(null)
+  let error = $state<string | null>(null)
 
   const kid = $derived(KIDS.find((k) => k.name === name) ?? null)
 
-  function submitCode(e) {
-    e?.preventDefault()
+  function submitCode(e: SubmitEvent) {
+    e.preventDefault()
     const c = code.trim().toUpperCase()
     if (c.length !== 4) {
       error = 'Team codes are 4 letters.'
@@ -23,7 +24,7 @@
     step = 'name'
   }
 
-  async function pickName(n) {
+  async function pickName(n: string) {
     if (busy) return
     name = n
     busy = true
@@ -31,7 +32,7 @@
     const result = await joinTeam(code, n)
     busy = false
     if (result.ok) {
-      onjoined(result.team)
+      onjoined(result.team, n)
     } else {
       error = result.message
       if (/No team with code/.test(result.message)) step = 'code'
@@ -52,7 +53,6 @@
       <input
         class="code-input"
         type="text"
-        inputmode="latin"
         autocomplete="off"
         autocapitalize="characters"
         maxlength="4"
