@@ -1,0 +1,389 @@
+<script lang="ts">
+  import { colorName, colorHex, type TeamRow } from '../lib/config'
+  import {
+    computeScoreboard,
+    rankScores,
+    type BonusAwardRow,
+    type BonusRow,
+    type ScoreboardData,
+    type SubmissionRow,
+    type TaskRow,
+  } from '../lib/scoring'
+  import { HARD_STOP_MIN, elapsedMinutes, fmtCountdown, getGameStart } from '../lib/game'
+  import type { Supabase } from '../lib/supabase'
+
+  // Props contract for integration (App.svelte routing is owned by another lane):
+  //   <Scoreboard supabase={supabase} />
+  // Fully self-contained — fetches teams, tasks, submissions, bonuses,
+  // bonus_awards, people and game_state itself; no session/team required
+  // (every visitor sees the same board, which is also the future host panel
+  // home, P-1448).
+  let { supabase }: { supabase: Supabase } = $props()
+
+  interface PersonRow {
+    id: string
+    name: string
+    team_id: string | null
+  }
+
+  let teams = $state<TeamRow[]>([])
+  let tasks = $state<TaskRow[]>([])
+  let submissions = $state<SubmissionRow[]>([])
+  let bonuses = $state<BonusRow[]>([])
+  let bonusAwards = $state<BonusAwardRow[]>([])
+  let people = $state<PersonRow[]>([])
+  let gameStart = $state<number | null>(null)
+  let ended = $state(false)
+  let loading = $state(true)
+  let loadError = $state<string | null>(null)
+  let expanded = $state<Set<string>>(new Set())
+  let now = $state(Date.now())
+
+  const minutes = $derived(elapsedMinutes(gameStart, now))
+  const scoreboard = $derived(
+    computeScoreboard({ teams, tasks, submissions, bonuses, bonusAwards, gameStart }),
+  )
+  const ranked = $derived(rankScores(scoreboard.scores))
+
+  const membersByTeam = $derived.by(() => {
+    const map = new Map<string, string[]>()
+    for (const p of people) {
+      if (!p.team_id) continue
+      const list = map.get(p.team_id)
+      if (list) list.push(p.name)
+      else map.set(p.team_id, [p.name])
+    }
+    return map
+  })
+
+  const teamById = $derived(new Map(teams.map((t) => [t.id, t])))
+
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 1000)
+    return () => clearInterval(t)
+  })
+
+  let refreshTimer: ReturnType<typeof setTimeout> | null = null
+  function scheduleRefresh() {
+    if (refreshTimer) return
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null
+      load()
+    }, 400)
+  }
+
+  $effect(() => {
+    const channel = supabase
+      .channel('scoreboard-live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bonus_awards' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'people' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, scheduleRefresh)
+      .subscribe()
+    return () => {
+      void supabase.removeChannel(channel)
+    }
+  })
+
+  async function load() {
+    loadError = null
+    const [teamsRes, tasksRes, subsRes, bonusesRes, awardsRes, peopleRes] = await Promise.all([
+      supabase.from('teams').select('*'),
+      supabase.from('tasks').select('*'),
+      supabase.from('submissions').select('*'),
+      supabase.from('bonuses').select('*'),
+      supabase.from('bonus_awards').select('*'),
+      supabase.from('people').select('id, name, team_id'),
+    ])
+    const failed = [teamsRes, tasksRes, subsRes, bonusesRes, awardsRes, peopleRes].find(
+      (r) => r.error,
+    )
+    if (failed) {
+      loadError = "Couldn't load the scoreboard. Check your connection and try again."
+    } else {
+      teams = teamsRes.data ?? []
+      tasks = tasksRes.data ?? []
+      submissions = subsRes.data ?? []
+      bonuses = bonusesRes.data ?? []
+      bonusAwards = awardsRes.data ?? []
+      people = peopleRes.data ?? []
+    }
+    gameStart = await getGameStart(supabase)
+    const gs = await supabase.from('game_state').select('ended_at').limit(1).maybeSingle()
+    ended = Boolean(gs.data?.ended_at)
+    loading = false
+  }
+
+  load()
+
+  function toggle(teamId: string) {
+    const next = new Set(expanded)
+    if (next.has(teamId)) next.delete(teamId)
+    else next.add(teamId)
+    expanded = next
+  }
+
+  function minutesLabel(m: number | null): string {
+    if (m == null) return 'full points'
+    if (m <= 60) return `${Math.floor(m)} min`
+    return `${Math.floor(m)} min (decayed)`
+  }
+</script>
+
+<header class="header">
+  <h1>🏆 Scoreboard</h1>
+  {#if ended}
+    <p class="status muted">🏁 Game over — final standings</p>
+  {:else if gameStart == null}
+    <p class="status muted">Game hasn't started yet — points shown at full value</p>
+  {:else if minutes >= HARD_STOP_MIN}
+    <p class="status muted">⏱ Time's up — submissions closed</p>
+  {:else}
+    <p class="status muted" class:decay={minutes >= 60}>⏱ {fmtCountdown(minutes)} left{minutes >= 60 ? ' · points decaying' : ''}</p>
+  {/if}
+</header>
+
+<main class="list">
+  {#if loading}
+    <p class="muted center-note">Loading scores…</p>
+  {:else if loadError}
+    <p class="error-box">{loadError}</p>
+    <button class="btn btn-secondary" type="button" onclick={load}>Retry</button>
+  {:else if ranked.length === 0}
+    <p class="muted center-note">No teams yet — check back once everyone joins!</p>
+  {:else}
+    {#each ranked as score, i (score.teamId)}
+      {@const team = teamById.get(score.teamId)}
+      <div class="card team-card">
+        <button
+          class="team-row"
+          type="button"
+          onclick={() => toggle(score.teamId)}
+          aria-expanded={expanded.has(score.teamId)}
+        >
+          <span class="rank" class:gold={i === 0}>{i + 1}</span>
+          {#if team}
+            <span class="dot" style="background: {colorHex(team)}"></span>
+          {/if}
+          <span class="name">{team ? colorName(team) : 'Unknown team'}</span>
+          <span class="score">
+            <span class="total">{score.total}</span>
+            <span class="pts">pts</span>
+          </span>
+          <span class="chev">{expanded.has(score.teamId) ? '▾' : '▸'}</span>
+        </button>
+
+        {#if expanded.has(score.teamId)}
+          <div class="breakdown">
+            {#if team}
+              {@const members = membersByTeam.get(team.id) ?? []}
+              {#if members.length > 0}
+                <p class="members muted">{members.join(', ')}</p>
+              {/if}
+            {/if}
+
+            <h3 class="section-label">Tasks — {score.base} pts</h3>
+            {#if score.taskLines.length === 0}
+              <p class="muted line-note">No approved tasks yet.</p>
+            {:else}
+              {#each score.taskLines as line (line.taskId)}
+                <div class="line">
+                  <span class="line-name">{line.title}</span>
+                  <span class="line-detail muted">{minutesLabel(line.minutes)}</span>
+                  <span class="line-pts">{line.points}</span>
+                </div>
+              {/each}
+            {/if}
+
+            <h3 class="section-label">Bonuses — {score.bonusTotal} pts</h3>
+            {#if score.bonusLines.length === 0}
+              <p class="muted line-note">No bonuses yet.</p>
+            {:else}
+              {#each score.bonusLines as line, bi (bi)}
+                <div class="line">
+                  <span class="line-name">{line.name}</span>
+                  <span class="line-detail muted">{line.detail}</span>
+                  <span class="line-pts bonus">+{line.points}</span>
+                </div>
+              {/each}
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {/each}
+  {/if}
+</main>
+
+<style>
+  .header {
+    background: var(--green);
+    color: #fff;
+    padding: calc(20px + env(safe-area-inset-top)) 16px 16px;
+    border-radius: 0 0 20px 20px;
+  }
+
+  .header h1 {
+    font-size: 1.35rem;
+  }
+
+  .status {
+    margin: 6px 0 0;
+    font-size: 0.9rem;
+    color: rgba(255, 255, 255, 0.75);
+  }
+
+  .status.decay {
+    color: #fcd34d;
+    font-weight: 700;
+  }
+
+  .list {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+  }
+
+  .center-note {
+    text-align: center;
+    padding: 24px 0;
+  }
+
+  .team-card {
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .team-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 60px;
+    padding: 12px 16px;
+    background: none;
+    border: none;
+    text-align: left;
+    color: inherit;
+  }
+
+  .rank {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--border);
+    color: var(--muted);
+    font-weight: 800;
+    font-size: 0.9rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .rank.gold {
+    background: var(--gold);
+    color: #fff;
+  }
+
+  .dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .name {
+    flex: 1;
+    font-weight: 700;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .score {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .total {
+    font-size: 1.35rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pts {
+    font-size: 0.8rem;
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  .chev {
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+
+  .breakdown {
+    border-top: 1px solid var(--border);
+    padding: 12px 16px 16px;
+  }
+
+  .members {
+    font-size: 0.85rem;
+    margin: 0 0 10px;
+  }
+
+  .section-label {
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 10px 0 6px;
+  }
+
+  .line {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px dashed var(--border);
+  }
+
+  .line:last-child {
+    border-bottom: none;
+  }
+
+  .line-name {
+    font-weight: 600;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .line-detail {
+    flex: 1;
+    font-size: 0.8rem;
+    text-align: right;
+  }
+
+  .line-pts {
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    min-width: 40px;
+    text-align: right;
+  }
+
+  .line-pts.bonus {
+    color: var(--gold);
+  }
+
+  .line-note {
+    font-size: 0.9rem;
+    margin: 2px 0;
+  }
+</style>
