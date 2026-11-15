@@ -17,7 +17,9 @@
     type FeedBonusEvent,
     type MediaRow,
     type BonusAwardRow,
+    type NarratorPostRow,
   } from '../lib/feed'
+  import { startNarratorWatcher, buildStandings } from '../lib/narrator'
 
   let { supabase }: { supabase: Supabase } = $props()
 
@@ -102,16 +104,57 @@
     if (!snap.awards.some((a) => a.id === row.id)) snap.awards.push(row)
   }
 
+  function handleNarratorInsert(row: NarratorPostRow): void {
+    if (!snap) return
+    if (row.body && !snap.narratorPosts.some((p) => p.id === row.id)) snap.narratorPosts.push(row)
+  }
+
+  // The frostbyte function inserts the claim with an empty body, then fills it
+  // in after generation — so UPDATE carries the post content.
+  function handleNarratorUpdate(row: NarratorPostRow): void {
+    if (!snap || !row.body) return
+    const i = snap.narratorPosts.findIndex((p) => p.id === row.id)
+    if (i === -1) snap.narratorPosts.push(row)
+    else snap.narratorPosts[i] = row
+  }
+
   $effect(() => {
     const unsubscribe = subscribeFeed(supabase, {
       onSubmissionInsert: handleSubmissionInsert,
       onSubmissionUpdate: handleSubmissionUpdate,
       onMediaInsert: handleMediaInsert,
       onAwardInsert: (row) => void handleAwardInsert(row),
+      onNarratorInsert: handleNarratorInsert,
+      onNarratorUpdate: handleNarratorUpdate,
       onResync: resync,
       onConnected: (c) => (connected = c),
     })
     return unsubscribe
+  })
+
+  // Frostbyte tick watcher — runs only while this screen is mounted. Standings
+  // come from the live snapshot via the canonical client scoring.
+  $effect(() => {
+    const watcher = startNarratorWatcher(
+      supabase,
+      (gameStart, limits) => {
+        if (!snap) return null
+        return buildStandings({
+          teams: snap.teams,
+          tasks: snap.tasks,
+          submissions: snap.submissions,
+          bonuses: snap.bonuses,
+          bonusAwards: snap.awards,
+          gameStart,
+          limits,
+        })
+      },
+      20_000,
+      // If this client's own post lands before the realtime channel was
+      // subscribed, the INSERT/UPDATE events were missed — refetch.
+      () => resync(),
+    )
+    return watcher.stop
   })
 
   $effect(() => {
@@ -122,9 +165,11 @@
   type Item =
     | { kind: 'thread'; at: number; thread: FeedThread }
     | { kind: 'bonus'; at: number; ev: FeedBonusEvent }
+    | { kind: 'narrator'; at: number; post: NarratorPostRow }
 
   const threads = $derived(snap ? buildThreads(snap) : [])
   const bonusEvents = $derived(snap ? buildBonusEvents(snap) : [])
+  const narratorPosts = $derived(snap ? snap.narratorPosts.filter((p) => p.body) : [])
 
   const items = $derived.by(() => {
     const list: Item[] = []
@@ -135,6 +180,9 @@
     }
     for (const ev of bonusEvents) {
       list.push({ kind: 'bonus', at: Date.parse(ev.awardedAt), ev })
+    }
+    for (const post of narratorPosts) {
+      list.push({ kind: 'narrator', at: Date.parse(post.created_at), post })
     }
     list.sort((a, b) => b.at - a.at)
     return list
@@ -194,8 +242,17 @@
   {:else if items.length === 0}
     <p class="muted center-note">Nothing yet — be the first team to submit!</p>
   {:else}
-    {#each items as item (item.kind === 'thread' ? item.thread.key : `b:${item.ev.id}`)}
-      {#if item.kind === 'bonus'}
+    {#each items as item (item.kind === 'thread' ? item.thread.key : item.kind === 'bonus' ? `b:${item.ev.id}` : `n:${item.post.id}`)}
+      {#if item.kind === 'narrator'}
+        <div class="card narrator-card" data-narrator-tick={item.post.tick}>
+          <div class="narrator-head">
+            <span class="narrator-emoji">❄️</span>
+            <span class="narrator-name">Frostbyte</span>
+            <span class="narrator-time">{fmtFeedTime(item.post.created_at, now)}</span>
+          </div>
+          <p class="narrator-body">{item.post.body}</p>
+        </div>
+      {:else if item.kind === 'bonus'}
         {@const v = teamView(item.ev.team)}
         <div class="card bonus-card" data-bonus-id={item.ev.id}>
           <span class="bonus-emoji">🏆</span>
@@ -512,5 +569,39 @@
   .bonus-meta {
     color: var(--muted);
     font-size: 0.85rem;
+  }
+
+  .narrator-card {
+    background: linear-gradient(135deg, #eff6ff, #e0f2fe);
+    border: 2px solid #bae6fd;
+  }
+
+  .narrator-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .narrator-emoji {
+    font-size: 1.3rem;
+  }
+
+  .narrator-name {
+    font-weight: 800;
+    color: #0c4a6e;
+    letter-spacing: 0.02em;
+  }
+
+  .narrator-time {
+    margin-left: auto;
+    color: #64748b;
+    font-size: 0.82rem;
+    white-space: nowrap;
+  }
+
+  .narrator-body {
+    margin: 0;
+    color: #1e293b;
+    line-height: 1.5;
   }
 </style>
