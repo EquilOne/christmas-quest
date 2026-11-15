@@ -1,0 +1,31 @@
+# Supabase CLI local config — minimal. project_id is the local docker volume name.
+project_id = "christmas-scavenger-hunt"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage"]
+extra_search_path = ["public", "extensions"]
+
+[db]
+port = 54322
+major_version = 15
+
+[studio]
+enabled = true
+port = 54323
+
+# Analytics (Logflare) container is flaky in local docker and unused for this app.
+[analytics]
+enabled = false
+
+[local_smtp]
+enabled = true
+
+[auth]
+enabled = true
+site_url = "http://localhost:5173"
+
+[storage]
+enabled = true
+file_size_limit = "50MiB"
