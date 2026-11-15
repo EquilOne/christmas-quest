@@ -9,7 +9,7 @@ Static web app (GitHub Pages + Supabase) for a scavenger hunt on **Dec 23, 2026*
 
 ## Repo status
 
-- **Greenfield scaffold**: only `.gitignore` and `mise.toml` exist. No package.json, source, or CI yet. Do not assume commands, paths, or conventions that don't exist.
+- App code on `main`: Vite + Svelte shell (`src/`), Supabase backend (`supabase/` migrations + seed), hardcoded config (`config/roster.js`, `config/teams.js`). Feature work happens in git worktrees per lane; merge to main after review.
 - Grow this file only with verified facts.
 
 ## Commands
@@ -17,7 +17,7 @@ Static web app (GitHub Pages + Supabase) for a scavenger hunt on **Dec 23, 2026*
 - `mise run dev` — dev server (pnpm via mise)
 - `mise run build` — build
 - `mise run deploy` — build + deploy to GitHub Pages
-- No lint/test commands exist yet.
+- `pnpm build` — verify the app builds (fastest check; run after changes to `src/`). No lint/test commands exist.
 
 ## Hard rules
 
