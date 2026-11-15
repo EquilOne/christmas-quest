@@ -8,7 +8,14 @@
     MAX_VIDEO_BYTES,
     MAX_VIDEO_SECONDS,
   } from '../lib/media'
-  import { getGameStart, elapsedMinutes, decayedPoints, HARD_STOP_MIN } from '../lib/game'
+  import {
+    getGameStart,
+    getGameLimits,
+    elapsedMinutes,
+    decayedPoints,
+    DEFAULT_LIMITS,
+    type GameLimits,
+  } from '../lib/game'
   import { colorName, type TaskRow, type TeamInfo } from '../lib/config'
   import type { Supabase } from '../lib/supabase'
 
@@ -27,6 +34,7 @@
   } = $props()
 
   let gameStart = $state<number | null>(null)
+  let limits = $state<GameLimits>(DEFAULT_LIMITS)
   let now = $state(Date.now())
   let file = $state<Blob | File | null>(null) // ready-to-upload Blob/File
   let previewUrl = $state<string | null>(null)
@@ -40,8 +48,8 @@
   let videoInput = $state<HTMLInputElement | null>(null)
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
-  const hardStopped = $derived(gameStart !== null && minutes >= HARD_STOP_MIN)
-  const currentPoints = $derived(decayedPoints(task.points, minutes))
+  const hardStopped = $derived(gameStart !== null && minutes >= limits.hard)
+  const currentPoints = $derived(decayedPoints(task.points, minutes, limits))
 
   // Revoke the object URL whenever it changes or the screen unmounts.
   $effect(() => {
@@ -54,6 +62,7 @@
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 1000)
     getGameStart(supabase).then((g) => (gameStart = g))
+    getGameLimits(supabase).then((l) => (limits = l))
     return () => clearInterval(t)
   })
 
@@ -173,7 +182,7 @@
       <span class="badge badge-{task.difficulty}">{task.points} pts</span>
     </div>
     {#if task.description}<p class="desc">{task.description}</p>{/if}
-    {#if gameStart && minutes >= 60 && !hardStopped}
+    {#if gameStart && minutes >= limits.soft && !hardStopped}
       <p class="decay-note">⏱ Live: this task is worth {currentPoints} pts right now (ends at 0:00)</p>
     {/if}
     {#if hardStopped}
