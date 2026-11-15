@@ -2,6 +2,7 @@ import type { Supabase } from './supabase'
 import type { TaskRow, TeamRow, SubmissionRow } from './config'
 import { colorHex, colorName } from './config'
 import type { Database } from './database.types'
+import { flagSubmission as flagViaHostOp } from './host'
 
 export type MediaRow = Database['public']['Tables']['media']['Row']
 export type BonusRow = Database['public']['Tables']['bonuses']['Row']
@@ -153,21 +154,19 @@ export function fmtFeedTime(iso: string, now: number = Date.now()): string {
   return new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
-// Flag-for-review: migration 000002 grants no anon UPDATE policy on
-// submissions.status (status changes are host/service-role only), so this
-// UPDATE is expected to fail against today's RLS. We still attempt the real
-// update so the button starts working the moment a flag path is granted.
-// On failure the UI shows a friendly "tell the host" state; nothing is queued.
+// Flag-for-review: RLS grants no anon UPDATE on submissions.status (status
+// changes are host/service-role only), so flagging routes through the
+// `host-op` Edge Function's public `flag` action. On failure the UI shows a
+// friendly "tell the host" state; nothing is queued.
 export type FlagResult = 'flagged' | 'host-side'
 
 export async function flagSubmission(sb: Supabase, id: string): Promise<FlagResult> {
-  const { data, error } = await sb
-    .from('submissions')
-    .update({ status: 'flagged' })
-    .eq('id', id)
-    .select('id')
-  if (!error && data && data.length === 1) return 'flagged'
-  return 'host-side'
+  try {
+    await flagViaHostOp(sb, id)
+    return 'flagged'
+  } catch {
+    return 'host-side'
+  }
 }
 
 export interface FeedRealtimeHandlers {
