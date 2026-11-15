@@ -8,8 +8,9 @@
   import TaskList from './screens/TaskList.svelte'
   import TaskDetail from './screens/TaskDetail.svelte'
   import Feed from './screens/Feed.svelte'
+  import Scoreboard from './screens/Scoreboard.svelte'
 
-  let screen = $state<'list' | 'detail' | 'feed'>('list')
+  let screen = $state<'list' | 'detail' | 'feed' | 'scoreboard'>('list')
   let currentTask = $state<TaskRow | null>(null)
   let team = $state<TeamInfo | null>(null)
   let teamLoadFailed = $state(false)
@@ -54,6 +55,11 @@
 
   function toFeed() {
     screen = 'feed'
+    currentTask = null
+  }
+
+  function toScoreboard() {
+    screen = 'scoreboard'
     currentTask = null
   }
 
@@ -112,14 +118,10 @@
   />
 {:else if screen === 'feed'}
   <Feed supabase={supabase!} />
-  <nav class="bottom-nav" aria-label="Main">
-    <button class="nav-item" type="button" onclick={toTasks}>
-      <span class="nav-icon">🎯</span><span>Tasks</span>
-    </button>
-    <button class="nav-item active" type="button" onclick={toFeed}>
-      <span class="nav-icon">📰</span><span>Feed</span>
-    </button>
-  </nav>
+{:else if screen === 'scoreboard'}
+  <div class="screen-body">
+    <Scoreboard supabase={supabase!} />
+  </div>
 {:else}
   <div class="screen-body">
     <TaskList
@@ -130,12 +132,18 @@
       onsignout={signOut}
     />
   </div>
+{/if}
+
+{#if joined && team && screen !== 'detail'}
   <nav class="bottom-nav" aria-label="Main">
-    <button class="nav-item active" type="button" onclick={toTasks}>
+    <button class="nav-item" class:active={screen === 'list'} type="button" onclick={toTasks}>
       <span class="nav-icon">🎯</span><span>Tasks</span>
     </button>
-    <button class="nav-item" type="button" onclick={toFeed}>
+    <button class="nav-item" class:active={screen === 'feed'} type="button" onclick={toFeed}>
       <span class="nav-icon">📰</span><span>Feed</span>
+    </button>
+    <button class="nav-item" class:active={screen === 'scoreboard'} type="button" onclick={toScoreboard}>
+      <span class="nav-icon">🏆</span><span>Scoreboard</span>
     </button>
   </nav>
 {/if}
@@ -162,5 +170,6 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
+    padding-bottom: calc(88px + env(safe-area-inset-bottom));
   }
 </style>
