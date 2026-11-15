@@ -58,7 +58,7 @@ async function callFn(
   return data
 }
 
-async function invoke(supabase: Supabase, action: string, payload: Record<string, unknown>): Promise<HostOpResponse> {
+async function invoke(supabase: Supabase, action: string, payload: object): Promise<HostOpResponse> {
   const code = getHostCode()
   if (!code) throw new HostOpError('Host code missing — unlock the host panel first.')
   return callFn(supabase, { action, ...payload }, { 'x-host-code': code })
@@ -169,4 +169,132 @@ export async function awardComputed(
 ): Promise<{ inserted: number; skipped: number }> {
   const res = await invoke(supabase, 'award-computed', { awards })
   return { inserted: Number(res.inserted ?? 0), skipped: Number(res.skipped ?? 0) }
+}
+
+// -------------------------------------------------------------------------
+// Setup (P-1452): teams, roster, pairs, categories, tasks, free-name setting.
+// All go through host-op with the host code, except create-person which is
+// also the free-name join path (host-code-free when allow_free_names is on).
+// -------------------------------------------------------------------------
+
+export interface CreateTeamInput {
+  color: string
+  name?: string | null
+}
+
+export async function createTeam(supabase: Supabase, input: CreateTeamInput): Promise<string> {
+  const res = await invoke(supabase, 'create-team', input)
+  return String(res.teamId)
+}
+
+export async function updateTeam(
+  supabase: Supabase,
+  teamId: string,
+  patch: { color?: string; name?: string | null; joinCode?: string },
+): Promise<void> {
+  await invoke(supabase, 'update-team', { teamId, patch })
+}
+
+export async function deleteTeam(supabase: Supabase, teamId: string): Promise<void> {
+  await invoke(supabase, 'delete-team', { teamId })
+}
+
+// Host-code-free path (free-name join); the function validates against
+// game_state.allow_free_names and rate-limits. With a host code it always works.
+export async function createPerson(supabase: Supabase, name: string): Promise<string> {
+  const code = getHostCode()
+  const res = code
+    ? await callFn(supabase, { action: 'create-person', name }, { 'x-host-code': code })
+    : await callFn(supabase, { action: 'create-person', name })
+  return String(res.personId)
+}
+
+export async function updatePerson(
+  supabase: Supabase,
+  personId: string,
+  patch: { name?: string },
+): Promise<void> {
+  await invoke(supabase, 'update-person', { personId, patch })
+}
+
+export async function deletePerson(supabase: Supabase, personId: string): Promise<void> {
+  await invoke(supabase, 'delete-person', { personId })
+}
+
+export async function createPair(
+  supabase: Supabase,
+  personA: string,
+  personB: string,
+  label?: string | null,
+): Promise<string> {
+  const res = await invoke(supabase, 'create-pair', { personA, personB, label })
+  return String(res.pairId)
+}
+
+export async function deletePair(supabase: Supabase, pairId: string): Promise<void> {
+  await invoke(supabase, 'delete-pair', { pairId })
+}
+
+export interface CreateCategoryInput {
+  name: string
+  displayOrder?: number
+}
+
+export async function createCategory(supabase: Supabase, input: CreateCategoryInput): Promise<string> {
+  const res = await invoke(supabase, 'create-category', input)
+  return String(res.categoryId)
+}
+
+export async function updateCategory(
+  supabase: Supabase,
+  categoryId: string,
+  patch: { name?: string; displayOrder?: number },
+): Promise<void> {
+  await invoke(supabase, 'update-category', { categoryId, patch })
+}
+
+export async function deleteCategory(supabase: Supabase, categoryId: string): Promise<void> {
+  await invoke(supabase, 'delete-category', { categoryId })
+}
+
+export interface TaskInput {
+  title: string
+  description?: string
+  category: string
+  difficulty: 'easy' | 'medium' | 'hard'
+  points: number
+  lat?: number | null
+  lng?: number | null
+}
+
+export async function createTask(supabase: Supabase, input: TaskInput): Promise<string> {
+  const res = await invoke(supabase, 'create-task', input)
+  return String(res.taskId)
+}
+
+export async function updateTask(
+  supabase: Supabase,
+  taskId: string,
+  patch: Partial<TaskInput>,
+): Promise<void> {
+  await invoke(supabase, 'update-task', { taskId, patch })
+}
+
+export async function deleteTask(supabase: Supabase, taskId: string): Promise<void> {
+  await invoke(supabase, 'delete-task', { taskId })
+}
+
+// Bulk task replacement: upserts by title, removes untitled-in-JSON tasks that
+// have no submissions (tasks with submissions are never deleted server-side).
+export async function replaceTasks(supabase: Supabase, tasks: TaskInput[]): Promise<{ inserted: number; updated: number; removed: number }> {
+  const res = await invoke(supabase, 'replace-tasks', { tasks })
+  return {
+    inserted: Number(res.inserted ?? 0),
+    updated: Number(res.updated ?? 0),
+    removed: Number(res.removed ?? 0),
+  }
+}
+
+export async function setFreeNames(supabase: Supabase, allow: boolean): Promise<void> {
+  await invoke(supabase, 'set-free-names', { allowFreeNames: allow })
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { ROSTER, KIDS, type TeamInfo } from '../lib/config'
+  import { ROSTER, type TeamInfo } from '../lib/config'
   import { joinTeam } from '../lib/join'
+  import { createPerson } from '../lib/host'
   import type { Supabase } from '../lib/supabase'
 
   let { supabase, onjoined }: { supabase: Supabase; onjoined: (team: TeamInfo, personName: string) => void } = $props()
@@ -11,7 +12,45 @@
   let busy = $state(false)
   let error = $state<string | null>(null)
 
-  const kid = $derived(KIDS.find((k) => k.name === name) ?? null)
+  // Runtime source: the people table. config/game.json is only a fallback for
+  // a not-yet-seeded database.
+  let rosterNames = $state<string[]>([])
+  let allowFreeNames = $state(false)
+  let partnerByPerson = $state<Map<string, string>>(new Map())
+  let rosterLoaded = $state(false)
+  let newFreeName = $state('')
+  let addingName = $state(false)
+
+  const partnerNote = $derived((name && partnerByPerson.get(name)) || null)
+
+  $effect(() => {
+    if (step !== 'name' || rosterLoaded) return
+    loadRoster()
+  })
+
+  async function loadRoster() {
+    const [peopleRes, pairsRes, gsRes] = await Promise.all([
+      supabase.from('people').select('id, name'),
+      supabase.from('player_pairs').select('person_a, person_b'),
+      supabase.from('game_state').select('allow_free_names').limit(1).maybeSingle(),
+    ])
+    const people = peopleRes.data ?? []
+    const names = [...new Set(people.map((p) => p.name))]
+    rosterNames = names.length > 0 ? names : ROSTER
+    const nameById = new Map(people.map((p) => [p.id, p.name]))
+    const partner = new Map<string, string>()
+    for (const pair of (pairsRes.data ?? []) as { person_a: string; person_b: string }[]) {
+      const a = nameById.get(pair.person_a)
+      const b = nameById.get(pair.person_b)
+      if (a && b) {
+        partner.set(a, b)
+        partner.set(b, a)
+      }
+    }
+    partnerByPerson = partner
+    allowFreeNames = Boolean(gsRes.data?.allow_free_names)
+    rosterLoaded = true
+  }
 
   function submitCode(e: SubmitEvent) {
     e.preventDefault()
@@ -37,6 +76,23 @@
       error = result.message
       if (/No team with code/.test(result.message)) step = 'code'
     }
+  }
+
+  async function addFreeName() {
+    const n = newFreeName.trim()
+    if (!n || addingName || busy) return
+    addingName = true
+    error = null
+    try {
+      await createPerson(supabase, n)
+      newFreeName = ''
+      rosterLoaded = false
+      await loadRoster()
+      await pickName(n)
+    } catch (e) {
+      error = e instanceof Error ? e.message : "Couldn't add that name. Try again."
+    }
+    addingName = false
   }
 
   function back() {
@@ -69,7 +125,7 @@
       <h1>Who are you?</h1>
       <p class="muted">Tap your name to join this team.</p>
       <div class="name-grid">
-        {#each ROSTER as n (n)}
+        {#each rosterNames as n (n)}
           <button
             class="name-btn"
             type="button"
@@ -78,12 +134,34 @@
           >
         {/each}
       </div>
+      {#if allowFreeNames}
+        <div class="free-name">
+          <p class="muted tiny">Not on the list?</p>
+          <div class="free-name-row">
+            <input
+              type="text"
+              maxlength="60"
+              placeholder="Add a name"
+              bind:value={newFreeName}
+              onkeydown={(e) => e.key === 'Enter' && addFreeName()}
+            />
+            <button
+              class="btn btn-secondary"
+              type="button"
+              disabled={addingName || busy || !newFreeName.trim()}
+              onclick={addFreeName}
+            >
+              {addingName ? 'Adding…' : 'Add'}
+            </button>
+          </div>
+        </div>
+      {/if}
       {#if busy}
         <p class="muted" style="text-align:center">Joining…</p>
       {/if}
-      {#if kid && !busy}
+      {#if partnerNote && !busy}
         <p class="kid-note">
-          {kid.name} rides with {kid.mom} — she'll be seated on the same team automatically.
+          {name} is paired with {partnerNote} — they'll be seated on the same team automatically.
         </p>
       {/if}
       {#if error}<p class="error-box">{error}</p>{/if}
@@ -172,6 +250,31 @@
     border-radius: 12px;
     padding: 12px 14px;
     font-size: 0.9rem;
+  }
+
+  .free-name {
+    border-top: 1px dashed var(--border);
+    padding-top: 12px;
+  }
+
+  .free-name-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .free-name-row input {
+    flex: 1;
+    min-height: 48px;
+    padding: 0 14px;
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg);
+  }
+
+  .free-name-row .btn {
+    width: auto;
+    min-height: 48px;
+    padding: 0 18px;
   }
 
   .error-box {

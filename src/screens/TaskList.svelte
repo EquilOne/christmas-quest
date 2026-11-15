@@ -25,16 +25,19 @@
     onsignout: () => void
   } = $props()
 
-  type Category = 'fetch' | 'landmark' | 'action'
+  type Category = string
 
-  const CATEGORY_META: Record<Category, { label: string; emoji: string }> = {
+  // Legacy labels for the seeded category names; host-defined categories get a
+  // generic 📌 label.
+  const CATEGORY_META: Record<string, { label: string; emoji: string }> = {
     fetch: { label: '🎯 Fetch Quest', emoji: '🎯' },
     landmark: { label: '📍 Landmarks', emoji: '📍' },
     action: { label: '🎭 Actions', emoji: '🎭' },
   }
-  const ORDER: Category[] = ['fetch', 'landmark', 'action']
+  const FALLBACK_ORDER: Category[] = ['fetch', 'landmark', 'action']
 
   let tasks = $state<TaskRow[]>([])
+  let categoryOrder = $state<Category[]>(FALLBACK_ORDER)
   let doneTaskIds = $state<Set<string>>(new Set())
   let loading = $state(true)
   let loadError = $state<string | null>(null)
@@ -57,13 +60,14 @@
   async function load() {
     loading = true
     loadError = null
-    const [tasksRes, subsRes] = await Promise.all([
+    const [tasksRes, subsRes, catsRes] = await Promise.all([
       supabase.from('tasks').select('*').order('created_at'),
       supabase
         .from('submissions')
         .select('task_id, status')
         .eq('team_id', team.id)
         .neq('status', 'rejected'),
+      supabase.from('categories').select('*').order('display_order'),
     ])
     if (tasksRes.error || subsRes.error) {
       loadError = "Couldn't load the tasks. Check your connection and try again."
@@ -71,6 +75,9 @@
       return
     }
     tasks = tasksRes.data ?? []
+    if (!catsRes.error && (catsRes.data ?? []).length > 0) {
+      categoryOrder = (catsRes.data ?? []).map((c) => c.name)
+    }
     doneTaskIds = new Set((subsRes.data ?? []).filter((s) => s.status === 'approved').map((s) => s.task_id))
     loading = false
     gameStart = await getGameStart(supabase)
@@ -79,13 +86,25 @@
 
   load()
 
-  const grouped = $derived(
-    ORDER.map((cat) => ({
-      category: cat,
-      label: CATEGORY_META[cat].label,
-      tasks: tasks.filter((t) => t.category === cat),
-    })).filter((g) => g.tasks.length > 0),
-  )
+  const grouped = $derived.by(() => {
+    // Every category with tasks, in host-defined order; unknown categories
+    // (created after load, or a fetch hiccup) append in first-seen order.
+    const seen = new Set<string>()
+    const order: string[] = []
+    for (const cat of [...categoryOrder, ...tasks.map((t) => t.category)]) {
+      if (!seen.has(cat)) {
+        seen.add(cat)
+        order.push(cat)
+      }
+    }
+    return order
+      .map((cat) => ({
+        category: cat,
+        label: CATEGORY_META[cat]?.label ?? `📌 ${cat}`,
+        tasks: tasks.filter((t) => t.category === cat),
+      }))
+      .filter((g) => g.tasks.length > 0)
+  })
 
   function currentPoints(task: TaskRow): number {
     return decayedPoints(task.points, minutes, limits)

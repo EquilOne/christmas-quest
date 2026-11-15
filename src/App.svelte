@@ -90,10 +90,10 @@
 {:else if !CONFIG_LOADED}
   <main class="screen">
     <div class="card center">
-      <h1>⚙️ Roster missing</h1>
+      <h1>⚙️ Game not set up yet</h1>
       <p class="muted">
-        Team and roster config (<code>config/roster.js</code>, <code>config/teams.js</code>) isn't
-        available in this build yet.
+        The host hasn't seeded this game yet. Teams and roster land via
+        <code>config/game.json</code> + <code>scripts/seed-game.mjs</code> or the host panel.
       </p>
     </div>
   </main>

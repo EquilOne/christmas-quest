@@ -123,6 +123,7 @@ export type Database = {
       };
       game_state: {
         Row: {
+          allow_free_names: boolean;
           ended_at: string | null;
           game_start: string | null;
           hard_limit_minutes: number;
@@ -131,6 +132,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          allow_free_names?: boolean;
           ended_at?: string | null;
           game_start?: string | null;
           hard_limit_minutes?: number;
@@ -138,6 +140,7 @@ export type Database = {
           soft_limit_minutes?: number;
         };
         Update: {
+          allow_free_names?: boolean;
           ended_at?: string | null;
           game_start?: string | null;
           hard_limit_minutes?: number;
@@ -146,34 +149,62 @@ export type Database = {
         };
         Relationships: [];
       };
-      kid_mom_pairs: {
+      categories: {
         Row: {
-          kid: string;
-          mom: string;
+          display_order: number;
+          id: string;
+          name: string;
         };
         ComputedFields: never;
         Insert: {
-          kid: string;
-          mom: string;
+          display_order?: number;
+          id?: string;
+          name: string;
         };
         Update: {
-          kid?: string;
-          mom?: string;
+          display_order?: number;
+          id?: string;
+          name?: string;
+        };
+        Relationships: [];
+      };
+      player_pairs: {
+        Row: {
+          created_at: string;
+          id: string;
+          label: string | null;
+          person_a: string;
+          person_b: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          id?: string;
+          label?: string | null;
+          person_a: string;
+          person_b: string;
+        };
+        Update: {
+          created_at?: string;
+          id?: string;
+          label?: string | null;
+          person_a?: string;
+          person_b?: string;
         };
         Relationships: [
           {
-            foreignKeyName: "kid_mom_pairs_kid_fkey";
-            columns: ["kid"];
-            isOneToOne: true;
-            referencedRelation: "people";
-            referencedColumns: ["name"];
-          },
-          {
-            foreignKeyName: "kid_mom_pairs_mom_fkey";
-            columns: ["mom"];
+            foreignKeyName: "player_pairs_person_a_fkey";
+            columns: ["person_a"];
             isOneToOne: false;
             referencedRelation: "people";
-            referencedColumns: ["name"];
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "player_pairs_person_b_fkey";
+            columns: ["person_b"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
           },
         ];
       };
@@ -318,7 +349,15 @@ export type Database = {
           points?: number;
           title?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "tasks_category_fkey";
+            columns: ["category"];
+            isOneToOne: false;
+            referencedRelation: "categories";
+            referencedColumns: ["name"];
+          },
+        ];
       };
       teams: {
         Row: {

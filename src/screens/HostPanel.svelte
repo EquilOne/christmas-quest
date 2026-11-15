@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { colorHex, colorName, KIDS, type TaskRow, type TeamRow } from '../lib/config'
+  import { colorHex, colorName, type CategoryRow, type TaskRow, type TeamRow } from '../lib/config'
   import type { Supabase } from '../lib/supabase'
   import type { Database } from '../lib/database.types'
   import { session } from '../lib/session.svelte'
@@ -20,8 +20,24 @@
     setHostCode,
     clearHostCode,
     HostOpError,
+    createTeam,
+    updateTeam,
+    deleteTeam,
+    createPerson,
+    updatePerson,
+    deletePerson,
+    createPair,
+    deletePair,
+    createCategory,
+    updateCategory,
+    deleteCategory,
+    createTask,
+    deleteTask,
+    replaceTasks,
+    setFreeNames,
   } from '../lib/host'
   import { mediaPublicUrl, type MediaRow } from '../lib/feed'
+  import { untrack } from 'svelte'
   import { DEFAULT_LIMITS, elapsedMinutes } from '../lib/game'
   import type { BonusAwardRow, BonusRow, ScoreboardData, SubmissionRow } from '../lib/scoring'
   import {
@@ -506,8 +522,8 @@
   const doAssign = (personId: string, teamId: string) =>
     wrap(async () => {
       const person = people.find((p) => p.id === personId)
-      const kid = KIDS.find((k) => k.name === person?.name)
-      if (kid && !confirm(`Assign ${person!.name}? Their mom ${kid.mom} will be seated too.`)) {
+      const partner = person ? partnerByName.get(person.name) : undefined
+      if (partner && !confirm(`Assign ${person!.name}? Their pair partner ${partner} will be seated too.`)) {
         return
       }
       const { error: assignErr } = await supabase.from('people').update({ team_id: teamId }).eq('id', personId)
@@ -635,6 +651,298 @@
     subTeammate = ''
     onChanged()
     notice = `Submitted for ${teammate}.`
+  })
+
+  // -------------------------------------------------------------------------
+  // Setup (P-1452): teams, roster, pairs, categories, tasks, free names.
+  // Categories/pairs/free-names are fetched here; teams/people/tasks flow in
+  // via props and refresh through onChanged().
+  // -------------------------------------------------------------------------
+  let categories = $state<CategoryRow[]>([])
+  let pairs = $state<Database['public']['Tables']['player_pairs']['Row'][]>([])
+  let allowFreeNames = $state(false)
+
+  const partnerByName = $derived.by(() => {
+    const nameById = new Map(people.map((p) => [p.id, p.name]))
+    const map = new Map<string, string>()
+    for (const pair of pairs) {
+      const a = nameById.get(pair.person_a)
+      const b = nameById.get(pair.person_b)
+      if (a && b) {
+        map.set(a, b)
+        map.set(b, a)
+      }
+    }
+    return map
+  })
+
+  function pairNames(pair: { person_a: string; person_b: string }): [string, string] {
+    const nameById = new Map(people.map((p) => [p.id, p.name]))
+    return [nameById.get(pair.person_a) ?? '?', nameById.get(pair.person_b) ?? '?']
+  }
+
+  async function loadSetup() {
+    const [catsRes, pairsRes, gsRes] = await Promise.all([
+      supabase.from('categories').select('*').order('display_order'),
+      supabase.from('player_pairs').select('*').order('created_at'),
+      supabase.from('game_state').select('allow_free_names').limit(1).maybeSingle(),
+    ])
+    categories = catsRes.data ?? []
+    pairs = pairsRes.data ?? []
+    allowFreeNames = Boolean(gsRes.data?.allow_free_names)
+  }
+
+  $effect(() => {
+    loadSetup()
+  })
+
+  const doToggleFreeNames = wrap(async () => {
+    const next = !allowFreeNames
+    await setFreeNames(supabase, next)
+    await loadSetup()
+    onChanged()
+    notice = next
+      ? 'Free names on — the join screen will accept names not on the roster.'
+      : 'Free names off — join is roster-only.'
+  })
+
+  // --- Teams ---
+  let newTeamColor = $state('#374151')
+  let newTeamName = $state('')
+  let teamEdits = $state<Record<string, { color: string; name: string }>>({})
+
+  $effect.pre(() => {
+    const current = untrack(() => teamEdits)
+    const next: Record<string, { color: string; name: string }> = {}
+    for (const t of teams) {
+      next[t.id] = current[t.id] ?? { color: t.color, name: t.name ?? '' }
+    }
+    teamEdits = next
+  })
+
+  const doCreateTeam = wrap(async () => {
+    await createTeam(supabase, { color: newTeamColor, name: newTeamName.trim() || null })
+    newTeamName = ''
+    onChanged()
+    notice = 'Team added with a fresh 4-letter code.'
+  })
+
+  const doSaveTeam = (teamId: string) =>
+    wrap(async () => {
+      const edit = teamEdits[teamId]
+      if (!edit) return
+      await updateTeam(supabase, teamId, {
+        color: edit.color,
+        name: edit.name.trim() || null,
+      })
+      onChanged()
+      notice = 'Team updated.'
+    })
+
+  const doDeleteTeam = (teamId: string) =>
+    wrap(async () => {
+      if (!confirm(`Delete ${teamLabel(teamId)}? Teams with members or submissions can't be deleted.`)) return
+      await deleteTeam(supabase, teamId)
+      onChanged()
+      notice = 'Team deleted.'
+    })
+
+  // --- Roster ---
+  let newPersonName = $state('')
+  let personEdits = $state<Record<string, string>>({})
+
+  $effect.pre(() => {
+    const current = untrack(() => personEdits)
+    const next: Record<string, string> = {}
+    for (const p of people) {
+      next[p.id] = current[p.id] ?? p.name
+    }
+    personEdits = next
+  })
+
+  const doCreatePerson = wrap(async () => {
+    const name = newPersonName.trim()
+    if (!name) return
+    await createPerson(supabase, name)
+    newPersonName = ''
+    onChanged()
+    notice = `${name} added to the roster.`
+  })
+
+  const doSavePerson = (personId: string) =>
+    wrap(async () => {
+      const name = (personEdits[personId] ?? '').trim()
+      if (!name) return
+      await updatePerson(supabase, personId, { name })
+      onChanged()
+      notice = 'Name updated.'
+    })
+
+  const doDeletePerson = (personId: string) =>
+    wrap(async () => {
+      const person = people.find((p) => p.id === personId)
+      if (
+        !confirm(
+          `Remove ${person?.name ?? 'them'} from the roster? People with submissions can't be removed.`,
+        )
+      ) {
+        return
+      }
+      await deletePerson(supabase, personId)
+      onChanged()
+      notice = 'Person removed.'
+    })
+
+  // --- Pairs ---
+  let pairAId = $state('')
+  let pairBId = $state('')
+  let pairLabelInput = $state('')
+
+  const doCreatePair = wrap(async () => {
+    if (!pairAId || !pairBId || pairAId === pairBId) {
+      error = 'Pick two different people.'
+      return
+    }
+    await createPair(supabase, pairAId, pairBId, pairLabelInput.trim() || null)
+    pairAId = ''
+    pairBId = ''
+    pairLabelInput = ''
+    await loadSetup()
+    notice = 'Pair created — they now share a team everywhere.'
+  })
+
+  const doDeletePair = (id: string) =>
+    wrap(async () => {
+      if (!confirm('Unpair these players? Existing teams stay as-is.')) return
+      await deletePair(supabase, id)
+      await loadSetup()
+      notice = 'Pair removed.'
+    })
+
+  // --- Categories ---
+  let newCategoryName = $state('')
+  let categoryEdits = $state<Record<string, { name: string; display_order: number }>>({})
+
+  $effect.pre(() => {
+    const current = untrack(() => categoryEdits)
+    const next: Record<string, { name: string; display_order: number }> = {}
+    for (const c of categories) {
+      next[c.id] = current[c.id] ?? { name: c.name, display_order: c.display_order }
+    }
+    categoryEdits = next
+  })
+
+  const categoryUseCount = $derived.by(() => {
+    const counts = new Map<string, number>()
+    for (const t of tasks) counts.set(t.category, (counts.get(t.category) ?? 0) + 1)
+    return counts
+  })
+
+  const doCreateCategory = wrap(async () => {
+    const name = newCategoryName.trim()
+    if (!name) return
+    await createCategory(supabase, { name })
+    newCategoryName = ''
+    await loadSetup()
+    onChanged()
+    notice = `Category “${name}” added.`
+  })
+
+  const doSaveCategory = (categoryId: string) =>
+    wrap(async () => {
+      const edit = categoryEdits[categoryId]
+      if (!edit) return
+      await updateCategory(supabase, categoryId, {
+        name: edit.name.trim(),
+        displayOrder: edit.display_order,
+      })
+      await loadSetup()
+      onChanged()
+      notice = 'Category updated — renames follow the tasks that use it.'
+    })
+
+  const doDeleteCategory = (categoryId: string) =>
+    wrap(async () => {
+      const cat = categories.find((c) => c.id === categoryId)
+      if (!confirm(`Delete category “${cat?.name}”? Categories used by tasks can't be deleted.`)) return
+      await deleteCategory(supabase, categoryId)
+      await loadSetup()
+      onChanged()
+      notice = 'Category deleted.'
+    })
+
+  // --- Tasks ---
+  let taskTitle = $state('')
+  let taskDesc = $state('')
+  let taskCategory = $state('')
+  let taskDifficulty = $state<'easy' | 'medium' | 'hard'>('easy')
+  let taskPoints = $state(10)
+  let taskLat = $state('')
+  let taskLng = $state('')
+  let tasksJson = $state('')
+
+  const doCreateTask = wrap(async () => {
+    if (!taskTitle.trim() || !taskCategory) {
+      error = 'Give the task a title and category.'
+      return
+    }
+    const lat = taskLat.trim() === '' ? null : Number(taskLat)
+    const lng = taskLng.trim() === '' ? null : Number(taskLng)
+    if ((lat !== null && !Number.isFinite(lat)) || (lng !== null && !Number.isFinite(lng))) {
+      error = 'Lat/lng must be numbers (or blank).'
+      return
+    }
+    const title = taskTitle.trim()
+    await createTask(supabase, {
+      title,
+      description: taskDesc.trim(),
+      category: taskCategory,
+      difficulty: taskDifficulty,
+      points: Number(taskPoints) || 0,
+      lat,
+      lng,
+    })
+    taskTitle = ''
+    taskDesc = ''
+    taskLat = ''
+    taskLng = ''
+    onChanged()
+    notice = `Task “${title}” added.`
+  })
+
+  const doDeleteTask = (taskId: string) =>
+    wrap(async () => {
+      const task = taskById.get(taskId)
+      if (!confirm(`Delete task “${task?.title}”? Tasks with submissions can't be deleted.`)) return
+      await deleteTask(supabase, taskId)
+      onChanged()
+      notice = 'Task deleted.'
+    })
+
+  const doReplaceTasks = wrap(async () => {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(tasksJson)
+    } catch {
+      error = 'That isn’t valid JSON.'
+      return
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      error =
+        'Paste a JSON array of tasks, e.g. [{"title": "…", "category": "fetch", "difficulty": "easy", "points": 10}]'
+      return
+    }
+    if (
+      !confirm(
+        `Replace the task list with ${parsed.length} tasks? Existing tasks not in the list are removed unless they already have submissions.`,
+      )
+    ) {
+      return
+    }
+    const { inserted, updated, removed } = await replaceTasks(supabase, parsed as never)
+    tasksJson = ''
+    onChanged()
+    notice = `Tasks replaced — ${inserted} added, ${updated} updated, ${removed} removed.`
   })
 
   // -------------------------------------------------------------------------
@@ -867,6 +1175,183 @@
           Vote
         </button>
       {/if}
+    </div>
+
+    <!-- Setup -->
+    <div class="card">
+      <h2>⚙️ Setup</h2>
+
+      <div class="setup-row">
+        <span>Allow names not on the roster at join</span>
+        <button class="btn btn-secondary" type="button" disabled={busy} onclick={doToggleFreeNames}>
+          {allowFreeNames ? 'Turn off free names' : 'Turn on free names'}
+        </button>
+      </div>
+
+      <h3 class="sub">Teams</h3>
+      {#each teams as team (team.id)}
+        <div class="setup-row">
+          <input
+            class="color-input"
+            type="color"
+            bind:value={teamEdits[team.id].color}
+            aria-label="Team color"
+          />
+          <input type="text" placeholder="Team name" maxlength="40" bind:value={teamEdits[team.id].name} />
+          <span class="muted tiny code-chip">{team.join_code}</span>
+          <button class="btn btn-secondary" type="button" disabled={busy} onclick={doSaveTeam(team.id)}>Save</button>
+          <button class="btn btn-danger" type="button" disabled={busy} onclick={doDeleteTeam(team.id)}>✕</button>
+        </div>
+      {/each}
+      <div class="setup-row">
+        <input class="color-input" type="color" bind:value={newTeamColor} aria-label="New team color" />
+        <input type="text" placeholder="New team name (optional)" maxlength="40" bind:value={newTeamName} />
+        <button class="btn btn-secondary" type="button" disabled={busy} onclick={doCreateTeam}>Add team</button>
+      </div>
+
+      <h3 class="sub">Roster</h3>
+      {#each people as p (p.id)}
+        <div class="setup-row">
+          <input type="text" maxlength="60" bind:value={personEdits[p.id]} aria-label="Person name" />
+          <span class="muted tiny">{p.team_id ? teamLabel(p.team_id) : 'unassigned'}</span>
+          <button class="btn btn-secondary" type="button" disabled={busy} onclick={doSavePerson(p.id)}>Save</button>
+          <button class="btn btn-danger" type="button" disabled={busy} onclick={doDeletePerson(p.id)}>✕</button>
+        </div>
+      {/each}
+      <div class="setup-row">
+        <input type="text" placeholder="New person's name" maxlength="60" bind:value={newPersonName} />
+        <button
+          class="btn btn-secondary"
+          type="button"
+          disabled={busy || !newPersonName.trim()}
+          onclick={doCreatePerson}
+        >
+          Add person
+        </button>
+      </div>
+
+      <h3 class="sub">Player pairs</h3>
+      <p class="muted tiny">Paired players always share a team — assigning one seats the other, and they leave together.</p>
+      {#each pairs as pair (pair.id)}
+        {@const [nameA, nameB] = pairNames(pair)}
+        <div class="setup-row">
+          <span>{nameA} ↔ {nameB}{pair.label ? ` (${pair.label})` : ''}</span>
+          <button class="btn btn-danger" type="button" disabled={busy} onclick={doDeletePair(pair.id)}>Unpair</button>
+        </div>
+      {/each}
+      {#if pairs.length === 0}
+        <p class="muted tiny">No pairs yet.</p>
+      {/if}
+      <div class="setup-row">
+        <select bind:value={pairAId}>
+          <option value="">Person A…</option>
+          {#each people as p (p.id)}
+            <option value={p.id}>{p.name}</option>
+          {/each}
+        </select>
+        <select bind:value={pairBId}>
+          <option value="">Person B…</option>
+          {#each people as p (p.id)}
+            <option value={p.id}>{p.name}</option>
+          {/each}
+        </select>
+        <input type="text" placeholder="Label (optional)" maxlength="40" bind:value={pairLabelInput} />
+        <button
+          class="btn btn-secondary"
+          type="button"
+          disabled={busy || !pairAId || !pairBId}
+          onclick={doCreatePair}
+        >
+          Pair
+        </button>
+      </div>
+
+      <h3 class="sub">Categories</h3>
+      {#each categories as c (c.id)}
+        <div class="setup-row">
+          <input type="text" maxlength="40" bind:value={categoryEdits[c.id].name} aria-label="Category name" />
+          <input
+            class="order-input"
+            type="number"
+            min="0"
+            bind:value={categoryEdits[c.id].display_order}
+            aria-label="Display order"
+          />
+          <span class="muted tiny">{categoryUseCount.get(c.name) ?? 0} tasks</span>
+          <button class="btn btn-secondary" type="button" disabled={busy} onclick={doSaveCategory(c.id)}>Save</button>
+          <button class="btn btn-danger" type="button" disabled={busy} onclick={doDeleteCategory(c.id)}>✕</button>
+        </div>
+      {/each}
+      <div class="setup-row">
+        <input type="text" placeholder="New category name" maxlength="40" bind:value={newCategoryName} />
+        <button
+          class="btn btn-secondary"
+          type="button"
+          disabled={busy || !newCategoryName.trim()}
+          onclick={doCreateCategory}
+        >
+          Add category
+        </button>
+      </div>
+
+      <h3 class="sub">Tasks</h3>
+      <div class="setup-row">
+        <input type="text" placeholder="Task title" maxlength="80" bind:value={taskTitle} />
+      </div>
+      <div class="setup-row">
+        <input type="text" placeholder="Description (optional)" maxlength="500" bind:value={taskDesc} />
+      </div>
+      <div class="setup-row">
+        <select bind:value={taskCategory}>
+          <option value="">Category…</option>
+          {#each categories as c (c.id)}
+            <option value={c.name}>{c.name}</option>
+          {/each}
+        </select>
+        <select bind:value={taskDifficulty}>
+          <option value="easy">easy (10)</option>
+          <option value="medium">medium (25)</option>
+          <option value="hard">hard (50)</option>
+        </select>
+        <input class="order-input" type="number" min="0" max="1000" bind:value={taskPoints} aria-label="Points" />
+      </div>
+      <div class="setup-row">
+        <input type="text" inputmode="decimal" placeholder="Lat (optional)" bind:value={taskLat} />
+        <input type="text" inputmode="decimal" placeholder="Lng (optional)" bind:value={taskLng} />
+        <button
+          class="btn btn-secondary"
+          type="button"
+          disabled={busy || !taskTitle.trim() || !taskCategory}
+          onclick={doCreateTask}
+        >
+          Add task
+        </button>
+      </div>
+      {#each tasks as t (t.id)}
+        <div class="setup-row">
+          <span class="task-line">{t.title}</span>
+          <span class="muted tiny">{t.category} · {t.points} pts</span>
+          <button class="btn btn-danger" type="button" disabled={busy} onclick={doDeleteTask(t.id)}>✕</button>
+        </div>
+      {/each}
+
+      <h3 class="sub">Replace tasks from JSON</h3>
+      <p class="muted tiny">
+        Paste a JSON array — same shape as <code>config/game.json</code> tasks: title, description,
+        category, difficulty, points, optional lat/lng. Tasks are matched by title (updates) and
+        missing ones removed unless they have submissions.
+      </p>
+      <div class="setup-row">
+        <textarea
+          rows="5"
+          spellcheck="false"
+          placeholder={'[{"title": "Big tree", "category": "landmark", "difficulty": "easy", "points": 10, "lat": 32.78, "lng": -96.8}]'}
+          bind:value={tasksJson}
+        ></textarea>
+      </div>
+      <button class="btn btn-primary" type="button" disabled={busy || !tasksJson.trim()} onclick={doReplaceTasks}>
+        Replace tasks
+      </button>
     </div>
 
     <!-- Add bonus row -->
@@ -1160,5 +1645,67 @@
 
   .lock {
     margin-top: 4px;
+  }
+
+  .setup-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    flex-wrap: wrap;
+  }
+
+  .setup-row > span:first-child {
+    flex: 1;
+    min-width: 140px;
+  }
+
+  .setup-row input[type='text'],
+  .setup-row input[type='number'],
+  .setup-row select,
+  .setup-row textarea {
+    min-height: 44px;
+    padding: 0 10px;
+    border: 2px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    flex: 1;
+    min-width: 0;
+  }
+
+  .setup-row textarea {
+    padding: 8px 10px;
+    font-family: monospace;
+    font-size: 0.8rem;
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .setup-row button {
+    flex-shrink: 0;
+  }
+
+  .color-input {
+    width: 44px;
+    height: 44px;
+    padding: 2px;
+    border: 2px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    flex-shrink: 0;
+  }
+
+  .order-input {
+    max-width: 84px;
+  }
+
+  .code-chip {
+    font-weight: 700;
+    letter-spacing: 0.1em;
+  }
+
+  .task-line {
+    flex: 1;
+    min-width: 140px;
   }
 </style>

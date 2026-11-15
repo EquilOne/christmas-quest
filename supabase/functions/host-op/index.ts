@@ -7,24 +7,31 @@ const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 
 const RULE_TYPES = ['sweep_category', 'first_team', 'manual', 'vote'] as const
 
-// Best-effort in-memory rate limit for the host-code-free `flag` action
-// (~20/min per IP). Edge instances are ephemeral, so this bounds bursts
+// Best-effort in-memory rate limit for the host-code-free actions (`flag`
+// from the feed button, free-name `create-person` from the join screen —
+// ~20/min per IP each). Edge instances are ephemeral, so this bounds bursts
 // rather than being a durable quota.
 const FLAG_WINDOW_MS = 60_000
 const FLAG_MAX_PER_WINDOW = 20
-const flagTimestamps = new Map<string, number[]>()
 
-function flagAllowedForIp(ip: string): boolean {
-  const now = Date.now()
-  const recent = (flagTimestamps.get(ip) ?? []).filter((t) => now - t < FLAG_WINDOW_MS)
-  if (recent.length >= FLAG_MAX_PER_WINDOW) {
-    flagTimestamps.set(ip, recent)
-    return false
+function makeLimiter(maxPerWindow: number) {
+  const windowMs = FLAG_WINDOW_MS
+  const timestamps = new Map<string, number[]>()
+  return (ip: string): boolean => {
+    const now = Date.now()
+    const recent = (timestamps.get(ip) ?? []).filter((t) => now - t < windowMs)
+    if (recent.length >= maxPerWindow) {
+      timestamps.set(ip, recent)
+      return false
+    }
+    recent.push(now)
+    timestamps.set(ip, recent)
+    return true
   }
-  recent.push(now)
-  flagTimestamps.set(ip, recent)
-  return true
 }
+
+const flagAllowedForIp = makeLimiter(FLAG_MAX_PER_WINDOW)
+const freeNameAllowedForIp = makeLimiter(FLAG_MAX_PER_WINDOW)
 
 function clientIp(req: Request): string {
   const fwd = req.headers.get('x-forwarded-for')
@@ -70,6 +77,69 @@ function isStr(v: unknown, min: number, max: number): v is string {
 
 function isInt(v: unknown, min = 0): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= min
+}
+
+const DIFFICULTIES = ['easy', 'medium', 'hard'] as const
+
+function isHexColor(v: unknown): v is string {
+  return typeof v === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(v)
+}
+
+function isNum(v: unknown, min: number, max: number): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max
+}
+
+interface TaskDef {
+  title: string
+  description: string
+  category: string
+  difficulty: string
+  points: number
+  lat: number | null
+  lng: number | null
+}
+
+// Shared shape for create-task and the replace-tasks bulk action — same task
+// shape as config/game.json.
+function validateTaskDef(raw: unknown): { def?: TaskDef; error?: string } {
+  if (typeof raw !== 'object' || raw === null) return { error: 'each task must be an object' }
+  const t = raw as Record<string, unknown>
+  if (!isStr(t.title, 1, 80)) return { error: 'title must be 1–80 characters' }
+  if (t.description != null && !isStr(t.description, 0, 500)) {
+    return { error: 'description must be ≤500 characters' }
+  }
+  if (!isStr(t.category, 1, 40)) return { error: 'category must be 1–40 characters' }
+  if (typeof t.difficulty !== 'string' || !DIFFICULTIES.includes(t.difficulty as never)) {
+    return { error: `difficulty must be one of: ${DIFFICULTIES.join(', ')}` }
+  }
+  if (!isInt(t.points, 0) || (t.points as number) > 1000) {
+    return { error: 'points must be an integer between 0 and 1000' }
+  }
+  if (t.lat != null && !isNum(t.lat, -90, 90)) return { error: 'lat must be between -90 and 90' }
+  if (t.lng != null && !isNum(t.lng, -180, 180)) return { error: 'lng must be between -180 and 180' }
+  return {
+    def: {
+      title: (t.title as string).trim(),
+      description: typeof t.description === 'string' ? t.description.trim() : '',
+      category: (t.category as string).trim(),
+      difficulty: t.difficulty as string,
+      points: t.points as number,
+      lat: (t.lat as number) ?? null,
+      lng: (t.lng as number) ?? null,
+    },
+  }
+}
+
+// 4-letter join codes: random A–Z, retried until unique.
+async function generateJoinCode(admin: SupabaseClient): Promise<string> {
+  for (let i = 0; i < 50; i++) {
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(4)))
+      .map((b) => String.fromCharCode(65 + (b % 26)))
+      .join('')
+    const { data } = await admin.from('teams').select('id').eq('join_code', code)
+    if (!data?.length) return code
+  }
+  throw new Error('Could not generate a unique join code')
 }
 
 interface HostRequest {
@@ -130,12 +200,14 @@ Deno.serve(async (req) => {
 
   const body = (await req.json().catch(() => null)) as HostRequest | null
 
-  // `flag` is a player action (feed "flag for review" button) — no host code.
-  // Everything else requires it.
-  if (body?.action !== 'flag') {
+  // `flag` (feed button) and `create-person` (free-name join) are player
+  // actions — no host code. Everything else requires it. create-person
+  // upgrades to the unrestricted host path when a valid code is presented.
+  const presentedCode = req.headers.get('x-host-code') ?? ''
+  const isHostAction = body?.action !== 'flag' && body?.action !== 'create-person'
+  if (isHostAction || (body?.action === 'create-person' && presentedCode.length > 0)) {
     if (!HOST_CODE) return fail('Server misconfigured: HOST_CODE secret not set', 500)
-    const presented = req.headers.get('x-host-code') ?? ''
-    if (!hostCodeMatches(presented)) return fail('Invalid host code', 401)
+    if (!hostCodeMatches(presentedCode)) return fail('Invalid host code', 401)
   }
 
   if (!body || typeof body.action !== 'string') return fail('Missing action')
@@ -439,6 +511,420 @@ Deno.serve(async (req) => {
           inserted: toInsert.length,
           skipped: list.length - toInsert.length,
         })
+      }
+
+      // ---------------------------------------------------------------
+      // Setup actions (P-1452). Host code required (create-person also
+      // runs host-free when game_state.allow_free_names is on).
+      // ---------------------------------------------------------------
+      case 'create-team': {
+        const { color, name } = body as { color?: unknown; name?: unknown }
+        if (!isHexColor(color)) return fail('color must be a hex value like #e63946')
+        if (name != null && name !== '' && !isStr(name, 1, 40)) {
+          return fail('name must be 1–40 characters')
+        }
+        const joinCode = await generateJoinCode(admin)
+        const { data, error } = await admin
+          .from('teams')
+          .insert({
+            join_code: joinCode,
+            color: (color as string).toLowerCase(),
+            name: typeof name === 'string' && name.trim() ? name.trim() : null,
+          })
+          .select('id, join_code')
+          .single()
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: 'create-team', teamId: data!.id, joinCode: data!.join_code })
+      }
+
+      case 'update-team': {
+        const { teamId, patch } = body as { teamId?: unknown; patch?: unknown }
+        if (!isUuid(teamId)) return fail('teamId must be a uuid')
+        if (typeof patch !== 'object' || patch === null) return fail('patch must be an object')
+        const p = patch as Record<string, unknown>
+        const update: Record<string, unknown> = {}
+        if ('color' in p) {
+          if (!isHexColor(p.color)) return fail('color must be a hex value like #e63946')
+          update.color = (p.color as string).toLowerCase()
+        }
+        if ('name' in p) {
+          if (p.name != null && !isStr(p.name, 1, 40)) return fail('name must be 1–40 characters')
+          update.name = typeof p.name === 'string' && p.name.trim() ? p.name.trim() : null
+        }
+        if ('joinCode' in p) {
+          if (typeof p.joinCode !== 'string' || !/^[A-Z]{4}$/.test(p.joinCode)) {
+            return fail('joinCode must be 4 uppercase letters')
+          }
+          const { data: clash } = await admin
+            .from('teams')
+            .select('id')
+            .eq('join_code', p.joinCode)
+            .neq('id', teamId!)
+          if (clash?.length) return fail('That join code is already in use', 409)
+          update.join_code = p.joinCode
+        }
+        if (Object.keys(update).length === 0) return fail('patch has no updatable fields')
+        const { data, error } = await admin.from('teams').update(update).eq('id', teamId!).select('id')
+        if (error) return fail(error.message, 400)
+        if (!data?.length) return fail('Team not found', 404)
+        return json({ ok: true, action: 'update-team', teamId, update })
+      }
+
+      case 'delete-team': {
+        const { teamId } = body as { teamId?: unknown }
+        if (!isUuid(teamId)) return fail('teamId must be a uuid')
+        const [{ data: members }, { data: subs }] = await Promise.all([
+          admin.from('people').select('id').eq('team_id', teamId!).limit(1),
+          admin.from('submissions').select('id').eq('team_id', teamId!).limit(1),
+        ])
+        if (members?.length) return fail('Team still has members — move or remove them first', 409)
+        if (subs?.length) return fail('Team has submissions — they must be preserved for scoring', 409)
+        const { data, error } = await admin.from('teams').delete().eq('id', teamId!).select('id')
+        if (error) return fail(error.message, 400)
+        if (!data?.length) return fail('Team not found', 404)
+        return json({ ok: true, action: 'delete-team', teamId })
+      }
+
+      case 'create-person': {
+        // Host path (valid code) is unrestricted. Free path requires the
+        // game_state flag and is rate-limited — this is how the join screen
+        // adds names not on the roster (anon INSERT on people is blocked).
+        const name = (body as { name?: unknown }).name
+        if (!isStr(name, 1, 60)) return fail('name must be 1–60 characters')
+        if (presentedCode.length === 0) {
+          const { data: gs } = await admin
+            .from('game_state')
+            .select('allow_free_names')
+            .eq('id', 1)
+            .maybeSingle()
+          if (!gs?.allow_free_names) {
+            return fail("Free names aren't enabled for this game", 403)
+          }
+          if (!freeNameAllowedForIp(clientIp(req))) {
+            return fail('Too many names added — try again in a minute.', 429)
+          }
+        }
+        const { data, error } = await admin
+          .from('people')
+          .insert({ name: (name as string).trim() })
+          .select('id, name')
+          .single()
+        if (error) {
+          if (error.code === '23505' || /duplicate key/i.test(error.message)) {
+            return fail(`The name “${(name as string).trim()}” is already taken`, 409)
+          }
+          return fail(error.message, 400)
+        }
+        return json({ ok: true, action: 'create-person', personId: data!.id, name: data!.name })
+      }
+
+      case 'update-person': {
+        const { personId, patch } = body as { personId?: unknown; patch?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (typeof patch !== 'object' || patch === null) return fail('patch must be an object')
+        const name = (patch as { name?: unknown }).name
+        if (!isStr(name, 1, 60)) return fail('name must be 1–60 characters')
+        const { data, error } = await admin
+          .from('people')
+          .update({ name: (name as string).trim() })
+          .eq('id', personId!)
+          .select('id')
+        if (error) {
+          if (/duplicate key/i.test(error.message)) return fail('That name is already taken', 409)
+          return fail(error.message, 400)
+        }
+        if (!data?.length) return fail('Person not found', 404)
+        return json({ ok: true, action: 'update-person', personId })
+      }
+
+      case 'delete-person': {
+        const { personId } = body as { personId?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        const { data: person } = await admin
+          .from('people')
+          .select('id, name')
+          .eq('id', personId!)
+          .maybeSingle()
+        if (!person) return fail('Person not found', 404)
+        const { data: subs } = await admin
+          .from('submissions')
+          .select('id')
+          .eq('person_name', person.name)
+          .limit(1)
+        if (subs?.length) {
+          return fail('This person has submissions — their evidence must stay attributed', 409)
+        }
+        const { error } = await admin.from('people').delete().eq('id', personId!)
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: 'delete-person', personId })
+      }
+
+      case 'create-pair': {
+        const { personA, personB, label } = body as {
+          personA?: unknown
+          personB?: unknown
+          label?: unknown
+        }
+        if (!isUuid(personA) || !isUuid(personB)) return fail('personA/personB must be uuids')
+        if (personA === personB) return fail('A pair needs two different people')
+        if (label != null && !isStr(label, 0, 40)) return fail('label must be ≤40 characters')
+        const { data: existing } = await admin
+          .from('player_pairs')
+          .select('id, person_a, person_b')
+        const clash = (existing ?? []).find(
+          (p) =>
+            (p.person_a === personA && p.person_b === personB) ||
+            (p.person_a === personB && p.person_b === personA),
+        )
+        if (clash) return fail('Those two people are already paired', 409)
+        const { data, error } = await admin
+          .from('player_pairs')
+          .insert({
+            person_a: personA as string,
+            person_b: personB as string,
+            label: typeof label === 'string' && label.trim() ? label.trim() : null,
+          })
+          .select('id')
+          .single()
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: 'create-pair', pairId: data!.id })
+      }
+
+      case 'delete-pair': {
+        const { pairId } = body as { pairId?: unknown }
+        if (!isUuid(pairId)) return fail('pairId must be a uuid')
+        const { data, error } = await admin.from('player_pairs').delete().eq('id', pairId!).select('id')
+        if (error) return fail(error.message, 400)
+        if (!data?.length) return fail('Pair not found', 404)
+        return json({ ok: true, action: 'delete-pair', pairId })
+      }
+
+      case 'create-category': {
+        const { name, displayOrder } = body as { name?: unknown; displayOrder?: unknown }
+        if (!isStr(name, 1, 40)) return fail('name must be 1–40 characters')
+        if (displayOrder != null && !isInt(displayOrder, 0)) {
+          return fail('displayOrder must be a non-negative integer')
+        }
+        let order = displayOrder as number | undefined
+        if (order == null) {
+          const { data: maxRow } = await admin
+            .from('categories')
+            .select('display_order')
+            .order('display_order', { ascending: false })
+            .limit(1)
+          order = (maxRow?.[0]?.display_order ?? 0) + 1
+        }
+        const { data, error } = await admin
+          .from('categories')
+          .insert({ name: (name as string).trim(), display_order: order })
+          .select('id')
+          .single()
+        if (error) {
+          if (/duplicate key/i.test(error.message)) return fail('A category with that name exists', 409)
+          return fail(error.message, 400)
+        }
+        return json({ ok: true, action: 'create-category', categoryId: data!.id })
+      }
+
+      case 'update-category': {
+        const { categoryId, patch } = body as { categoryId?: unknown; patch?: unknown }
+        if (!isUuid(categoryId)) return fail('categoryId must be a uuid')
+        if (typeof patch !== 'object' || patch === null) return fail('patch must be an object')
+        const p = patch as Record<string, unknown>
+        const update: Record<string, unknown> = {}
+        if ('name' in p) {
+          if (!isStr(p.name, 1, 40)) return fail('name must be 1–40 characters')
+          update.name = (p.name as string).trim()
+        }
+        if ('displayOrder' in p) {
+          if (!isInt(p.displayOrder, 0)) return fail('displayOrder must be a non-negative integer')
+          update.display_order = p.displayOrder
+        }
+        if (Object.keys(update).length === 0) return fail('patch has no updatable fields')
+        const { data, error } = await admin
+          .from('categories')
+          .update(update)
+          .eq('id', categoryId!)
+          .select('id')
+        if (error) {
+          if (/duplicate key/i.test(error.message)) return fail('A category with that name exists', 409)
+          return fail(error.message, 400)
+        }
+        if (!data?.length) return fail('Category not found', 404)
+        return json({ ok: true, action: 'update-category', categoryId })
+      }
+
+      case 'delete-category': {
+        const { categoryId } = body as { categoryId?: unknown }
+        if (!isUuid(categoryId)) return fail('categoryId must be a uuid')
+        const { data: cat } = await admin
+          .from('categories')
+          .select('id, name')
+          .eq('id', categoryId!)
+          .maybeSingle()
+        if (!cat) return fail('Category not found', 404)
+        const { data: used } = await admin
+          .from('tasks')
+          .select('id')
+          .eq('category', cat.name)
+          .limit(1)
+        if (used?.length) return fail('Tasks still use this category — reassign them first', 409)
+        const { error } = await admin.from('categories').delete().eq('id', categoryId!)
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: 'delete-category', categoryId })
+      }
+
+      case 'create-task': {
+        const check = validateTaskDef(body)
+        if (!check.def) return fail(check.error ?? 'Invalid task')
+        const { data: cat } = await admin
+          .from('categories')
+          .select('name')
+          .eq('name', check.def.category)
+          .maybeSingle()
+        if (!cat) return fail(`Unknown category “${check.def.category}” — add it first`, 400)
+        const { data, error } = await admin.from('tasks').insert(check.def).select('id').single()
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: 'create-task', taskId: data!.id })
+      }
+
+      case 'update-task': {
+        const { taskId, patch } = body as { taskId?: unknown; patch?: unknown }
+        if (!isUuid(taskId)) return fail('taskId must be a uuid')
+        if (typeof patch !== 'object' || patch === null) return fail('patch must be an object')
+        const merged: Record<string, unknown> = {}
+        const p = patch as Record<string, unknown>
+        if ('title' in p) {
+          if (!isStr(p.title, 1, 80)) return fail('title must be 1–80 characters')
+          merged.title = (p.title as string).trim()
+        }
+        if ('description' in p) {
+          if (!isStr(p.description, 0, 500)) return fail('description must be ≤500 characters')
+          merged.description = (p.description as string).trim()
+        }
+        if ('category' in p) {
+          if (!isStr(p.category, 1, 40)) return fail('category must be 1–40 characters')
+          merged.category = (p.category as string).trim()
+        }
+        if ('difficulty' in p) {
+          if (typeof p.difficulty !== 'string' || !DIFFICULTIES.includes(p.difficulty as never)) {
+            return fail(`difficulty must be one of: ${DIFFICULTIES.join(', ')}`)
+          }
+          merged.difficulty = p.difficulty
+        }
+        if ('points' in p) {
+          if (!isInt(p.points, 0) || (p.points as number) > 1000) {
+            return fail('points must be an integer between 0 and 1000')
+          }
+          merged.points = p.points
+        }
+        if ('lat' in p) {
+          if (p.lat != null && !isNum(p.lat, -90, 90)) return fail('lat must be between -90 and 90')
+          merged.lat = p.lat ?? null
+        }
+        if ('lng' in p) {
+          if (p.lng != null && !isNum(p.lng, -180, 180)) return fail('lng must be between -180 and 180')
+          merged.lng = p.lng ?? null
+        }
+        if (Object.keys(merged).length === 0) return fail('patch has no updatable fields')
+        if (merged.category) {
+          const { data: cat } = await admin
+            .from('categories')
+            .select('name')
+            .eq('name', merged.category as string)
+            .maybeSingle()
+          if (!cat) return fail(`Unknown category “${merged.category}” — add it first`, 400)
+        }
+        const { data, error } = await admin.from('tasks').update(merged).eq('id', taskId!).select('id')
+        if (error) return fail(error.message, 400)
+        if (!data?.length) return fail('Task not found', 404)
+        return json({ ok: true, action: 'update-task', taskId })
+      }
+
+      case 'delete-task': {
+        const { taskId } = body as { taskId?: unknown }
+        if (!isUuid(taskId)) return fail('taskId must be a uuid')
+        const { data: subs } = await admin
+          .from('submissions')
+          .select('id')
+          .eq('task_id', taskId!)
+          .limit(1)
+        if (subs?.length) return fail('Task has submissions — it must be preserved for scoring', 409)
+        const { data, error } = await admin.from('tasks').delete().eq('id', taskId!).select('id')
+        if (error) return fail(error.message, 400)
+        if (!data?.length) return fail('Task not found', 404)
+        return json({ ok: true, action: 'delete-task', taskId })
+      }
+
+      case 'replace-tasks': {
+        // Bulk delivery path for the real task list (P-1450). Upserts by
+        // title; tasks absent from the payload are removed only when nothing
+        // references them (submissions must survive for scoring).
+        const raw = (body as { tasks?: unknown }).tasks
+        if (!Array.isArray(raw) || raw.length === 0) return fail('tasks must be a non-empty array')
+        if (raw.length > 200) return fail('tasks limited to 200 per call')
+        const defs: TaskDef[] = []
+        for (const r of raw) {
+          const check = validateTaskDef(r)
+          if (!check.def) return fail(check.error ?? 'Invalid task')
+          defs.push(check.def)
+        }
+        const titles = new Set(defs.map((d) => d.title))
+        if (titles.size !== defs.length) return fail('Duplicate titles in the payload')
+
+        const { data: cats } = await admin.from('categories').select('name')
+        const validCats = new Set((cats ?? []).map((c) => c.name))
+        for (const d of defs) {
+          if (!validCats.has(d.category)) {
+            return fail(`Unknown category “${d.category}” — add it first`, 400)
+          }
+        }
+
+        const { data: existing } = await admin.from('tasks').select('id, title')
+        const byTitle = new Map((existing ?? []).map((t) => [t.title, t.id]))
+        let inserted = 0
+        let updated = 0
+        for (const d of defs) {
+          const existingId = byTitle.get(d.title)
+          if (existingId) {
+            const { error } = await admin.from('tasks').update(d).eq('id', existingId)
+            if (error) return fail(error.message, 400)
+            updated++
+          } else {
+            const { error } = await admin.from('tasks').insert(d)
+            if (error) return fail(error.message, 400)
+            inserted++
+          }
+        }
+        // Remove untitled-in-payload tasks that have no submissions.
+        const { data: stale } = await admin
+          .from('tasks')
+          .select('id, title, submissions (id)')
+          .not(
+            'title',
+            'in',
+            `(${[...titles].map((t) => `"${t.replace(/"/g, '\\"')}"`).join(',')})`,
+          )
+        let removed = 0
+        for (const t of stale ?? []) {
+          const subCount = (t as { submissions?: { id: string }[] }).submissions?.length ?? 0
+          if (subCount > 0) continue
+          const { error } = await admin.from('tasks').delete().eq('id', t.id)
+          if (error) return fail(error.message, 400)
+          removed++
+        }
+        return json({ ok: true, action: 'replace-tasks', inserted, updated, removed })
+      }
+
+      case 'set-free-names': {
+        const { allowFreeNames } = body as { allowFreeNames?: unknown }
+        if (typeof allowFreeNames !== 'boolean') return fail('allowFreeNames must be a boolean')
+        const { error } = await admin
+          .from('game_state')
+          .update({ allow_free_names: allowFreeNames })
+          .eq('id', 1)
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: 'set-free-names', allowFreeNames })
       }
 
       default:

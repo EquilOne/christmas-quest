@@ -1,0 +1,32 @@
+{
+  "teams": [
+    { "join_code": "XMAS", "color": "#e63946", "name": null },
+    { "join_code": "SNOW", "color": "#457b9d", "name": null },
+    { "join_code": "JING", "color": "#2a9d8f", "name": null },
+    { "join_code": "BELL", "color": "#e9c46a", "name": null }
+  ],
+  "roster": [
+    "Chase K.",
+    "Liz K.",
+    "Sean K.",
+    "Tamra K.",
+    "Kaleb K.",
+    "Kolter K.",
+    "Clair K.",
+    "Dallas O.",
+    "Katy O.",
+    "Alli A.",
+    "Henzley Mae",
+    "Lindsay A.",
+    "Josie Star",
+    "Angela A.",
+    "Naomi A.",
+    "Everest B."
+  ],
+  "pairs": [
+    { "a": "Henzley Mae", "b": "Alli A.", "label": "kid–mom" },
+    { "a": "Josie Star", "b": "Lindsay A.", "label": "kid–mom" }
+  ],
+  "categories": ["fetch", "landmark", "action"],
+  "allowFreeNames": false
+}
