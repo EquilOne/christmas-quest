@@ -1,0 +1,15 @@
+[tools]
+node = "24"
+
+[tasks.dev]
+description = "Dev server"
+run = "npm run dev"
+
+[tasks.build]
+description = "Build for production"
+run = "npm run build"
+
+[tasks.deploy]
+description = "Build and deploy to GitHub Pages"
+depends = ["build"]
+run = "npm run deploy"
