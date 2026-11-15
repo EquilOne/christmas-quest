@@ -1,4 +1,6 @@
 import type { Database } from './database.types'
+import type { GameLimits } from './game'
+import { DEFAULT_LIMITS } from './game'
 
 export type BonusRow = Database['public']['Tables']['bonuses']['Row']
 export type BonusAwardRow = Database['public']['Tables']['bonus_awards']['Row']
@@ -20,6 +22,27 @@ function ts(value: string): number {
   return Number.isFinite(t) ? t : Number.POSITIVE_INFINITY
 }
 
+// Date truncates Postgres microseconds, so equal-ms timestamps compare equal.
+// Postgres ISO strings share one format/offset, so the raw string is a total
+// order — compare it before any tie-break.
+function rawBefore(a: string, b: string): boolean {
+  return a < b
+}
+
+// A submission at/after the configured hard limit earns nothing: it scores 0
+// base and must not contribute to sweep/first_team coverage either.
+function earnsBonus(
+  createdAt: string,
+  gameStart: number | null | undefined,
+  limits?: GameLimits | null,
+): boolean {
+  if (!gameStart) return true
+  const at = ts(createdAt)
+  if (!Number.isFinite(at)) return true
+  const hard = (limits ?? DEFAULT_LIMITS).hard
+  return at - gameStart < hard * 60000
+}
+
 // ---------------------------------------------------------------------------
 // Earliest approved submission per (team, task) — the only one that scores.
 // ---------------------------------------------------------------------------
@@ -31,15 +54,20 @@ export interface EarliestSub {
   at: number
 }
 
-export function earliestApproved(subs: SubmissionRow[]): EarliestSub[] {
+export function earliestApproved(
+  subs: SubmissionRow[],
+  gameStart?: number | null,
+  limits?: GameLimits | null,
+): EarliestSub[] {
   const best = new Map<string, EarliestSub>()
   for (const s of subs) {
     if (s.status !== 'approved') continue
+    if (!earnsBonus(s.created_at, gameStart, limits)) continue
     const at = ts(s.created_at)
     if (!Number.isFinite(at)) continue
     const key = `${s.team_id}:${s.task_id}`
     const cur = best.get(key)
-    if (!cur || at < cur.at) {
+    if (!cur || at < cur.at || (at === cur.at && rawBefore(s.created_at, cur.sub.created_at))) {
       best.set(key, { teamId: s.team_id, taskId: s.task_id, sub: s, at })
     }
   }
@@ -85,6 +113,8 @@ export function evaluateSweeps(
   tasks: TaskRow[],
   subs: SubmissionRow[],
   bonuses: BonusRow[],
+  gameStart?: number | null,
+  limits?: GameLimits | null,
 ): SweepResult[] {
   const totalTasks = tasks.length
   if (totalTasks === 0) return []
@@ -96,12 +126,12 @@ export function evaluateSweeps(
     else byCategory.set(t.category, [t])
   }
 
-  const approved = earliestApproved(subs)
+  const approved = earliestApproved(subs, gameStart, limits)
 
   const results: SweepResult[] = []
   for (const [category, catTasks] of byCategory) {
     const taskIds = new Set(catTasks.map((t) => t.id))
-    const perTeam = new Map<string, Map<string, number>>()
+    const perTeam = new Map<string, Map<string, EarliestSub>>()
     for (const e of approved) {
       if (!taskIds.has(e.taskId)) continue
       let m = perTeam.get(e.teamId)
@@ -109,19 +139,30 @@ export function evaluateSweeps(
         m = new Map()
         perTeam.set(e.teamId, m)
       }
-      m.set(e.taskId, e.at)
+      m.set(e.taskId, e)
     }
 
-    const covered: { teamId: string; coveredAt: number; coveringEarliest: number }[] = []
+    const covered: {
+      teamId: string
+      coveredAt: number
+      coveringEarliest: number
+      coveringRaw: string
+    }[] = []
     for (const [teamId, m] of perTeam) {
       if (m.size < catTasks.length) continue
       let coveredAt = 0
       let coveringEarliest = Number.POSITIVE_INFINITY
-      for (const at of m.values()) {
-        if (at > coveredAt) coveredAt = at
-        if (at < coveringEarliest) coveringEarliest = at
+      let coveringRaw = ''
+      for (const e of m.values()) {
+        if (e.at > coveredAt) coveredAt = e.at
+        if (e.at < coveringEarliest) {
+          coveringEarliest = e.at
+          coveringRaw = e.sub.created_at
+        } else if (e.at === coveringEarliest && rawBefore(e.sub.created_at, coveringRaw)) {
+          coveringRaw = e.sub.created_at
+        }
       }
-      covered.push({ teamId, coveredAt, coveringEarliest })
+      covered.push({ teamId, coveredAt, coveringEarliest, coveringRaw })
     }
     if (covered.length === 0) continue
 
@@ -129,6 +170,7 @@ export function evaluateSweeps(
       (a, b) =>
         a.coveredAt - b.coveredAt ||
         a.coveringEarliest - b.coveringEarliest ||
+        (a.coveringRaw < b.coveringRaw ? -1 : a.coveringRaw > b.coveringRaw ? 1 : 0) ||
         a.teamId.localeCompare(b.teamId),
     )
 
@@ -173,14 +215,33 @@ export interface FirstTeamResult {
   winners: { teamId: string; at: number; submissionId: string }[]
 }
 
-export function evaluateFirstTeam(bonuses: BonusRow[], subs: SubmissionRow[]): FirstTeamResult[] {
+export function evaluateFirstTeam(
+  bonuses: BonusRow[],
+  subs: SubmissionRow[],
+  gameStart?: number | null,
+  limits?: GameLimits | null,
+): FirstTeamResult[] {
   const approved = subs
-    .filter((s) => s.status === 'approved' && Number.isFinite(ts(s.created_at)))
-    .sort((a, b) => ts(a.created_at) - ts(b.created_at) || a.id.localeCompare(b.id))
+    .filter(
+      (s) =>
+        s.status === 'approved' &&
+        earnsBonus(s.created_at, gameStart, limits) &&
+        Number.isFinite(ts(s.created_at)),
+    )
+    .sort(
+      (a, b) =>
+        (rawBefore(a.created_at, b.created_at)
+          ? -1
+          : rawBefore(b.created_at, a.created_at)
+            ? 1
+            : 0) || a.id.localeCompare(b.id),
+    )
 
   const results: FirstTeamResult[] = []
   for (const b of bonuses) {
-    if (!b.active || b.rule_type !== 'first_team') continue
+    // Inactive first_team bonuses still reconcile: computed projections persist
+    // until per-(bonus, team) award rows exist (rows win over computed display).
+    if (b.rule_type !== 'first_team') continue
     const cfg = b.config as { n?: unknown; task_ids?: unknown } | null
     const nRaw = Number(cfg?.n ?? 1)
     const n = Number.isFinite(nRaw) && nRaw >= 1 ? Math.floor(nRaw) : 1
@@ -224,6 +285,9 @@ export function awardLines(
     if (a.team_id !== teamId) continue
     const b = byId.get(a.bonus_id)
     if (!b) continue
+    // Sweep awards render through the live sweep computation (formula amounts),
+    // never through bonuses.points — otherwise the board counts them twice.
+    if (b.rule_type === 'sweep_category') continue
     lines.push({ bonusId: b.id, name: b.name, points: b.points, awardedAt: ts(a.awarded_at) })
   }
   return lines.sort((a, b) => a.awardedAt - b.awardedAt)

@@ -125,18 +125,24 @@ export type Database = {
         Row: {
           ended_at: string | null;
           game_start: string | null;
+          hard_limit_minutes: number;
           id: number;
+          soft_limit_minutes: number;
         };
         ComputedFields: never;
         Insert: {
           ended_at?: string | null;
           game_start?: string | null;
+          hard_limit_minutes?: number;
           id?: number;
+          soft_limit_minutes?: number;
         };
         Update: {
           ended_at?: string | null;
           game_start?: string | null;
+          hard_limit_minutes?: number;
           id?: number;
+          soft_limit_minutes?: number;
         };
         Relationships: [];
       };

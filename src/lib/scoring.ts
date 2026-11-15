@@ -1,4 +1,4 @@
-import { decayedPoints } from './game'
+import { decayedPoints, type GameLimits } from './game'
 import {
   awardLines,
   earliestApproved,
@@ -56,6 +56,8 @@ export interface ScoreInput {
   bonuses: BonusRow[]
   bonusAwards: BonusAwardRow[]
   gameStart: number | null
+  /** Host-configurable time limits; defaults to 60/90 for legacy rows. */
+  limits?: GameLimits | null
 }
 
 /**
@@ -78,6 +80,7 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
     })
   }
 
+  const limits = input.limits ?? null
   const taskById = new Map(input.tasks.map((t) => [t.id, t]))
 
   for (const e of earliestApproved(input.submissions)) {
@@ -86,7 +89,7 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
     if (!task || !sc) continue
     const minutes =
       input.gameStart != null ? Math.max(0, (e.at - input.gameStart) / 60000) : null
-    const points = decayedPoints(task.points, minutes ?? 0)
+    const points = decayedPoints(task.points, minutes ?? 0, limits ?? undefined)
     sc.taskLines.push({
       taskId: e.taskId,
       title: task.title,
@@ -102,39 +105,62 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
     sc.taskLines.sort((a, b) => a.at - b.at)
   }
 
-  const sweeps = evaluateSweeps(input.tasks, input.submissions, input.bonuses)
+  const sweeps = evaluateSweeps(
+    input.tasks,
+    input.submissions,
+    input.bonuses,
+    input.gameStart,
+    limits,
+  )
   for (const sweep of sweeps) {
     for (const line of sweep.teams) {
       const sc = scores.get(line.teamId)
       if (!sc) continue
+      // A stored bonus_awards row is authoritative — the same (bonus, team)
+      // pair must count exactly once, always at the locked formula amount
+      // (never bonuses.points), so awardLines skips sweep rows entirely and
+      // the computed line just marks itself as awarded.
+      const hasRow =
+        sweep.bonusId != null &&
+        input.bonusAwards.some((a) => a.bonus_id === sweep.bonusId && a.team_id === line.teamId)
       sc.bonusLines.push({
         name: sweep.name,
         points: line.points,
         source: 'sweep',
-        detail: line.isFirst
-          ? 'first sweep — 2×'
-          : `sweep (${sweep.tasksInCategory}/${sweep.totalTasks} tasks)`,
+        detail: hasRow
+          ? 'awarded'
+          : line.isFirst
+            ? 'first sweep — 2×'
+            : `sweep (${sweep.tasksInCategory}/${sweep.totalTasks} tasks)`,
       })
     }
   }
 
-  // first_team awards computed from submissions are displayed only when no
-  // bonus_awards rows exist for that bonus — once the host/edge-function path
-  // has inserted real rows, those are authoritative (no double counting).
-  const bonusIdsWithAwards = new Set(input.bonusAwards.map((a) => a.bonus_id))
-  const firstTeams = evaluateFirstTeam(input.bonuses, input.submissions).filter(
-    (ft) => !bonusIdsWithAwards.has(ft.bonusId),
+  // first_team: reconcile computed winners with persisted rows per
+  // (bonus, team) — persisting one winner of n=2 must not suppress the other,
+  // and deactivating the bonus must not erase the computed projection.
+  const awardedPairs = new Set(
+    input.bonusAwards.map((a) => `${a.bonus_id}:${a.team_id}`),
   )
+  const evaluatedFirst = evaluateFirstTeam(input.bonuses, input.submissions, input.gameStart, limits)
+  const firstTeams = evaluatedFirst.map((ft) => ({
+    ...ft,
+    winners: ft.winners.filter((w) => !awardedPairs.has(`${ft.bonusId}:${w.teamId}`)),
+  }))
   for (const ft of firstTeams) {
-    for (let i = 0; i < ft.winners.length; i++) {
-      const w = ft.winners[i]
+    if (ft.winners.length === 0) continue
+    const full = evaluatedFirst.find((r) => r.bonusId === ft.bonusId)!
+    for (const w of ft.winners) {
       const sc = scores.get(w.teamId)
       if (!sc) continue
+      // Rank label uses the winner's position in the FULL ordering, persisted
+      // or not — the second of two winners is "#2" even when #1 has a row.
+      const rank = full.winners.findIndex((x) => x.teamId === w.teamId)
       sc.bonusLines.push({
         name: ft.name,
         points: ft.points,
         source: 'first_team',
-        detail: ft.n > 1 ? `first to submit — #${i + 1}` : 'first to submit',
+        detail: ft.n > 1 ? `first to submit — #${rank + 1}` : 'first to submit',
       })
     }
   }

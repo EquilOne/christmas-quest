@@ -1,6 +1,14 @@
 <script lang="ts">
   import { colorName, colorHex, type TaskRow, type TeamInfo } from '../lib/config'
-  import { getGameStart, elapsedMinutes, decayedPoints, fmtCountdown, HARD_STOP_MIN } from '../lib/game'
+  import {
+    getGameStart,
+    getGameLimits,
+    elapsedMinutes,
+    decayedPoints,
+    fmtCountdown,
+    DEFAULT_LIMITS,
+    type GameLimits,
+  } from '../lib/game'
   import type { Supabase } from '../lib/supabase'
 
   let {
@@ -31,12 +39,15 @@
   let loading = $state(true)
   let loadError = $state<string | null>(null)
   let gameStart = $state<number | null>(null)
+  let limits = $state<GameLimits>(DEFAULT_LIMITS)
   let now = $state(Date.now())
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
   const notStarted = $derived(gameStart !== null && now < gameStart)
-  const inDecay = $derived(gameStart !== null && minutes >= 60 && minutes < HARD_STOP_MIN)
-  const hardStopped = $derived(gameStart !== null && minutes >= HARD_STOP_MIN)
+  const inDecay = $derived(
+    gameStart !== null && minutes >= limits.soft && minutes < limits.hard,
+  )
+  const hardStopped = $derived(gameStart !== null && minutes >= limits.hard)
 
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 1000)
@@ -63,6 +74,7 @@
     doneTaskIds = new Set((subsRes.data ?? []).filter((s) => s.status === 'approved').map((s) => s.task_id))
     loading = false
     gameStart = await getGameStart(supabase)
+    limits = await getGameLimits(supabase)
   }
 
   load()
@@ -76,7 +88,7 @@
   )
 
   function currentPoints(task: TaskRow): number {
-    return decayedPoints(task.points, minutes)
+    return decayedPoints(task.points, minutes, limits)
   }
 
   function badgeClass(difficulty: string): string {
@@ -97,9 +109,9 @@
       {:else if hardStopped}
         ⏱ Time's up — submissions closed
       {:else if inDecay}
-        ⏱ {fmtCountdown(minutes)} left · points are decaying!
+        ⏱ {fmtCountdown(minutes, limits.hard)} left · points are decaying!
       {:else}
-        ⏱ {fmtCountdown(minutes)} left
+        ⏱ {fmtCountdown(minutes, limits.hard)} left
       {/if}
     </div>
   {/if}

@@ -21,20 +21,54 @@ export async function getGameStart(supabase: Supabase): Promise<number | null> {
 export const DECAY_START_MIN = 60
 export const HARD_STOP_MIN = 90
 
+// Time limits are host-configurable (game_state columns, P-1448). These
+// defaults only cover legacy/missing rows — never hardcode 60/90 in scoring
+// logic; read the row instead.
+export interface GameLimits {
+  soft: number
+  hard: number
+}
+
+export const DEFAULT_LIMITS: GameLimits = { soft: DECAY_START_MIN, hard: HARD_STOP_MIN }
+
+export async function getGameLimits(supabase: Supabase): Promise<GameLimits> {
+  try {
+    const { data } = await supabase
+      .from('game_state')
+      .select('soft_limit_minutes, hard_limit_minutes')
+      .limit(1)
+      .maybeSingle()
+    const soft = Number(data?.soft_limit_minutes)
+    const hard = Number(data?.hard_limit_minutes)
+    if (Number.isFinite(soft) && soft >= 1 && Number.isFinite(hard) && hard >= soft) {
+      return { soft, hard }
+    }
+  } catch {
+    // fall through to defaults
+  }
+  return DEFAULT_LIMITS
+}
+
 export function elapsedMinutes(gameStart: number | null, now: number = Date.now()): number {
   if (!gameStart) return 0
   return Math.max(0, (now - gameStart) / 60000)
 }
 
-// points = full − ((minutes_past_60 / 30) × full), rounded; 0 at ≥90 min.
-export function decayedPoints(full: number, minutes: number): number {
-  if (minutes <= DECAY_START_MIN) return full
-  if (minutes >= HARD_STOP_MIN) return 0
-  const past = minutes - DECAY_START_MIN
-  return Math.max(0, Math.round(full - (past / 30) * full))
+// points = full × (hard − minutes) / (hard − soft), rounded; 0 at ≥hard.
+// Linear decay from full value at soft to zero at hard (span = hard − soft).
+export function decayedPoints(
+  full: number,
+  minutes: number,
+  limits: GameLimits = DEFAULT_LIMITS,
+): number {
+  const { soft, hard } = limits
+  if (minutes <= soft) return full
+  if (minutes >= hard) return 0
+  const span = hard - soft
+  return Math.max(0, Math.round((full * (hard - minutes)) / span))
 }
 
-export function fmtCountdown(minutes: number): string {
-  const s = Math.max(0, Math.round((HARD_STOP_MIN - minutes) * 60))
+export function fmtCountdown(minutes: number, hard: number = HARD_STOP_MIN): string {
+  const s = Math.max(0, Math.round((hard - minutes) * 60))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }

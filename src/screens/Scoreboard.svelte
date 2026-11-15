@@ -9,8 +9,9 @@
     type SubmissionRow,
     type TaskRow,
   } from '../lib/scoring'
-  import { HARD_STOP_MIN, elapsedMinutes, fmtCountdown, getGameStart } from '../lib/game'
+  import { elapsedMinutes, fmtCountdown, getGameStart, getGameLimits, type GameLimits } from '../lib/game'
   import type { Supabase } from '../lib/supabase'
+  import HostPanel from './HostPanel.svelte'
 
   // Props contract for integration (App.svelte routing is owned by another lane):
   //   <Scoreboard supabase={supabase} />
@@ -33,6 +34,7 @@
   let bonusAwards = $state<BonusAwardRow[]>([])
   let people = $state<PersonRow[]>([])
   let gameStart = $state<number | null>(null)
+  let limits = $state<GameLimits | null>(null)
   let ended = $state(false)
   let loading = $state(true)
   let loadError = $state<string | null>(null)
@@ -41,7 +43,7 @@
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
   const scoreboard = $derived(
-    computeScoreboard({ teams, tasks, submissions, bonuses, bonusAwards, gameStart }),
+    computeScoreboard({ teams, tasks, submissions, bonuses, bonusAwards, gameStart, limits }),
   )
   const ranked = $derived(rankScores(scoreboard.scores))
 
@@ -77,6 +79,7 @@
       .channel('scoreboard-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bonus_awards' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bonuses' }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'people' }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, scheduleRefresh)
       .subscribe()
@@ -109,6 +112,7 @@
       people = peopleRes.data ?? []
     }
     gameStart = await getGameStart(supabase)
+    limits = await getGameLimits(supabase)
     const gs = await supabase.from('game_state').select('ended_at').limit(1).maybeSingle()
     ended = Boolean(gs.data?.ended_at)
     loading = false
@@ -136,12 +140,30 @@
     <p class="status muted">🏁 Game over — final standings</p>
   {:else if gameStart == null}
     <p class="status muted">Game hasn't started yet — points shown at full value</p>
-  {:else if minutes >= HARD_STOP_MIN}
+  {:else if limits && minutes >= limits.hard}
     <p class="status muted">⏱ Time's up — submissions closed</p>
+  {:else if limits && minutes >= limits.soft}
+    <p class="status muted" class:decay={true}>⏱ {fmtCountdown(minutes, limits.hard)} left · points decaying</p>
   {:else}
-    <p class="status muted" class:decay={minutes >= 60}>⏱ {fmtCountdown(minutes)} left{minutes >= 60 ? ' · points decaying' : ''}</p>
+    <p class="status muted">⏱ {fmtCountdown(minutes, limits?.hard ?? 90)} left</p>
   {/if}
 </header>
+
+<!-- Reserved flat header area: host panel + captain view (host/captain-gated inside) -->
+<HostPanel
+  supabase={supabase}
+  scoreboard={scoreboard}
+  bonusAwards={bonusAwards}
+  teams={teams}
+  people={people}
+  submissions={submissions}
+  tasks={tasks}
+  bonuses={bonuses}
+  gameStart={gameStart}
+  ended={ended}
+  limits={limits}
+  onChanged={load}
+/>
 
 <main class="list">
   {#if loading}
