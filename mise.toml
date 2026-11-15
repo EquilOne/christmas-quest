@@ -3,13 +3,13 @@ node = "24"
 
 [tasks.dev]
 description = "Dev server"
-run = "npm run dev"
+run = "pnpm dev"
 
 [tasks.build]
 description = "Build for production"
-run = "npm run build"
+run = "pnpm build"
 
 [tasks.deploy]
 description = "Build and deploy to GitHub Pages"
 depends = ["build"]
-run = "npm run deploy"
+run = "pnpm deploy"
