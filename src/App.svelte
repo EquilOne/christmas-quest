@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ENV_MISSING, supabase, type Supabase } from './lib/supabase'
+  import { ENV_MISSING, supabase } from './lib/supabase'
   import { CONFIG_LOADED } from './lib/config'
   import { session, setSession, clearSession } from './lib/session.svelte'
   import { fetchTeam } from './lib/join'
@@ -7,8 +7,9 @@
   import Join from './screens/Join.svelte'
   import TaskList from './screens/TaskList.svelte'
   import TaskDetail from './screens/TaskDetail.svelte'
+  import Feed from './screens/Feed.svelte'
 
-  let screen = $state<'list' | 'detail'>('list')
+  let screen = $state<'list' | 'detail' | 'feed'>('list')
   let currentTask = $state<TaskRow | null>(null)
   let team = $state<TeamInfo | null>(null)
   let teamLoadFailed = $state(false)
@@ -50,6 +51,17 @@
     screen = 'list'
     currentTask = null
   }
+
+  function toFeed() {
+    screen = 'feed'
+    currentTask = null
+  }
+
+  function toTasks() {
+    screen = 'list'
+    currentTask = null
+  }
+
 </script>
 
 {#if ENV_MISSING}
@@ -98,14 +110,34 @@
     personName={session.personName!}
     onclose={closeTask}
   />
+{:else if screen === 'feed'}
+  <Feed supabase={supabase!} />
+  <nav class="bottom-nav" aria-label="Main">
+    <button class="nav-item" type="button" onclick={toTasks}>
+      <span class="nav-icon">🎯</span><span>Tasks</span>
+    </button>
+    <button class="nav-item active" type="button" onclick={toFeed}>
+      <span class="nav-icon">📰</span><span>Feed</span>
+    </button>
+  </nav>
 {:else}
-  <TaskList
-    supabase={supabase!}
-    team={team!}
-    personName={session.personName!}
-    onopen={openTask}
-    onsignout={signOut}
-  />
+  <div class="screen-body">
+    <TaskList
+      supabase={supabase!}
+      team={team!}
+      personName={session.personName!}
+      onopen={openTask}
+      onsignout={signOut}
+    />
+  </div>
+  <nav class="bottom-nav" aria-label="Main">
+    <button class="nav-item active" type="button" onclick={toTasks}>
+      <span class="nav-icon">🎯</span><span>Tasks</span>
+    </button>
+    <button class="nav-item" type="button" onclick={toFeed}>
+      <span class="nav-icon">📰</span><span>Feed</span>
+    </button>
+  </nav>
 {/if}
 
 <style>
@@ -123,5 +155,12 @@
 
   .center h1 {
     margin-bottom: 8px;
+  }
+
+  .screen-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
   }
 </style>
