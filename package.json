@@ -11,10 +11,12 @@
     "deploy": "vite build && gh-pages -d dist"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.47.0"
+    "@supabase/supabase-js": "^2.47.0",
+    "leaflet": "^1.9.4"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
+    "@types/leaflet": "^1.9.22",
     "gh-pages": "^6.2.0",
     "svelte": "^5.15.0",
     "svelte-check": "^4.1.0",
@@ -23,6 +25,8 @@
     "vite": "^6.0.0"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["esbuild"]
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
   }
 }

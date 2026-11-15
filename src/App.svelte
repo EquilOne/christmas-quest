@@ -9,8 +9,9 @@
   import TaskDetail from './screens/TaskDetail.svelte'
   import Feed from './screens/Feed.svelte'
   import Scoreboard from './screens/Scoreboard.svelte'
+  import Map from './screens/Map.svelte'
 
-  let screen = $state<'list' | 'detail' | 'feed' | 'scoreboard'>('list')
+  let screen = $state<'list' | 'detail' | 'feed' | 'scoreboard' | 'map'>('list')
   let currentTask = $state<TaskRow | null>(null)
   let team = $state<TeamInfo | null>(null)
   let teamLoadFailed = $state(false)
@@ -60,6 +61,11 @@
 
   function toScoreboard() {
     screen = 'scoreboard'
+    currentTask = null
+  }
+
+  function toMap() {
+    screen = 'map'
     currentTask = null
   }
 
@@ -122,6 +128,10 @@
   <div class="screen-body">
     <Scoreboard supabase={supabase!} />
   </div>
+{:else if screen === 'map'}
+  <div class="screen-body">
+    <Map supabase={supabase!} onOpenTask={openTask} />
+  </div>
 {:else}
   <div class="screen-body">
     <TaskList
@@ -141,6 +151,9 @@
     </button>
     <button class="nav-item" class:active={screen === 'feed'} type="button" onclick={toFeed}>
       <span class="nav-icon">📰</span><span>Feed</span>
+    </button>
+    <button class="nav-item" class:active={screen === 'map'} type="button" onclick={toMap}>
+      <span class="nav-icon">🗺️</span><span>Map</span>
     </button>
     <button class="nav-item" class:active={screen === 'scoreboard'} type="button" onclick={toScoreboard}>
       <span class="nav-icon">🏆</span><span>Scoreboard</span>

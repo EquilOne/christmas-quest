@@ -1,0 +1,350 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import L from 'leaflet'
+  import 'leaflet/dist/leaflet.css'
+  import type { Supabase } from '../lib/supabase'
+  import type { TaskRow } from '../lib/config'
+  import { fmtFeedTime } from '../lib/feed'
+  import {
+    fetchMapSnapshot,
+    buildPins,
+    buildTeamPaths,
+    subscribeMap,
+    categoryStyle,
+    type MapSnapshot,
+    type TaskPin,
+    type TeamPath,
+  } from '../lib/map'
+
+  let { supabase, onOpenTask }: { supabase: Supabase; onOpenTask?: (task: TaskRow) => void } =
+    $props()
+
+  let snap = $state<MapSnapshot | null>(null)
+  let loading = $state(true)
+  let loadError = $state(false)
+  let connected = $state(true)
+  let tilesFailed = $state(false)
+
+  let mapEl: HTMLDivElement | undefined = $state()
+  let map: L.Map | null = null
+  let tileLayer: L.TileLayer | null = null
+  let pinLayer: L.LayerGroup | null = null
+  let teamLayer: L.LayerGroup | null = null
+  let didFitBounds = false
+  let tileErrors = 0
+  let tileLoads = 0
+
+  async function load(): Promise<void> {
+    loading = true
+    loadError = false
+    const s = await fetchMapSnapshot(supabase)
+    if (!s) {
+      loadError = true
+      loading = false
+      return
+    }
+    snap = s
+    loading = false
+  }
+
+  function resync(): void {
+    void load()
+  }
+
+  function handleSubmissionInsert(row: MapSnapshot['submissions'][number]): void {
+    if (!snap) return
+    const known =
+      snap.tasks.some((t) => t.id === row.task_id) && snap.teams.some((t) => t.id === row.team_id)
+    if (!known || !snap.submissions.some((s) => s.id === row.id)) {
+      resync()
+      return
+    }
+    snap.submissions.push(row)
+  }
+
+  function handleSubmissionUpdate(row: MapSnapshot['submissions'][number]): void {
+    if (!snap) return
+    const i = snap.submissions.findIndex((s) => s.id === row.id)
+    if (i === -1) {
+      resync()
+      return
+    }
+    snap.submissions[i] = row
+  }
+
+  $effect(() => {
+    const unsubscribe = subscribeMap(supabase, {
+      onSubmissionInsert: handleSubmissionInsert,
+      onSubmissionUpdate: handleSubmissionUpdate,
+      onResync: resync,
+      onConnected: (c) => (connected = c),
+    })
+    return unsubscribe
+  })
+
+  load()
+
+  const pins = $derived(snap ? buildPins(snap.tasks) : [])
+  const teamPaths = $derived(snap ? buildTeamPaths(snap) : [])
+
+  function esc(s: string): string {
+    return s
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+  }
+
+  function renderLayers(): void {
+    if (!map) return
+    pinLayer?.remove()
+    teamLayer?.remove()
+    pinLayer = L.layerGroup()
+    teamLayer = L.layerGroup()
+
+    for (const pin of pins) addPin(pin)
+    for (const path of teamPaths) addTeamPath(path)
+
+    pinLayer.addTo(map)
+    teamLayer.addTo(map)
+
+    if (!didFitBounds && (pins.length || teamPaths.some((p) => p.points.length))) {
+      didFitBounds = true
+      const pts: [number, number][] = [
+        ...pins.map((p) => [p.lat, p.lng] as [number, number]),
+        ...teamPaths.flatMap((p) => p.points),
+      ]
+      map.fitBounds(L.latLngBounds(pts), { padding: [32, 32] })
+    }
+  }
+
+  function addPin(pin: TaskPin): void {
+    if (!pinLayer) return
+    const style = categoryStyle(pin.task.category)
+    const icon = L.divIcon({
+      className: 'map-pin-icon',
+      html: `<div class="map-pin" style="--pin:${style.color}" role="img" aria-label="${esc(
+        style.label,
+      )} task"><span>${style.icon}</span></div>`,
+      iconSize: [32, 32],
+      iconAnchor: [16, 32],
+      popupAnchor: [0, -30],
+    })
+    const marker = L.marker([pin.lat, pin.lng], { icon, title: pin.task.title })
+    marker.bindPopup(
+      `<div class="map-popup">
+        <strong>${esc(pin.task.title)}</strong>
+        <span class="map-popup-meta">${esc(style.label)} · ${pin.task.points} pts</span>
+        ${onOpenTask ? '<button type="button" class="map-popup-btn" data-task-id="' + pin.task.id + '">View task</button>' : ''}
+      </div>`,
+    )
+    if (onOpenTask) {
+      marker.on('popupopen', (e) => {
+        const btn = e.popup.getElement()?.querySelector<HTMLButtonElement>('[data-task-id]')
+        btn?.addEventListener('click', () => onOpenTask(pin.task))
+      })
+    }
+    pinLayer.addLayer(marker)
+  }
+
+  function addTeamPath(path: TeamPath): void {
+    if (!teamLayer || !path.points.length) return
+    if (path.points.length > 1) {
+      L.polyline(path.points, { color: path.hex, weight: 3, opacity: 0.75 }).addTo(teamLayer)
+      // Small dots for intermediate check-ins so the path has visible stops.
+      for (const pt of path.points.slice(0, -1)) {
+        L.circleMarker(pt, {
+          color: path.hex,
+          weight: 1,
+          fillColor: path.hex,
+          fillOpacity: 0.8,
+          radius: 3,
+        }).addTo(teamLayer)
+      }
+    }
+    const last = path.last!
+    const sub = path.lastSubmission!
+    const icon = L.divIcon({
+      className: 'map-pin-icon',
+      html: `<div class="team-marker" style="--team:${path.hex}">${esc(path.label.charAt(0))}</div>`,
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+      popupAnchor: [0, -16],
+    })
+    const marker = L.marker(last, { icon, title: path.label })
+    marker.bindPopup(
+      `<div class="map-popup">
+        <strong>${esc(path.label)}</strong>
+        <span class="map-popup-meta">Last check-in ${sub.created_at ? esc(fmtFeedTime(sub.created_at)) : ''}</span>
+      </div>`,
+    )
+    teamLayer.addLayer(marker)
+  }
+
+  onMount(() => {
+    if (!mapEl) return
+    map = L.map(mapEl, {
+      zoomControl: false,
+      attributionControl: true,
+    })
+    L.control.zoom({ position: 'bottomright' }).addTo(map)
+    tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors',
+    })
+    tileLayer.on('tileerror', () => {
+      tileErrors += 1
+      if (tileErrors >= 3 && tileLoads === 0) tilesFailed = true
+    })
+    tileLayer.on('tileload', () => {
+      tileLoads += 1
+      if (tilesFailed) tilesFailed = false
+    })
+    tileLayer.addTo(map)
+    renderLayers()
+    return () => {
+      tileLayer = null
+      pinLayer = null
+      teamLayer = null
+      map?.remove()
+      map = null
+      didFitBounds = false
+      tileErrors = 0
+      tileLoads = 0
+      tilesFailed = false
+    }
+  })
+
+  $effect(() => {
+    // Rebuild layers whenever the snapshot-derived data changes.
+    pins
+    teamPaths
+    if (map) renderLayers()
+  })
+</script>
+
+<div class="map-wrap">
+  <div class="map-canvas" bind:this={mapEl} aria-label="Scavenger hunt map"></div>
+
+  {#if connected === false}
+    <div class="map-banner">Reconnecting to live updates…</div>
+  {/if}
+
+  {#if tilesFailed}
+    <div class="map-banner" role="status">Map tiles unavailable — check your connection. Pins still work.</div>
+  {/if}
+
+  {#if loading}
+    <div class="map-overlay"><p class="muted">Loading map…</p></div>
+  {:else if loadError}
+    <div class="map-overlay">
+      <p>⚠️ Couldn't load map data.</p>
+      <button class="btn btn-secondary" type="button" onclick={() => void load()}>Retry</button>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .map-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .map-canvas {
+    position: absolute;
+    inset: 0;
+    background: #e7e5e4;
+  }
+
+  .map-banner {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 24px);
+    z-index: 800;
+    background: rgba(28, 25, 23, 0.85);
+    color: #fff;
+    font-size: 0.8rem;
+    padding: 6px 12px;
+    border-radius: 999px;
+    pointer-events: none;
+  }
+
+  .map-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 900;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: var(--bg);
+  }
+
+  /* Global styles: Leaflet injects these nodes into the map DOM, outside
+     Svelte's scoping, so they must be :global. */
+  :global(.map-pin-icon) {
+    background: none;
+    border: none;
+  }
+
+  :global(.map-pin) {
+    width: 32px;
+    height: 32px;
+    border-radius: 50% 50% 50% 0;
+    transform: rotate(-45deg);
+    background: var(--pin, #374151);
+    border: 2px solid #fff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  :global(.map-pin span) {
+    transform: rotate(45deg);
+    font-size: 15px;
+    line-height: 1;
+  }
+
+  :global(.team-marker) {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--team, #374151);
+    border: 2px solid #fff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  :global(.map-popup) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 160px;
+  }
+
+  :global(.map-popup-meta) {
+    font-size: 0.8rem;
+    color: #78716c;
+  }
+
+  :global(.map-popup-btn) {
+    min-height: 44px;
+    border: none;
+    border-radius: 10px;
+    background: #14532d;
+    color: #fff;
+    font-weight: 700;
+    padding: 8px 14px;
+  }
+</style>
