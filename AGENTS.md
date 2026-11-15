@@ -17,7 +17,8 @@ Static web app (GitHub Pages + Supabase) for a scavenger hunt on **Dec 23, 2026*
 - `mise run dev` — dev server (pnpm via mise)
 - `mise run build` — build
 - `mise run deploy` — build + deploy to GitHub Pages
-- `pnpm build` — verify the app builds (fastest check; run after changes to `src/`). No lint/test commands exist.
+- `pnpm check` — svelte-check typecheck (run alongside `pnpm build` after changes to `src/`; both must pass)
+- `pnpm build` — verify the app builds
 
 ## Hard rules
 
