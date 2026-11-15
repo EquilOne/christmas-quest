@@ -3,10 +3,12 @@ import type { TaskRow, TeamRow, SubmissionRow } from './config'
 import { colorHex, colorName } from './config'
 import type { Database } from './database.types'
 import { flagSubmission as flagViaHostOp } from './host'
+import { fetchAllNarratorPosts, type NarratorPostRow } from './narrator'
 
 export type MediaRow = Database['public']['Tables']['media']['Row']
 export type BonusRow = Database['public']['Tables']['bonuses']['Row']
 export type BonusAwardRow = Database['public']['Tables']['bonus_awards']['Row']
+export type { NarratorPostRow }
 
 export interface FeedSnapshot {
   tasks: TaskRow[]
@@ -15,10 +17,11 @@ export interface FeedSnapshot {
   media: MediaRow[]
   bonuses: BonusRow[]
   awards: BonusAwardRow[]
+  narratorPosts: NarratorPostRow[]
 }
 
 export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | null> {
-  const [tasks, teams, subs, media, bonuses, awards] = await Promise.all([
+  const [tasks, teams, subs, media, bonuses, awards, narrator] = await Promise.all([
     sb.from('tasks').select('*'),
     sb.from('teams').select('*'),
     sb
@@ -34,8 +37,9 @@ export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | nu
       .from('bonus_awards')
       .select('*')
       .order('awarded_at'),
+    fetchAllNarratorPosts(sb),
   ])
-  if (tasks.error || teams.error || subs.error || media.error || bonuses.error || awards.error) {
+  if (tasks.error || teams.error || subs.error || media.error || bonuses.error || awards.error || narrator === null) {
     return null
   }
   return {
@@ -45,6 +49,7 @@ export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | nu
     media: media.data ?? [],
     bonuses: bonuses.data ?? [],
     awards: awards.data ?? [],
+    narratorPosts: narrator,
   }
 }
 
@@ -174,12 +179,15 @@ export interface FeedRealtimeHandlers {
   onSubmissionUpdate: (row: SubmissionRow) => void
   onMediaInsert: (row: MediaRow) => void
   onAwardInsert: (row: BonusAwardRow) => void
+  onNarratorInsert: (row: NarratorPostRow) => void
+  onNarratorUpdate: (row: NarratorPostRow) => void
   onResync: () => void
   onConnected: (connected: boolean) => void
 }
 
 // Realtime over the supabase_realtime publication (submissions, media,
-// bonus_awards are members per migration 000002). Returns an unsubscribe fn.
+// bonus_awards, narrator_posts are members per migrations 000002 and
+// 20261121000001). Returns an unsubscribe fn.
 // After a drop/reconnect the channel re-SUBSCRIBEs; we then refetch a full
 // snapshot so events missed while offline are not lost.
 export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void {
@@ -212,6 +220,24 @@ export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void
       (payload) => {
         const row = payload.new as unknown as BonusAwardRow
         if (row?.id) h.onAwardInsert(row)
+      },
+    )
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'narrator_posts' },
+      (payload) => {
+        const row = payload.new as unknown as NarratorPostRow
+        if (row?.id) h.onNarratorInsert(row)
+      },
+    )
+    // The frostbyte function claims a tick with an empty body, then fills it
+    // in after generation — the post's content arrives on UPDATE.
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'narrator_posts' },
+      (payload) => {
+        const row = payload.new as unknown as NarratorPostRow
+        if (row?.id) h.onNarratorUpdate(row)
       },
     )
     .subscribe((status) => {
