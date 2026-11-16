@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { ROSTER, KIDS, type TeamInfo } from '../lib/config'
+  import { ROSTER, type TeamInfo } from '../lib/config'
   import { joinTeam } from '../lib/join'
+  import { createPerson } from '../lib/host'
   import { pagedAll } from '../lib/paged'
   import type { Supabase } from '../lib/supabase'
 
@@ -12,41 +13,74 @@
   let busy = $state(false)
   let error = $state<string | null>(null)
 
-  // M13: when the repo config carries no roster (empty config bootstrap), the
-  // name list comes from the DB. It is fetched fresh on demand — never cached,
-  // failures surface a retry instead of persisting.
-  let dbRoster = $state<string[]>([])
-  let rosterError = $state(false)
+  // Runtime source: the people table. config/game.json is only a fallback for
+  // a not-yet-seeded database. Fetched fresh on demand — never cached; a
+  // failure surfaces a retry instead of persisting (M13). C20: roster-sized
+  // lists page past the PostgREST 1000-row cap.
+  let rosterNames = $state<string[]>([])
+  let allowFreeNames = $state(false)
+  let partnerByPerson = $state<Map<string, string>>(new Map())
+  let rosterLoaded = $state(false)
   let rosterLoading = $state(false)
+  let rosterError = $state(false)
+  let newFreeName = $state('')
+  let addingName = $state(false)
 
-  const needDbRoster = $derived(ROSTER.length === 0)
-
-  async function loadDbRoster(): Promise<void> {
-    rosterLoading = true
-    rosterError = false
-    const res = await pagedAll<{ name: string }>(() =>
-      supabase
-        .from('people')
-        .select('name')
-        .order('created_at', { ascending: true })
-        .order('name'),
-    )
-    if (res.error) {
-      rosterError = true
-    } else {
-      dbRoster = [...new Set((res.data ?? []).map((p) => p.name))]
-      if (dbRoster.length === 0) rosterError = true
-    }
-    rosterLoading = false
-  }
+  const partnerNote = $derived((name && partnerByPerson.get(name)) || null)
 
   $effect(() => {
-    if (step === 'name' && needDbRoster && !rosterLoading && !rosterError && dbRoster.length === 0) {
-      void loadDbRoster()
-    }
+    if (step !== 'name' || rosterLoaded || rosterLoading || rosterError) return
+    loadRoster()
   })
 
-  const kid = $derived(KIDS.find((k) => k.name === name) ?? null)
+  async function loadRoster() {
+    rosterLoading = true
+    rosterError = false
+    const [peopleRes, pairsRes, gsRes] = await Promise.all([
+      pagedAll<{ id: string; name: string }>(() =>
+        supabase
+          .from('people')
+          .select('id, name')
+          .order('created_at', { ascending: true })
+          .order('name'),
+      ),
+      pagedAll<{ person_a: string; person_b: string }>(() =>
+        supabase
+          .from('player_pairs')
+          .select('person_a, person_b')
+          .order('created_at', { ascending: true })
+          .order('id'),
+      ),
+      supabase.from('game_state').select('allow_free_names').limit(1).maybeSingle(),
+    ])
+    if (peopleRes.error || pairsRes.error || gsRes.error) {
+      rosterError = true
+      rosterLoading = false
+      return
+    }
+    const people = peopleRes.data
+    const names = [...new Set(people.map((p) => p.name))]
+    rosterNames = names.length > 0 ? names : ROSTER
+    if (rosterNames.length === 0) {
+      rosterError = true
+      rosterLoading = false
+      return
+    }
+    const nameById = new Map(people.map((p) => [p.id, p.name]))
+    const partner = new Map<string, string>()
+    for (const pair of pairsRes.data) {
+      const a = nameById.get(pair.person_a)
+      const b = nameById.get(pair.person_b)
+      if (a && b) {
+        partner.set(a, b)
+        partner.set(b, a)
+      }
+    }
+    partnerByPerson = partner
+    allowFreeNames = Boolean(gsRes.data?.allow_free_names)
+    rosterLoaded = true
+    rosterLoading = false
+  }
 
   function submitCode(e: SubmitEvent) {
     e.preventDefault()
@@ -72,6 +106,23 @@
       error = result.message
       if (/No team with code/.test(result.message)) step = 'code'
     }
+  }
+
+  async function addFreeName() {
+    const n = newFreeName.trim()
+    if (!n || addingName || busy) return
+    addingName = true
+    error = null
+    try {
+      await createPerson(supabase, n)
+      newFreeName = ''
+      rosterLoaded = false
+      await loadRoster()
+      await pickName(n)
+    } catch (e) {
+      error = e instanceof Error ? e.message : "Couldn't add that name. Try again."
+    }
+    addingName = false
   }
 
   function back() {
@@ -107,12 +158,12 @@
         <p class="muted" style="text-align:center">Loading the roster…</p>
       {:else if rosterError}
         <p class="error-box">Couldn't load the roster. Check your connection and try again.</p>
-        <button class="btn btn-secondary" type="button" onclick={() => void loadDbRoster()}>
+        <button class="btn btn-secondary" type="button" onclick={() => void loadRoster()}>
           Retry
         </button>
       {:else}
         <div class="name-grid">
-          {#each needDbRoster ? dbRoster : ROSTER as n (n)}
+          {#each rosterNames as n (n)}
             <button
               class="name-btn"
               type="button"
@@ -121,13 +172,35 @@
             >
           {/each}
         </div>
+        {#if allowFreeNames}
+          <div class="free-name">
+            <p class="muted tiny">Not on the list?</p>
+            <div class="free-name-row">
+              <input
+                type="text"
+                maxlength="60"
+                placeholder="Add a name"
+                bind:value={newFreeName}
+                onkeydown={(e) => e.key === 'Enter' && addFreeName()}
+              />
+              <button
+                class="btn btn-secondary"
+                type="button"
+                disabled={addingName || busy || !newFreeName.trim()}
+                onclick={addFreeName}
+              >
+                {addingName ? 'Adding…' : 'Add'}
+              </button>
+            </div>
+          </div>
+        {/if}
       {/if}
       {#if busy}
         <p class="muted" style="text-align:center">Joining…</p>
       {/if}
-      {#if kid && !busy}
+      {#if partnerNote && !busy}
         <p class="kid-note">
-          {kid.name} rides with {kid.mom} — she'll be seated on the same team automatically.
+          {name} is paired with {partnerNote} — they'll be seated on the same team automatically.
         </p>
       {/if}
       {#if error}<p class="error-box">{error}</p>{/if}
@@ -216,6 +289,31 @@
     border-radius: 12px;
     padding: 12px 14px;
     font-size: 0.9rem;
+  }
+
+  .free-name {
+    border-top: 1px dashed var(--border);
+    padding-top: 12px;
+  }
+
+  .free-name-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .free-name-row input {
+    flex: 1;
+    min-height: 48px;
+    padding: 0 14px;
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg);
+  }
+
+  .free-name-row .btn {
+    width: auto;
+    min-height: 48px;
+    padding: 0 18px;
   }
 
   .error-box {

@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import { KIDS, colorName, type TeamInfo } from './config'
+import { colorName, type TeamInfo } from './config'
 import { claimPlayer } from './host'
 import { pagedAll } from './paged'
 
@@ -9,7 +9,7 @@ export async function joinTeam(code: string, personName: string): Promise<JoinRe
   const joinCode = code.trim().toUpperCase()
   // C20: roster-sized lists page past the PostgREST 1000-row cap. Fresh fetch
   // on every attempt — nothing is cached, so a failed join never persists (M13).
-  const [teamsRes, peopleRes] = await Promise.all([
+  const [teamsRes, peopleRes, pairsRes] = await Promise.all([
     pagedAll<{ id: string; join_code: string; color: string; name: string | null }>(() =>
       supabase!.from('teams')
         .select('id, join_code, color, name')
@@ -22,9 +22,15 @@ export async function joinTeam(code: string, personName: string): Promise<JoinRe
         .order('created_at', { ascending: true })
         .order('id')
     ),
+    pagedAll<{ person_a: string; person_b: string; label: string | null }>(() =>
+      supabase!.from('player_pairs')
+        .select('person_a, person_b, label')
+        .order('created_at', { ascending: true })
+        .order('id')
+    ),
   ])
 
-  if (teamsRes.error || peopleRes.error) {
+  if (teamsRes.error || peopleRes.error || pairsRes.error) {
     return {
       ok: false,
       message: "Can't reach the game right now. Check your connection and try again.",
@@ -38,23 +44,37 @@ export async function joinTeam(code: string, personName: string): Promise<JoinRe
     return { ok: false, message: `No team with code “${joinCode}”. Double-check the 4 letters.` }
   }
 
-  const kid = KIDS.find((k) => k.name === personName)
-  if (kid) {
-    const mom = people.find((p) => p.name === kid.mom)
-    if (mom?.team_id && mom.team_id !== team.id) {
-      const momTeam = teams.find((t) => t.id === mom.team_id)
-      return {
-        ok: false,
-        message: `${personName} can't join ${colorName(team)} — ${kid.mom} is on ${
-          momTeam ? colorName(momTeam) : 'another team'
-        }. Kids stay with their mom!`,
-      }
+  // Player pairs (DB-managed; the kid-mom rows are a labeled instance). Paired
+  // people must share a team — enforced here for a friendly message and by the
+  // DB trigger (which also auto-seats the partner).
+  const nameById = new Map(people.map((p) => [p.id, p.name]))
+  const teamById = new Map(teams.map((t) => [t.id, t]))
+  const partnerOf = (name: string): { name: string; teamId: string | null } | null => {
+    for (const pair of pairsRes.data) {
+      const a = nameById.get(pair.person_a)
+      const b = nameById.get(pair.person_b)
+      if (a === name && b) return { name: b, teamId: people.find((p) => p.name === b)?.team_id ?? null }
+      if (b === name && a) return { name: a, teamId: people.find((p) => p.name === a)?.team_id ?? null }
+    }
+    return null
+  }
+
+  const partner = partnerOf(personName)
+  if (partner?.teamId && partner.teamId !== team.id) {
+    const partnerTeam = teamById.get(partner.teamId)
+    return {
+      ok: false,
+      message: `${personName} can't join ${colorName(team)} — ${partner.name} is on ${
+        partnerTeam ? colorName(partnerTeam) : 'another team'
+      }, and they're paired (${pairsRes.data.find(
+        (p) => nameById.get(p.person_a) === personName || nameById.get(p.person_b) === personName,
+      )?.label ?? 'paired'}). They stay together!`,
     }
   }
 
   const me = people.find((p) => p.name === personName)
   if (me?.team_id && me.team_id !== team.id) {
-    const other = teams.find((t) => t.id === me.team_id)
+    const other = teamById.get(me.team_id)
     return {
       ok: false,
       message: `${personName} is already on ${
@@ -79,17 +99,19 @@ export async function joinTeam(code: string, personName: string): Promise<JoinRe
     }
   }
 
-  // Kid pairing: auto-seat an unassigned mom on the same team (same action).
-  if (kid) {
-    const mom = people.find((p) => p.name === kid.mom)
-    if (mom && !mom.team_id) {
-      const momClaim = await claimPlayer(supabase!, mom.id, team.id)
-      if (!momClaim.ok) {
+  // Pairing: auto-seat an unassigned partner (the kid's mom) on the same team —
+  // same action. The DB pairing trigger also fires under the service role, so
+  // this is belt-and-braces UX feedback.
+  if (partner && !partner.teamId) {
+    const partnerPerson = people.find((p) => p.name === partner.name)
+    if (partnerPerson) {
+      const partnerClaim = await claimPlayer(supabase!, partnerPerson.id, team.id)
+      if (!partnerClaim.ok) {
         return {
           ok: false,
-          message: momClaim.conflict
-            ? `Couldn't seat ${kid.mom} with you — she was just picked on another device.`
-            : `Couldn't seat ${kid.mom} with you. Try again.`,
+          message: partnerClaim.conflict
+            ? `Couldn't seat ${partner.name} with you — they were just picked on another device.`
+            : `Couldn't seat ${partner.name} with you. Try again.`,
         }
       }
     }

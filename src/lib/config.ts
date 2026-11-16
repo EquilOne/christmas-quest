@@ -1,78 +1,36 @@
+import gameJson from '../../config/game.json'
 import type { Database } from './database.types'
 
 export type TaskRow = Database['public']['Tables']['tasks']['Row']
 export type TeamRow = Database['public']['Tables']['teams']['Row']
+export type CategoryRow = Database['public']['Tables']['categories']['Row']
 // Subset of teams columns used by the join flow / UI (join select is column-limited).
 export type TeamInfo = Pick<TeamRow, 'id' | 'join_code' | 'color' | 'name'>
 export type SubmissionRow = Database['public']['Tables']['submissions']['Row']
 
-export interface KidPair {
-  name: string
-  mom: string
+export interface PairConfig {
+  a: string
+  b: string
+  label?: string
 }
 
-export interface TeamConfig {
-  join_code: string
-  color: string
-  name: string | null
+interface GameJson {
+  roster?: string[]
+  pairs?: PairConfig[]
+  teams?: { join_code: string; color: string; name: string | null }[]
 }
 
-interface RosterModule {
-  ROSTER?: string[]
-  KIDS?: KidPair[]
-}
+// App-level fallback only — the runtime source is the `people`/`teams`/
+// `player_pairs`/`categories` tables. This ships the Dec 23 event data so a
+// fresh deploy works before the host seeds anything; other events replace it
+// via the seed script (scripts/seed-game.mjs) or the host panel.
+const json = gameJson as GameJson
 
-interface TeamsModule {
-  TEAMS?: TeamConfig[]
-}
+export const ROSTER: string[] = json.roster ?? []
+export const PAIRS: PairConfig[] = json.pairs ?? []
+export const TEAMS: { join_code: string; color: string; name: string | null }[] = json.teams ?? []
 
-interface JsonConfig {
-  default?: {
-    roster?: string[]
-    kids?: KidPair[]
-    teams?: TeamConfig[]
-  }
-}
-
-interface AppConfig {
-  ROSTER: string[]
-  KIDS: KidPair[]
-  TEAMS: TeamConfig[]
-  loaded: boolean
-}
-
-const mods = import.meta.glob('../../config/{roster,teams}.js', {
-  eager: true,
-}) as Record<string, RosterModule | TeamsModule>
-
-const jsonMods = import.meta.glob('../../config/config.json', {
-  eager: true,
-}) as Record<string, JsonConfig>
-
-function pick(): AppConfig {
-  const roster = mods['../../config/roster.js'] as RosterModule | undefined
-  const teams = mods['../../config/teams.js'] as TeamsModule | undefined
-  if (roster?.ROSTER?.length && teams?.TEAMS?.length) {
-    return {
-      ROSTER: roster.ROSTER,
-      KIDS: roster.KIDS ?? [],
-      TEAMS: teams.TEAMS,
-      loaded: true,
-    }
-  }
-  const json = jsonMods['../../config/config.json']?.default
-  if (json?.roster?.length && json?.teams?.length) {
-    return {
-      ROSTER: json.roster,
-      KIDS: json.kids ?? [],
-      TEAMS: json.teams,
-      loaded: true,
-    }
-  }
-  return { ROSTER: [], KIDS: [], TEAMS: [], loaded: false }
-}
-
-export const { ROSTER, KIDS, TEAMS, loaded: CONFIG_LOADED } = pick()
+export const CONFIG_LOADED = ROSTER.length > 0 && TEAMS.length > 0
 
 const COLOR_MAP: Record<string, string> = {
   red: '#c0392b',
@@ -83,7 +41,7 @@ const COLOR_MAP: Record<string, string> = {
   orange: '#ea580c',
 }
 
-// Placeholder team colors from config/teams.js → friendly names until captains
+// Placeholder team colors from config/game.json → friendly names until captains
 // pick real ones in-app.
 const HEX_NAMES: Record<string, string> = {
   '#e63946': 'Red',
@@ -116,4 +74,16 @@ export function colorHex(team: TeamLike): string {
   const c = (team.color ?? '').trim().toLowerCase()
   if (isHexColor(c)) return c
   return COLOR_MAP[c] ?? '#374151'
+}
+
+// Task-list/map styling keyed by well-known category names; host-defined
+// categories fall back to a generic style.
+const CATEGORY_META_FALLBACK: Record<string, { label: string; emoji: string }> = {
+  fetch: { label: '🎯 Fetch Quest', emoji: '🎯' },
+  landmark: { label: '📍 Landmarks', emoji: '📍' },
+  action: { label: '🎭 Actions', emoji: '🎭' },
+}
+
+export function categoryMeta(name: string): { label: string; emoji: string } {
+  return CATEGORY_META_FALLBACK[name] ?? { label: `📌 ${name}`, emoji: '📌' }
 }

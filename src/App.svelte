@@ -16,19 +16,22 @@
   let team = $state<TeamInfo | null>(null)
   let teamLoadFailed = $state(false)
 
-  // M16: empty config/ JSON is not a gate. If the repo config is absent but the
-  // DB answers, proceed with DB data (Join falls back to a DB-sourced roster).
-  // Config is setup data; only a dead DB blocks the app.
+  // M16: config/game.json is a convenience, not a gate. Bootstrap probes BOTH
+  // paths — the bundled config and the seeded DB — and proceeds when either
+  // yields a usable game. Only a config-less build with a dead or empty DB
+  // blocks the app (Join falls back to a DB-sourced roster either way).
   let probed = $state(false)
-  let dbProbeFailed = $state(false)
   let probing = $state(false)
+  let dbProbeFailed = $state(false)
+  let dbUsable = $state(false)
 
   async function probeDb(): Promise<void> {
     probing = true
     dbProbeFailed = false
     probed = true
-    const { error } = await supabase!.from('teams').select('id').limit(1)
+    const { data, error } = await supabase!.from('teams').select('id').limit(1)
     dbProbeFailed = Boolean(error)
+    dbUsable = !error && (data?.length ?? 0) > 0
     probing = false
   }
 
@@ -107,17 +110,36 @@
       </p>
     </div>
   </main>
-{:else if dbProbeFailed}
-  <main class="screen">
-    <div class="card center">
-      <h1>⚠️ Can't reach the game</h1>
-      <p class="muted">
-        The roster config isn't in this build and the game database didn't respond. Check your
-        connection and try again.
-      </p>
-      <button class="btn btn-secondary" type="button" onclick={() => void probeDb()}>Retry</button>
-    </div>
-  </main>
+{:else if !CONFIG_LOADED && !dbUsable}
+  {#if probing}
+    <main class="screen">
+      <div class="card center">
+        <h1>⏳ One moment…</h1>
+        <p class="muted">Checking the game…</p>
+      </div>
+    </main>
+  {:else if dbProbeFailed}
+    <main class="screen">
+      <div class="card center">
+        <h1>⚠️ Can't reach the game</h1>
+        <p class="muted">
+          The game database didn't respond. Check your connection and try again.
+        </p>
+        <button class="btn btn-secondary" type="button" onclick={() => void probeDb()}>Retry</button>
+      </div>
+    </main>
+  {:else}
+    <main class="screen">
+      <div class="card center">
+        <h1>⚙️ Game not set up yet</h1>
+        <p class="muted">
+          The host hasn't seeded this game yet. Teams and roster land via
+          <code>config/game.json</code> + <code>scripts/seed-game.mjs</code> or the host panel.
+        </p>
+        <button class="btn btn-secondary" type="button" onclick={() => void probeDb()}>Retry</button>
+      </div>
+    </main>
+  {/if}
 {:else if !joined}
   <Join supabase={supabase!} onjoined={handleJoined} />
 {:else if !team}

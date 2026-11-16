@@ -1,42 +1,69 @@
 # Frostbyte — narrator Edge Function
 
-LLM narrator bot (Linear P-1451). Posts game-status updates to `narrator_posts`
-at clock ticks 15/30/45/60/75 and a game-over wrap-up (`tick: "over"`, stored
-as tick 0). The feed renders these via realtime.
+LLM narrator bot (Linear P-1451, hardened per P-1453). Posts game-status
+updates to `narrator_posts` at clock ticks 15/30/45/60/75 and a game-over
+wrap-up (`tick: "over"`, stored as tick 0). The feed renders these via
+realtime.
 
 ## Invoke
 
 ```
-POST { tick: 15 | 30 | 45 | 60 | 75 | "over", standings: [{ name, score, lastActivityMin? }] }
+POST { tick: 15 | 30 | 45 | 60 | 75 | "over" | "watch" }
 ```
 
-`standings` comes from the client's canonical live score computation — the
-function never recomputes scoring, it only sanity-checks shape (≤8 teams,
-bounded string/number sizes) before building the prompt.
+The payload is **only** `{ tick }`. Standings are computed server-side (C6):
+the function reads teams/tasks/submissions/bonuses/awards with the service
+role and applies the same rules as the client scoreboard — earliest approved
+submission per (team, task), decay honoring the CURRENT configured limits
+(soft/hard from `game_state`, M19), sweep bonuses from the locked formula,
+stored awards, and computed first_team winners not already persisted. Any
+client-sent `standings` field is ignored — untrusted payloads never reach the
+prompt (C6/C18).
+
+## Scheduler (tick-watch)
+
+`{ tick: 'watch' }` makes the function self-sufficient: it computes the elapsed
+game minute from server time, fires the highest due-but-unposted tick, and
+fires the wrap-up once `ended_at` is set. The host panel invokes it every 30s
+while the game runs (HostPanel is always open at base camp).
+
+Alternative driver: a Supabase cron schedule
+(`supabase functions schedule` / a `pg_cron`+`net.http_post` job or an
+external cron hitting the function URL with the anon key) invoking
+`{ tick: 'watch' }` every 30s — the function is idempotent, so overlapping
+drivers are safe.
 
 ## Secrets / env
 
 | Var | Purpose |
 | --- | --- |
 | `OPENROUTER_API_KEY` | OpenRouter key (Supabase secret). Missing → `{"ok":false,"error":"not configured"}`, graceful — the app skips silently. Checked BEFORE claiming a tick, so the tick stays open for when the key lands. |
-| `OPENROUTER_MODEL` | Model id, default `google/gemini-3.8-flash` (cheap-but-capable: ~$0.825/M input, $4.125/M output at time of writing; ~7 short calls/game is well under a cent). |
+| `OPENROUTER_MODEL` | Model id, default `google/gemini-3.8-flash`. |
 | `OPENROUTER_BASE_URL` | **Test hook.** Overrides the API origin (default `https://openrouter.ai/api/v1`) so verification can mock the endpoint. Do not set in production. |
 
 ## Semantics
 
+- **Server-side standings**: never trust client payloads; the prompt is built
+  from DB state only. The standings block is bounded by **characters, not team
+  count** (M20) — extra teams truncate with a "+N more" line.
 - **Idempotency**: the function claims the tick by inserting a `narrator_posts`
-  row BEFORE the LLM call. The unique index on `tick` makes racing clients
-  resolve deterministically — the winner generates, losers get
-  `{"ok":true,"skipped":true}`.
+  row (with the current `game_start`) BEFORE the LLM call. The unique index on
+  `(tick, game_start)` makes racing callers resolve deterministically — the
+  winner generates, losers get `{"ok":true,"skipped":true}` (M21: claims are
+  keyed per game, so a clock restart gets a fresh namespace; `clock-start
+  force` is the restart entry point in host-op).
+- **Stale claims (M18)**: a claim row with an empty body older than 5 minutes
+  is recyclable — deleted and re-claimed — so a crashed generator never
+  suppresses a tick. Rollback of any post-claim failure covers the "winner
+  failed" case; the skip-suppression window is what the 5-minute recycle
+  handles.
 - **Claim rollback**: any failure after claiming (rate limit, LLM error, DB
   update failure) deletes the claim row so the tick can be retried later. An
-  LLM error posts nothing — no canned fallback lines; the next tick still tries.
-- **Game-restart recycling**: if an existing claim predates the current
-  `game_start` (host restarted the clock), it is deleted and re-claimed so a
-  fresh game gets its own narrator posts.
-- **Validation**: tick must be 15/30/45/60/75/`"over"`; numeric ticks require
-  the elapsed clock to have reached the tick and the game to be running;
-  `"over"` requires `ended_at` to be set.
+  LLM error posts nothing — no canned fallback lines; the next tick still
+  tries.
+- **Validation**: tick must be 15/30/45/60/75/`"over"`/`"watch"`; numeric
+  ticks require the elapsed clock (server time) to have reached the tick and
+  the game to be running; `"over"` requires `ended_at` to be set.
 - **Abuse limit**: in-memory, >1 LLM attempt per tick per 10s → 429 (bounding
   retry bursts; the unique index is the durable guard).
 

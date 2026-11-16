@@ -27,19 +27,22 @@
     onsignout: () => void
   } = $props()
 
-  type Category = 'fetch' | 'landmark' | 'action'
+  type Category = string
 
-  const CATEGORY_META: Record<Category, { label: string; emoji: string }> = {
+  // Legacy labels for the seeded category names; host-defined categories get a
+  // generic 📌 label.
+  const CATEGORY_META: Record<string, { label: string; emoji: string }> = {
     fetch: { label: '🎯 Fetch Quest', emoji: '🎯' },
     landmark: { label: '📍 Landmarks', emoji: '📍' },
     action: { label: '🎭 Actions', emoji: '🎭' },
   }
-  const ORDER: Category[] = ['fetch', 'landmark', 'action']
+  const FALLBACK_ORDER: Category[] = ['fetch', 'landmark', 'action']
 
   let tasks = $state<TaskRow[]>([])
   // submission created_at per (task) with approved status — drives the M15
   // "past the limit" marker instead of a blanket Done ✓.
   let approvedAt = $state<Map<string, string>>(new Map())
+  let categoryOrder = $state<Category[]>(FALLBACK_ORDER)
   let loading = $state(true)
   let loadError = $state<string | null>(null)
   let gameStart = $state<number | null>(null)
@@ -87,7 +90,8 @@
   async function load() {
     loading = true
     loadError = null
-    const [tasksRes, subsRes] = await Promise.all([
+    // C20: roster-sized lists page past the PostgREST 1000-row cap.
+    const [tasksRes, subsRes, catsRes] = await Promise.all([
       pagedAll<TaskRow>(() =>
         supabase.from('tasks')
           .select('*')
@@ -101,17 +105,21 @@
           .order('created_at', { ascending: true })
           .order('id')
       ),
+      supabase.from('categories').select('*').order('display_order'),
     ])
     if (tasksRes.error || subsRes.error) {
       loadError = "Couldn't load the tasks. Check your connection and try again."
       loading = false
       return
     }
-    tasks = tasksRes.data ?? []
+    tasks = tasksRes.data
+    if (!catsRes.error && (catsRes.data ?? []).length > 0) {
+      categoryOrder = (catsRes.data ?? []).map((c) => c.name)
+    }
     // M15: Done ✓ means the approved submission still earns points — a
     // submission past the hard limit shows "0 pts (past the limit)" instead.
     const latest = new Map<string, string>()
-    for (const s of subsRes.data ?? []) {
+    for (const s of subsRes.data) {
       if (s.status !== 'approved') continue
       const cur = latest.get(s.task_id)
       if (!cur || s.created_at > cur) latest.set(s.task_id, s.created_at)
@@ -137,13 +145,25 @@
 
   load()
 
-  const grouped = $derived(
-    ORDER.map((cat) => ({
-      category: cat,
-      label: CATEGORY_META[cat].label,
-      tasks: tasks.filter((t) => t.category === cat),
-    })).filter((g) => g.tasks.length > 0),
-  )
+  const grouped = $derived.by(() => {
+    // Every category with tasks, in host-defined order; unknown categories
+    // (created after load, or a fetch hiccup) append in first-seen order.
+    const seen = new Set<string>()
+    const order: string[] = []
+    for (const cat of [...categoryOrder, ...tasks.map((t) => t.category)]) {
+      if (!seen.has(cat)) {
+        seen.add(cat)
+        order.push(cat)
+      }
+    }
+    return order
+      .map((cat) => ({
+        category: cat,
+        label: CATEGORY_META[cat]?.label ?? `📌 ${cat}`,
+        tasks: tasks.filter((t) => t.category === cat),
+      }))
+      .filter((g) => g.tasks.length > 0)
+  })
 
   function currentPoints(task: TaskRow): number {
     return decayedPoints(task.points, minutes, limits)
