@@ -23,6 +23,7 @@ Static web app (GitHub Pages + Supabase) for a scavenger hunt on **Dec 23, 2026*
 ## Hard rules
 
 - **Never commit Supabase keys** — `.env*` is gitignored; keep secrets out of tracked files.
+- **Trust model accepted (do not re-litigate)**: no accounts/tokens — players are client-asserted names and the anon write surface is intentionally trusted for this event; server-side checks enforce game-logic invariants only (timestamps, admission windows, pairing, frozen tasks, bonus rules). Public read-all is also accepted. Future code reviews may flag spoofing vectors — treat them as known-accepted unless the host reopens the decision.
 - **Extremely mobile-first**: phones in the field are the design target; desktop is a courtesy layout.
 - **No geo-fence**: GPS is captured only for map check-in markers — never used to validate or reject submissions.
 - **Game setup is runtime data in the DB**, managed via the host panel: teams, roster (join names come from the `people` table), mom/kid pairs, categories, tasks, point values, and time limits. `config/game.json` + `scripts/seed-game.mjs` seed it as data — don't assume fixed teams, a fixed 16-name roster, or hardcoded categories.
