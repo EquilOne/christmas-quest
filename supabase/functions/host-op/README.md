@@ -4,30 +4,89 @@ Holds the service-role key and the `HOST_CODE` secret. The static bundle never
 contains either — the host panel authenticates by sending the host code in the
 `x-host-code` header, which this function compares against the secret.
 
-One exception: the `flag` action (feed "flag for review" button) is a player
-action and requires no host code — it is rate-limited (~20/min per IP,
-in-memory, best effort) and only sets `submissions.status = 'flagged'`.
+## Trust rules (review findings M1/M2/C4)
 
-`create-person` is dual-path: with a valid host code it always works (host
-panel roster edits); without one it is the free-name join path, allowed only
-while `game_state.allow_free_names` is true, and rate-limited like `flag`.
+- **Host code strength**: choose a code of **≥12 characters** (mixed case +
+  digits). It is the only barrier on every host action.
+- **Host-code throttle (M2)**: failed host-code attempts share the global
+  rate-limit primitive — **10 fails/min trips a 60s lockout for ALL host
+  actions** (`host-code-fail` key in the `rate_limit` table).
+- **Rate limiting (M1)**: limits are **global per minute-bucket**, stored in
+  the `rate_limit` table with an atomic upsert (`consume_rate_limit` SQL
+  function). `X-Forwarded-For` is client-supplied and is **never trusted** —
+  no per-IP limiting exists, by design.
+- **Free-name join path (C4 — accepted trust decision)**: `create-person`
+  without a host code is a player-facing feature and stays public, but ONLY
+  while `game_state.allow_free_names` is true, and is rate-limited harder
+  (**5/min global**). Accepted risk: anyone can create roster names while the
+  flag is on; the host can turn it off mid-game and delete stray people.
 
-Setup actions (P-1452), all host-code gated: `create-team` (4-letter join code
-auto-generated and uniqueness-checked), `update-team`, `delete-team` (blocked
-while the team has members or submissions), `create-person` / `update-person`
-/ `delete-person` (delete blocked when the person has submissions),
-`create-pair` / `delete-pair`, `create-category` / `update-category` /
-`delete-category` (delete blocked while tasks use it), `create-task` /
-`update-task` / `delete-task` (delete blocked with submissions),
-`replace-tasks` (bulk upsert-by-title; unsubmitted tasks missing from the
-payload are removed), and `set-free-names`.
+## Actions
+
+Player actions (no host code): `flag` (feed button; only flips an **approved**
+submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
+`claim-player`, and free-path `create-person`.
+
+Host actions (host code required): `ping`, `reject-submission`,
+`set-captain`, `rename-team`, `clock-start` (`force` restarts; M21 narrator
+claims are keyed per `game_start`, so a restart never collides with old
+claims), `clock-stop`, `set-limits`, `insert-bonus`, `update-bonus`,
+`award-bonus`, `award-computed`, `close-vote`, `create-team`, `update-team`,
+`delete-team` (blocked with members or submissions), `create-person`,
+`update-person`, `delete-person`, `create-pair`, `delete-pair`,
+`create-category`, `update-category`, `delete-category`, `create-task`,
+`update-task`, `delete-task`, `replace-tasks`, `set-free-names`.
+
+### Player-facing contracts
+
+- `cast-vote { bonusId, submissionId, voterKey }` (C2): the only write path
+  onto `bonus_votes` (anon INSERT/UPDATE policies were removed). Validates the
+  bonus is a **vote** bonus and still **active** (closed → 409), the
+  submission exists and is approved, and the voter's team differs from the
+  submission's team. Upsert on `(bonus_id, voter_key)` — changing your vote
+  replaces it, recorded at server `now()`.
+- `claim-player { personId, teamId, joinCode? }` (C3): the only write path to
+  `people.team_id` (anon column grant revoked). Atomic claim: the UPDATE
+  requires `team_id IS NULL`, so races resolve to one winner (loser gets 409).
+  Resume (same person + same team) returns `resumed: true`. A seated person
+  can only be moved by a host via the host panel (service role). `joinCode`
+  is optional but validated against the team when present.
+
+### Host validation contracts
+
+- `close-vote { bonusId }` (M6): calls the `close_vote(bonus uuid)` SQL
+  function — tally, award insertion, and bonus deactivation happen in ONE
+  statement (single transaction). Plurality wins; ties break on submission
+  time per `config.tiebreak` (`earliest` default / `latest`), then id. Only
+  votes on approved submissions count.
+- `award-bonus` / `award-computed` (C12): validate the submission is
+  **approved**, belongs to the **award's team**, the bonus rule type matches
+  (vote bonuses can only award their own task's submissions; sweeps are never
+  stored — DB trigger backs this), and the **first_team n-limit**
+  (`config.n`, default 1; M16 semantics: one winner per `task_ids` entry with
+  teams deduping across entries — the count cap is compatible).
+- `insert-bonus` / `update-bonus` for vote bonuses (M9): `config.task_id`
+  must exist in `tasks`, `config.judged` must be a boolean, `config.tiebreak`
+  must be `earliest` or `latest`.
+- `update-task { taskId, patch }` (C15/C9): patch keys are validated
+  (`title`, `category` must exist, `difficulty`, `points` int 1–1000 — sent
+  explicitly only when the host overrides the difficulty-snapped value — and
+  optional `lat`/`lng`). A task with submissions is frozen: the clean 409
+  comes from this function; the DB trigger is the backstop.
+- `update-person` (M11): renames are blocked (409) unless the person has no
+  submissions AND no votes (`voter_key` stores the name).
+  `player_pairs` references people by **id**, so renames never break pairs.
+- `replace-tasks` (M25): validated, then executed by the `replace_tasks(jsonb)`
+  SQL function — **one transaction**; any failure rolls back the whole call.
+  Frozen tasks (with submissions) must be included verbatim; changing or
+  omitting one is a clean 409.
 
 ## Deploying secrets
 
 Set the host code (shared secret typed into the host panel) and deploy:
 
 ```sh
-supabase secrets set HOST_CODE=<choose-a-code>
+supabase secrets set HOST_CODE=<choose-a-code-≥12-chars>
 supabase functions deploy host-op
 ```
 

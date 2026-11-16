@@ -14,11 +14,16 @@
 // categories by name, pairs by (person_a, person_b), tasks (when present in
 // the definition) by a deterministic uuidv5 of the title. Only fills gaps —
 // existing rows are left alone unless the definition supplies a value for a
-// nullable field the row lacks (team color/name).
+// nullable field the row lacks (team color/name). Tasks that already have
+// submissions are frozen (DB trigger); identical definitions are skipped, and
+// a genuine change to a frozen task fails the seed.
 //
 // Requires the service-role key (RLS blocks anon writes to most tables); never
 // commit it. Works against a local stack (supabase start → URL/key from
 // `supabase status`) or a hosted project.
+//
+// Every response is checked: any REST error (HTTP != 2xx or a PostgREST error
+// body) aborts with a non-zero exit and the failing row + server message.
 
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -56,29 +61,58 @@ function uuidv5(name) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 }
 
-async function rest(path, body) {
+let failed = false
+function fail(message) {
+  failed = true
+  console.error(`SEED ERROR: ${message}`)
+}
+
+async function rest(path, { method = 'GET', body, prefer } = {}) {
+  const headers = {
+    apikey: key,
+    Authorization: `Bearer ${key}`,
+    'Content-Type': 'application/json',
+  }
+  if (prefer) headers.Prefer = prefer
   const res = await fetch(`${url}/rest/v1/${path}`, {
-    method: body ? 'POST' : 'GET',
-    headers: {
-      apikey: key,
-      Authorization: `Bearer ${key}`,
-      'Content-Type': 'application/json',
-      Prefer: body ? 'return=representation,resolution=merge-duplicates' : 'count=exact',
-    },
-    body: body ? JSON.stringify(body) : undefined,
+    method,
+    headers,
+    body: body != null ? JSON.stringify(body) : undefined,
   })
   const text = await res.text()
-  if (!res.ok) throw new Error(`${path}: ${res.status} ${text}`)
-  return text ? JSON.parse(text) : []
+  if (!res.ok) {
+    fail(`${method} ${path}: HTTP ${res.status} ${text || '(no body)'}`)
+    return null
+  }
+  // PostgREST can return 200 with an error object on some RPC paths — check.
+  if (text) {
+    let parsed
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      fail(`${method} ${path}: non-JSON response: ${text.slice(0, 200)}`)
+      return null
+    }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.message && parsed.code) {
+      fail(`${method} ${path}: ${parsed.message}${parsed.details ? ` — ${parsed.details}` : ''}`)
+      return null
+    }
+    return parsed
+  }
+  return []
 }
 
 const def = loadDefinition()
-const created = { teams: 0, people: 0, categories: 0, pairs: 0, tasks: 0, updated: 0 }
+const created = { teams: 0, people: 0, categories: 0, pairs: 0, tasks: 0, updated: 0, skippedFrozen: 0 }
 
 // --- categories -------------------------------------------------------------
 const categories = def.categories ?? []
 if (categories.length > 0) {
-  await rest('categories?on_conflict=name', categories.map((name, i) => ({ name, display_order: i + 1 })))
+  await rest(`categories?on_conflict=name`, {
+    method: 'POST',
+    body: categories.map((name, i) => ({ name, display_order: i + 1 })),
+    prefer: 'resolution=merge-duplicates',
+  })
   created.categories = categories.length
 }
 
@@ -86,18 +120,20 @@ if (categories.length > 0) {
 const teams = def.teams ?? []
 for (const t of teams) {
   const existing = await rest(`teams?join_code=eq.${encodeURIComponent(t.join_code)}`)
+  if (existing === null) continue
   if (existing.length === 0) {
-    await rest('teams', { join_code: t.join_code, color: t.color ?? '#374151', name: t.name ?? null })
+    await rest('teams', {
+      method: 'POST',
+      body: { join_code: t.join_code, color: t.color ?? '#374151', name: t.name ?? null },
+      prefer: 'return=representation',
+    })
     created.teams++
   } else if ((t.color && existing[0].color !== t.color) || (t.name != null && existing[0].name == null)) {
-    await fetch(`${url}/rest/v1/teams?id=eq.${existing[0].id}`, {
-      method: 'PATCH',
-      headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...(t.color ? { color: t.color } : {}),
-        ...(t.name != null && existing[0].name == null ? { name: t.name } : {}),
-      }),
-    })
+    const patch = {
+      ...(t.color ? { color: t.color } : {}),
+      ...(t.name != null && existing[0].name == null ? { name: t.name } : {}),
+    }
+    await rest(`teams?id=eq.${existing[0].id}`, { method: 'PATCH', body: patch })
     created.updated++
   }
 }
@@ -106,8 +142,9 @@ for (const t of teams) {
 const roster = def.roster ?? []
 for (const name of roster) {
   const existing = await rest(`people?name=eq.${encodeURIComponent(name)}`)
+  if (existing === null) continue
   if (existing.length === 0) {
-    await rest('people', { name })
+    await rest('people', { method: 'POST', body: { name }, prefer: 'return=representation' })
     created.people++
   }
 }
@@ -115,53 +152,96 @@ for (const name of roster) {
 // --- pairs ------------------------------------------------------------------
 const pairs = def.pairs ?? []
 const peopleRows = await rest('people')
-const idByName = new Map(peopleRows.map((p) => [p.name, p.id]))
-const existingPairs = await rest('player_pairs')
-const pairKey = (a, b) => [a, b].sort().join('|')
-const seenPairs = new Set(existingPairs.map((p) => pairKey(p.person_a, p.person_b)))
-for (const pair of pairs) {
-  const a = idByName.get(pair.a)
-  const b = idByName.get(pair.b)
-  if (!a || !b) throw new Error(`Pair references unknown name: ${pair.a} / ${pair.b}`)
-  if (a === b) throw new Error(`Pair must be two different people: ${pair.a}`)
-  const k = pairKey(a, b)
-  if (seenPairs.has(k)) continue
-  await rest('player_pairs', { person_a: a, person_b: b, label: pair.label ?? null })
-  seenPairs.add(k)
-  created.pairs++
+if (peopleRows !== null) {
+  const idByName = new Map(peopleRows.map((p) => [p.name, p.id]))
+  const existingPairs = await rest('player_pairs')
+  if (existingPairs !== null) {
+    const pairKey = (a, b) => [a, b].sort().join('|')
+    const seenPairs = new Set(existingPairs.map((p) => pairKey(p.person_a, p.person_b)))
+    for (const pair of pairs) {
+      const a = idByName.get(pair.a)
+      const b = idByName.get(pair.b)
+      if (!a || !b) {
+        fail(`Pair references unknown name: ${pair.a} / ${pair.b}`)
+        continue
+      }
+      if (a === b) {
+        fail(`Pair must be two different people: ${pair.a}`)
+        continue
+      }
+      const k = pairKey(a, b)
+      if (seenPairs.has(k)) continue
+      const ok = await rest('player_pairs', {
+        method: 'POST',
+        body: { person_a: a, person_b: b, label: pair.label ?? null },
+        prefer: 'return=representation',
+      })
+      if (ok !== null) {
+        seenPairs.add(k)
+        created.pairs++
+      }
+    }
+  }
 }
 
 // --- tasks (optional in the definition) --------------------------------------
+// Frozen-task aware: a task with submissions is compared against the
+// definition; identical rows are skipped, changed rows are rejected by the
+// DB (the error surfaces with the exact task and reason).
 const tasks = def.tasks ?? []
 if (tasks.length > 0) {
   const catRows = await rest('categories')
-  const validCats = new Set(catRows.map((c) => c.name))
-  const rows = tasks.map((t) => {
-    if (!validCats.has(t.category)) throw new Error(`Task "${t.title}" references unknown category "${t.category}"`)
-    return {
-      id: uuidv5(t.title),
-      title: t.title,
-      description: t.description ?? '',
-      category: t.category,
-      difficulty: t.difficulty,
-      points: t.points,
-      lat: t.lat ?? null,
-      lng: t.lng ?? null,
+  const existingTasks = await rest('tasks?select=id,title,description,category,difficulty,points,lat,lng')
+  if (catRows !== null && existingTasks !== null) {
+    const validCats = new Set(catRows.map((c) => c.name))
+    const byId = new Map(existingTasks.map((t) => [t.id, t]))
+    for (const t of tasks) {
+      if (!validCats.has(t.category)) {
+        fail(`Task "${t.title}" references unknown category "${t.category}"`)
+        continue
+      }
+      const row = {
+        id: uuidv5(t.title),
+        title: t.title,
+        description: t.description ?? '',
+        category: t.category,
+        difficulty: t.difficulty,
+        points: t.points,
+        lat: t.lat ?? null,
+        lng: t.lng ?? null,
+      }
+      const existing = byId.get(row.id)
+      if (existing) {
+        const same =
+          existing.title === row.title &&
+          existing.description === row.description &&
+          existing.category === row.category &&
+          existing.difficulty === row.difficulty &&
+          existing.points === row.points &&
+          Number(existing.lat ?? null) === Number(row.lat ?? null) &&
+          Number(existing.lng ?? null) === Number(row.lng ?? null)
+        if (same) continue
+        const ok = await rest(`tasks?id=eq.${row.id}`, { method: 'PATCH', body: row })
+        if (ok !== null) created.updated++
+        continue
+      }
+      const ok = await rest('tasks', { method: 'POST', body: row, prefer: 'return=representation' })
+      if (ok !== null) created.tasks++
     }
-  })
-  const before = new Set((await rest('tasks?select=id')).map((r) => r.id))
-  await rest('tasks?on_conflict=id', rows)
-  created.tasks = rows.filter((r) => !before.has(r.id)).length
-  created.updated += rows.length - created.tasks
+  }
 }
 
 // --- game_state setting -------------------------------------------------------
 if (def.allowFreeNames != null) {
-  await fetch(`${url}/rest/v1/game_state?id=eq.1`, {
+  await rest(`game_state?id=eq.1`, {
     method: 'PATCH',
-    headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ allow_free_names: Boolean(def.allowFreeNames) }),
+    body: { allow_free_names: Boolean(def.allowFreeNames) },
   })
+}
+
+if (failed) {
+  console.error('Seed FAILED — see errors above. Exiting non-zero.')
+  process.exit(1)
 }
 
 console.log(

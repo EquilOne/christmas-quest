@@ -7,38 +7,6 @@ const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 
 const RULE_TYPES = ['sweep_category', 'first_team', 'manual', 'vote'] as const
 
-// Best-effort in-memory rate limit for the host-code-free actions (`flag`
-// from the feed button, free-name `create-person` from the join screen —
-// ~20/min per IP each). Edge instances are ephemeral, so this bounds bursts
-// rather than being a durable quota.
-const FLAG_WINDOW_MS = 60_000
-const FLAG_MAX_PER_WINDOW = 20
-
-function makeLimiter(maxPerWindow: number) {
-  const windowMs = FLAG_WINDOW_MS
-  const timestamps = new Map<string, number[]>()
-  return (ip: string): boolean => {
-    const now = Date.now()
-    const recent = (timestamps.get(ip) ?? []).filter((t) => now - t < windowMs)
-    if (recent.length >= maxPerWindow) {
-      timestamps.set(ip, recent)
-      return false
-    }
-    recent.push(now)
-    timestamps.set(ip, recent)
-    return true
-  }
-}
-
-const flagAllowedForIp = makeLimiter(FLAG_MAX_PER_WINDOW)
-const freeNameAllowedForIp = makeLimiter(FLAG_MAX_PER_WINDOW)
-
-function clientIp(req: Request): string {
-  const fwd = req.headers.get('x-forwarded-for')
-  if (fwd) return fwd.split(',')[0].trim()
-  return req.headers.get('cf-connecting-ip') ?? 'unknown'
-}
-
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers':
@@ -58,6 +26,8 @@ function fail(error: string, status = 400): Response {
 }
 
 // Constant-time-ish compare: a family game, not a bank — but free to do right.
+// The code must be long: M2 documents a >=12-char requirement and a shared
+// 10-fails-per-minute global lockout (rate_limit table, see migration).
 function hostCodeMatches(presented: string): boolean {
   if (!HOST_CODE || presented.length !== HOST_CODE.length) return false
   let diff = 0
@@ -80,6 +50,7 @@ function isInt(v: unknown, min = 0): v is number {
 }
 
 const DIFFICULTIES = ['easy', 'medium', 'hard'] as const
+const TIEBREAKS = ['earliest', 'latest'] as const
 
 function isHexColor(v: unknown): v is string {
   return typeof v === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(v)
@@ -190,6 +161,140 @@ async function assertAwardsBeforeHardStop(
   return null
 }
 
+// ---------------------------------------------------------------------------
+// C12: award validation shared by award-bonus and award-computed. A stored
+// award must reference an approved submission owned by the award's team; vote
+// bonuses may only award their own task's submissions; first_team honors its
+// n-limit (M16: one winner per task_ids entry, teams dedupe across entries —
+// the count-based cap below is compatible with that computation).
+// ---------------------------------------------------------------------------
+async function validateAward(
+  admin: SupabaseClient,
+  a: { bonusId: string; teamId: string; submissionId: string | null },
+  existingCounts: Map<string, number>,
+  bonusById: Map<string, { rule_type: string; config: Record<string, unknown> | null }>,
+): Promise<Response | null> {
+  const bonus = bonusById.get(a.bonusId)
+  if (!bonus) return fail(`Bonus ${a.bonusId} not found`, 404)
+  if (bonus.rule_type === 'sweep_category') {
+    return fail('Sweep bonuses are computed live and can never be stored as awards', 409)
+  }
+
+  if (a.submissionId) {
+    const { data: sub, error } = await admin
+      .from('submissions')
+      .select('id, team_id, task_id, status')
+      .eq('id', a.submissionId)
+      .maybeSingle()
+    if (error) return fail(error.message, 400)
+    if (!sub) return fail(`Submission ${a.submissionId} not found`, 404)
+    if (sub.status !== 'approved') {
+      return fail('Awards can only reference approved submissions', 409)
+    }
+    if (sub.team_id !== a.teamId) {
+      return fail("The submission's team does not match the award's team", 409)
+    }
+    if (bonus.rule_type === 'vote') {
+      const cfgTaskId = (bonus.config as { task_id?: unknown } | null)?.task_id
+      if (cfgTaskId !== sub.task_id) {
+        return fail('A vote bonus can only be awarded for a submission on its own task', 409)
+      }
+    }
+    if (bonus.rule_type === 'first_team') {
+      const taskIds = (bonus.config as { task_ids?: unknown } | null)?.task_ids
+      if (Array.isArray(taskIds) && taskIds.length > 0 && !taskIds.includes(sub.task_id)) {
+        return fail('first_team award references a submission outside the configured task set', 409)
+      }
+    }
+  }
+
+  // n-limit: at most n stored awards per first_team bonus (config.n, default 1).
+  if (bonus.rule_type === 'first_team') {
+    const nRaw = Number((bonus.config as { n?: unknown } | null)?.n ?? 1)
+    const n = Number.isFinite(nRaw) && nRaw >= 1 ? Math.floor(nRaw) : 1
+    const existing = existingCounts.get(a.bonusId) ?? 0
+    if (existing >= n) {
+      return fail(`first_team bonus already has its ${n} winner(s)`, 409)
+    }
+    existingCounts.set(a.bonusId, existing + 1)
+  }
+  return null
+}
+
+async function loadBonusMap(
+  admin: SupabaseClient,
+  bonusIds: string[],
+): Promise<Map<string, { rule_type: string; config: Record<string, unknown> | null }>> {
+  const { data } = await admin
+    .from('bonuses')
+    .select('id, rule_type, config')
+    .in('id', bonusIds)
+  return new Map((data ?? []).map((b) => [b.id, b as { rule_type: string; config: Record<string, unknown> | null }]))
+}
+
+async function loadAwardCounts(admin: SupabaseClient, bonusIds: string[]): Promise<Map<string, number>> {
+  if (bonusIds.length === 0) return new Map()
+  const { data } = await admin
+    .from('bonus_awards')
+    .select('bonus_id')
+    .in('bonus_id', bonusIds)
+  const counts = new Map<string, number>()
+  for (const a of data ?? []) counts.set(a.bonus_id, (counts.get(a.bonus_id) ?? 0) + 1)
+  return counts
+}
+
+// M9: vote bonus config validation — task must exist, judged must be a bool,
+// tiebreak must be a known value.
+async function validateVoteConfig(
+  admin: SupabaseClient,
+  config: Record<string, unknown>,
+): Promise<Response | null> {
+  const taskId = config.task_id
+  if (!isUuid(taskId)) return fail('vote bonus config.task_id must be a task uuid')
+  const { data: task } = await admin.from('tasks').select('id').eq('id', taskId).maybeSingle()
+  if (!task) return fail('vote bonus config.task_id must reference an existing task', 409)
+  if (typeof config.judged !== 'boolean') {
+    return fail('vote bonus config.judged must be a boolean')
+  }
+  if (config.tiebreak != null && !TIEBREAKS.includes(config.tiebreak as never)) {
+    return fail(`vote bonus config.tiebreak must be one of: ${TIEBREAKS.join(', ')}`)
+  }
+  return null
+}
+
+// M1/M2: durable global rate limiting backed by the rate_limit table (atomic
+// per-key upsert in the DB). X-Forwarded-For is client-supplied and never
+// trusted, so limits are global per tick bucket, not per claimed IP.
+async function consumeLimit(
+  admin: SupabaseClient,
+  key: string,
+  max: number,
+  windowSecs: number,
+): Promise<boolean> {
+  const { data, error } = await admin.rpc('consume_rate_limit', {
+    p_key: key,
+    p_max: max,
+    p_window_secs: windowSecs,
+  })
+  if (error) throw new Error(error.message)
+  return data === true
+}
+
+async function limitExceeded(
+  admin: SupabaseClient,
+  key: string,
+  max: number,
+  windowSecs: number,
+): Promise<boolean> {
+  const { data, error } = await admin.rpc('rate_limit_exceeded', {
+    p_key: key,
+    p_max: max,
+    p_window_secs: windowSecs,
+  })
+  if (error) throw new Error(error.message)
+  return data === true
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (req.method !== 'POST') return fail('POST only', 405)
@@ -199,17 +304,6 @@ Deno.serve(async (req) => {
   }
 
   const body = (await req.json().catch(() => null)) as HostRequest | null
-
-  // `flag` (feed button) and `create-person` (free-name join) are player
-  // actions — no host code. Everything else requires it. create-person
-  // upgrades to the unrestricted host path when a valid code is presented.
-  const presentedCode = req.headers.get('x-host-code') ?? ''
-  const isHostAction = body?.action !== 'flag' && body?.action !== 'create-person'
-  if (isHostAction || (body?.action === 'create-person' && presentedCode.length > 0)) {
-    if (!HOST_CODE) return fail('Server misconfigured: HOST_CODE secret not set', 500)
-    if (!hostCodeMatches(presentedCode)) return fail('Invalid host code', 401)
-  }
-
   if (!body || typeof body.action !== 'string') return fail('Missing action')
 
   const admin: SupabaseClient = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
@@ -217,20 +311,185 @@ Deno.serve(async (req) => {
   })
 
   try {
+    // Player actions need no host code; everything else does. create-person
+    // upgrades to the unrestricted host path when a valid code is presented.
+    const presentedCode = req.headers.get('x-host-code') ?? ''
+    const isPlayerAction = body.action === 'flag' || body.action === 'create-person' ||
+      body.action === 'cast-vote' || body.action === 'claim-player'
+    if (!isPlayerAction || (body.action === 'create-person' && presentedCode.length > 0)) {
+      if (!HOST_CODE) return fail('Server misconfigured: HOST_CODE secret not set', 500)
+      // M2: shared global lockout — 10 failed host-code attempts per minute
+      // trip a 60s lockout for ALL host actions.
+      if (await limitExceeded(admin, 'host-code-fail', 10, 60)) {
+        return fail('Too many failed attempts — host panel locked for a minute', 429)
+      }
+      if (!hostCodeMatches(presentedCode)) {
+        await consumeLimit(admin, 'host-code-fail', 10, 60)
+        return fail('Invalid host code', 401)
+      }
+    }
+
     switch (body.action) {
       case 'flag': {
-        const ip = clientIp(req)
-        if (!flagAllowedForIp(ip)) return fail('Too many flags — try again in a minute.', 429)
+        // M1: durable global limiter (~30/min) — the feed button is
+        // player-facing, so the limit is loose but bounded.
+        if (!(await consumeLimit(admin, 'flag', 30, 60))) {
+          return fail('Too many flags — try again in a minute.', 429)
+        }
         const submissionId = (body as { submissionId?: unknown }).submissionId
         if (!isUuid(submissionId)) return fail('submissionId must be a uuid')
-        const { data, error } = await admin
+        // C5: flagging is only meaningful for approved submissions — a
+        // host-rejected submission stays rejected.
+        const { data: sub } = await admin
+          .from('submissions')
+          .select('id, status')
+          .eq('id', submissionId!)
+          .maybeSingle()
+        if (!sub) return fail('Submission not found', 404)
+        if (sub.status !== 'approved') {
+          return fail(`Submission is ${sub.status} — only approved submissions can be flagged`, 409)
+        }
+        const { error } = await admin
           .from('submissions')
           .update({ status: 'flagged' })
-          .eq('id', submissionId)
-          .select('id, status')
+          .eq('id', submissionId!)
         if (error) return fail(error.message, 400)
-        if (!data?.length) return fail('Submission not found', 404)
         return json({ ok: true, action: 'flag', submissionId, status: 'flagged' })
+      }
+
+      // -------------------------------------------------------------
+      // C2: voting moved here. Anon has no INSERT/UPDATE path onto
+      // bonus_votes anymore; this is the only write path.
+      // -------------------------------------------------------------
+      case 'cast-vote': {
+        const { bonusId, submissionId, voterKey } = body as {
+          bonusId?: unknown
+          submissionId?: unknown
+          voterKey?: unknown
+        }
+        if (!isUuid(bonusId)) return fail('bonusId must be a uuid')
+        if (!isUuid(submissionId)) return fail('submissionId must be a uuid')
+        if (!isStr(voterKey, 1, 60)) return fail('voterKey must be a name (1–60 characters)')
+
+        if (!(await consumeLimit(admin, 'cast-vote', 120, 60))) {
+          return fail('Too many votes — try again in a minute.', 429)
+        }
+
+        const { data: bonus } = await admin
+          .from('bonuses')
+          .select('id, rule_type, active')
+          .eq('id', bonusId!)
+          .maybeSingle()
+        if (!bonus) return fail('Bonus not found', 404)
+        if (bonus.rule_type !== 'vote') return fail('That bonus does not accept votes', 409)
+        if (!bonus.active) return fail('Voting is closed for this bonus', 409)
+
+        const { data: submission } = await admin
+          .from('submissions')
+          .select('id, team_id, status')
+          .eq('id', submissionId!)
+          .maybeSingle()
+        if (!submission) return fail('Submission not found', 404)
+        if (submission.status !== 'approved') {
+          return fail('Votes can only be cast on approved submissions', 409)
+        }
+
+        const { data: voter } = await admin
+          .from('people')
+          .select('id, team_id')
+          .eq('name', (voterKey as string).trim())
+          .maybeSingle()
+        if (!voter) return fail('Voter not found', 404)
+        if (!voter.team_id) return fail('Voter is not on a team yet', 409)
+        if (voter.team_id === submission.team_id) {
+          return fail("You can't vote for your own team's submission", 409)
+        }
+
+        // Upsert: changing your vote replaces it (unique on bonus+voter).
+        const { error } = await admin
+          .from('bonus_votes')
+          .upsert(
+            {
+              bonus_id: bonusId as string,
+              submission_id: submissionId as string,
+              voter_key: (voterKey as string).trim(),
+              created_at: new Date().toISOString(),
+            },
+            { onConflict: 'bonus_id,voter_key' },
+          )
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: 'cast-vote', bonusId, submissionId, voterKey })
+      }
+
+      // -------------------------------------------------------------
+      // C3: joining a team moved here. Anon has no UPDATE on people;
+      // claims are atomic (team_id must still be null), resuming your own
+      // seat is allowed, and moving a seated person is a host action.
+      // -------------------------------------------------------------
+      case 'claim-player': {
+        const { personId, teamId, joinCode } = body as {
+          personId?: unknown
+          teamId?: unknown
+          joinCode?: unknown
+        }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!isUuid(teamId)) return fail('teamId must be a uuid')
+
+        if (!(await consumeLimit(admin, 'claim-player', 60, 60))) {
+          return fail('Too many claims — try again in a minute.', 429)
+        }
+
+        const { data: team } = await admin
+          .from('teams')
+          .select('id, join_code')
+          .eq('id', teamId!)
+          .maybeSingle()
+        if (!team) return fail('Team not found', 404)
+        // Optional but enforced when present: proves knowledge of the join code.
+        if (joinCode != null) {
+          if (typeof joinCode !== 'string' || joinCode.toUpperCase() !== team.join_code) {
+            return fail('Invalid join code for that team', 403)
+          }
+        }
+
+        const { data: person } = await admin
+          .from('people')
+          .select('id, team_id')
+          .eq('id', personId!)
+          .maybeSingle()
+        if (!person) return fail('Person not found', 404)
+        if (person.team_id === teamId) {
+          return json({ ok: true, action: 'claim-player', personId, teamId, resumed: true })
+        }
+        if (person.team_id != null) {
+          return fail('That person is already on a team — the host can move them', 409)
+        }
+
+        // Atomic claim: only succeeds while the seat is still empty. The
+        // pairing trigger propagates to paired people under the service role.
+        const { data: claimed, error } = await admin
+          .from('people')
+          .update({ team_id: teamId })
+          .eq('id', personId!)
+          .is('team_id', null)
+          .select('id')
+        if (error) return fail(error.message, 400)
+        if (!claimed?.length) {
+          return fail('That person was just claimed by someone else', 409)
+        }
+        return json({ ok: true, action: 'claim-player', personId, teamId, resumed: false })
+      }
+
+      // -------------------------------------------------------------
+      // M6: closing a vote bonus tallies, awards, and deactivates in one
+      // SQL function (single transaction — no partial states).
+      // -------------------------------------------------------------
+      case 'close-vote': {
+        const { bonusId } = body as { bonusId?: unknown }
+        if (!isUuid(bonusId)) return fail('bonusId must be a uuid')
+        const { data, error } = await admin.rpc('close_vote', { p_bonus: bonusId })
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: 'close-vote', ...(data as Record<string, unknown>) })
       }
 
       case 'ping':
@@ -291,6 +550,8 @@ Deno.serve(async (req) => {
 
       case 'clock-start': {
         // One-way: refuses when a clock already exists unless force restarts.
+        // M21: a restart gets a fresh narrator-claim namespace via the
+        // game_start column on narrator_posts, so old claims never collide.
         const force = (body as { force?: unknown }).force === true
         const { data: gs } = await admin
           .from('game_state')
@@ -362,6 +623,11 @@ Deno.serve(async (req) => {
         if (b.config != null && (typeof b.config !== 'object' || Array.isArray(b.config) || b.config === null)) {
           return fail('config must be a JSON object')
         }
+        const config = (b.config as Record<string, unknown> | undefined) ?? {}
+        if (b.ruleType === 'vote') {
+          const cfgErr = await validateVoteConfig(admin, config)
+          if (cfgErr) return cfgErr
+        }
         const { data, error } = await admin
           .from('bonuses')
           .insert({
@@ -369,7 +635,7 @@ Deno.serve(async (req) => {
             description: typeof b.description === 'string' ? b.description.trim() : '',
             points: b.points as number,
             rule_type: b.ruleType as string,
-            config: (b.config as Record<string, unknown> | undefined) ?? {},
+            config,
             active: b.active !== false,
           })
           .select('id')
@@ -408,6 +674,18 @@ Deno.serve(async (req) => {
           update.active = p.active
         }
         if (Object.keys(update).length === 0) return fail('patch has no updatable fields')
+        if ('config' in update) {
+          const { data: bonus } = await admin
+            .from('bonuses')
+            .select('rule_type')
+            .eq('id', bonusId!)
+            .maybeSingle()
+          if (!bonus) return fail('Bonus not found', 404)
+          if (bonus.rule_type === 'vote') {
+            const cfgErr = await validateVoteConfig(admin, update.config as Record<string, unknown>)
+            if (cfgErr) return cfgErr
+          }
+        }
         const { data, error } = await admin
           .from('bonuses')
           .update(update)
@@ -423,12 +701,10 @@ Deno.serve(async (req) => {
         if (!award) return fail('bonusId/teamId (uuid) and optional submissionId required')
         const deadlineErr = await assertAwardsBeforeHardStop(admin, [award])
         if (deadlineErr) return deadlineErr
-        const { data: bonus } = await admin
-          .from('bonuses')
-          .select('id, rule_type')
-          .eq('id', award.bonusId)
-          .maybeSingle()
-        if (!bonus) return fail('Bonus not found', 404)
+        const bonusById = await loadBonusMap(admin, [award.bonusId])
+        const counts = await loadAwardCounts(admin, [award.bonusId])
+        const invalid = await validateAward(admin, award, counts, bonusById)
+        if (invalid) return invalid
         // Idempotent: skip an identical (bonus, team, submission) award.
         let q = admin
           .from('bonus_awards')
@@ -464,14 +740,9 @@ Deno.serve(async (req) => {
         if (deadlineErr) return deadlineErr
 
         const bonusIds = [...new Set(list.map((a) => a.bonusId))]
-        const { data: bonuses, error: bErr } = await admin
-          .from('bonuses')
-          .select('id, rule_type')
-          .in('id', bonusIds)
-        if (bErr) return fail(bErr.message, 400)
-        const byId = new Map((bonuses ?? []).map((b) => [b.id, b]))
+        const bonusById = await loadBonusMap(admin, bonusIds)
         for (const a of list) {
-          const b = byId.get(a.bonusId)
+          const b = bonusById.get(a.bonusId)
           if (!b) return fail(`Bonus ${a.bonusId} not found`, 404)
           if (b.rule_type !== 'first_team') {
             return fail(
@@ -480,16 +751,22 @@ Deno.serve(async (req) => {
             )
           }
         }
+        const counts = await loadAwardCounts(admin, bonusIds)
+        for (const a of list) {
+          const invalid = await validateAward(admin, a, counts, bonusById)
+          if (invalid) return invalid
+        }
 
+        const seen = new Set<string>()
         const { data: existingAwards } = await admin
           .from('bonus_awards')
-          .select('bonus_id, team_id')
+          .select('bonus_id, team_id, submission_id')
           .in('bonus_id', bonusIds)
-        const seen = new Set(
-          (existingAwards ?? []).map((a) => `${a.bonus_id}:${a.team_id}`),
-        )
+        for (const a of existingAwards ?? []) {
+          seen.add(`${a.bonus_id}:${a.team_id}:${a.submission_id ?? ''}`)
+        }
         const toInsert = list.filter((a) => {
-          const k = `${a.bonusId}:${a.teamId}`
+          const k = `${a.bonusId}:${a.teamId}:${a.submissionId ?? ''}`
           if (seen.has(k)) return false
           seen.add(k)
           return true
@@ -587,8 +864,9 @@ Deno.serve(async (req) => {
 
       case 'create-person': {
         // Host path (valid code) is unrestricted. Free path requires the
-        // game_state flag and is rate-limited — this is how the join screen
-        // adds names not on the roster (anon INSERT on people is blocked).
+        // game_state flag — an accepted trust rule (see README): the join
+        // screen can add names not on the roster, rate-limited to 5/min
+        // globally because X-Forwarded-For is untrustworthy.
         const name = (body as { name?: unknown }).name
         if (!isStr(name, 1, 60)) return fail('name must be 1–60 characters')
         if (presentedCode.length === 0) {
@@ -600,7 +878,7 @@ Deno.serve(async (req) => {
           if (!gs?.allow_free_names) {
             return fail("Free names aren't enabled for this game", 403)
           }
-          if (!freeNameAllowedForIp(clientIp(req))) {
+          if (!(await consumeLimit(admin, 'create-person', 5, 60))) {
             return fail('Too many names added — try again in a minute.', 429)
           }
         }
@@ -624,16 +902,32 @@ Deno.serve(async (req) => {
         if (typeof patch !== 'object' || patch === null) return fail('patch must be an object')
         const name = (patch as { name?: unknown }).name
         if (!isStr(name, 1, 60)) return fail('name must be 1–60 characters')
-        const { data, error } = await admin
+        // M11: renames break attribution. Blocked unless the person has no
+        // submissions (person_name) and no votes (voter_key stores the name).
+        // player_pairs references people by id, so renames never break pairs.
+        const { data: person } = await admin
+          .from('people')
+          .select('id, name')
+          .eq('id', personId!)
+          .maybeSingle()
+        if (!person) return fail('Person not found', 404)
+        if ((name as string).trim() !== person.name) {
+          const [{ data: subs }, { data: votes }] = await Promise.all([
+            admin.from('submissions').select('id').eq('person_name', person.name).limit(1),
+            admin.from('bonus_votes').select('id').eq('voter_key', person.name).limit(1),
+          ])
+          if (subs?.length || votes?.length) {
+            return fail('This person has submissions or votes — their name cannot be changed', 409)
+          }
+        }
+        const { error } = await admin
           .from('people')
           .update({ name: (name as string).trim() })
           .eq('id', personId!)
-          .select('id')
         if (error) {
           if (/duplicate key/i.test(error.message)) return fail('That name is already taken', 409)
           return fail(error.message, 400)
         }
-        if (!data?.length) return fail('Person not found', 404)
         return json({ ok: true, action: 'update-person', personId })
       }
 
@@ -813,8 +1107,10 @@ Deno.serve(async (req) => {
           merged.difficulty = p.difficulty
         }
         if ('points' in p) {
-          if (!isInt(p.points, 0) || (p.points as number) > 1000) {
-            return fail('points must be an integer between 0 and 1000')
+          // Explicit points only land when the client's custom-points toggle is
+          // on (C15); otherwise the client snaps points to the new difficulty.
+          if (!isInt(p.points, 1) || (p.points as number) > 1000) {
+            return fail('points must be an integer between 1 and 1000')
           }
           merged.points = p.points
         }
@@ -834,6 +1130,15 @@ Deno.serve(async (req) => {
             .eq('name', merged.category as string)
             .maybeSingle()
           if (!cat) return fail(`Unknown category “${merged.category}” — add it first`, 400)
+        }
+        // C9: clean error before the DB trigger rejects the write.
+        const { data: frozen } = await admin
+          .from('submissions')
+          .select('id')
+          .eq('task_id', taskId!)
+          .limit(1)
+        if (frozen?.length) {
+          return fail('Task has submissions — it is frozen and cannot be modified', 409)
         }
         const { data, error } = await admin.from('tasks').update(merged).eq('id', taskId!).select('id')
         if (error) return fail(error.message, 400)
@@ -857,9 +1162,11 @@ Deno.serve(async (req) => {
       }
 
       case 'replace-tasks': {
-        // Bulk delivery path for the real task list (P-1450). Upserts by
-        // title; tasks absent from the payload are removed only when nothing
-        // references them (submissions must survive for scoring).
+        // Bulk delivery path for the real task list (P-1450). The whole call
+        // runs inside the replace_tasks SQL function — one transaction, so a
+        // failure anywhere rolls back everything (M25). Tasks with submissions
+        // are frozen: including them with any change, or omitting them, is
+        // rejected (C9).
         const raw = (body as { tasks?: unknown }).tasks
         if (!Array.isArray(raw) || raw.length === 0) return fail('tasks must be a non-empty array')
         if (raw.length > 200) return fail('tasks limited to 200 per call')
@@ -872,48 +1179,43 @@ Deno.serve(async (req) => {
         const titles = new Set(defs.map((d) => d.title))
         if (titles.size !== defs.length) return fail('Duplicate titles in the payload')
 
-        const { data: cats } = await admin.from('categories').select('name')
-        const validCats = new Set((cats ?? []).map((c) => c.name))
-        for (const d of defs) {
-          if (!validCats.has(d.category)) {
-            return fail(`Unknown category “${d.category}” — add it first`, 400)
+        // Clean pre-check: a frozen task that would be modified or deleted
+        // fails the call with a precise message before any write happens.
+        const payloadByTitle = new Map(defs.map((d) => [d.title, d]))
+        const { data: existing } = await admin
+          .from('tasks')
+          .select('id, title, description, category, difficulty, points, lat, lng, submissions (id)')
+        for (const t of existing ?? []) {
+          const subCount = (t as { submissions?: { id: string }[] }).submissions?.length ?? 0
+          if (subCount === 0) continue
+          const def = payloadByTitle.get(t.title)
+          if (!def) return fail(`Task “${t.title}” has submissions and cannot be deleted`, 409)
+          if (
+            def.description !== t.description ||
+            def.category !== t.category ||
+            def.difficulty !== t.difficulty ||
+            def.points !== t.points ||
+            def.lat !== (t.lat === null ? null : Number(t.lat)) ||
+            def.lng !== (t.lng === null ? null : Number(t.lng))
+          ) {
+            return fail(`Task “${t.title}” has submissions and cannot be modified`, 409)
           }
         }
 
-        const { data: existing } = await admin.from('tasks').select('id, title')
-        const byTitle = new Map((existing ?? []).map((t) => [t.title, t.id]))
-        let inserted = 0
-        let updated = 0
-        for (const d of defs) {
-          const existingId = byTitle.get(d.title)
-          if (existingId) {
-            const { error } = await admin.from('tasks').update(d).eq('id', existingId)
-            if (error) return fail(error.message, 400)
-            updated++
-          } else {
-            const { error } = await admin.from('tasks').insert(d)
-            if (error) return fail(error.message, 400)
-            inserted++
-          }
-        }
-        // Remove untitled-in-payload tasks that have no submissions.
-        const { data: stale } = await admin
-          .from('tasks')
-          .select('id, title, submissions (id)')
-          .not(
-            'title',
-            'in',
-            `(${[...titles].map((t) => `"${t.replace(/"/g, '\\"')}"`).join(',')})`,
-          )
-        let removed = 0
-        for (const t of stale ?? []) {
-          const subCount = (t as { submissions?: { id: string }[] }).submissions?.length ?? 0
-          if (subCount > 0) continue
-          const { error } = await admin.from('tasks').delete().eq('id', t.id)
-          if (error) return fail(error.message, 400)
-          removed++
-        }
-        return json({ ok: true, action: 'replace-tasks', inserted, updated, removed })
+        const { data, error } = await admin.rpc('replace_tasks', {
+          p_tasks: defs.map((d) => ({
+            title: d.title,
+            description: d.description,
+            category: d.category,
+            difficulty: d.difficulty,
+            points: d.points,
+            lat: d.lat,
+            lng: d.lng,
+          })),
+        })
+        if (error) return fail(error.message, 400)
+        const counts = data as { inserted: number; updated: number; removed: number }
+        return json({ ok: true, action: 'replace-tasks', ...counts })
       }
 
       case 'set-free-names': {
