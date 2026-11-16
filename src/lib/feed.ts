@@ -4,7 +4,7 @@ import { colorHex, colorName } from './config'
 import type { Database } from './database.types'
 import { flagSubmission as flagViaHostOp } from './host'
 import { sweepBasePoints } from './bonuses'
-import { pagedAll, pagedTable } from './paged'
+import { pagedAll, pagedTable, tableOrder } from './paged'
 import { fetchAllNarratorPosts, type NarratorPostRow } from './narrator'
 
 export type MediaRow = Database['public']['Tables']['media']['Row']
@@ -23,36 +23,16 @@ export interface FeedSnapshot {
 }
 
 export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | null> {
-  // Every list read pages past the PostgREST 1000-row cap (C20). The narrator
+  // Every list read pages (keyset — see paged.ts; C20/#22). The narrator
   // fetch is deliberately non-fatal (M31): a narrator_posts failure yields an
   // empty list instead of failing the whole feed.
   const [tasks, teams, subs, media, bonuses, awards, narrator] = await Promise.all([
     pagedTable<TaskRow>(sb, 'tasks'),
     pagedTable<TeamRow>(sb, 'teams'),
-    pagedAll<SubmissionRow>(() =>
-      sb.from('submissions')
-        .select('*')
-        .order('created_at', { ascending: true })
-        .order('id')
-    ),
-    pagedAll<MediaRow>(() =>
-      sb.from('media')
-        .select('*')
-        .order('created_at', { ascending: true })
-        .order('id')
-    ),
-    pagedAll<BonusRow>(() =>
-      sb.from('bonuses')
-        .select('*')
-        .order('created_at', { ascending: true })
-        .order('id')
-    ),
-    pagedAll<BonusAwardRow>(() =>
-      sb.from('bonus_awards')
-        .select('*')
-        .order('awarded_at', { ascending: true })
-        .order('id')
-    ),
+    pagedAll<SubmissionRow>(() => sb.from('submissions').select('*'), tableOrder('submissions')),
+    pagedAll<MediaRow>(() => sb.from('media').select('*'), tableOrder('media')),
+    pagedAll<BonusRow>(() => sb.from('bonuses').select('*'), tableOrder('bonuses')),
+    pagedAll<BonusAwardRow>(() => sb.from('bonus_awards').select('*'), tableOrder('bonus_awards')),
     fetchAllNarratorPosts(sb),
   ])
   if (tasks.error || teams.error || subs.error || media.error || bonuses.error || awards.error) {

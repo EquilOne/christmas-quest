@@ -1,0 +1,113 @@
+// VENDORED from src/lib/game.ts — keep in sync (scoring dependencies).
+// Only the DB readers stay client-side; the pure scoring math must match.
+// Sync check: diff against src/lib/game.ts; only the import specifier differs.
+import type { Supabase } from './supabase.ts'
+
+// Game clock + host-configurable time limits, read from game_state.
+//
+// Fail-closed contract (review C21): a query ERROR is distinct from "not
+// started". getGameState returns status 'error' and the caller must retain its
+// last known good state, show a "clock unavailable" indicator, and disable
+// submissions instead of assuming full points.
+
+export const DECAY_START_MIN = 60
+export const HARD_STOP_MIN = 90
+
+export interface GameLimits {
+  soft: number
+  hard: number
+}
+
+export const DEFAULT_LIMITS: GameLimits = { soft: DECAY_START_MIN, hard: HARD_STOP_MIN }
+
+export interface GameState {
+  gameStart: number | null
+  /** Game end timestamp (host pressed "End game"); ms epoch, null while running. */
+  endedAt: number | null
+  limits: GameLimits
+  status: 'ok' | 'error'
+}
+
+export async function getGameState(supabase: Supabase): Promise<GameState> {
+  try {
+    const { data, error } = await supabase
+      .from('game_state')
+      .select('game_start, ended_at, soft_limit_minutes, hard_limit_minutes')
+      .limit(1)
+      .maybeSingle()
+    if (error) return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, status: 'error' }
+    const start = data?.game_start ? new Date(data.game_start).getTime() : NaN
+    const end = data?.ended_at ? new Date(data.ended_at).getTime() : NaN
+    const soft = Number(data?.soft_limit_minutes)
+    const hard = Number(data?.hard_limit_minutes)
+    return {
+      gameStart: Number.isFinite(start) ? start : null,
+      endedAt: Number.isFinite(end) ? end : null,
+      limits:
+        Number.isFinite(soft) && soft >= 1 && Number.isFinite(hard) && hard >= soft
+          ? { soft, hard }
+          : DEFAULT_LIMITS,
+      status: 'ok',
+    }
+  } catch {
+    return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, status: 'error' }
+  }
+}
+
+// Legacy single-purpose readers kept for callers that only want one field.
+export async function getGameStart(supabase: Supabase): Promise<number | null> {
+  return (await getGameState(supabase)).gameStart
+}
+
+export async function getGameLimits(supabase: Supabase): Promise<GameLimits> {
+  return (await getGameState(supabase)).limits
+}
+
+// Realtime subscription to game_state (M12): host clock/limit edits reach
+// TaskList/TaskDetail live instead of on next full load. game_state is in the
+// supabase_realtime publication. Returns an unsubscribe fn.
+export function subscribeGameState(sb: Supabase, onChange: () => void): () => void {
+  const channel = sb
+    .channel('game-state')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, onChange)
+    .subscribe()
+  return () => {
+    void sb.removeChannel(channel)
+  }
+}
+
+export function elapsedMinutes(gameStart: number | null, now: number = Date.now()): number {
+  if (!gameStart) return 0
+  return Math.max(0, (now - gameStart) / 60000)
+}
+
+// Elapsed play-time used for decay: the clock stops at ended_at (C13) —
+// submissions are scored as if the moment the game ended, never past it.
+export function effectiveMinutes(
+  gameStart: number | null,
+  endedAt: number | null,
+  at: number = Date.now(),
+): number {
+  if (!gameStart) return 0
+  const effective = endedAt != null && at > endedAt ? endedAt : at
+  return Math.max(0, (effective - gameStart) / 60000)
+}
+
+// points = full × (hard − minutes) / (hard − soft), rounded; 0 at ≥hard.
+// Linear decay from full value at soft to zero at hard (span = hard − soft).
+export function decayedPoints(
+  full: number,
+  minutes: number,
+  limits: GameLimits = DEFAULT_LIMITS,
+): number {
+  const { soft, hard } = limits
+  if (minutes <= soft) return full
+  if (minutes >= hard) return 0
+  const span = hard - soft
+  return Math.max(0, Math.round((full * (hard - minutes)) / span))
+}
+
+export function fmtCountdown(minutes: number, hard: number = HARD_STOP_MIN): string {
+  const s = Math.max(0, Math.round((hard - minutes) * 60))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}

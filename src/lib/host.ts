@@ -7,6 +7,27 @@ import type { Supabase } from './supabase'
 
 const HOST_CODE_KEY = 'csh-host-code'
 
+// #13: lockout buckets are keyed per browser instance (not globally), so
+// anonymous bad host-code attempts from elsewhere can never lock THIS
+// instance out. The id is random per tab, lives in sessionStorage like the
+// host code, and is untrusted by the server — it only partitions buckets.
+const HOST_INSTANCE_KEY = 'csh-host-instance'
+
+let memoryInstanceId: string | null = null
+
+export function hostInstanceId(): string {
+  try {
+    const existing = sessionStorage.getItem(HOST_INSTANCE_KEY)
+    if (existing) return existing
+    const fresh = crypto.randomUUID()
+    sessionStorage.setItem(HOST_INSTANCE_KEY, fresh)
+    return fresh
+  } catch {
+    if (!memoryInstanceId) memoryInstanceId = crypto.randomUUID()
+    return memoryInstanceId
+  }
+}
+
 // m11: sessionStorage can throw (Safari private mode / security settings) —
 // fall back to an in-memory value so the unlocked panel survives within the
 // tab instead of silently forgetting the code.
@@ -51,7 +72,12 @@ async function callFn(
   body: Record<string, unknown>,
   headers: Record<string, string> = {},
 ): Promise<HostOpResponse> {
-  const { data, error } = await supabase.functions.invoke('host-op', { headers, body })
+  // Every call carries the instance id: the server's host-code lockout is
+  // per-instance (#13), so the bucket must exist even for the verify path.
+  const { data, error } = await supabase.functions.invoke('host-op', {
+    headers: { 'x-host-instance': hostInstanceId(), ...headers },
+    body,
+  })
   if (error) {
     // FunctionsHttpError carries the function's JSON error body in `context`.
     const ctx = (error as { context?: { json?: () => Promise<HostOpResponse> } }).context
@@ -89,6 +115,30 @@ export async function castVote(
   await callFn(supabase, { action: 'cast-vote', ...vote })
 }
 
+// M6/#11: closing a vote bonus is ONE server-side transaction — the
+// `close-vote` action calls the `close_vote(bonus uuid)` SQL function, which
+// tallies, awards the plurality winner, and deactivates atomically. The UI
+// never decides the award from a local tally (a paging error previously read
+// as "zero votes" and closed without awarding).
+export interface CloseVoteResult {
+  awarded: boolean
+  reason?: string
+  submissionId?: string
+  teamId?: string
+  votes?: number
+}
+
+export async function closeVote(supabase: Supabase, bonusId: string): Promise<CloseVoteResult> {
+  const res = await invoke(supabase, 'close-vote', { bonusId })
+  return {
+    awarded: Boolean(res.awarded),
+    reason: typeof res.reason === 'string' ? res.reason : undefined,
+    submissionId: typeof res.submissionId === 'string' ? res.submissionId : undefined,
+    teamId: typeof res.teamId === 'string' ? res.teamId : undefined,
+    votes: typeof res.votes === 'number' ? res.votes : undefined,
+  }
+}
+
 // Player action: joining claims a roster person onto a team through the
 // `claim-player` action — anon UPDATE(team_id) on people is revoked. Server
 // contract: 409 when the person is already on another team; re-claiming the
@@ -117,7 +167,7 @@ export async function claimPlayer(
 export async function verifyHostCode(supabase: Supabase, candidate: string): Promise<boolean> {
   try {
     const { error } = await supabase.functions.invoke('host-op', {
-      headers: { 'x-host-code': candidate },
+      headers: { 'x-host-instance': hostInstanceId(), 'x-host-code': candidate },
       body: { action: 'ping' },
     })
     return !error

@@ -11,14 +11,17 @@ realtime.
 POST { tick: 15 | 30 | 45 | 60 | 75 | "over" | "watch" }
 ```
 
-The payload is **only** `{ tick }`. Standings are computed server-side (C6):
-the function reads teams/tasks/submissions/bonuses/awards with the service
-role and applies the same rules as the client scoreboard — earliest approved
-submission per (team, task), decay honoring the CURRENT configured limits
-(soft/hard from `game_state`, M19), sweep bonuses from the locked formula,
-stored awards, and computed first_team winners not already persisted. Any
-client-sent `standings` field is ignored — untrusted payloads never reach the
-prompt (C6/C18).
+The payload is **only** `{ tick }`. Standings are computed server-side (C6,
+re-review #21): the function reads teams/tasks/submissions/bonuses/awards with
+the service role — **keyset-paged** (`_shared/paged.ts`), so no server
+max-rows cap can truncate the inputs (#22) — and scores them with the
+**VENDORED canonical client modules** (`_shared/scoring.ts` +
+`_shared/bonuses.ts`, copied from `src/lib` — keep in sync, see their header
+comments). That guarantees identical numbers with the client scoreboard,
+including voided-award handling and full microsecond timestamp ordering; the
+old hand-ported mirror (which drifted: 160/85 vs the client's 135/60) is
+gone. Any client-sent `standings` field is still ignored — untrusted payloads
+never reach the prompt (C6/C18).
 
 ## Scheduler (tick-watch)
 

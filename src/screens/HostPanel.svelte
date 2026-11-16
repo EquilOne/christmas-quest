@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { colorHex, colorName, type CategoryRow, type TaskRow, type TeamRow } from '../lib/config'
+  import { colorHex, colorName, DIFFICULTY_POINTS, type CategoryRow, type TaskRow, type TeamRow } from '../lib/config'
   import type { Supabase } from '../lib/supabase'
   import type { Database } from '../lib/database.types'
   import { session } from '../lib/session.svelte'
@@ -37,11 +37,12 @@
     deleteTask,
     replaceTasks,
     setFreeNames,
+    closeVote,
   } from '../lib/host'
   import { mediaPublicUrl, type MediaRow } from '../lib/feed'
   import { untrack } from 'svelte'
   import { DEFAULT_LIMITS, elapsedMinutes } from '../lib/game'
-  import { pagedAll } from '../lib/paged'
+  import { pagedAll, tableOrder } from '../lib/paged'
   import type { BonusAwardRow, BonusRow, ScoreboardData, SubmissionRow } from '../lib/scoring'
   import {
     compressImage,
@@ -227,13 +228,13 @@
       return
     }
     let alive = true
-    void pagedAll<MediaRow>(() =>
-      supabase
-        .from('media')
-        .select('*')
-        .in('submission_id', ids)
-        .order('created_at', { ascending: true })
-        .order('id'),
+    void pagedAll<MediaRow>(
+      () =>
+        supabase
+          .from('media')
+          .select('*')
+          .in('submission_id', ids),
+      tableOrder('media'),
     ).then((res) => {
       if (!alive) return
       const map = new Map<string, Media[]>()
@@ -355,45 +356,48 @@
   const doToggleVoting = (b: BonusRow) =>
     wrap(async () => {
       if (b.active) {
-        // Closing auto-awards the plurality winner (tie: earliest submission).
-        const { data: votes } = await pagedAll<VoteRow>(() =>
-          supabase
-            .from('bonus_votes')
-            .select('*')
-            .eq('bonus_id', b.id)
-            .order('created_at', { ascending: true })
-            .order('id'),
-        )
-        const tally = new Map<string, number>()
-        for (const v of votes) {
-          tally.set(v.submission_id, (tally.get(v.submission_id) ?? 0) + 1)
-        }
-        if (tally.size === 0) {
-          await updateBonus(supabase, b.id, { active: false })
-          onChanged()
-          notice = 'Voting closed — no votes cast, no award.'
-          return
-        }
-        const max = Math.max(...tally.values())
-        const top = [...tally.entries()].filter(([, n]) => n === max).map(([id]) => id)
-        const winner = submissions
-          .filter((s) => top.includes(s.id) && s.status === 'approved')
-          .sort((a, c) => a.created_at.localeCompare(c.created_at))[0]
-        if (!winner) {
-          error = "Can't determine the winner — award it manually."
-          return
+        // Non-authoritative preview tally for the confirm dialog only — the
+        // award decision itself is the server's close_vote transaction (#11).
+        let preview: string | null = null
+        try {
+          const { data: votes } = await pagedAll<VoteRow>(
+            () =>
+              supabase
+                .from('bonus_votes')
+                .select('*')
+                .eq('bonus_id', b.id),
+            tableOrder('bonus_votes'),
+          )
+          const tally = new Map<string, number>()
+          for (const v of votes) {
+            tally.set(v.submission_id, (tally.get(v.submission_id) ?? 0) + 1)
+          }
+          if (tally.size > 0) {
+            const max = Math.max(...tally.values())
+            const top = [...tally.entries()].filter(([, n]) => n === max).map(([id]) => id)
+            const previewWinner = submissions
+              .filter((s) => top.includes(s.id) && s.status === 'approved')
+              .sort((a, c) => a.created_at.localeCompare(c.created_at))[0]
+            if (previewWinner) {
+              preview = `Winner: ${teamLabel(previewWinner.team_id)} (${max} vote${max === 1 ? '' : 's'})`
+            }
+          }
+        } catch {
+          // Preview is best-effort; closing still goes through the server.
         }
         if (
           !confirm(
-            `Close voting on “${b.name}”?\nWinner: ${teamLabel(winner.team_id)} (${max} vote${max === 1 ? '' : 's'})`,
+            `Close voting on “${b.name}”?\n${preview ?? 'The plurality winner is awarded automatically (tie: earliest submission).'}`,
           )
         ) {
           return
         }
-        await updateBonus(supabase, b.id, { active: false })
-        await awardBonus(supabase, { bonusId: b.id, teamId: winner.team_id, submissionId: winner.id })
+        // M6: tally + award + deactivate happen in ONE server transaction.
+        const result = await closeVote(supabase, b.id)
         onChanged()
-        notice = `Voting closed — ${teamLabel(winner.team_id)} wins “${b.name}”.`
+        notice = result.awarded
+          ? `Voting closed — ${teamLabel(result.teamId!)} wins “${b.name}” (${result.votes} vote${result.votes === 1 ? '' : 's'}).`
+          : 'Voting closed — no votes cast, no award.'
       } else {
         if (!confirm(`Open voting on “${b.name}”?`)) return
         await updateBonus(supabase, b.id, { active: true })
@@ -520,14 +524,15 @@
   )
 
   // -------------------------------------------------------------------------
-  // Task editor (m10) + difficulty/points coupling (C15).
-  // Changing difficulty sets the canonical points (10/25/50) unless the
-  // custom-points toggle is on — that decoupling is explicit, so a "hard"
-  // task can never silently submit with easy points.
+  // Task editor (m10) + difficulty/points coupling (C15/#24).
+  // Changing difficulty sets the CONFIGURED canonical points (config/game.json
+  // via lib/config — never literals) unless the custom-points toggle is on —
+  // that decoupling is explicit, so a "hard" task can never silently submit
+  // with easy points.
   // Server contract: needs a host-op `update-task { taskId, patch }` action
   // (no anon UPDATE on tasks).
   // -------------------------------------------------------------------------
-  const DIFFICULTY_POINTS: Record<string, number> = { easy: 10, medium: 25, hard: 50 }
+  // DIFFICULTY_POINTS is imported from lib/config (configured values).
 
   interface TaskEdit {
     title: string
@@ -549,7 +554,7 @@
         category: t.category,
         difficulty: t.difficulty,
         points: t.points,
-        customPoints: ![10, 25, 50].includes(t.points),
+        customPoints: !Object.values(DIFFICULTY_POINTS).includes(t.points),
         dirty: false,
       }
     )
@@ -989,10 +994,24 @@
   let taskDesc = $state('')
   let taskCategory = $state('')
   let taskDifficulty = $state<'easy' | 'medium' | 'hard'>('easy')
-  let taskPoints = $state(10)
+  let taskPoints = $state(DIFFICULTY_POINTS.easy)
+  let taskCustomPoints = $state(false)
   let taskLat = $state('')
   let taskLng = $state('')
   let tasksJson = $state('')
+
+  // #24: difficulty drives the CONFIGURED points unless custom points is on —
+  // a "hard" task can never silently submit with easy points.
+  function setNewTaskDifficulty(difficulty: 'easy' | 'medium' | 'hard'): void {
+    taskDifficulty = difficulty
+    if (!taskCustomPoints) taskPoints = DIFFICULTY_POINTS[difficulty]
+  }
+
+  function setNewTaskCustomPoints(custom: boolean): void {
+    taskCustomPoints = custom
+    // Re-coupling snaps points back to the difficulty's configured value.
+    if (!custom) taskPoints = DIFFICULTY_POINTS[taskDifficulty]
+  }
 
   const doCreateTask = wrap(async () => {
     if (!taskTitle.trim() || !taskCategory) {
@@ -1006,12 +1025,17 @@
       return
     }
     const title = taskTitle.trim()
+    const points = Number(taskPoints)
+    if (!Number.isInteger(points) || points < 0 || points > 1000) {
+      error = 'Points must be a whole number between 0 and 1000.'
+      return
+    }
     await createTask(supabase, {
       title,
       description: taskDesc.trim(),
       category: taskCategory,
       difficulty: taskDifficulty,
-      points: Number(taskPoints) || 0,
+      points,
       lat,
       lng,
     })
@@ -1019,6 +1043,9 @@
     taskDesc = ''
     taskLat = ''
     taskLng = ''
+    taskDifficulty = 'easy'
+    taskPoints = DIFFICULTY_POINTS.easy
+    taskCustomPoints = false
     onChanged()
     notice = `Task “${title}” added.`
   })
@@ -1422,12 +1449,28 @@
             <option value={c.name}>{c.name}</option>
           {/each}
         </select>
-        <select bind:value={taskDifficulty}>
-          <option value="easy">easy (10)</option>
-          <option value="medium">medium (25)</option>
-          <option value="hard">hard (50)</option>
+        <select value={taskDifficulty} onchange={(e) => setNewTaskDifficulty((e.target as HTMLSelectElement).value as 'easy' | 'medium' | 'hard')}>
+          <option value="easy">easy ({DIFFICULTY_POINTS.easy})</option>
+          <option value="medium">medium ({DIFFICULTY_POINTS.medium})</option>
+          <option value="hard">hard ({DIFFICULTY_POINTS.hard})</option>
         </select>
-        <input class="order-input" type="number" min="0" max="1000" bind:value={taskPoints} aria-label="Points" />
+        <input
+          class="order-input"
+          type="number"
+          min="0"
+          max="1000"
+          bind:value={taskPoints}
+          disabled={!taskCustomPoints}
+          aria-label="Points"
+        />
+        <label class="custom-points">
+          <input
+            type="checkbox"
+            checked={taskCustomPoints}
+            onchange={(e) => setNewTaskCustomPoints((e.target as HTMLInputElement).checked)}
+          />
+          <span class="muted tiny">custom</span>
+        </label>
       </div>
       <div class="setup-row">
         <input type="text" inputmode="decimal" placeholder="Lat (optional)" bind:value={taskLat} />
@@ -1551,9 +1594,9 @@
                   onchange={(e) =>
                     setTaskDifficulty(t.id, (e.target as HTMLSelectElement).value as 'easy' | 'medium' | 'hard')}
                 >
-                  <option value="easy">easy (10)</option>
-                  <option value="medium">medium (25)</option>
-                  <option value="hard">hard (50)</option>
+                  <option value="easy">easy ({DIFFICULTY_POINTS.easy})</option>
+                  <option value="medium">medium ({DIFFICULTY_POINTS.medium})</option>
+                  <option value="hard">hard ({DIFFICULTY_POINTS.hard})</option>
                 </select>
               </div>
               <div class="two-col">

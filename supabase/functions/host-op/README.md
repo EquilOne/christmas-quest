@@ -8,9 +8,24 @@ contains either — the host panel authenticates by sending the host code in the
 
 - **Host code strength**: choose a code of **≥12 characters** (mixed case +
   digits). It is the only barrier on every host action.
-- **Host-code throttle (M2)**: failed host-code attempts share the global
-  rate-limit primitive — **10 fails/min trips a 60s lockout for ALL host
-  actions** (`host-code-fail` key in the `rate_limit` table).
+- **Host-code lockout (M2, redesigned per re-review #13)**: buckets are
+  **per browser instance** (`x-host-instance` id sent by the client) in the
+  `host_lockout` table. The code is compared **first** — a correct code always
+  succeeds (**exempt-success**) and clears its bucket, so bad attempts from
+  elsewhere can never lock the real host out. Wrong attempts increment an
+  **atomic** counter (`record_host_failure`: one
+  `INSERT … ON CONFLICT … RETURNING` statement, no read-then-write race) with
+  **exponential backoff** after **20 failures** (doubling, capped at 10
+  minutes), and the counter **auto-expires after 10 clean minutes**.
+- **Residual DoS exposure (documented honestly)**: the bucket key is
+  client-supplied and untrusted — it only partitions buckets, it does not
+  authenticate anyone. An attacker can rotate fake instance ids to evade the
+  per-instance backoff; the **global 120 coded requests/min** cap
+  (`host-code-requests` in `rate_limit`) is what actually bounds brute force
+  (a ≥12-char code at ~2 guesses/s is infeasible, but the cap is a shared
+  bucket: a flood of host-shaped requests can delay the host panel for up to
+  a minute at a time). The free-name and vote paths remain global-bucket
+  rate-limited (below) and are similarly floodable.
 - **Rate limiting (M1)**: limits are **global per minute-bucket**, stored in
   the `rate_limit` table with an atomic upsert (`consume_rate_limit` SQL
   function). `X-Forwarded-For` is client-supplied and is **never trusted** —
@@ -62,9 +77,13 @@ claims), `clock-stop`, `set-limits`, `insert-bonus`, `update-bonus`,
 - `award-bonus` / `award-computed` (C12): validate the submission is
   **approved**, belongs to the **award's team**, the bonus rule type matches
   (vote bonuses can only award their own task's submissions; sweeps are never
-  stored — DB trigger backs this), and the **first_team n-limit**
-  (`config.n`, default 1; M16 semantics: one winner per `task_ids` entry with
-  teams deduping across entries — the count cap is compatible).
+  stored — DB trigger backs this), and the **first_team winner cap** —
+  CANONICAL task_ids semantics (#10): with `task_ids` configured there is ONE
+  winner per entry (earliest non-already-winning team, teams dedupe across
+  entries), so the stored-award cap is `task_ids.length`; without `task_ids`
+  the cap is `config.n` (default 1). The client scoreboard computes and
+  displays exactly these counts (vendored `_shared/bonuses.ts` documents the
+  same rule).
 - `insert-bonus` / `update-bonus` for vote bonuses (M9): `config.task_id`
   must exist in `tasks`, `config.judged` must be a boolean, `config.tiebreak`
   must be `earliest` or `latest`.

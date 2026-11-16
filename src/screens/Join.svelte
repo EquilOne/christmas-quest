@@ -2,7 +2,7 @@
   import { ROSTER, type TeamInfo } from '../lib/config'
   import { joinTeam } from '../lib/join'
   import { createPerson } from '../lib/host'
-  import { pagedAll } from '../lib/paged'
+  import { pagedAll, tableOrder } from '../lib/paged'
   import type { Supabase } from '../lib/supabase'
 
   let { supabase, onjoined }: { supabase: Supabase; onjoined: (team: TeamInfo, personName: string) => void } = $props()
@@ -37,19 +37,13 @@
     rosterLoading = true
     rosterError = false
     const [peopleRes, pairsRes, gsRes] = await Promise.all([
-      pagedAll<{ id: string; name: string }>(() =>
-        supabase
-          .from('people')
-          .select('id, name')
-          .order('created_at', { ascending: true })
-          .order('name'),
+      pagedAll<{ id: string; name: string }>(
+        () => supabase.from('people').select('id, name'),
+        tableOrder('people'),
       ),
-      pagedAll<{ person_a: string; person_b: string }>(() =>
-        supabase
-          .from('player_pairs')
-          .select('person_a, person_b')
-          .order('created_at', { ascending: true })
-          .order('id'),
+      pagedAll<{ person_a: string; person_b: string }>(
+        () => supabase.from('player_pairs').select('person_a, person_b, created_at, id'),
+        tableOrder('player_pairs'),
       ),
       supabase.from('game_state').select('allow_free_names').limit(1).maybeSingle(),
     ])

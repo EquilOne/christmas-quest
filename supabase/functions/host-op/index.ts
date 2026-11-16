@@ -164,9 +164,9 @@ async function assertAwardsBeforeHardStop(
 // ---------------------------------------------------------------------------
 // C12: award validation shared by award-bonus and award-computed. A stored
 // award must reference an approved submission owned by the award's team; vote
-// bonuses may only award their own task's submissions; first_team honors its
-// n-limit (M16: one winner per task_ids entry, teams dedupe across entries —
-// the count-based cap below is compatible with that computation).
+// bonuses may only award their own task's submissions; first_team honors the
+// #10 canonical cap (one winner per task_ids entry when task_ids is set, else
+// config.n winners).
 // ---------------------------------------------------------------------------
 async function validateAward(
   admin: SupabaseClient,
@@ -208,13 +208,26 @@ async function validateAward(
     }
   }
 
-  // n-limit: at most n stored awards per first_team bonus (config.n, default 1).
+  // n-limit (#10, CANONICAL task_ids semantics): with task_ids configured the
+  // cap is ONE winner per task_ids entry (earliest non-already-winning team,
+  // teams dedupe across entries — same computation as the client scoreboard
+  // and the vendored _shared/bonuses.ts), so the stored-award cap is
+  // task_ids.length, NOT config.n. Without task_ids the whole task set is one
+  // pool of config.n winners.
   if (bonus.rule_type === 'first_team') {
-    const nRaw = Number((bonus.config as { n?: unknown } | null)?.n ?? 1)
+    const cfg = bonus.config as { n?: unknown; task_ids?: unknown } | null
+    const taskIds = Array.isArray(cfg?.task_ids) ? (cfg!.task_ids as string[]) : null
+    const nRaw = Number(cfg?.n ?? 1)
     const n = Number.isFinite(nRaw) && nRaw >= 1 ? Math.floor(nRaw) : 1
+    const cap = taskIds && taskIds.length > 0 ? taskIds.length : n
     const existing = existingCounts.get(a.bonusId) ?? 0
-    if (existing >= n) {
-      return fail(`first_team bonus already has its ${n} winner(s)`, 409)
+    if (existing >= cap) {
+      return fail(
+        taskIds
+          ? `first_team bonus already has its ${cap} task_ids winner(s)`
+          : `first_team bonus already has its ${n} winner(s)`,
+        409,
+      )
     }
     existingCounts.set(a.bonusId, existing + 1)
   }
@@ -262,7 +275,7 @@ async function validateVoteConfig(
   return null
 }
 
-// M1/M2: durable global rate limiting backed by the rate_limit table (atomic
+// M1: durable global rate limiting backed by the rate_limit table (atomic
 // per-key upsert in the DB). X-Forwarded-For is client-supplied and never
 // trusted, so limits are global per tick bucket, not per claimed IP.
 async function consumeLimit(
@@ -280,19 +293,37 @@ async function consumeLimit(
   return data === true
 }
 
-async function limitExceeded(
-  admin: SupabaseClient,
-  key: string,
-  max: number,
-  windowSecs: number,
-): Promise<boolean> {
-  const { data, error } = await admin.rpc('rate_limit_exceeded', {
+// #13: host-code lockout — per-instance buckets with exempt-success and
+// exponential backoff, backed by the host_lockout table (migration
+// 20261221000001). The bucket key is the caller's untrusted x-host-instance
+// id: anonymous bad attempts from other instances/browsers can never fill
+// THIS instance's bucket, and a correct code always succeeds and clears the
+// bucket. A global per-minute cap (M1 primitive) stays as the brute-force
+// floor — see README for the honest residual exposure.
+const HOST_FAIL_THRESHOLD = 20
+const HOST_FAIL_EXPIRY_SECS = 600 // 10 clean minutes resets the counter
+const HOST_MAX_BACKOFF_SECS = 600
+
+// One atomic statement in SQL (INSERT ... ON CONFLICT ... RETURNING): the
+// failure count, its 10-minute clean-window expiry, and the exponential
+// backoff all advance together — no read-then-write race can slip through.
+// Returns true when this failure armed/re-armed the instance's backoff.
+async function recordHostFailure(admin: SupabaseClient, key: string): Promise<boolean> {
+  const { data, error } = await admin.rpc('record_host_failure', {
     p_key: key,
-    p_max: max,
-    p_window_secs: windowSecs,
+    p_threshold: HOST_FAIL_THRESHOLD,
+    p_expiry_secs: HOST_FAIL_EXPIRY_SECS,
+    p_max_backoff_secs: HOST_MAX_BACKOFF_SECS,
   })
   if (error) throw new Error(error.message)
-  return data === true
+  return data === true // true = this failure (re)armed the lockout
+}
+
+// Exempt-success: a correct code clears its bucket so accumulated failures
+// (from earlier bad attempts on this instance) never punish the real host.
+async function clearHostFailures(admin: SupabaseClient, key: string): Promise<void> {
+  const { error } = await admin.rpc('clear_host_failures', { p_key: key })
+  if (error) throw new Error(error.message)
 }
 
 Deno.serve(async (req) => {
@@ -318,15 +349,27 @@ Deno.serve(async (req) => {
       body.action === 'cast-vote' || body.action === 'claim-player'
     if (!isPlayerAction || (body.action === 'create-person' && presentedCode.length > 0)) {
       if (!HOST_CODE) return fail('Server misconfigured: HOST_CODE secret not set', 500)
-      // M2: shared global lockout — 10 failed host-code attempts per minute
-      // trip a 60s lockout for ALL host actions.
-      if (await limitExceeded(admin, 'host-code-fail', 10, 60)) {
-        return fail('Too many failed attempts — host panel locked for a minute', 429)
+      // #13: the code is checked FIRST — a correct code always succeeds
+      // (exempt-success) and clears its bucket, so anonymous bad attempts can
+      // never lock the real host out. Wrong attempts advance a per-INSTANCE
+      // lockout bucket (keyed by the untrusted x-host-instance id, which only
+      // partitions buckets) with exponential backoff. The global minute-cap
+      // below is the brute-force floor bounding instance-rotating attacks —
+      // residual exposure is documented in the README.
+      const lockKey = `host-lock:${req.headers.get('x-host-instance') ?? 'unknown'}`
+      // Global spam/brute-force floor (M1 primitive): 120 coded requests/min
+      // across ALL instances. Normal host-panel use is far below this.
+      if (!(await consumeLimit(admin, 'host-code-requests', 120, 60))) {
+        return fail('Too many host requests — try again in a minute', 429)
       }
       if (!hostCodeMatches(presentedCode)) {
-        await consumeLimit(admin, 'host-code-fail', 10, 60)
-        return fail('Invalid host code', 401)
+        const locked = await recordHostFailure(admin, lockKey)
+        return fail(
+          locked ? 'Too many failed attempts — try again in a few minutes' : 'Invalid host code',
+          locked ? 429 : 401,
+        )
       }
+      await clearHostFailures(admin, lockKey)
     }
 
     switch (body.action) {

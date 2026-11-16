@@ -18,6 +18,7 @@ interface GameJson {
   roster?: string[]
   pairs?: PairConfig[]
   teams?: { join_code: string; color: string; name: string | null }[]
+  difficultyPoints?: { easy?: number; medium?: number; hard?: number }
 }
 
 // App-level fallback only — the runtime source is the `people`/`teams`/
@@ -31,6 +32,17 @@ export const PAIRS: PairConfig[] = json.pairs ?? []
 export const TEAMS: { join_code: string; color: string; name: string | null }[] = json.teams ?? []
 
 export const CONFIG_LOADED = ROSTER.length > 0 && TEAMS.length > 0
+
+// Configured canonical points per difficulty (#24/#3): task forms default the
+// points field from this, never from literals — overriding it requires the
+// explicit custom-points toggle. Seeded defaults live in config/game.json.
+export type Difficulty = 'easy' | 'medium' | 'hard'
+
+export const DIFFICULTY_POINTS: Record<Difficulty, number> = {
+  easy: json.difficultyPoints?.easy ?? 10,
+  medium: json.difficultyPoints?.medium ?? 25,
+  hard: json.difficultyPoints?.hard ?? 50,
+}
 
 const COLOR_MAP: Record<string, string> = {
   red: '#c0392b',

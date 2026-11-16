@@ -18,7 +18,7 @@
     type GameLimits,
     type GameState,
   } from '../lib/game'
-  import { pagedAll } from '../lib/paged'
+  import { pagedAll, tableOrder } from '../lib/paged'
   import type { Supabase } from '../lib/supabase'
   import HostPanel from './HostPanel.svelte'
 
@@ -110,42 +110,17 @@
 
   async function load() {
     loadError = null
+    // Keyset paging (see lib/paged.ts); order specs come from tableOrder —
+    // people/tasks/bonuses have no created_at column (#16).
     const [teamsRes, tasksRes, subsRes, bonusesRes, awardsRes, peopleRes] = await Promise.all([
-      pagedAll<TeamRow>(() =>
-        supabase.from('teams')
-          .select('*')
-          .order('created_at', { ascending: true })
-          .order('id')
-      ),
-      pagedAll<TaskRow>(() =>
-        supabase.from('tasks')
-          .select('*')
-          .order('created_at', { ascending: true })
-          .order('id')
-      ),
-      pagedAll<SubmissionRow>(() =>
-        supabase.from('submissions')
-          .select('*')
-          .order('created_at', { ascending: true })
-          .order('id')
-      ),
-      pagedAll<BonusRow>(() =>
-        supabase.from('bonuses')
-          .select('*')
-          .order('created_at', { ascending: true })
-          .order('id')
-      ),
-      pagedAll<BonusAwardRow>(() =>
-        supabase.from('bonus_awards')
-          .select('*')
-          .order('awarded_at', { ascending: true })
-          .order('id')
-      ),
+      pagedAll<TeamRow>(() => supabase.from('teams').select('*'), tableOrder('teams')),
+      pagedAll<TaskRow>(() => supabase.from('tasks').select('*'), tableOrder('tasks')),
+      pagedAll<SubmissionRow>(() => supabase.from('submissions').select('*'), tableOrder('submissions')),
+      pagedAll<BonusRow>(() => supabase.from('bonuses').select('*'), tableOrder('bonuses')),
+      pagedAll<BonusAwardRow>(() => supabase.from('bonus_awards').select('*'), tableOrder('bonus_awards')),
       pagedAll<{ id: string; name: string; team_id: string | null }>(() =>
-        supabase.from('people')
-          .select('id, name, team_id')
-          .order('created_at', { ascending: true })
-          .order('id')
+        supabase.from('people').select('id, name, team_id'),
+        tableOrder('people'),
       ),
     ])
     const failed = [teamsRes, tasksRes, subsRes, bonusesRes, awardsRes, peopleRes].find(
