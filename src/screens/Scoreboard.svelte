@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import { colorName, colorHex, type TeamRow } from '../lib/config'
   import {
     computeScoreboard,
@@ -9,7 +10,15 @@
     type SubmissionRow,
     type TaskRow,
   } from '../lib/scoring'
-  import { elapsedMinutes, fmtCountdown, getGameStart, getGameLimits, type GameLimits } from '../lib/game'
+  import {
+    elapsedMinutes,
+    fmtCountdown,
+    getGameState,
+    subscribeGameState,
+    type GameLimits,
+    type GameState,
+  } from '../lib/game'
+  import { pagedAll } from '../lib/paged'
   import type { Supabase } from '../lib/supabase'
   import HostPanel from './HostPanel.svelte'
 
@@ -21,29 +30,25 @@
   // home, P-1448).
   let { supabase }: { supabase: Supabase } = $props()
 
-  interface PersonRow {
-    id: string
-    name: string
-    team_id: string | null
-  }
-
   let teams = $state<TeamRow[]>([])
   let tasks = $state<TaskRow[]>([])
   let submissions = $state<SubmissionRow[]>([])
   let bonuses = $state<BonusRow[]>([])
   let bonusAwards = $state<BonusAwardRow[]>([])
-  let people = $state<PersonRow[]>([])
+  let people = $state<{ id: string; name: string; team_id: string | null }[]>([])
   let gameStart = $state<number | null>(null)
+  let endedAt = $state<number | null>(null)
   let limits = $state<GameLimits | null>(null)
-  let ended = $state(false)
+  let clockError = $state(false)
   let loading = $state(true)
   let loadError = $state<string | null>(null)
   let expanded = $state<Set<string>>(new Set())
   let now = $state(Date.now())
 
+  const ended = $derived(endedAt !== null)
   const minutes = $derived(elapsedMinutes(gameStart, now))
   const scoreboard = $derived(
-    computeScoreboard({ teams, tasks, submissions, bonuses, bonusAwards, gameStart, limits }),
+    computeScoreboard({ teams, tasks, submissions, bonuses, bonusAwards, gameStart, endedAt, limits }),
   )
   const ranked = $derived(rankScores(scoreboard.scores))
 
@@ -65,6 +70,12 @@
     return () => clearInterval(t)
   })
 
+  // m7: the debounced refetch timer must not outlive the screen.
+  onDestroy(() => {
+    if (refreshTimer) clearTimeout(refreshTimer)
+    refreshTimer = null
+  })
+
   let refreshTimer: ReturnType<typeof setTimeout> | null = null
   function scheduleRefresh() {
     if (refreshTimer) return
@@ -74,7 +85,11 @@
     }, 400)
   }
 
+  // C17: like the feed, the scoreboard resyncs a full snapshot after any
+  // reconnect — realtime events missed while offline must not be lost. Events
+  // racing the in-flight load self-heal: every event schedules a full refetch.
   $effect(() => {
+    let everSubscribed = false
     const channel = supabase
       .channel('scoreboard-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, scheduleRefresh)
@@ -82,7 +97,12 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bonuses' }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'people' }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, scheduleRefresh)
-      .subscribe()
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          if (everSubscribed) scheduleRefresh()
+          everSubscribed = true
+        }
+      })
     return () => {
       void supabase.removeChannel(channel)
     }
@@ -91,12 +111,42 @@
   async function load() {
     loadError = null
     const [teamsRes, tasksRes, subsRes, bonusesRes, awardsRes, peopleRes] = await Promise.all([
-      supabase.from('teams').select('*'),
-      supabase.from('tasks').select('*'),
-      supabase.from('submissions').select('*'),
-      supabase.from('bonuses').select('*'),
-      supabase.from('bonus_awards').select('*'),
-      supabase.from('people').select('id, name, team_id'),
+      pagedAll<TeamRow>(() =>
+        supabase.from('teams')
+          .select('*')
+          .order('created_at', { ascending: true })
+          .order('id')
+      ),
+      pagedAll<TaskRow>(() =>
+        supabase.from('tasks')
+          .select('*')
+          .order('created_at', { ascending: true })
+          .order('id')
+      ),
+      pagedAll<SubmissionRow>(() =>
+        supabase.from('submissions')
+          .select('*')
+          .order('created_at', { ascending: true })
+          .order('id')
+      ),
+      pagedAll<BonusRow>(() =>
+        supabase.from('bonuses')
+          .select('*')
+          .order('created_at', { ascending: true })
+          .order('id')
+      ),
+      pagedAll<BonusAwardRow>(() =>
+        supabase.from('bonus_awards')
+          .select('*')
+          .order('awarded_at', { ascending: true })
+          .order('id')
+      ),
+      pagedAll<{ id: string; name: string; team_id: string | null }>(() =>
+        supabase.from('people')
+          .select('id, name, team_id')
+          .order('created_at', { ascending: true })
+          .order('id')
+      ),
     ])
     const failed = [teamsRes, tasksRes, subsRes, bonusesRes, awardsRes, peopleRes].find(
       (r) => r.error,
@@ -104,17 +154,23 @@
     if (failed) {
       loadError = "Couldn't load the scoreboard. Check your connection and try again."
     } else {
-      teams = teamsRes.data ?? []
-      tasks = tasksRes.data ?? []
-      submissions = subsRes.data ?? []
-      bonuses = bonusesRes.data ?? []
-      bonusAwards = awardsRes.data ?? []
-      people = peopleRes.data ?? []
+      teams = teamsRes.data
+      tasks = tasksRes.data
+      submissions = subsRes.data
+      bonuses = bonusesRes.data
+      bonusAwards = awardsRes.data
+      people = peopleRes.data
     }
-    gameStart = await getGameStart(supabase)
-    limits = await getGameLimits(supabase)
-    const gs = await supabase.from('game_state').select('ended_at').limit(1).maybeSingle()
-    ended = Boolean(gs.data?.ended_at)
+    const gs: GameState = await getGameState(supabase)
+    if (gs.status === 'error') {
+      // C21: keep the last known good clock state, flag unavailable.
+      clockError = true
+    } else {
+      clockError = false
+      gameStart = gs.gameStart
+      endedAt = gs.endedAt
+      limits = gs.limits
+    }
     loading = false
   }
 
@@ -129,14 +185,18 @@
 
   function minutesLabel(m: number | null): string {
     if (m == null) return 'full points'
-    if (m <= 60) return `${Math.floor(m)} min`
+    // M15: a line past the hard limit scores 0 and says so, not "decayed".
+    if (limits && m >= limits.hard) return 'past the limit'
+    if (limits && m <= limits.soft) return `${Math.floor(m)} min`
     return `${Math.floor(m)} min (decayed)`
   }
 </script>
 
 <header class="header">
   <h1>🏆 Scoreboard</h1>
-  {#if ended}
+  {#if clockError}
+    <p class="status muted">⚠️ Clock unavailable — showing last known state</p>
+  {:else if ended}
     <p class="status muted">🏁 Game over — final standings</p>
   {:else if gameStart == null}
     <p class="status muted">Game hasn't started yet — points shown at full value</p>

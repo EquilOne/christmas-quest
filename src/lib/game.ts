@@ -1,29 +1,15 @@
 import type { Supabase } from './supabase'
 
-// Game clock: the host panel (separate issue) owns the game start time. Until a
-// clock exists, getGameStart() returns null and all decay/blocking UI hides.
-export async function getGameStart(supabase: Supabase): Promise<number | null> {
-  try {
-    const { data, error } = await supabase
-      .from('game_state')
-      .select('game_start')
-      .order('game_start', { ascending: false })
-      .limit(1)
-      .maybeSingle()
-    if (error || !data?.game_start) return null
-    const t = new Date(data.game_start).getTime()
-    return Number.isFinite(t) ? t : null
-  } catch {
-    return null
-  }
-}
+// Game clock + host-configurable time limits, read from game_state.
+//
+// Fail-closed contract (review C21): a query ERROR is distinct from "not
+// started". getGameState returns status 'error' and the caller must retain its
+// last known good state, show a "clock unavailable" indicator, and disable
+// submissions instead of assuming full points.
 
 export const DECAY_START_MIN = 60
 export const HARD_STOP_MIN = 90
 
-// Time limits are host-configurable (game_state columns, P-1448). These
-// defaults only cover legacy/missing rows — never hardcode 60/90 in scoring
-// logic; read the row instead.
 export interface GameLimits {
   soft: number
   hard: number
@@ -31,27 +17,77 @@ export interface GameLimits {
 
 export const DEFAULT_LIMITS: GameLimits = { soft: DECAY_START_MIN, hard: HARD_STOP_MIN }
 
-export async function getGameLimits(supabase: Supabase): Promise<GameLimits> {
+export interface GameState {
+  gameStart: number | null
+  /** Game end timestamp (host pressed "End game"); ms epoch, null while running. */
+  endedAt: number | null
+  limits: GameLimits
+  status: 'ok' | 'error'
+}
+
+export async function getGameState(supabase: Supabase): Promise<GameState> {
   try {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('game_state')
-      .select('soft_limit_minutes, hard_limit_minutes')
+      .select('game_start, ended_at, soft_limit_minutes, hard_limit_minutes')
       .limit(1)
       .maybeSingle()
+    if (error) return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, status: 'error' }
+    const start = data?.game_start ? new Date(data.game_start).getTime() : NaN
+    const end = data?.ended_at ? new Date(data.ended_at).getTime() : NaN
     const soft = Number(data?.soft_limit_minutes)
     const hard = Number(data?.hard_limit_minutes)
-    if (Number.isFinite(soft) && soft >= 1 && Number.isFinite(hard) && hard >= soft) {
-      return { soft, hard }
+    return {
+      gameStart: Number.isFinite(start) ? start : null,
+      endedAt: Number.isFinite(end) ? end : null,
+      limits:
+        Number.isFinite(soft) && soft >= 1 && Number.isFinite(hard) && hard >= soft
+          ? { soft, hard }
+          : DEFAULT_LIMITS,
+      status: 'ok',
     }
   } catch {
-    // fall through to defaults
+    return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, status: 'error' }
   }
-  return DEFAULT_LIMITS
+}
+
+// Legacy single-purpose readers kept for callers that only want one field.
+export async function getGameStart(supabase: Supabase): Promise<number | null> {
+  return (await getGameState(supabase)).gameStart
+}
+
+export async function getGameLimits(supabase: Supabase): Promise<GameLimits> {
+  return (await getGameState(supabase)).limits
+}
+
+// Realtime subscription to game_state (M12): host clock/limit edits reach
+// TaskList/TaskDetail live instead of on next full load. game_state is in the
+// supabase_realtime publication. Returns an unsubscribe fn.
+export function subscribeGameState(sb: Supabase, onChange: () => void): () => void {
+  const channel = sb
+    .channel('game-state')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, onChange)
+    .subscribe()
+  return () => {
+    void sb.removeChannel(channel)
+  }
 }
 
 export function elapsedMinutes(gameStart: number | null, now: number = Date.now()): number {
   if (!gameStart) return 0
   return Math.max(0, (now - gameStart) / 60000)
+}
+
+// Elapsed play-time used for decay: the clock stops at ended_at (C13) —
+// submissions are scored as if the moment the game ended, never past it.
+export function effectiveMinutes(
+  gameStart: number | null,
+  endedAt: number | null,
+  at: number = Date.now(),
+): number {
+  if (!gameStart) return 0
+  const effective = endedAt != null && at > endedAt ? endedAt : at
+  return Math.max(0, (effective - gameStart) / 60000)
 }
 
 // points = full × (hard − minutes) / (hard − soft), rounded; 0 at ≥hard.

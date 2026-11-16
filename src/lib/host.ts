@@ -7,23 +7,30 @@ import type { Supabase } from './supabase'
 
 const HOST_CODE_KEY = 'csh-host-code'
 
+// m11: sessionStorage can throw (Safari private mode / security settings) —
+// fall back to an in-memory value so the unlocked panel survives within the
+// tab instead of silently forgetting the code.
+let memoryHostCode: string | null = null
+
 export function getHostCode(): string | null {
   try {
-    return sessionStorage.getItem(HOST_CODE_KEY)
+    return sessionStorage.getItem(HOST_CODE_KEY) ?? memoryHostCode
   } catch {
-    return null
+    return memoryHostCode
   }
 }
 
 export function setHostCode(code: string): void {
+  memoryHostCode = code
   try {
     sessionStorage.setItem(HOST_CODE_KEY, code)
   } catch {
-    // Storage unavailable — code stays in memory only.
+    // Memory-only fallback already applied above.
   }
 }
 
 export function clearHostCode(): void {
+  memoryHostCode = null
   try {
     sessionStorage.removeItem(HOST_CODE_KEY)
   } catch {
@@ -68,6 +75,50 @@ async function invoke(supabase: Supabase, action: string, payload: Record<string
 // because RLS blocks anon `submissions.status` updates. No host code needed.
 export async function flagSubmission(supabase: Supabase, submissionId: string): Promise<void> {
   await callFn(supabase, { action: 'flag', submissionId })
+}
+
+// Player action (M7): voting goes through the `cast-vote` host-op action —
+// anon INSERT/UPDATE on bonus_votes is removed, and the action validates the
+// bonus is open, rejects own-team votes, and upserts so a voter can change
+// their vote until the bonus closes. No host code needed. Server contract:
+// host-op action `cast-vote { bonusId, submissionId, voterKey }`.
+export async function castVote(
+  supabase: Supabase,
+  vote: { bonusId: string; submissionId: string; voterKey: string },
+): Promise<void> {
+  await callFn(supabase, { action: 'cast-vote', ...vote })
+}
+
+// Player action: joining claims a roster person onto a team through the
+// `claim-player` action — anon UPDATE(team_id) on people is revoked. Server
+// contract: 409 when the person is already on another team; re-claiming the
+// same person for the same team (resume) succeeds; auto-seating a kid's mom
+// uses the same action.
+export async function claimPlayer(
+  supabase: Supabase,
+  personId: string,
+  teamId: string,
+): Promise<{ ok: boolean; conflict: boolean }> {
+  try {
+    await callFn(supabase, { action: 'claim-player', personId, teamId })
+    return { ok: true, conflict: false }
+  } catch (e) {
+    const message = e instanceof Error ? e.message : ''
+    if (/409|conflict|already/i.test(message)) return { ok: false, conflict: true }
+    return { ok: false, conflict: false }
+  }
+}
+
+// Host action backing the per-task editor (m10/C15). No anon UPDATE on tasks
+// exists, so this needs a host-op `update-task { taskId, patch }` action —
+// SERVER CONTRACT: the server lane must add it (validates patch keys to
+// title/description/category/difficulty/points).
+export async function updateTask(
+  supabase: Supabase,
+  taskId: string,
+  patch: Record<string, unknown>,
+): Promise<void> {
+  await invoke(supabase, 'update-task', { taskId, patch })
 }
 
 // Verify a candidate code without storing it. Caller decides whether to persist.

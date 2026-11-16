@@ -7,6 +7,7 @@
     awardBonus,
     awardComputed,
     approveSubmission,
+    castVote,
     insertBonus,
     rejectSubmission,
     renameTeam,
@@ -15,6 +16,7 @@
     startGameClock,
     stopGameClock,
     updateBonus,
+    updateTask,
     verifyHostCode,
     getHostCode,
     setHostCode,
@@ -23,6 +25,7 @@
   } from '../lib/host'
   import { mediaPublicUrl, type MediaRow } from '../lib/feed'
   import { DEFAULT_LIMITS, elapsedMinutes } from '../lib/game'
+  import { pagedAll } from '../lib/paged'
   import type { BonusAwardRow, BonusRow, ScoreboardData, SubmissionRow } from '../lib/scoring'
   import {
     compressImage,
@@ -135,7 +138,9 @@
   // -------------------------------------------------------------------------
   const doStartClock = wrap(async () => {
     if (
-      !confirm('Start the game clock now? This sets the 60/90-minute timers and cannot be undone.')
+      !confirm(
+        `Start the game clock now? This sets the ${activeLimits.soft}/${activeLimits.hard}-minute timers and cannot be undone.`,
+      )
     ) {
       return
     }
@@ -206,20 +211,23 @@
       return
     }
     let alive = true
-    supabase
-      .from('media')
-      .select('*')
-      .in('submission_id', ids)
-      .then(({ data }) => {
-        if (!alive) return
-        const map = new Map<string, Media[]>()
-        for (const m of (data ?? []) as Media[]) {
-          const list = map.get(m.submission_id)
-          if (list) list.push(m)
-          else map.set(m.submission_id, [m])
-        }
-        flaggedMedia = map
-      })
+    void pagedAll<MediaRow>(() =>
+      supabase
+        .from('media')
+        .select('*')
+        .in('submission_id', ids)
+        .order('created_at', { ascending: true })
+        .order('id'),
+    ).then((res) => {
+      if (!alive) return
+      const map = new Map<string, Media[]>()
+      for (const m of res.data) {
+        const list = map.get(m.submission_id)
+        if (list) list.push(m)
+        else map.set(m.submission_id, [m])
+      }
+      flaggedMedia = map
+    })
     return () => {
       alive = false
     }
@@ -332,12 +340,16 @@
     wrap(async () => {
       if (b.active) {
         // Closing auto-awards the plurality winner (tie: earliest submission).
-        const { data: votes } = await supabase
-          .from('bonus_votes')
-          .select('*')
-          .eq('bonus_id', b.id)
+        const { data: votes } = await pagedAll<VoteRow>(() =>
+          supabase
+            .from('bonus_votes')
+            .select('*')
+            .eq('bonus_id', b.id)
+            .order('created_at', { ascending: true })
+            .order('id'),
+        )
         const tally = new Map<string, number>()
-        for (const v of (votes ?? []) as VoteRow[]) {
+        for (const v of votes) {
           tally.set(v.submission_id, (tally.get(v.submission_id) ?? 0) + 1)
         }
         if (tally.size === 0) {
@@ -463,21 +475,122 @@
         return
       }
     }
-    const { error: voteErr } = await supabase.from('bonus_votes').insert({
-      bonus_id: proxyBonusId,
-      submission_id: proxySubmissionId,
-      voter_key: voter,
+    // M7: votes go through the cast-vote host-op action — anon INSERT on
+    // bonus_votes is removed. The action upserts, so the proxy voter can
+    // change their vote until the bonus closes.
+    await castVote(supabase, {
+      bonusId: proxyBonusId,
+      submissionId: proxySubmissionId,
+      voterKey: voter,
     })
-    if (voteErr) {
-      error = voteErr.message.includes('duplicate')
-        ? `${voter} already voted on this bonus.`
-        : "Couldn't record the vote."
-      return
-    }
     proxyVoter = ''
     proxySubmissionId = ''
     notice = `Vote recorded for ${voter}.`
   })
+
+  // m9: a renamed/deleted task category leaves sweep bonuses pointing at a
+  // category no task uses — surface it instead of silently zeroing sweeps.
+  function sweepMissingCategory(b: BonusRow): string | null {
+    if (b.rule_type !== 'sweep_category') return null
+    const category = (b.config as { category?: unknown } | null)?.category
+    if (typeof category !== 'string') return null
+    return tasks.some((t) => t.category === category) ? null : category
+  }
+
+  const sweepConfigWarnings = $derived(
+    bonuses
+      .map((b) => ({ bonus: b, missing: sweepMissingCategory(b) }))
+      .filter((w) => w.missing !== null),
+  )
+
+  // -------------------------------------------------------------------------
+  // Task editor (m10) + difficulty/points coupling (C15).
+  // Changing difficulty sets the canonical points (10/25/50) unless the
+  // custom-points toggle is on — that decoupling is explicit, so a "hard"
+  // task can never silently submit with easy points.
+  // Server contract: needs a host-op `update-task { taskId, patch }` action
+  // (no anon UPDATE on tasks).
+  // -------------------------------------------------------------------------
+  const DIFFICULTY_POINTS: Record<string, number> = { easy: 10, medium: 25, hard: 50 }
+
+  interface TaskEdit {
+    title: string
+    category: string
+    difficulty: string
+    points: number
+    customPoints: boolean
+    dirty: boolean
+  }
+
+  let taskEdits = $state<Record<string, TaskEdit>>({})
+
+  function taskEdit(taskId: string): TaskEdit | null {
+    const t = taskById.get(taskId)
+    if (!t) return null
+    return (
+      taskEdits[taskId] ?? {
+        title: t.title,
+        category: t.category,
+        difficulty: t.difficulty,
+        points: t.points,
+        customPoints: ![10, 25, 50].includes(t.points),
+        dirty: false,
+      }
+    )
+  }
+
+  function setTaskEdit(taskId: string, patch: Partial<TaskEdit>): void {
+    const cur = taskEdit(taskId)
+    if (!cur) return
+    taskEdits = { ...taskEdits, [taskId]: { ...cur, ...patch, dirty: true } }
+  }
+
+  function setTaskDifficulty(taskId: string, difficulty: string): void {
+    const cur = taskEdit(taskId)
+    if (!cur) return
+    // C15: difficulty drives the points field unless custom points is on.
+    setTaskEdit(taskId, {
+      difficulty,
+      points: cur.customPoints ? cur.points : (DIFFICULTY_POINTS[difficulty] ?? cur.points),
+    })
+  }
+
+  function setTaskCustomPoints(taskId: string, custom: boolean): void {
+    const cur = taskEdit(taskId)
+    if (!cur) return
+    // Re-coupling snaps points back to the difficulty's canonical value.
+    setTaskEdit(taskId, {
+      customPoints: custom,
+      points: custom ? cur.points : (DIFFICULTY_POINTS[cur.difficulty] ?? cur.points),
+    })
+  }
+
+  let openTaskEditorId = $state<string | null>(null)
+
+  const doSaveTask = (taskId: string) =>
+    wrap(async () => {
+      const edit = taskEdit(taskId)
+      if (!edit) return
+      const title = edit.title.trim()
+      if (!title) {
+        error = 'Task title cannot be empty.'
+        return
+      }
+      const points = Number(edit.points)
+      if (!Number.isInteger(points) || points < 0 || points > 500) {
+        error = 'Points must be a whole number between 0 and 500.'
+        return
+      }
+      await updateTask(supabase, taskId, {
+        title,
+        category: edit.category,
+        difficulty: edit.difficulty,
+        points,
+      })
+      taskEdits = { ...taskEdits, [taskId]: { ...edit, dirty: false } }
+      onChanged()
+      notice = `Task “${title}” updated.`
+    })
 
   // -------------------------------------------------------------------------
   // Captain view — captains get their own ops card.
@@ -574,7 +687,7 @@
     subStage = 'Checking video…'
     try {
       const duration = await videoDurationSeconds(f)
-      if (duration > MAX_VIDEO_SECONDS + 0.5) {
+      if (duration > MAX_VIDEO_SECONDS) {
         subError = `That video is ${fmtSeconds(duration)} — trim to ${MAX_VIDEO_SECONDS}s or less.`
       } else if (f.size > MAX_VIDEO_BYTES) {
         subError = 'That video is over 50 MB. Trim it down and retry.'
@@ -594,7 +707,7 @@
       subError = 'Pick a teammate, a task, and a file.'
       return
     }
-    if (gameStart && minutes >= activeLimits.hard) {
+    if (ended || (gameStart && minutes >= activeLimits.hard)) {
       subError = "Time's up — submissions are closed."
       return
     }
@@ -679,7 +792,7 @@
       {#if ended}
         <p class="muted">🏁 Ended.</p>
         <button class="btn btn-danger" type="button" disabled={busy} onclick={doStartClock}>
-          Restart clock (fresh 60/90)
+          Restart clock (fresh {activeLimits.soft}/{activeLimits.hard})
         </button>
       {:else if gameStart == null}
         <p class="muted">Not started. Full points until the clock runs.</p>
@@ -742,7 +855,8 @@
                 <img class="thumb" src={mediaUrl(m)} alt="" />
               {:else}
                 <!-- svelte-ignore a11y_media_has_caption -->
-                <video class="thumb" src={mediaUrl(m)} playsinline></video>
+                <!-- m5: flagged videos play with visible controls, no audio surprise -->
+                <video class="thumb" src={mediaUrl(m)} controls playsinline preload="metadata"></video>
               {/if}
             {/each}
             <div class="flagged-actions">
@@ -872,6 +986,15 @@
     <!-- Add bonus row -->
     <div class="card">
       <h2>➕ Add bonus</h2>
+      {#if sweepConfigWarnings.length > 0}
+        <!-- m9: category renames can orphan sweep configs -->
+        {#each sweepConfigWarnings as w (w.bonus.id)}
+          <p class="error-box">
+            ⚠️ Sweep “{w.bonus.name}” references category “{w.missing}”, which no task uses
+            (renamed or removed?) — it will never complete.
+          </p>
+        {/each}
+      {/if}
       <input type="text" placeholder="Name (e.g. Best Spirit)" bind:value={newBonusName} />
       <div class="two-col">
         <input type="number" min="0" bind:value={newBonusPoints} />
@@ -907,6 +1030,76 @@
       </div>
     {/if}
 
+    <!-- Task editor (m10 + C15) -->
+    <div class="card">
+      <h2>📝 Tasks</h2>
+      {#each tasks as t (t.id)}
+        {@const edit = taskEdit(t.id)}
+        {#if edit}
+          <div class="task-edit">
+            <button
+              class="task-edit-toggle"
+              type="button"
+              onclick={() => (openTaskEditorId = openTaskEditorId === t.id ? null : t.id)}
+              aria-expanded={openTaskEditorId === t.id}
+            >
+              <span>{t.title}</span>
+              <span class="muted tiny">{t.difficulty} · {t.points} pts {edit.dirty ? '·' : ''}</span>
+            </button>
+            {#if openTaskEditorId === t.id}
+              <input
+                type="text"
+                value={edit.title}
+                oninput={(e) => setTaskEdit(t.id, { title: (e.target as HTMLInputElement).value })}
+              />
+              <div class="two-col">
+                <select
+                  value={edit.category}
+                  onchange={(e) => setTaskEdit(t.id, { category: (e.target as HTMLSelectElement).value })}
+                >
+                  <option value="fetch">Fetch Quest</option>
+                  <option value="landmark">Landmarks</option>
+                  <option value="action">Actions</option>
+                </select>
+                <select
+                  value={edit.difficulty}
+                  onchange={(e) => setTaskDifficulty(t.id, (e.target as HTMLSelectElement).value)}
+                >
+                  <option value="easy">easy (10)</option>
+                  <option value="medium">medium (25)</option>
+                  <option value="hard">hard (50)</option>
+                </select>
+              </div>
+              <div class="two-col">
+                <input
+                  type="number"
+                  min="0"
+                  max="500"
+                  value={edit.points}
+                  disabled={!edit.customPoints}
+                  oninput={(e) => setTaskEdit(t.id, { points: Number((e.target as HTMLInputElement).value) })}
+                />
+                <label class="custom-points">
+                  <input
+                    type="checkbox"
+                    checked={edit.customPoints}
+                    onchange={(e) => setTaskCustomPoints(t.id, (e.target as HTMLInputElement).checked)}
+                  />
+                  <span class="muted tiny">custom points</span>
+                </label>
+              </div>
+              <button class="btn btn-primary" type="button" disabled={busy || !edit.dirty} onclick={doSaveTask(t.id)}>
+                Save task
+              </button>
+            {/if}
+          </div>
+        {/if}
+      {/each}
+      {#if tasks.length === 0}
+        <p class="muted tiny">No tasks yet.</p>
+      {/if}
+    </div>
+
     <button class="btn btn-secondary lock" type="button" onclick={lock}>🔒 Lock host panel</button>
   {/if}
 
@@ -915,7 +1108,14 @@
     <div class="card captain-card">
       <h2>🧑‍✈️ Captain — {colorName(captainTeam)}</h2>
 
+      <!-- M10: rename (and any captain op) failures were only rendered inside
+           the host-gated section — locked captains saw a silent no-op. Show
+           them here. -->
+      {#if error}<p class="error-box">{error}</p>{/if}
+      {#if notice}<p class="notice">{notice}</p>{/if}
+
       <h3 class="sub">Team name</h3>
+      <p class="muted tiny">Renaming goes through the host-op function — it needs the host code unlocked above.</p>
       <div class="gate-row">
         <input
           type="text"
@@ -1147,6 +1347,43 @@
     margin: 4px 0 10px;
     padding-left: 20px;
     font-size: 0.9rem;
+  }
+
+  .task-edit {
+    border-bottom: 1px dashed var(--border);
+    padding: 8px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .task-edit:last-child {
+    border-bottom: none;
+  }
+
+  .task-edit-toggle {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    background: none;
+    border: none;
+    padding: 6px 0;
+    min-height: 44px;
+    font-weight: 600;
+    text-align: left;
+  }
+
+  .custom-points {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+  }
+
+  .custom-points input {
+    width: auto;
+    min-height: auto;
   }
 
   .preview img,

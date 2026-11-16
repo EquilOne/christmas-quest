@@ -53,13 +53,14 @@
 
   function handleSubmissionInsert(row: MapSnapshot['submissions'][number]): void {
     if (!snap) return
+    // M30 (was inverted): new rows append locally, duplicates update in place;
+    // only rows referencing unknown tasks/teams force a reload.
+    const i = snap.submissions.findIndex((s) => s.id === row.id)
+    if (i === -1) snap.submissions.push(row)
+    else snap.submissions[i] = row
     const known =
       snap.tasks.some((t) => t.id === row.task_id) && snap.teams.some((t) => t.id === row.team_id)
-    if (!known || !snap.submissions.some((s) => s.id === row.id)) {
-      resync()
-      return
-    }
-    snap.submissions.push(row)
+    if (!known) resync()
   }
 
   function handleSubmissionUpdate(row: MapSnapshot['submissions'][number]): void {
@@ -190,7 +191,9 @@
     L.control.zoom({ position: 'bottomright' }).addTo(map)
     tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors',
+      // m14: attribution must link to OSM's copyright page, not plain text.
+      attribution:
+        '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
     })
     tileLayer.on('tileerror', () => {
       tileErrors += 1
@@ -241,6 +244,27 @@
       <p>⚠️ Couldn't load map data.</p>
       <button class="btn btn-secondary" type="button" onclick={() => void load()}>Retry</button>
     </div>
+  {:else if tilesFailed}
+    <!-- m1: fallback view — tiles dead, pins unusable, but the data still is. -->
+    <div class="map-overlay fallback">
+      <p>⚠️ Map tiles unavailable. Task list instead:</p>
+      <ul class="fallback-list">
+        {#each pins as p (p.task.id)}
+          <li>
+            <span>{categoryStyle(p.task.category).icon} {p.task.title}</span>
+            <a
+              href="https://www.openstreetmap.org/?mlat={p.lat}&mlon={p.lng}#map=17/{p.lat}/{p.lng}"
+              target="_blank"
+              rel="noopener"
+              >{p.lat.toFixed(5)}, {p.lng.toFixed(5)}</a
+            >
+          </li>
+        {/each}
+        {#if pins.length === 0}
+          <li class="muted">No pinned tasks yet.</li>
+        {/if}
+      </ul>
+    </div>
   {/if}
 </div>
 
@@ -283,6 +307,39 @@
     justify-content: center;
     gap: 8px;
     background: var(--bg);
+  }
+
+  /* m1: tiles-failed fallback list */
+  .map-overlay.fallback {
+    justify-content: flex-start;
+    padding: 24px 16px;
+    overflow-y: auto;
+  }
+
+  .fallback-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    max-width: 420px;
+  }
+
+  .fallback-list li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+
+  .fallback-list a {
+    color: #0e7490;
+    white-space: nowrap;
   }
 
   /* Global styles: Leaflet injects these nodes into the map DOM, outside

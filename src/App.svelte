@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ENV_MISSING, supabase } from './lib/supabase'
+  import { supabase, ENV_MISSING } from './lib/supabase'
   import { CONFIG_LOADED } from './lib/config'
   import { session, setSession, clearSession } from './lib/session.svelte'
   import { fetchTeam } from './lib/join'
@@ -15,6 +15,26 @@
   let currentTask = $state<TaskRow | null>(null)
   let team = $state<TeamInfo | null>(null)
   let teamLoadFailed = $state(false)
+
+  // M16: empty config/ JSON is not a gate. If the repo config is absent but the
+  // DB answers, proceed with DB data (Join falls back to a DB-sourced roster).
+  // Config is setup data; only a dead DB blocks the app.
+  let probed = $state(false)
+  let dbProbeFailed = $state(false)
+  let probing = $state(false)
+
+  async function probeDb(): Promise<void> {
+    probing = true
+    dbProbeFailed = false
+    probed = true
+    const { error } = await supabase!.from('teams').select('id').limit(1)
+    dbProbeFailed = Boolean(error)
+    probing = false
+  }
+
+  $effect(() => {
+    if (!ENV_MISSING && !CONFIG_LOADED && !probed && !probing) void probeDb()
+  })
 
   const joined = $derived(Boolean(session.teamId && session.personName))
 
@@ -87,14 +107,15 @@
       </p>
     </div>
   </main>
-{:else if !CONFIG_LOADED}
+{:else if dbProbeFailed}
   <main class="screen">
     <div class="card center">
-      <h1>⚙️ Roster missing</h1>
+      <h1>⚠️ Can't reach the game</h1>
       <p class="muted">
-        Team and roster config (<code>config/roster.js</code>, <code>config/teams.js</code>) isn't
-        available in this build yet.
+        The roster config isn't in this build and the game database didn't respond. Check your
+        connection and try again.
       </p>
+      <button class="btn btn-secondary" type="button" onclick={() => void probeDb()}>Retry</button>
     </div>
   </main>
 {:else if !joined}

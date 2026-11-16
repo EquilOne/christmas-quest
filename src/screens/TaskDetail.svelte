@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import {
     compressImage,
     videoDurationSeconds,
@@ -9,14 +10,18 @@
     MAX_VIDEO_SECONDS,
   } from '../lib/media'
   import {
-    getGameStart,
-    getGameLimits,
+    getGameState,
+    subscribeGameState,
     elapsedMinutes,
     decayedPoints,
     DEFAULT_LIMITS,
     type GameLimits,
+    type GameState,
   } from '../lib/game'
-  import { colorName, type TaskRow, type TeamInfo } from '../lib/config'
+  import { colorName, type TaskRow, type TeamInfo, type SubmissionRow } from '../lib/config'
+  import { castVote } from '../lib/host'
+  import { pagedAll } from '../lib/paged'
+  import type { BonusRow } from '../lib/bonuses'
   import type { Supabase } from '../lib/supabase'
 
   let {
@@ -34,7 +39,10 @@
   } = $props()
 
   let gameStart = $state<number | null>(null)
+  let endedAt = $state<number | null>(null)
   let limits = $state<GameLimits>(DEFAULT_LIMITS)
+  // C21: query error ≠ "not started" — keep last known good state, disable submit.
+  let clockError = $state(false)
   let now = $state(Date.now())
   let file = $state<Blob | File | null>(null) // ready-to-upload Blob/File
   let previewUrl = $state<string | null>(null)
@@ -44,11 +52,23 @@
   let error = $state<string | null>(null)
   let done = $state(false)
 
+  // M7 voting: open vote bonus for this task + its candidate submissions.
+  let voteBonus = $state<BonusRow | null>(null)
+  let candidates = $state<SubmissionRow[]>([])
+  let myVoteSubmissionId = $state<string | null>(null)
+  let voteBusy = $state(false)
+  let voteError = $state<string | null>(null)
+  let voteNotice = $state<string | null>(null)
+
   let photoInput = $state<HTMLInputElement | null>(null)
   let videoInput = $state<HTMLInputElement | null>(null)
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
-  const hardStopped = $derived(gameStart !== null && minutes >= limits.hard)
+  const gameEnded = $derived(endedAt !== null)
+  const hardStopped = $derived(gameEnded || (gameStart !== null && minutes >= limits.hard))
+  // C21 fail-closed: a clock failure blocks submission rather than assuming
+  // full points.
+  const submitBlocked = $derived(hardStopped || clockError)
   const currentPoints = $derived(decayedPoints(task.points, minutes, limits))
 
   // Revoke the object URL whenever it changes or the screen unmounts.
@@ -59,12 +79,104 @@
     }
   })
 
+  // m2: a compression in flight when the screen unmounts must not leak the
+  // object URL it creates afterwards.
+  let alive = true
+  onDestroy(() => {
+    alive = false
+    if (previewUrl) URL.revokeObjectURL(previewUrl)
+  })
+
+  async function applyGameState(): Promise<void> {
+    const gs: GameState = await getGameState(supabase)
+    if (gs.status === 'error') {
+      clockError = true
+      return
+    }
+    clockError = false
+    gameStart = gs.gameStart
+    endedAt = gs.endedAt
+    limits = gs.limits
+  }
+
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 1000)
-    getGameStart(supabase).then((g) => (gameStart = g))
-    getGameLimits(supabase).then((l) => (limits = l))
-    return () => clearInterval(t)
+    applyGameState()
+    // M12: host clock/limit edits reach this screen live.
+    const unsub = subscribeGameState(supabase, () => void applyGameState())
+    return () => {
+      clearInterval(t)
+      unsub()
+    }
   })
+
+  // M7: load the open vote bonus for this task and its candidates. Reads only
+  // — vote writes route through the cast-vote host-op action.
+  $effect(() => {
+    let aliveEffect = true
+    void (async () => {
+      const [bonusRes, subRes] = await Promise.all([
+        supabase
+          .from('bonuses')
+          .select('*')
+          .eq('rule_type', 'vote')
+          .eq('active', true),
+        pagedAll<SubmissionRow>(() =>
+          supabase.from('submissions')
+            .select('*')
+            .eq('task_id', task.id)
+            .order('created_at', { ascending: true })
+            .order('id')
+        ),
+      ])
+      if (!aliveEffect) return
+      candidates = (subRes.data ?? []).filter((s) => s.status === 'approved')
+      const cfgTask = (b: BonusRow) => (b.config as { task_id?: unknown } | null)?.task_id
+      voteBonus =
+        (bonusRes.data ?? []).find(
+          (b) => cfgTask(b) === task.id && !(b.config as { judged?: unknown } | null)?.judged,
+        ) ?? null
+      if (voteBonus) {
+        const { data: votes } = await supabase
+          .from('bonus_votes')
+          .select('submission_id, voter_key')
+          .eq('bonus_id', voteBonus.id)
+          .eq('voter_key', personName)
+        if (aliveEffect) myVoteSubmissionId = (votes?.[0] as { submission_id: string } | undefined)?.submission_id ?? null
+      } else {
+        myVoteSubmissionId = null
+      }
+    })()
+    return () => {
+      aliveEffect = false
+    }
+  })
+
+  function isOwnTeam(s: SubmissionRow): boolean {
+    return s.team_id === team.id
+  }
+
+  async function vote(s: SubmissionRow): Promise<void> {
+    if (!voteBonus || voteBusy) return
+    voteBusy = true
+    voteError = null
+    voteNotice = null
+    try {
+      await castVote(supabase, {
+        bonusId: voteBonus.id,
+        submissionId: s.id,
+        voterKey: personName,
+      })
+      myVoteSubmissionId = s.id
+      voteNotice = 'Vote saved — you can change it until voting closes.'
+    } catch (e) {
+      voteError =
+        e instanceof Error
+          ? e.message
+          : "Couldn't record the vote — check your connection and try again."
+    }
+    voteBusy = false
+  }
 
   async function onPhotoPick(e: Event) {
     const input = e.target as HTMLInputElement
@@ -75,12 +187,15 @@
     busy = true
     stage = 'Compressing photo…'
     try {
-      file = await compressImage(f)
-      previewUrl = URL.createObjectURL(file)
+      const compressed = await compressImage(f)
+      if (!alive) return // m2: unmounted mid-compression — reclaim, don't leak
+      file = compressed
+      previewUrl = URL.createObjectURL(compressed)
       kind = 'image'
     } catch {
-      error = "Couldn't read that photo. Try a different one."
+      if (alive) error = "Couldn't read that photo. Try a different one."
     }
+    if (!alive) return
     busy = false
     stage = ''
   }
@@ -95,7 +210,9 @@
     stage = 'Checking video…'
     try {
       const duration = await videoDurationSeconds(f)
-      if (duration > MAX_VIDEO_SECONDS + 0.5) {
+      if (!alive) return
+      // m3: the cap is exactly 30.0s — no grace fudge.
+      if (duration > MAX_VIDEO_SECONDS) {
         error = `That video is ${fmtSeconds(duration)} — please trim it to ${MAX_VIDEO_SECONDS}s or less and retry.`
       } else if (f.size > MAX_VIDEO_BYTES) {
         error = 'That video is over 50 MB. Trim it down and retry.'
@@ -105,8 +222,9 @@
         kind = 'video'
       }
     } catch {
-      error = "Couldn't read that video. Try a different one."
+      if (alive) error = "Couldn't read that video. Try a different one."
     }
+    if (!alive) return
     busy = false
     stage = ''
   }
@@ -121,8 +239,16 @@
 
   async function submit() {
     if (!file || !kind || busy) return
+    if (gameEnded) {
+      error = 'Game over — submissions are closed.'
+      return
+    }
     if (hardStopped) {
       error = "Time's up — submissions are closed for this game."
+      return
+    }
+    if (clockError) {
+      error = "Can't reach the game clock — submissions are paused. Check your connection."
       return
     }
     busy = true
@@ -185,10 +311,38 @@
     {#if gameStart && minutes >= limits.soft && !hardStopped}
       <p class="decay-note">⏱ Live: this task is worth {currentPoints} pts right now (ends at 0:00)</p>
     {/if}
-    {#if hardStopped}
+    {#if clockError}
+      <p class="error-box">⚠️ Clock unavailable — submissions are paused until the connection returns.</p>
+    {/if}
+    {#if gameEnded}
+      <p class="error-box">🏁 Game over.</p>
+    {:else if hardStopped}
       <p class="error-box">⏱ Time's up — submissions closed.</p>
     {/if}
   </div>
+
+  {#if voteBonus && candidates.length > 0}
+    <div class="card">
+      <h2 class="vote-title">🗳 {voteBonus.name}</h2>
+      <p class="muted tiny">Vote for your favorite — change it any time until voting closes.</p>
+      {#if voteNotice}<p class="vote-note">{voteNotice}</p>{/if}
+      {#if voteError}<p class="error-box">{voteError}</p>{/if}
+      {#each candidates as s (s.id)}
+        <div class="vote-row">
+          <span class="vote-who">{s.person_name}</span>
+          <button
+            class="btn btn-secondary"
+            type="button"
+            disabled={voteBusy || isOwnTeam(s) || hardStopped}
+            aria-pressed={myVoteSubmissionId === s.id}
+            onclick={() => vote(s)}
+          >
+            {isOwnTeam(s) ? 'Your team' : myVoteSubmissionId === s.id ? '✓ Voted' : 'Vote'}
+          </button>
+        </div>
+      {/each}
+    </div>
+  {/if}
 
   {#if done}
     <div class="card center">
@@ -196,7 +350,7 @@
       <p class="muted">Nice work. Back to the list for the next one.</p>
       <button class="btn btn-primary" type="button" onclick={onclose}>Done</button>
     </div>
-  {:else if !hardStopped}
+  {:else if !submitBlocked}
     <div class="card">
       {#if !file}
         <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => photoInput!.click()}>
@@ -322,5 +476,43 @@
     font-size: 0.8rem;
     margin: 0;
     text-align: center;
+  }
+
+  .vote-title {
+    margin: 0;
+    font-size: 1.05rem;
+  }
+
+  .vote-note {
+    margin: 0;
+    background: #dcfce7;
+    color: #166534;
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+
+  .vote-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px dashed var(--border);
+  }
+
+  .vote-row:last-child {
+    border-bottom: none;
+  }
+
+  .vote-who {
+    font-weight: 600;
+  }
+
+  .vote-row .btn {
+    width: auto;
+    min-height: 44px;
+    padding: 0 16px;
   }
 </style>

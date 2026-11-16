@@ -3,6 +3,8 @@ import type { TaskRow, TeamRow, SubmissionRow } from './config'
 import { colorHex, colorName } from './config'
 import type { Database } from './database.types'
 import { flagSubmission as flagViaHostOp } from './host'
+import { sweepBasePoints } from './bonuses'
+import { pagedAll, pagedTable } from './paged'
 import { fetchAllNarratorPosts, type NarratorPostRow } from './narrator'
 
 export type MediaRow = Database['public']['Tables']['media']['Row']
@@ -21,25 +23,39 @@ export interface FeedSnapshot {
 }
 
 export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | null> {
+  // Every list read pages past the PostgREST 1000-row cap (C20). The narrator
+  // fetch is deliberately non-fatal (M31): a narrator_posts failure yields an
+  // empty list instead of failing the whole feed.
   const [tasks, teams, subs, media, bonuses, awards, narrator] = await Promise.all([
-    sb.from('tasks').select('*'),
-    sb.from('teams').select('*'),
-    sb
-      .from('submissions')
-      .select('*')
-      .order('created_at'),
-    sb
-      .from('media')
-      .select('*')
-      .order('created_at'),
-    sb.from('bonuses').select('*'),
-    sb
-      .from('bonus_awards')
-      .select('*')
-      .order('awarded_at'),
+    pagedTable<TaskRow>(sb, 'tasks'),
+    pagedTable<TeamRow>(sb, 'teams'),
+    pagedAll<SubmissionRow>(() =>
+      sb.from('submissions')
+        .select('*')
+        .order('created_at', { ascending: true })
+        .order('id')
+    ),
+    pagedAll<MediaRow>(() =>
+      sb.from('media')
+        .select('*')
+        .order('created_at', { ascending: true })
+        .order('id')
+    ),
+    pagedAll<BonusRow>(() =>
+      sb.from('bonuses')
+        .select('*')
+        .order('created_at', { ascending: true })
+        .order('id')
+    ),
+    pagedAll<BonusAwardRow>(() =>
+      sb.from('bonus_awards')
+        .select('*')
+        .order('awarded_at', { ascending: true })
+        .order('id')
+    ),
     fetchAllNarratorPosts(sb),
   ])
-  if (tasks.error || teams.error || subs.error || media.error || bonuses.error || awards.error || narrator === null) {
+  if (tasks.error || teams.error || subs.error || media.error || bonuses.error || awards.error) {
     return null
   }
   return {
@@ -49,7 +65,7 @@ export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | nu
     media: media.data ?? [],
     bonuses: bonuses.data ?? [],
     awards: awards.data ?? [],
-    narratorPosts: narrator,
+    narratorPosts: narrator ?? [],
   }
 }
 
@@ -119,22 +135,50 @@ export interface FeedBonusEvent {
   points: number
   team: TeamRow
   awardedAt: string
+  /** True when the amount is the sweep formula, not bonuses.points (C19). */
+  isSweep: boolean
 }
 
+// C19: sweep awards must never display bonuses.points — the amount is the
+// locked formula round(50 × tasks_in_category / total_tasks), 2× for the
+// first team to cover the category (earliest award timestamp of that bonus).
 export function buildBonusEvents(snap: FeedSnapshot): FeedBonusEvent[] {
   const teamById = new Map(snap.teams.map((t) => [t.id, t]))
   const bonusById = new Map(snap.bonuses.map((b) => [b.id, b]))
+  const sweepBaseByBonus = new Map<string, number>()
+  for (const b of snap.bonuses) {
+    if (b.rule_type !== 'sweep_category') continue
+    const category = (b.config as { category?: unknown } | null)?.category
+    if (typeof category !== 'string') continue
+    const catTasks = snap.tasks.filter((t) => t.category === category).length
+    sweepBaseByBonus.set(b.id, sweepBasePoints(catTasks, snap.tasks.length))
+  }
+  // Earliest award per sweep bonus is the 2× first-team line.
+  const firstAwardId = new Set<string>()
+  for (const b of snap.bonuses) {
+    if (!sweepBaseByBonus.has(b.id)) continue
+    const rows = snap.awards
+      .filter((a) => a.bonus_id === b.id)
+      .sort((a, c) => (a.awarded_at < c.awarded_at ? -1 : a.awarded_at > c.awarded_at ? 1 : 0))
+    const first = rows[0]
+    if (first) firstAwardId.add(first.id)
+  }
   const events: FeedBonusEvent[] = []
   for (const a of snap.awards) {
     const bonus = bonusById.get(a.bonus_id)
     const team = teamById.get(a.team_id)
     if (!bonus || !team) continue
+    const isSweep = sweepBaseByBonus.has(a.bonus_id)
+    const points = isSweep
+      ? sweepBaseByBonus.get(a.bonus_id)! * (firstAwardId.has(a.id) ? 2 : 1)
+      : bonus.points
     events.push({
       id: a.id,
       bonusName: bonus.name,
-      points: bonus.points,
+      points,
       team,
       awardedAt: a.awarded_at,
+      isSweep,
     })
   }
   return events

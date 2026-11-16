@@ -1,6 +1,7 @@
 import type { Supabase } from './supabase'
 import type { TaskRow, TeamRow, SubmissionRow } from './config'
 import { colorHex, colorName } from './config'
+import { pagedTable } from './paged'
 
 export interface MapSnapshot {
   tasks: TaskRow[]
@@ -10,9 +11,9 @@ export interface MapSnapshot {
 
 export async function fetchMapSnapshot(sb: Supabase): Promise<MapSnapshot | null> {
   const [tasks, teams, subs] = await Promise.all([
-    sb.from('tasks').select('*'),
-    sb.from('teams').select('*'),
-    sb.from('submissions').select('*').order('created_at'),
+    pagedTable<TaskRow>(sb, 'tasks'),
+    pagedTable<TeamRow>(sb, 'teams'),
+    pagedTable<SubmissionRow>(sb, 'submissions'),
   ])
   if (tasks.error || teams.error || subs.error) return null
   return {
@@ -88,7 +89,6 @@ export function buildTeamPaths(snap: MapSnapshot): TeamPath[] {
     if (list) list.push(s)
     else byTeam.set(s.team_id, [s])
   }
-  const teamsById = new Map(snap.teams.map((t) => [t.id, t]))
   const paths: TeamPath[] = []
   for (const team of snap.teams) {
     const subs = (byTeam.get(team.id) ?? []).sort((a, b) =>

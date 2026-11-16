@@ -19,7 +19,7 @@
     type BonusAwardRow,
     type NarratorPostRow,
   } from '../lib/feed'
-  import { startNarratorWatcher, buildStandings } from '../lib/narrator'
+  import { startNarratorWatcher } from '../lib/narrator'
 
   let { supabase }: { supabase: Supabase } = $props()
 
@@ -29,9 +29,55 @@
   let connected = $state(true)
   let now = $state(Date.now())
 
+  // C17: realtime events can arrive before the snapshot resolves (and during a
+  // resync refetch). They are buffered as replay closures and applied after the
+  // snapshot lands — each application wins only if the event is newer than the
+  // snapshot row it touches.
+  let buffered: (() => void)[] = []
+  let buffering = true
+
+  function bufferOr(run: (snap: FeedSnapshot) => 'applied' | 'stale' | 'skip'): () => void {
+    return () => {
+      if (!snap || buffering) {
+        buffered.push(() => {
+          if (!snap) return
+          run(snap)
+        })
+        return
+      }
+      run(snap)
+    }
+  }
+
+  function applySubmissionRow(s: FeedSnapshot, row: SubmissionRow): 'applied' | 'stale' | 'skip' {
+    const i = s.submissions.findIndex((x) => x.id === row.id)
+    if (i === -1) {
+      const known =
+        s.tasks.some((t) => t.id === row.task_id) && s.teams.some((t) => t.id === row.team_id)
+      if (!known) return 'skip'
+      s.submissions.push(row)
+      return 'applied'
+    }
+    // Reconcile: the newer created_at wins; equal timestamps keep snapshot data.
+    if (row.created_at > s.submissions[i].created_at) {
+      s.submissions[i] = row
+      return 'applied'
+    }
+    return 'stale'
+  }
+
+  function drainBuffer(): void {
+    buffering = false
+    const pending = buffered
+    buffered = []
+    for (const run of pending) run()
+  }
+
   // (team, task) key → bump timestamp. Render-only: submissions stay
   // individual rows; the bump just reorders the card and shows a NEW marker.
   let bumpAt = $state<Record<string, number>>({})
+  // m6: seen keys are stamped with the bump that revealed them — a NEWER bump
+  // re-arms the NEW marker instead of being swallowed by the old seen set.
   let seenKeys = new SvelteSet<string>()
 
   type FlagState = 'sending' | 'flagged' | 'host-side'
@@ -44,10 +90,12 @@
     if (!s) {
       loadError = true
       loading = false
+      // Buffered events replay on the next successful load.
       return
     }
     snap = s
     loading = false
+    drainBuffer()
   }
 
   load()
@@ -61,61 +109,59 @@
   }
 
   function handleSubmissionInsert(row: SubmissionRow): void {
-    if (!snap) return
-    const known = snap.tasks.some((t) => t.id === row.task_id) && snap.teams.some((t) => t.id === row.team_id)
-    if (!known) {
-      resync()
-      return
-    }
-    if (!snap.submissions.some((s) => s.id === row.id)) {
-      snap.submissions.push(row)
-    }
-    bump(submissionKey(row))
+    bufferOr((s) => {
+      const result = applySubmissionRow(s, row)
+      if (result === 'applied') bump(submissionKey(row))
+      return result
+    })()
   }
 
   function handleSubmissionUpdate(row: SubmissionRow): void {
-    if (!snap) return
-    const i = snap.submissions.findIndex((s) => s.id === row.id)
-    if (i === -1) {
-      resync()
-      return
-    }
-    snap.submissions[i] = row
+    bufferOr((s) => applySubmissionRow(s, row))()
   }
 
   function handleMediaInsert(row: MediaRow): void {
-    if (!snap) return
-    if (!snap.media.some((m) => m.id === row.id)) snap.media.push(row)
-    const sub = snap.submissions.find((s) => s.id === row.submission_id)
-    if (!sub) {
-      // Media arrived before its submission event landed — refetch to be safe.
-      resync()
-      return
-    }
-    bump(submissionKey(sub))
+    bufferOr((s) => {
+      if (!s.media.some((m) => m.id === row.id)) s.media.push(row)
+      const sub = s.submissions.find((x) => x.id === row.submission_id)
+      if (!sub) {
+        // Media arrived before its submission event landed — refetch to be safe.
+        resync()
+        return 'applied'
+      }
+      bump(submissionKey(sub))
+      return 'applied'
+    })()
   }
 
   async function handleAwardInsert(row: BonusAwardRow): Promise<void> {
-    if (!snap) return
-    if (!snap.bonuses.some((b) => b.id === row.bonus_id)) {
+    bufferOr((s) => {
+      if (!s.awards.some((a) => a.id === row.id)) s.awards.push(row)
+      return 'applied'
+    })()
+    if (snap && !snap.bonuses.some((b) => b.id === row.bonus_id)) {
       const { data, error } = await supabase.from('bonuses').select('*')
-      if (!error && data) snap.bonuses = data
+      if (!error && data && snap) snap.bonuses = data
     }
-    if (!snap.awards.some((a) => a.id === row.id)) snap.awards.push(row)
   }
 
   function handleNarratorInsert(row: NarratorPostRow): void {
-    if (!snap) return
-    if (row.body && !snap.narratorPosts.some((p) => p.id === row.id)) snap.narratorPosts.push(row)
+    bufferOr((s) => {
+      if (row.body && !s.narratorPosts.some((p) => p.id === row.id)) s.narratorPosts.push(row)
+      return 'applied'
+    })()
   }
 
   // The frostbyte function inserts the claim with an empty body, then fills it
   // in after generation — so UPDATE carries the post content.
   function handleNarratorUpdate(row: NarratorPostRow): void {
-    if (!snap || !row.body) return
-    const i = snap.narratorPosts.findIndex((p) => p.id === row.id)
-    if (i === -1) snap.narratorPosts.push(row)
-    else snap.narratorPosts[i] = row
+    bufferOr((s) => {
+      if (!row.body) return 'skip'
+      const i = s.narratorPosts.findIndex((p) => p.id === row.id)
+      if (i === -1) s.narratorPosts.push(row)
+      else if (row.body.length >= s.narratorPosts[i].body.length) s.narratorPosts[i] = row
+      return 'applied'
+    })()
   }
 
   $effect(() => {
@@ -132,24 +178,14 @@
     return unsubscribe
   })
 
-  // Frostbyte tick watcher — runs only while this screen is mounted. Standings
-  // come from the live snapshot via the canonical client scoring.
+  // Frostbyte watcher — runs only while this screen is mounted. The server
+  // picks the due tick and computes standings itself; the client just invokes
+  // `{ tick: 'watch' }` on the interval and gates on the snapshot being loaded.
   $effect(() => {
     const watcher = startNarratorWatcher(
       supabase,
-      (gameStart, limits) => {
-        if (!snap) return null
-        return buildStandings({
-          teams: snap.teams,
-          tasks: snap.tasks,
-          submissions: snap.submissions,
-          bonuses: snap.bonuses,
-          bonusAwards: snap.awards,
-          gameStart,
-          limits,
-        })
-      },
-      20_000,
+      () => Boolean(snap),
+      30_000,
       // If this client's own post lands before the realtime channel was
       // subscribed, the INSERT/UPDATE events were missed — refetch.
       () => resync(),
@@ -189,12 +225,15 @@
   })
 
   function isNew(key: string): boolean {
-    return key in bumpAt && !seenKeys.has(key)
+    // m6: the marker is stamped with the bump that produced it — a fresh bump
+    // re-arms NEW even if an older bump on the same card was already viewed.
+    const stamp = bumpAt[key]
+    return stamp != null && !seenKeys.has(`${key}@${stamp}`)
   }
 
   // A card counts as viewed once it's actually on screen.
-  function markViewed(node: HTMLElement, key: string) {
-    const reveal = () => seenKeys.add(key)
+  function markViewed(node: HTMLElement, seenStamp: string) {
+    const reveal = () => seenKeys.add(seenStamp)
     if (typeof IntersectionObserver === 'undefined') {
       reveal()
       return {}
@@ -263,18 +302,19 @@
               <strong>{item.ev.bonusName}</strong>
             </span>
             <span class="bonus-meta">
-              +{item.ev.points} pts · {fmtFeedTime(item.ev.awardedAt, now)}
+              +{item.ev.points} pts{item.ev.isSweep ? ' · sweep' : ''} · {fmtFeedTime(item.ev.awardedAt, now)}
             </span>
           </div>
         </div>
       {:else}
         {@const v = teamView(item.thread.team)}
         {@const flagged = isNew(item.thread.key)}
+        {@const seenStamp = `${item.thread.key}@${bumpAt[item.thread.key] ?? 0}`}
         <section
           class="card thread"
           class:is-new={flagged}
           data-thread-key={item.thread.key}
-          use:markViewed={item.thread.key}
+          use:markViewed={seenStamp}
         >
           <div class="thread-head">
             <span class="dot" style="background: {v.hex}"></span>
@@ -285,7 +325,7 @@
             {/if}
           </div>
 
-          {#each item.thread.submissions.filter((s) => s.media.length > 0) as sub (sub.id)}
+          {#each item.thread.submissions.filter((s) => s.media.length > 0 && s.status !== 'rejected') as sub (sub.id)}
             <div class="media-cluster">
               {#each sub.media as m (m.id)}
                 <!-- svelte-ignore a11y_media_has_caption -->

@@ -1,14 +1,16 @@
 <script lang="ts">
   import { colorName, colorHex, type TaskRow, type TeamInfo } from '../lib/config'
   import {
-    getGameStart,
-    getGameLimits,
+    getGameState,
+    subscribeGameState,
     elapsedMinutes,
     decayedPoints,
     fmtCountdown,
     DEFAULT_LIMITS,
     type GameLimits,
+    type GameState,
   } from '../lib/game'
+  import { pagedAll } from '../lib/paged'
   import type { Supabase } from '../lib/supabase'
 
   let {
@@ -35,35 +37,70 @@
   const ORDER: Category[] = ['fetch', 'landmark', 'action']
 
   let tasks = $state<TaskRow[]>([])
-  let doneTaskIds = $state<Set<string>>(new Set())
+  // submission created_at per (task) with approved status — drives the M15
+  // "past the limit" marker instead of a blanket Done ✓.
+  let approvedAt = $state<Map<string, string>>(new Map())
   let loading = $state(true)
   let loadError = $state<string | null>(null)
   let gameStart = $state<number | null>(null)
+  let endedAt = $state<number | null>(null)
   let limits = $state<GameLimits>(DEFAULT_LIMITS)
+  // C21: a clock query ERROR is not "not started" — keep the last known good
+  // state and flag the clock unavailable (submitting disabled fail-closed).
+  let clockError = $state(false)
   let now = $state(Date.now())
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
   const notStarted = $derived(gameStart !== null && now < gameStart)
+  const gameEnded = $derived(endedAt !== null)
   const inDecay = $derived(
-    gameStart !== null && minutes >= limits.soft && minutes < limits.hard,
+    !gameEnded && gameStart !== null && minutes >= limits.soft && minutes < limits.hard,
   )
-  const hardStopped = $derived(gameStart !== null && minutes >= limits.hard)
+  const hardStopped = $derived(
+    gameEnded || (gameStart !== null && minutes >= limits.hard),
+  )
 
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 1000)
     return () => clearInterval(t)
   })
 
+  async function applyGameState(): Promise<void> {
+    const gs: GameState = await getGameState(supabase)
+    if (gs.status === 'error') {
+      // C21: retain last known good state; disable submits via the indicator.
+      clockError = true
+      return
+    }
+    clockError = false
+    gameStart = gs.gameStart
+    endedAt = gs.endedAt
+    limits = gs.limits
+  }
+
+  // M12: live game clock/limits — host edits reflect without a reload.
+  $effect(() => {
+    const unsub = subscribeGameState(supabase, () => void applyGameState())
+    return unsub
+  })
+
   async function load() {
     loading = true
     loadError = null
     const [tasksRes, subsRes] = await Promise.all([
-      supabase.from('tasks').select('*').order('created_at'),
-      supabase
-        .from('submissions')
-        .select('task_id, status')
-        .eq('team_id', team.id)
-        .neq('status', 'rejected'),
+      pagedAll<TaskRow>(() =>
+        supabase.from('tasks')
+          .select('*')
+          .order('created_at', { ascending: true })
+          .order('id')
+      ),
+      pagedAll<{ task_id: string; status: string; created_at: string }>(() =>
+        supabase.from('submissions')
+          .select('task_id, status, created_at')
+          .eq('team_id', team.id)
+          .order('created_at', { ascending: true })
+          .order('id')
+      ),
     ])
     if (tasksRes.error || subsRes.error) {
       loadError = "Couldn't load the tasks. Check your connection and try again."
@@ -71,10 +108,31 @@
       return
     }
     tasks = tasksRes.data ?? []
-    doneTaskIds = new Set((subsRes.data ?? []).filter((s) => s.status === 'approved').map((s) => s.task_id))
+    // M15: Done ✓ means the approved submission still earns points — a
+    // submission past the hard limit shows "0 pts (past the limit)" instead.
+    const latest = new Map<string, string>()
+    for (const s of subsRes.data ?? []) {
+      if (s.status !== 'approved') continue
+      const cur = latest.get(s.task_id)
+      if (!cur || s.created_at > cur) latest.set(s.task_id, s.created_at)
+    }
+    approvedAt = latest
     loading = false
-    gameStart = await getGameStart(supabase)
-    limits = await getGameLimits(supabase)
+    await applyGameState()
+  }
+
+  function taskDone(task: TaskRow): boolean {
+    const at = approvedAt.get(task.id)
+    if (!at) return false
+    if (!gameStart) return true
+    // M15: an approved submission at/after the hard limit earns 0 — not Done ✓.
+    return new Date(at).getTime() - gameStart < limits.hard * 60000
+  }
+
+  function taskPastLimit(task: TaskRow): boolean {
+    const at = approvedAt.get(task.id)
+    if (!at || !gameStart) return false
+    return new Date(at).getTime() - gameStart >= limits.hard * 60000
   }
 
   load()
@@ -102,10 +160,14 @@
     <h1>{colorName(team)}</h1>
   </div>
   <p class="muted">Hi {personName} · <button class="link" type="button" onclick={onsignout}>switch</button></p>
-  {#if gameStart}
+  {#if clockError}
+    <div class="clock stopped">⚠️ Clock unavailable — submissions paused</div>
+  {:else if gameStart}
     <div class="clock" class:decay={inDecay} class:stopped={hardStopped}>
       {#if notStarted}
         ⏱ Starting soon
+      {:else if gameEnded}
+        ⏱ Game over — thanks for playing!
       {:else if hardStopped}
         ⏱ Time's up — submissions closed
       {:else if inDecay}
@@ -130,16 +192,18 @@
         <button class="card task" type="button" onclick={() => onopen(task)}>
           <div class="task-top">
             <span class="title">{task.title}</span>
-            {#if doneTaskIds.has(task.id)}
+            {#if taskDone(task)}
               <span class="badge badge-easy">✓ Done</span>
+            {:else if taskPastLimit(task)}
+              <span class="badge badge-hard">0 pts (past the limit)</span>
             {/if}
           </div>
           <div class="task-bottom">
             <span class={badgeClass(task.difficulty)}>{task.points} pts</span>
-            {#if !doneTaskIds.has(task.id) && inDecay && currentPoints(task) < task.points}
+            {#if !taskDone(task) && !taskPastLimit(task) && inDecay && currentPoints(task) < task.points}
               <span class="decay-note">now worth {currentPoints(task)} pts</span>
             {/if}
-            {#if !doneTaskIds.has(task.id) && hardStopped}
+            {#if !taskDone(task) && !taskPastLimit(task) && hardStopped}
               <span class="decay-note">closed</span>
             {/if}
           </div>

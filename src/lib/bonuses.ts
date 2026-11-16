@@ -24,9 +24,14 @@ function ts(value: string): number {
 
 // Date truncates Postgres microseconds, so equal-ms timestamps compare equal.
 // Postgres ISO strings share one format/offset, so the raw string is a total
-// order — compare it before any tie-break.
+// order — lexicographic comparison of the raw ISO string is exact; Date-based
+// comparison is only for display. Never let a tie in ms decide ordering.
 function rawBefore(a: string, b: string): boolean {
   return a < b
+}
+
+function rawAfter(a: string, b: string): boolean {
+  return a > b
 }
 
 // A submission at/after the configured hard limit earns nothing: it scores 0
@@ -58,16 +63,20 @@ export function earliestApproved(
   subs: SubmissionRow[],
   gameStart?: number | null,
   limits?: GameLimits | null,
+  endedAt?: number | null,
 ): EarliestSub[] {
   const best = new Map<string, EarliestSub>()
   for (const s of subs) {
     if (s.status !== 'approved') continue
     if (!earnsBonus(s.created_at, gameStart, limits)) continue
+    if (endedAt != null && ts(s.created_at) > endedAt) continue
     const at = ts(s.created_at)
     if (!Number.isFinite(at)) continue
     const key = `${s.team_id}:${s.task_id}`
+    // Order purely on the full-precision raw ISO string — ms ties must not
+    // decide (C16).
     const cur = best.get(key)
-    if (!cur || at < cur.at || (at === cur.at && rawBefore(s.created_at, cur.sub.created_at))) {
+    if (!cur || rawBefore(s.created_at, cur.sub.created_at)) {
       best.set(key, { teamId: s.team_id, taskId: s.task_id, sub: s, at })
     }
   }
@@ -115,6 +124,7 @@ export function evaluateSweeps(
   bonuses: BonusRow[],
   gameStart?: number | null,
   limits?: GameLimits | null,
+  endedAt?: number | null,
 ): SweepResult[] {
   const totalTasks = tasks.length
   if (totalTasks === 0) return []
@@ -126,7 +136,7 @@ export function evaluateSweeps(
     else byCategory.set(t.category, [t])
   }
 
-  const approved = earliestApproved(subs, gameStart, limits)
+  const approved = earliestApproved(subs, gameStart, limits, endedAt)
 
   const results: SweepResult[] = []
   for (const [category, catTasks] of byCategory) {
@@ -145,33 +155,37 @@ export function evaluateSweeps(
     const covered: {
       teamId: string
       coveredAt: number
-      coveringEarliest: number
+      // Full-precision ISO string of the covering submission — the team's
+      // LATEST earliest-per-task time, i.e. the moment the last needed task
+      // landed. Compared lexicographically (C16): Date truncation to
+      // milliseconds previously produced wrong winners on sub-ms ties, and
+      // this field previously tracked the team's earliest covering time
+      // instead of the latest one.
       coveringRaw: string
     }[] = []
     for (const [teamId, m] of perTeam) {
       if (m.size < catTasks.length) continue
       let coveredAt = 0
-      let coveringEarliest = Number.POSITIVE_INFINITY
       let coveringRaw = ''
       for (const e of m.values()) {
         if (e.at > coveredAt) coveredAt = e.at
-        if (e.at < coveringEarliest) {
-          coveringEarliest = e.at
-          coveringRaw = e.sub.created_at
-        } else if (e.at === coveringEarliest && rawBefore(e.sub.created_at, coveringRaw)) {
+        // coveringRaw = max created_at across the team's earliest-per-task
+        // submissions, compared at full precision.
+        if (!coveringRaw || rawAfter(e.sub.created_at, coveringRaw)) {
           coveringRaw = e.sub.created_at
         }
       }
-      covered.push({ teamId, coveredAt, coveringEarliest, coveringRaw })
+      covered.push({ teamId, coveredAt, coveringRaw })
     }
     if (covered.length === 0) continue
 
     covered.sort(
       (a, b) =>
-        a.coveredAt - b.coveredAt ||
-        a.coveringEarliest - b.coveringEarliest ||
-        (a.coveringRaw < b.coveringRaw ? -1 : a.coveringRaw > b.coveringRaw ? 1 : 0) ||
-        a.teamId.localeCompare(b.teamId),
+        (rawBefore(a.coveringRaw, b.coveringRaw)
+          ? -1
+          : rawBefore(b.coveringRaw, a.coveringRaw)
+            ? 1
+            : 0) || a.teamId.localeCompare(b.teamId),
     )
 
     const base = sweepBasePoints(catTasks.length, totalTasks)
@@ -201,10 +215,20 @@ export function evaluateSweeps(
 }
 
 // ---------------------------------------------------------------------------
-// first_team bonuses: config { n, task_ids? }. First n distinct teams with an
-// approved submission in the task set (all tasks when task_ids is omitted).
-// Points come from bonuses.points. Computed live for display — actual
-// bonus_awards insertion is a host/edge-function op (RLS blocks anon inserts).
+// first_team bonuses: config { n, task_ids? }. Points come from
+// bonuses.points. Computed live for display — actual bonus_awards insertion is
+// a host/edge-function op (RLS blocks anon inserts).
+//
+// Inactive bonuses (M32): active=false stops creating NEW projected points.
+// Existing bonus_awards rows stay authoritative and keep displaying through
+// awardLines regardless of the active flag.
+//
+// task_ids semantics (m16 — REVIEWER FLAG: interpretation chosen client-side
+// and not yet confirmed against the spec): each entry in task_ids contributes
+// AT MOST ONE winner — the first team with an approved submission in that
+// task. A team can win the bonus once, even if it is first on several listed
+// tasks. When task_ids is omitted the whole task set is one pool with n
+// winners, as before.
 // ---------------------------------------------------------------------------
 
 export interface FirstTeamResult {
@@ -220,12 +244,14 @@ export function evaluateFirstTeam(
   subs: SubmissionRow[],
   gameStart?: number | null,
   limits?: GameLimits | null,
+  endedAt?: number | null,
 ): FirstTeamResult[] {
   const approved = subs
     .filter(
       (s) =>
         s.status === 'approved' &&
         earnsBonus(s.created_at, gameStart, limits) &&
+        (endedAt == null || ts(s.created_at) <= endedAt) &&
         Number.isFinite(ts(s.created_at)),
     )
     .sort(
@@ -239,22 +265,38 @@ export function evaluateFirstTeam(
 
   const results: FirstTeamResult[] = []
   for (const b of bonuses) {
-    // Inactive first_team bonuses still reconcile: computed projections persist
-    // until per-(bonus, team) award rows exist (rows win over computed display).
     if (b.rule_type !== 'first_team') continue
+    // M32: an inactive bonus stops projecting new winners live. Rows already
+    // persisted remain authoritative and display via awardLines.
+    if (!b.active) continue
     const cfg = b.config as { n?: unknown; task_ids?: unknown } | null
     const nRaw = Number(cfg?.n ?? 1)
     const n = Number.isFinite(nRaw) && nRaw >= 1 ? Math.floor(nRaw) : 1
-    const taskIds = Array.isArray(cfg?.task_ids) ? new Set(cfg!.task_ids as string[]) : null
+    const taskIds = Array.isArray(cfg?.task_ids) ? (cfg!.task_ids as string[]) : null
 
     const winners: FirstTeamResult['winners'] = []
     const seenTeams = new Set<string>()
-    for (const s of approved) {
-      if (taskIds && !taskIds.has(s.task_id)) continue
-      if (seenTeams.has(s.team_id)) continue
-      seenTeams.add(s.team_id)
-      winners.push({ teamId: s.team_id, at: ts(s.created_at), submissionId: s.id })
-      if (winners.length >= n) break
+    if (taskIds) {
+      // One winner per task_ids entry (m16): the earliest team (that hasn't
+      // already won the bonus) with an approved submission in each listed
+      // task. Teams dedupe across entries.
+      for (const taskId of taskIds) {
+        const winner = approved.find((s) => s.task_id === taskId && !seenTeams.has(s.team_id))
+        if (!winner) continue
+        seenTeams.add(winner.team_id)
+        winners.push({
+          teamId: winner.team_id,
+          at: ts(winner.created_at),
+          submissionId: winner.id,
+        })
+      }
+    } else {
+      for (const s of approved) {
+        if (seenTeams.has(s.team_id)) continue
+        seenTeams.add(s.team_id)
+        winners.push({ teamId: s.team_id, at: ts(s.created_at), submissionId: s.id })
+        if (winners.length >= n) break
+      }
     }
     results.push({ bonusId: b.id, name: b.name, points: b.points, n, winners })
   }
@@ -263,8 +305,11 @@ export function evaluateFirstTeam(
 
 // ---------------------------------------------------------------------------
 // Stored bonus_awards rows (manual / vote / first_team inserted by the host
-// path). Points come from the referenced bonuses row; the award itself is
-// authoritative regardless of the bonus's active flag.
+// path). Points come from the referenced bonuses row — except sweeps, whose
+// amount is always the live formula. C11: eligibility is REVALIDATED live —
+// when the underlying submission is no longer approved or now sits at/after
+// the configured hard limit, the award displays 0 pts with a "voided" note
+// instead of its original amount.
 // ---------------------------------------------------------------------------
 
 export interface AwardLine {
@@ -272,23 +317,66 @@ export interface AwardLine {
   name: string
   points: number
   awardedAt: number
+  /** True when the underlying submission is no longer eligible (C11). */
+  voided: boolean
+}
+
+export interface AwardRevalidation {
+  submissions?: SubmissionRow[]
+  gameStart?: number | null
+  limits?: GameLimits | null
 }
 
 export function awardLines(
   bonuses: BonusRow[],
   awards: BonusAwardRow[],
   teamId: string,
+  revalidate?: AwardRevalidation,
 ): AwardLine[] {
   const byId = new Map(bonuses.map((b) => [b.id, b]))
+  const subById = revalidate?.submissions
+    ? new Map(revalidate.submissions.map((s) => [s.id, s]))
+    : null
   const lines: AwardLine[] = []
   for (const a of awards) {
     if (a.team_id !== teamId) continue
     const b = byId.get(a.bonus_id)
     if (!b) continue
+
+    // Re-derive eligibility from the referenced submission (C11). Awards with
+    // no submission attached (pure manual) stay authoritative.
+    let voided = false
+    const sub = subById && a.submission_id ? (subById.get(a.submission_id) ?? null) : null
+    if (sub) {
+      if (sub.status !== 'approved') voided = true
+      else if (!earnsBonus(sub.created_at, revalidate?.gameStart, revalidate?.limits))
+        voided = true
+    }
+
     // Sweep awards render through the live sweep computation (formula amounts),
     // never through bonuses.points — otherwise the board counts them twice.
-    if (b.rule_type === 'sweep_category') continue
-    lines.push({ bonusId: b.id, name: b.name, points: b.points, awardedAt: ts(a.awarded_at) })
+    // The live computation re-validates eligibility, so an eligible sweep row
+    // never renders here; a VOIDED one renders as a 0-pts note (the live line
+    // disappears, the award history must still show why).
+    if (b.rule_type === 'sweep_category') {
+      if (voided) {
+        lines.push({
+          bonusId: b.id,
+          name: b.name,
+          points: 0,
+          awardedAt: ts(a.awarded_at),
+          voided: true,
+        })
+      }
+      continue
+    }
+    lines.push({
+      bonusId: b.id,
+      name: b.name,
+      points: voided ? 0 : b.points,
+      awardedAt: ts(a.awarded_at),
+      voided,
+    })
   }
   return lines.sort((a, b) => a.awardedAt - b.awardedAt)
 }

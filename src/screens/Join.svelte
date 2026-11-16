@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ROSTER, KIDS, type TeamInfo } from '../lib/config'
   import { joinTeam } from '../lib/join'
+  import { pagedAll } from '../lib/paged'
   import type { Supabase } from '../lib/supabase'
 
   let { supabase, onjoined }: { supabase: Supabase; onjoined: (team: TeamInfo, personName: string) => void } = $props()
@@ -10,6 +11,40 @@
   let name = $state('')
   let busy = $state(false)
   let error = $state<string | null>(null)
+
+  // M13: when the repo config carries no roster (empty config bootstrap), the
+  // name list comes from the DB. It is fetched fresh on demand — never cached,
+  // failures surface a retry instead of persisting.
+  let dbRoster = $state<string[]>([])
+  let rosterError = $state(false)
+  let rosterLoading = $state(false)
+
+  const needDbRoster = $derived(ROSTER.length === 0)
+
+  async function loadDbRoster(): Promise<void> {
+    rosterLoading = true
+    rosterError = false
+    const res = await pagedAll<{ name: string }>(() =>
+      supabase
+        .from('people')
+        .select('name')
+        .order('created_at', { ascending: true })
+        .order('name'),
+    )
+    if (res.error) {
+      rosterError = true
+    } else {
+      dbRoster = [...new Set((res.data ?? []).map((p) => p.name))]
+      if (dbRoster.length === 0) rosterError = true
+    }
+    rosterLoading = false
+  }
+
+  $effect(() => {
+    if (step === 'name' && needDbRoster && !rosterLoading && !rosterError && dbRoster.length === 0) {
+      void loadDbRoster()
+    }
+  })
 
   const kid = $derived(KIDS.find((k) => k.name === name) ?? null)
 
@@ -68,16 +103,25 @@
       <button class="back" type="button" onclick={back}>← {code}</button>
       <h1>Who are you?</h1>
       <p class="muted">Tap your name to join this team.</p>
-      <div class="name-grid">
-        {#each ROSTER as n (n)}
-          <button
-            class="name-btn"
-            type="button"
-            disabled={busy}
-            onclick={() => pickName(n)}>{n}</button
-          >
-        {/each}
-      </div>
+      {#if rosterLoading}
+        <p class="muted" style="text-align:center">Loading the roster…</p>
+      {:else if rosterError}
+        <p class="error-box">Couldn't load the roster. Check your connection and try again.</p>
+        <button class="btn btn-secondary" type="button" onclick={() => void loadDbRoster()}>
+          Retry
+        </button>
+      {:else}
+        <div class="name-grid">
+          {#each needDbRoster ? dbRoster : ROSTER as n (n)}
+            <button
+              class="name-btn"
+              type="button"
+              disabled={busy}
+              onclick={() => pickName(n)}>{n}</button
+            >
+          {/each}
+        </div>
+      {/if}
       {#if busy}
         <p class="muted" style="text-align:center">Joining…</p>
       {/if}
