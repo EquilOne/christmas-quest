@@ -23,6 +23,12 @@
 // Test hook: `OPENROUTER_BASE_URL` overrides the API origin so verification
 // can mock the endpoint (default https://openrouter.ai/api/v1).
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
+// Canonical scoring (re-review #21): standings come from the VENDORED client
+// modules in ../_shared — never a hand-ported copy. Same decay, same sweep
+// formula, same voided-award and microsecond handling as the scoreboard.
+import { computeScoreboard, rankScores } from '../_shared/scoring.ts'
+import type { BonusAwardRow, BonusRow, SubmissionRow, TaskRow, TeamRow } from '../_shared/scoring.ts'
+import { pagedAll, tableOrder } from '../_shared/paged.ts'
 
 const OPENROUTER_API_KEY = Deno.env.get('OPENROUTER_API_KEY') ?? ''
 const OPENROUTER_MODEL = Deno.env.get('OPENROUTER_MODEL') ?? 'google/gemini-3.8-flash'
@@ -67,22 +73,16 @@ function fail(error: string, status = 400): Response {
 }
 
 // ---------------------------------------------------------------------------
-// Server-side standings — mirrors src/lib/scoring.ts so the narrator always
-// sees the same numbers the scoreboard shows.
+// Server-side standings — computed by the VENDORED canonical modules
+// (../_shared/scoring.ts + bonuses.ts, #21). List reads are keyset-paged via
+// ../_shared/paged.ts so no server max-rows cap can truncate the inputs (#22).
 // ---------------------------------------------------------------------------
 
-interface TeamRow { id: string; name: string | null; color: string }
-interface TaskRow { id: string; title: string; category: string; points: number }
-interface SubRow { id: string; task_id: string; team_id: string; status: string; created_at: string }
-interface BonusRow {
-  id: string
+interface Standing {
   name: string
-  points: number
-  rule_type: string
-  active: boolean
-  config: Record<string, unknown> | null
+  score: number
+  lastActivityMin: number | null
 }
-interface AwardRow { bonus_id: string; team_id: string; submission_id: string | null }
 
 const HEX_NAMES: Record<string, string> = {
   '#e63946': 'Red',
@@ -98,149 +98,55 @@ function teamName(t: TeamRow): string {
   return label ? `Team ${label}` : `Team ${c}`
 }
 
-interface Standing {
-  name: string
-  score: number
-  lastActivityMin: number | null
+interface GameStateLite {
+  game_start: string
+  ended_at: string | null
+  soft_limit_minutes: number | null
+  hard_limit_minutes: number | null
 }
 
-function decayedPoints(full: number, minutes: number, soft: number, hard: number): number {
-  if (minutes <= soft) return full
-  if (minutes >= hard) return 0
-  return Math.max(0, Math.round((full * (hard - minutes)) / (hard - soft)))
-}
-
-function sweepBasePoints(tasksInCategory: number, totalTasks: number): number {
-  if (totalTasks <= 0 || tasksInCategory <= 0) return 0
-  return Math.round(50 * (tasksInCategory / totalTasks))
-}
-
-async function computeStandings(admin: SupabaseClient): Promise<Standing[] | null> {
-  const [teamsR, tasksR, subsR, bonusesR, awardsR, gsR] = await Promise.all([
-    admin.from('teams').select('id, name, color'),
-    admin.from('tasks').select('id, title, category, points'),
-    admin.from('submissions').select('id, task_id, team_id, status, created_at'),
-    admin.from('bonuses').select('id, name, points, rule_type, active, config'),
-    admin.from('bonus_awards').select('bonus_id, team_id, submission_id'),
-    admin.from('game_state').select('game_start, soft_limit_minutes, hard_limit_minutes').eq('id', 1).maybeSingle(),
+async function computeStandings(
+  admin: SupabaseClient,
+  gs: GameStateLite,
+): Promise<Standing[] | null> {
+  const [teamsR, tasksR, subsR, bonusesR, awardsR] = await Promise.all([
+    pagedAll<TeamRow>(() => admin.from('teams').select('*'), tableOrder('teams')),
+    pagedAll<TaskRow>(() => admin.from('tasks').select('*'), tableOrder('tasks')),
+    pagedAll<SubmissionRow>(() => admin.from('submissions').select('*'), tableOrder('submissions')),
+    pagedAll<BonusRow>(() => admin.from('bonuses').select('*'), tableOrder('bonuses')),
+    pagedAll<BonusAwardRow>(() => admin.from('bonus_awards').select('*'), tableOrder('bonus_awards')),
   ])
-  if (teamsR.error || tasksR.error || subsR.error || bonusesR.error || awardsR.error || gsR.error) {
+  if (teamsR.error || tasksR.error || subsR.error || bonusesR.error || awardsR.error) {
     return null
   }
-  const teams = (teamsR.data ?? []) as TeamRow[]
-  const tasks = (tasksR.data ?? []) as TaskRow[]
-  const subs = (subsR.data ?? []) as SubRow[]
-  const bonuses = (bonusesR.data ?? []) as BonusRow[]
-  const awards = (awardsR.data ?? []) as AwardRow[]
 
-  const gameStart = gsR.data?.game_start ? new Date(gsR.data.game_start).getTime() : null
-  const soft = Number(gsR.data?.soft_limit_minutes ?? 60)
-  const hard = Number(gsR.data?.hard_limit_minutes ?? 90)
-
-  const at = (s: SubRow): number => new Date(s.created_at).getTime()
-  const earns = (s: SubRow): boolean =>
-    gameStart == null || !Number.isFinite(at(s)) || at(s) - gameStart < hard * 60_000
-
-  // Earliest approved submission per (team, task).
-  const best = new Map<string, SubRow>()
-  for (const s of subs) {
-    if (s.status !== 'approved' || !earns(s) || !Number.isFinite(at(s))) continue
-    const key = `${s.team_id}:${s.task_id}`
-    const cur = best.get(key)
-    if (!cur || at(s) < at(cur)) best.set(key, s)
-  }
-
-  const scores = new Map<string, number>()
-  for (const t of teams) scores.set(t.id, 0)
-  const lastActivity = new Map<string, number | null>()
-  for (const t of teams) lastActivity.set(t.id, null)
-
-  const taskById = new Map(tasks.map((t) => [t.id, t]))
-  for (const s of best.values()) {
-    const task = taskById.get(s.task_id)
-    if (!task) continue
-    const minutes = gameStart != null ? Math.max(0, (at(s) - gameStart) / 60_000) : 0
-    scores.set(s.team_id, (scores.get(s.team_id) ?? 0) + decayedPoints(task.points, minutes, soft, hard))
-    const prev = lastActivity.get(s.team_id)
-    if (prev == null || minutes > prev) lastActivity.set(s.team_id, minutes)
-  }
-
-  // Sweeps: locked formula, computed live — never stored amounts.
-  const byCategory = new Map<string, TaskRow[]>()
-  for (const t of tasks) {
-    const list = byCategory.get(t.category)
-    if (list) list.push(t)
-    else byCategory.set(t.category, [t])
-  }
-  for (const [category, catTasks] of byCategory) {
-    const taskIds = new Set(catTasks.map((t) => t.id))
-    const perTeam = new Map<string, Map<string, SubRow>>()
-    for (const s of best.values()) {
-      if (!taskIds.has(s.task_id)) continue
-      let m = perTeam.get(s.team_id)
-      if (!m) {
-        m = new Map()
-        perTeam.set(s.team_id, m)
-      }
-      m.set(s.task_id, s)
-    }
-    const covered: { teamId: string; coveredAt: number }[] = []
-    for (const [teamId, m] of perTeam) {
-      if (m.size < catTasks.length) continue
-      let coveredAt = 0
-      for (const s of m.values()) coveredAt = Math.max(coveredAt, at(s))
-      covered.push({ teamId, coveredAt })
-    }
-    if (covered.length === 0) continue
-    covered.sort((a, b) => a.coveredAt - b.coveredAt || a.teamId.localeCompare(b.teamId))
-    const base = sweepBasePoints(catTasks.length, tasks.length)
-    covered.forEach((c, i) => {
-      scores.set(c.teamId, (scores.get(c.teamId) ?? 0) + (i === 0 ? base * 2 : base))
-    })
-  }
-
-  // Stored awards (manual / vote / first_team backfill). Sweep awards cannot
-  // exist (DB trigger), so every stored row adds bonuses.points.
-  const bonusById = new Map(bonuses.map((b) => [b.id, b]))
-  for (const a of awards) {
-    const b = bonusById.get(a.bonus_id)
-    if (!b) continue
-    scores.set(a.team_id, (scores.get(a.team_id) ?? 0) + b.points)
-  }
-
-  // first_team: computed winners not already persisted (rows win).
-  const awardedPairs = new Set(awards.map((a) => `${a.bonus_id}:${a.team_id}`))
-  const approved = subs
-    .filter((s) => s.status === 'approved' && earns(s) && Number.isFinite(at(s)))
-    .sort((a, b) => at(a) - at(b) || a.id.localeCompare(b.id))
-  for (const b of bonuses) {
-    if (b.rule_type !== 'first_team') continue
-    const nRaw = Number(b.config?.n ?? 1)
-    const n = Number.isFinite(nRaw) && nRaw >= 1 ? Math.floor(nRaw) : 1
-    const taskIds = Array.isArray(b.config?.task_ids) ? new Set(b.config.task_ids as string[]) : null
-    const seenTeams = new Set<string>()
-    let winners = 0
-    for (const s of approved) {
-      if (taskIds && !taskIds.has(s.task_id)) continue
-      if (seenTeams.has(s.team_id)) continue
-      seenTeams.add(s.team_id)
-      if (awardedPairs.has(`${b.id}:${s.team_id}`)) continue
-      scores.set(s.team_id, (scores.get(s.team_id) ?? 0) + b.points)
-      winners++
-      if (winners >= n) break
-    }
-  }
+  const board = computeScoreboard({
+    teams: teamsR.data,
+    tasks: tasksR.data,
+    submissions: subsR.data,
+    bonuses: bonusesR.data,
+    bonusAwards: awardsR.data,
+    gameStart: new Date(gs.game_start).getTime(),
+    endedAt: gs.ended_at ? new Date(gs.ended_at).getTime() : null,
+    limits: {
+      soft: Number(gs.soft_limit_minutes) || 60,
+      hard: Number(gs.hard_limit_minutes) || 90,
+    },
+  })
 
   // M20: bound the prompt payload by characters, not team count.
-  const standings: Standing[] = teams
-    .map((t) => ({
-      name: teamName(t).slice(0, MAX_NAME_LEN),
-      score: scores.get(t.id) ?? 0,
-      lastActivityMin: lastActivity.get(t.id) ?? null,
-    }))
-    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
-
-  return standings
+  return rankScores(board.scores).map((sc) => {
+    const team = teamsR.data.find((t) => t.id === sc.teamId)
+    const lastActivityMin = sc.taskLines.reduce<number | null>(
+      (acc, l) => (l.minutes == null ? acc : acc == null ? l.minutes : Math.max(acc, l.minutes)),
+      null,
+    )
+    return {
+      name: (team ? teamName(team) : 'Unknown team').slice(0, MAX_NAME_LEN),
+      score: sc.total,
+      lastActivityMin,
+    }
+  })
 }
 
 function standingsBlock(standings: Standing[]): string {
@@ -320,12 +226,23 @@ async function generatePost(tick: number, minute: number, standings: Standing[])
 // restart gets a fresh namespace (M21) and old claims never collide. An empty
 // claim body means generation is in flight; older than CLAIM_STALE_MS it is
 // recyclable (M18) — the claiming instance died before posting.
+// NOTE (#23): Postgres renders timestamptz as `+00:00` while JS emits `Z`, so
+// game_start values are ALWAYS compared as parsed epoch ms — raw string
+// equality would never match and posted rows / stale claims would be missed.
+// SQL-side .eq('game_start', iso) comparisons stay string-based: Postgres
+// parses the literal before comparing timestamptz values.
 // ---------------------------------------------------------------------------
 type ClaimResult = 'claimed' | 'posted' | 'in-flight' | 'error'
+
+function sameGameStart(rowGameStart: string, gameStartMs: number): boolean {
+  const t = new Date(rowGameStart).getTime()
+  return Number.isFinite(t) && t === gameStartMs
+}
 
 async function tryClaim(
   admin: SupabaseClient,
   tick: number,
+  gameStartMs: number,
   gameStartIso: string,
 ): Promise<ClaimResult> {
   const ins = await admin
@@ -340,7 +257,7 @@ async function tryClaim(
     .from('narrator_posts')
     .select('id, body, created_at, game_start')
     .eq('tick', tick)
-  const mine = (rows ?? []).find((r) => r.game_start === gameStartIso)
+  const mine = (rows ?? []).find((r) => sameGameStart(r.game_start, gameStartMs))
   if (!mine) return 'in-flight' // raced under a game_start we can't see; be safe
   if (mine.body && mine.body.length > 0) return 'posted'
   if (Date.now() - new Date(mine.created_at).getTime() < CLAIM_STALE_MS) return 'in-flight'
@@ -361,13 +278,13 @@ async function tryClaim(
 async function isPosted(
   admin: SupabaseClient,
   tick: number,
-  gameStartIso: string,
+  gameStartMs: number,
 ): Promise<boolean> {
   const { data: rows } = await admin
     .from('narrator_posts')
     .select('body, game_start')
     .eq('tick', tick)
-  return (rows ?? []).some((r) => r.game_start === gameStartIso && r.body && r.body.length > 0)
+  return (rows ?? []).some((r) => sameGameStart(r.game_start, gameStartMs) && r.body && r.body.length > 0)
 }
 
 async function releaseClaim(admin: SupabaseClient, tick: number, gameStartIso: string): Promise<void> {
@@ -387,7 +304,7 @@ async function runTick(
 ): Promise<Response> {
   const gameStartIso = new Date(gameStartMs).toISOString()
 
-  const claim = await tryClaim(admin, tick, gameStartIso)
+  const claim = await tryClaim(admin, tick, gameStartMs, gameStartIso)
   if (claim === 'posted' || claim === 'in-flight') {
     return json({ ok: true, tick, posted: false, skipped: true })
   }
@@ -481,17 +398,17 @@ Deno.serve(async (req) => {
       // wrap-up once ended_at is set (M19: honor current limits — tick due-ness
       // comes from server time, the wrap-up from the real end).
       if (!OPENROUTER_API_KEY) return json({ ok: false, error: 'not configured' })
-      const standings = await computeStandings(admin)
+      const standings = await computeStandings(admin, gs)
       if (standings === null) return fail('Could not compute standings', 500)
       if (endedAtMs != null) {
-        if (await isPosted(admin, OVER_TICK, new Date(startMs).toISOString())) {
+        if (await isPosted(admin, OVER_TICK, startMs)) {
           return json({ ok: true, tick: 'watch', posted: false, skipped: true })
         }
         return await runTick(admin, OVER_TICK, startMs, endedAtMs, standings)
       }
       for (const t of [...TICK_MINUTES].reverse()) {
         if (t > elapsedMin) continue
-        if (await isPosted(admin, t, new Date(startMs).toISOString())) continue
+        if (await isPosted(admin, t, startMs)) continue
         return await runTick(admin, t, startMs, null, standings)
       }
       return json({ ok: true, tick: 'watch', posted: false, skipped: true, reason: 'no due tick' })
@@ -510,7 +427,7 @@ Deno.serve(async (req) => {
       return json({ ok: false, error: 'not configured' })
     }
 
-    const standings = await computeStandings(admin)
+    const standings = await computeStandings(admin, gs)
     if (standings === null) return fail('Could not compute standings', 500)
     return await runTick(admin, tick, startMs, endedAtMs, standings)
   } catch (e) {

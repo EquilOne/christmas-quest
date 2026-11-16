@@ -10,7 +10,7 @@
     type GameLimits,
     type GameState,
   } from '../lib/game'
-  import { pagedAll } from '../lib/paged'
+  import { pagedAll, tableOrder } from '../lib/paged'
   import type { Supabase } from '../lib/supabase'
 
   let {
@@ -92,18 +92,12 @@
     loadError = null
     // C20: roster-sized lists page past the PostgREST 1000-row cap.
     const [tasksRes, subsRes, catsRes] = await Promise.all([
-      pagedAll<TaskRow>(() =>
-        supabase.from('tasks')
-          .select('*')
-          .order('created_at', { ascending: true })
-          .order('id')
-      ),
-      pagedAll<{ task_id: string; status: string; created_at: string }>(() =>
+      pagedAll<TaskRow>(() => supabase.from('tasks').select('*'), tableOrder('tasks')),
+      pagedAll<{ task_id: string; status: string; created_at: string; id: string }>(() =>
         supabase.from('submissions')
-          .select('task_id, status, created_at')
-          .eq('team_id', team.id)
-          .order('created_at', { ascending: true })
-          .order('id')
+          .select('task_id, status, created_at, id')
+          .eq('team_id', team.id),
+        tableOrder('submissions'),
       ),
       supabase.from('categories').select('*').order('display_order'),
     ])

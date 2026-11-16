@@ -45,6 +45,7 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 
 - RLS: anon roles can read everything and write only player actions (submissions, joins, votes)
 - Host-only operations — rejecting submissions, awarding bonuses, controlling the game clock, designating captains — go through the Edge Function, which holds the service-role key and checks a host code
+- Host-code failures lock out per browser instance with exponential backoff; a correct code always succeeds (exempt-success). The bucket key is client-supplied, so a determined flood can still delay host actions for up to a minute at a time (global request cap) — accepted for a family game day, details in `supabase/functions/host-op/README.md`
 - GPS is captured for map check-in markers only — never used to validate or reject submissions (no geo-fence)
 
 ### Config

@@ -20,7 +20,7 @@
   } from '../lib/game'
   import { colorName, type TaskRow, type TeamInfo, type SubmissionRow } from '../lib/config'
   import { castVote } from '../lib/host'
-  import { pagedAll } from '../lib/paged'
+  import { pagedAll, tableOrder } from '../lib/paged'
   import type { BonusRow } from '../lib/bonuses'
   import type { Supabase } from '../lib/supabase'
 
@@ -121,12 +121,12 @@
           .select('*')
           .eq('rule_type', 'vote')
           .eq('active', true),
-        pagedAll<SubmissionRow>(() =>
-          supabase.from('submissions')
-            .select('*')
-            .eq('task_id', task.id)
-            .order('created_at', { ascending: true })
-            .order('id')
+        pagedAll<SubmissionRow>(
+          () =>
+            supabase.from('submissions')
+              .select('*')
+              .eq('task_id', task.id),
+          tableOrder('submissions'),
         ),
       ])
       if (!aliveEffect) return

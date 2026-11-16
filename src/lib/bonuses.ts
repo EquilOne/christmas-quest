@@ -223,12 +223,13 @@ export function evaluateSweeps(
 // Existing bonus_awards rows stay authoritative and keep displaying through
 // awardLines regardless of the active flag.
 //
-// task_ids semantics (m16 — REVIEWER FLAG: interpretation chosen client-side
-// and not yet confirmed against the spec): each entry in task_ids contributes
-// AT MOST ONE winner — the first team with an approved submission in that
-// task. A team can win the bonus once, even if it is first on several listed
-// tasks. When task_ids is omitted the whole task set is one pool with n
-// winners, as before.
+// task_ids semantics (m16, CANONICAL — agreed with the server's award-computed
+// validation, do not fork): each entry in task_ids contributes AT MOST ONE
+// winner — the earliest team with an approved submission in that task that
+// hasn't already won the bonus. Teams dedupe across entries, so a bonus with
+// k entries has at most k winners, independent of config.n. When task_ids is
+// omitted the whole task set is one pool with n winners, as before. The
+// server (host-op validateAward) enforces the same per-entry cap.
 // ---------------------------------------------------------------------------
 
 export interface FirstTeamResult {
@@ -271,8 +272,17 @@ export function evaluateFirstTeam(
     if (!b.active) continue
     const cfg = b.config as { n?: unknown; task_ids?: unknown } | null
     const nRaw = Number(cfg?.n ?? 1)
-    const n = Number.isFinite(nRaw) && nRaw >= 1 ? Math.floor(nRaw) : 1
     const taskIds = Array.isArray(cfg?.task_ids) ? (cfg!.task_ids as string[]) : null
+    // Effective winner count (#10): with task_ids the cap is per ENTRY (one
+    // winner per entry, teams dedupe across entries), not config.n — the
+    // display logic keys off this same number, so a task_ids bonus with one
+    // entry still shows "first to submit", never a phantom rank.
+    const n =
+      taskIds && taskIds.length > 0
+        ? taskIds.length
+        : Number.isFinite(nRaw) && nRaw >= 1
+          ? Math.floor(nRaw)
+          : 1
 
     const winners: FirstTeamResult['winners'] = []
     const seenTeams = new Set<string>()

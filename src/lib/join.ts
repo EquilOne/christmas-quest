@@ -1,32 +1,28 @@
 import { supabase } from './supabase'
 import { colorName, type TeamInfo } from './config'
 import { claimPlayer } from './host'
-import { pagedAll } from './paged'
+import { pagedAll, tableOrder } from './paged'
 
 export type JoinResult = { ok: false; message: string } | { ok: true; team: TeamInfo }
 
 export async function joinTeam(code: string, personName: string): Promise<JoinResult> {
   const joinCode = code.trim().toUpperCase()
-  // C20: roster-sized lists page past the PostgREST 1000-row cap. Fresh fetch
-  // on every attempt — nothing is cached, so a failed join never persists (M13).
+  // C20: roster-sized lists page (keyset — see paged.ts). Fresh fetch on
+  // every attempt — nothing is cached, so a failed join never persists (M13).
+  // Order columns come from tableOrder; people/tasks/bonuses have no
+  // created_at column (#16), so cursor columns must stay in the select list.
   const [teamsRes, peopleRes, pairsRes] = await Promise.all([
     pagedAll<{ id: string; join_code: string; color: string; name: string | null }>(() =>
-      supabase!.from('teams')
-        .select('id, join_code, color, name')
-        .order('created_at', { ascending: true })
-        .order('id')
+      supabase!.from('teams').select('id, join_code, color, name'),
+      tableOrder('teams'),
     ),
     pagedAll<{ id: string; name: string; team_id: string | null }>(() =>
-      supabase!.from('people')
-        .select('id, name, team_id')
-        .order('created_at', { ascending: true })
-        .order('id')
+      supabase!.from('people').select('id, name, team_id'),
+      tableOrder('people'),
     ),
     pagedAll<{ person_a: string; person_b: string; label: string | null }>(() =>
-      supabase!.from('player_pairs')
-        .select('person_a, person_b, label')
-        .order('created_at', { ascending: true })
-        .order('id')
+      supabase!.from('player_pairs').select('person_a, person_b, label, created_at, id'),
+      tableOrder('player_pairs'),
     ),
   ])
 

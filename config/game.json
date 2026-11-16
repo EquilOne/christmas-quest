@@ -28,5 +28,6 @@
     { "a": "Josie Star", "b": "Lindsay A.", "label": "kid–mom" }
   ],
   "categories": ["fetch", "landmark", "action"],
+  "difficultyPoints": { "easy": 10, "medium": 25, "hard": 50 },
   "allowFreeNames": false
 }
