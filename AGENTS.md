@@ -9,7 +9,7 @@ Static web app (GitHub Pages + Supabase) for a scavenger hunt on **Dec 23, 2026*
 
 ## Repo status
 
-- App code on `main`: Vite + Svelte shell (`src/`), Supabase backend (`supabase/` migrations + seed), hardcoded config (`config/roster.js`, `config/teams.js`). Feature work happens in git worktrees per lane; merge to main after review.
+- App code on `main`: Vite + Svelte shell (`src/`), Supabase backend (`supabase/` migrations + seed), game setup defined in `config/game.json` and seeded as data by `scripts/seed-game.mjs`. Feature work happens in git worktrees per lane; merge to main after review.
 - Grow this file only with verified facts.
 
 ## Commands
@@ -25,8 +25,9 @@ Static web app (GitHub Pages + Supabase) for a scavenger hunt on **Dec 23, 2026*
 - **Never commit Supabase keys** — `.env*` is gitignored; keep secrets out of tracked files.
 - **Extremely mobile-first**: phones in the field are the design target; desktop is a courtesy layout.
 - **No geo-fence**: GPS is captured only for map check-in markers — never used to validate or reject submissions.
-- **Kid pairing**: kids can't join a team their mom isn't on. Henzley Mae → Alli A.'s team; Josie Star → Lindsay A.'s team. Declared in config as `kids: [{name, mom}]`.
-- **Scores are computed live** (SUM of approved submissions + bonus awards), never stored. Counted once per task per team even with multiple submitters. Easy/Medium/Hard = 10/25/50 pts. Time decay: full points ≤60 min, linear decay to 0 at 90 min; submissions ≥90 min rejected.
+- **Game setup is runtime data in the DB**, managed via the host panel: teams, roster (join names come from the `people` table), mom/kid pairs, categories, tasks, point values, and time limits. `config/game.json` + `scripts/seed-game.mjs` seed it as data — don't assume fixed teams, a fixed 16-name roster, or hardcoded categories.
+- **Kid pairing**: kids can't join a team their mom isn't on; pairs live in `player_pairs` (seeded from `config/game.json`, editable via host panel).
+- **Scores are computed live** (SUM of approved submissions + bonus awards), never stored. Counted once per task per team even with multiple submitters. Point values and time-decay windows are configurable game settings (seeded defaults 10/25/50 pts; 60 min full / 90 min stop), tunable via the host panel — not code constants.
 - **Bonuses**: extensible `bonuses` table (sweep_category, first_team, manual, vote); adding one = insert a row, works mid-game.
 - **Video**: ≤30s, ≤50MB, rejected client-side pre-upload. Photos: auto-compress via canvas, never reject for size.
-- Auth: 4-letter team codes, no accounts; names picked from a hardcoded 16-name roster in repo config.
+- Auth: 4-letter team codes, no accounts; join names come from the `people` table (host-managed via host panel; `allow_free_names` can open a rate-limited free-name path).

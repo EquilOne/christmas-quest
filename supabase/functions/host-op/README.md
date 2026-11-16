@@ -93,12 +93,23 @@ supabase functions deploy host-op
 `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are injected into the function
 runtime by Supabase automatically — never put them in the repo or client code.
 
-## Local testing
+## Local env setup
+
+**Important:** CLI v3 `supabase functions serve` serves ALL functions, and a
+per-function `--env-file` only applies to the named function — other functions
+(e.g. Frostbyte) would start with their secrets unset. Keep **one combined env
+approach**: put ALL function vars (`HOST_CODE`, `OPENROUTER_API_KEY`,
+`OPENROUTER_MODEL`, …) in a single `.env` at the `supabase/` level:
 
 ```sh
 supabase start
-supabase functions serve host-op --env-file ./supabase/functions/host-op/.env
+supabase functions serve --env-file ./supabase/.env
 ```
 
-`.env` is gitignored — put a local `HOST_CODE=...` in it. The local service-role
+If you truly need different vars per function, serve each one explicitly with
+its own `--env-file` (e.g. `supabase functions serve host-op --env-file
+./supabase/functions/host-op/.env` in one terminal) rather than relying on one
+serve call to cover everything.
+
+`.env` is gitignored — put local secrets only in it. The local service-role
 key comes from `supabase status` (well-known in local docker; still never commit).

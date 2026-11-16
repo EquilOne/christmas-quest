@@ -4,7 +4,7 @@ A mobile-first web app for a live, team-vs-team scavenger hunt: real-time feed, 
 
 ## What It Does
 
-Teams join with 4-letter codes (no accounts) and pick player names from a hardcoded roster. They complete tasks in three categories worth 10/25/50 points by difficulty, submitting photo or video evidence. During the timed game — a 60-minute soft window decaying to a 90-minute hard stop — everyone watches a live submission feed, a map of team check-ins, and a scoreboard that updates in real time. A host approves submissions, awards bonuses, and controls the game clock.
+Teams join with 4-letter codes (no accounts) and pick player names from a configurable roster. They complete tasks in three categories with default point values of 10/25/50 by difficulty, submitting photo or video evidence. During the timed game — a configurable soft window with linear point decay to a configurable hard stop (defaults 60/90 minutes) — everyone watches a live submission feed, a map of team check-ins, and a scoreboard that updates in real time. A host approves submissions, awards bonuses, and controls the game clock.
 
 ## How It Works
 
@@ -16,8 +16,8 @@ Teams join with 4-letter codes (no accounts) and pick player names from a hardco
 
 ### Identity model
 
-- No auth: a player enters a 4-letter team code and picks their name from the hardcoded roster in `config/`
-- The roster is seeded idempotently into the `people` table by SQL migrations
+- No auth: a player enters a 4-letter team code and picks their name from the roster — runtime data in the `people` table, seeded from `config/game.json` and managed via the host panel
+- The host can optionally enable a rate-limited free-name path so players can create their own names mid-game
 - The session (team code + person) persists in localStorage, so refresh resumes where you left off
 - Hard constraints — e.g. paired players must share a team — are enforced by a DB trigger, not just the UI
 
@@ -49,8 +49,10 @@ Teams join with 4-letter codes (no accounts) and pick player names from a hardco
 
 ### Config
 
-- Roster, team codes/colors, and event tuning (decay windows, point values) are hardcoded in `config/` and seeded by migrations, kept in sync by comment
-- Tasks are seeded content, each with optional coordinates so it can appear on the map
+- `config/game.json` is the event data file — roster, mom/kid pairs, teams, categories, and optionally tasks — seeded idempotently as data by `scripts/seed-game.mjs` (override with a `GAME_CONFIG_JSON` env var: JSON string or file path)
+- Teams, roster, pairs, categories, and tasks are also editable at runtime via the host panel
+- Point values and time limits are configurable game settings, tunable mid-game (defaults: 10/25/50 pts; 60 min full / 90 min stop)
+- Tasks carry optional coordinates so they can appear on the map
 - Adding a bonus type means inserting a row in the extensible `bonuses` table — it works mid-game
 
 ## Stack
@@ -71,6 +73,8 @@ pnpm dev
 
 Local Supabase (optional, for migrations/Edge Function work):
 
+> **Warning:** `db reset` drops and recreates the local database — never run it against a database holding real game data (it's for local dev only). On a hosted project, apply migrations non-destructively with `supabase db push`.
+
 ```sh
 npx supabase@3.1.0 start
 npx supabase@3.1.0 db reset   # applies supabase/migrations/ in order; requires Docker
@@ -81,7 +85,7 @@ Deploy: `mise run deploy` (build + gh-pages to GitHub Pages). Typecheck with `pn
 ## Repo Layout
 
 - `src/` — screens and lib (Svelte components, client logic)
-- `supabase/` — migrations, seed data, and the Edge Function
-- `config/` — hardcoded roster, team codes/colors, event tuning
+- `supabase/` — migrations, seed data, and Edge Functions (`host-op`, `frostbyte`)
+- `config/` — event data file (`game.json`) — roster, pairs, teams, categories, optionally tasks
 
 Agent-facing conventions live in `AGENTS.md`.
