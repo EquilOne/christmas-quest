@@ -1,0 +1,293 @@
+# DEPLOYMENT — Christmas Scavenger Hunt
+
+First-time deployment guide for the hosted stack (Supabase + GitHub Pages). Written for someone who has never deployed anything: every step says what to type, what output to expect, and how to verify before moving on.
+
+> This document is also the body of the deployment tracking issue (Linear **P-P-13** "Christmas Scavenger Hunt App").
+
+Hard deadline: **Dec 23, 2026**. Do not rush step 5's warnings.
+
+Secrets created during this deployment live in **Proton Pass** (retrieved via the Pass CLI). Secrets this deployment creates:
+
+| Secret | Created in | Where used |
+| --- | --- | --- |
+| Supabase database password | Step 2 (you generate it) | `db push` prompt, dashboard |
+| `HOST_CODE` | Step 6 (you generate it) | Supabase secret + host panel login; save to Pass as `christmas-scavenger-host-code` |
+| `OPENROUTER_API_KEY` | **Already exists in Proton Pass** | Supabase secret (Frostbyte) |
+
+Never commit any secret. Never paste the service_role key into chat, docs, or issues.
+
+---
+
+## 1. Prerequisites
+
+All of these must already be true. Check each one; do not skip a check.
+
+1. GitHub repo with a remote configured.
+   ```sh
+   git remote -v
+   ```
+   ✅ Verify: prints an `origin` line pointing at `github.com/<github-username>/christmas-scavenger-hunt`. If nothing prints, you are in the wrong directory or the repo has no remote — fix that first.
+2. Node 24 + pnpm via mise.
+   ```sh
+   mise run build
+   ```
+   ✅ Verify: build completes without errors. If `mise: command not found`, install mise first (https://mise.jdx.dev). If pnpm is missing, `mise x pnpm -- --version` should still resolve it inside mise tasks.
+3. Docker (only needed for the local stack — optional for this guide, but nice to have).
+   ```sh
+   docker info
+   ```
+   ✅ Verify: prints system info, no errors.
+4. Proton Pass CLI working and unlocked.
+   ```sh
+   pass-cli ls   # or however your Pass CLI lists entries
+   ```
+   ✅ Verify: you can see the entry containing `OPENROUTER_API_KEY`.
+5. A Supabase account at https://supabase.com (sign up with GitHub is easiest).
+
+---
+
+## 2. Create the hosted Supabase project
+
+1. Open https://supabase.com/dashboard in your browser and sign in.
+2. Click **New project** (top right).
+   - **Name**: `christmas-scavenger-hunt`
+   - **Database Password**: click **Generate a password**, then **immediately copy it into Proton Pass** (new entry, e.g. `christmas-scavenger-db-password`). You cannot view this password later — losing it means resetting it. Do not proceed until it is saved.
+   - **Region**: choose the region closest to the players (Dallas-area event → `us-central` / `Central US` if offered, else the nearest US region).
+   - Plan: Free tier is fine for this event.
+3. Click **Create new project**. Provisioning takes 1–3 minutes; the dashboard shows a spinner then lands on the project home page.
+4. Find the **Project URL** and API keys: left sidebar → **Project Settings** (gear) → **API**.
+   - **Project URL** — looks like `https://<project-ref>.supabase.co`
+   - **anon public** key — long `eyJ...` string
+   - **service_role** key — second long `eyJ...` string. **This is the master key. Copy it into Proton Pass now** (`christmas-scavenger-service-role`), never into any file in the repo.
+5. Find the **project ref**: it is the 20-character string in the dashboard URL between `/project/` and `/`, e.g. `https://supabase.com/dashboard/project/abcdefghijklmnopqrst` → ref is `abcdefghijklmnopqrst`. It is also the first segment of the Project URL. Write it down; you'll use it repeatedly.
+
+✅ Verify: you have four things written down — project ref, DB password (in Pass), anon key, service_role key (in Pass).
+
+---
+
+## 3. Link the local repo
+
+Run from the repo root.
+
+1. Log in (opens a browser; approve the prompt):
+   ```sh
+   npx supabase@3.1.0 login
+   ```
+   Expected: `Supabase CLI logged in` (or "already logged in"). The browser shows a success page.
+2. Link the project:
+   ```sh
+   npx supabase@3.1.0 link --project-ref <project-ref>
+   ```
+   Expected: `Linked to project <ref>` (it may also prompt for the DB password — enter the one from Pass).
+
+✅ Verify: `cat supabase/.temp/project-ref 2>/dev/null || npx supabase@3.1.0 projects list` shows your project. Linking wrote it to `supabase/.temp/`.
+
+---
+
+## 4. Push migrations
+
+```sh
+npx supabase@3.1.0 db push
+```
+
+- It prompts for the database password — paste the one from Proton Pass.
+- Expected output: a list of **13 migrations** applied (files `20261115000001_tables.sql` through `20261221000001_remediation_t1.sql`), ending with a confirmation like `Finished supabase db push.`
+
+> ⚠️ **NEVER run `npx supabase@3.1.0 db reset` against this hosted project.** `db reset` is for the local stack only; against hosted it drops all data.
+
+Verify:
+
+- Dashboard → **Table Editor** (left sidebar): you should see tables including `teams`, `people`, `player_pairs`, `categories`, `tasks`, `submissions`, `media`, `bonus_awards`, `bonus_votes`, `narrator_posts`, `game_state`, `rate_limit`, `host_lockout`.
+- Optional sanity check (prints a schema dump; confirm it doesn't error):
+  ```sh
+  npx supabase@3.1.0 db dump --file /tmp/opencode/schema-check.sql
+  ```
+
+✅ Verify: Table Editor shows the tables and `game_state` has row id 1.
+
+---
+
+## 5. Seed the game data
+
+The seeder is `scripts/seed-game.mjs`. It needs two env vars — exact names from the script: `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. It reads game definition from `config/game.json` unless `GAME_CONFIG_JSON` overrides it (we use the checked-in file).
+
+1. In the dashboard: **Project Settings → API**, click **copy** next to the `service_role` key. In your terminal:
+   ```sh
+   export SUPABASE_URL="https://<project-ref>.supabase.co"
+   export SUPABASE_SERVICE_ROLE_KEY="<paste-service-role-key>"
+   ```
+   This export lives **only in this shell session**. Never put it in `.env`, a file, or chat. Closing the terminal clears it.
+2. Run the seeder:
+   ```sh
+   node scripts/seed-game.mjs
+   ```
+   Expected output:
+   ```
+   Seed complete — categories: 3, teams: +4, people: +16, pairs: +2, tasks: +0, updated rows: 0. Source: config/game.json.
+   ```
+   Notes on the numbers:
+   - **4 teams** (join codes `XMAS`, `SNOW`, `JING`, `BELL`), **16 people**, **2 kid–mom pairs**, **3 categories** come from `config/game.json`.
+   - **tasks: +0 is correct** — the 13 tasks are seeded by migration `20261119000001_placeholder_tasks.sql`, not by the script.
+3. The script is **idempotent** — safe to re-run. It upserts by join_code/name and skips existing rows. It aborts non-zero with a `SEED ERROR: ...` line if any REST call fails.
+
+Verify: dashboard → **Table Editor** → row counts: `teams` 4, `people` 16, `player_pairs` 2, `categories` 3, `tasks` 13.
+
+✅ Verify: all counts match, and `teams` shows join codes XMAS/SNOW/JING/BELL.
+
+When done with this step, `unset SUPABASE_SERVICE_ROLE_KEY` (you'll re-export for nothing else — the Edge Functions get it injected automatically).
+
+---
+
+## 6. Set Edge Function secrets
+
+Two functions need secrets. Supabase injects `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` automatically — you only set these:
+
+1. **Host code** (the shared secret you type into the host panel). Generate a strong one, ≥12 characters, mixed case + digits, e.g.:
+   ```sh
+   openssl rand -base64 18
+   ```
+   Save it to Proton Pass as `christmas-scavenger-host-code`, then:
+   ```sh
+   npx supabase@3.1.0 secrets set HOST_CODE='<the-generated-code>'
+   ```
+2. **OpenRouter** (Frostbyte narrator). Retrieve the key from Proton Pass, then:
+   ```sh
+   npx supabase@3.1.0 secrets set OPENROUTER_API_KEY='<key-from-pass>' OPENROUTER_MODEL='google/gemini-3.8-flash'
+   ```
+3. Do **not** set `OPENROUTER_BASE_URL` in production (it's a test-only override).
+
+✅ Verify:
+```sh
+npx supabase@3.1.0 secrets list
+```
+Expected: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` listed.
+
+---
+
+## 7. Deploy the Edge Functions
+
+```sh
+npx supabase@3.1.0 functions deploy host-op
+npx supabase@3.1.0 functions deploy frostbyte
+```
+
+Expected output for each: `Deployed Function <name> ...` / `Function <name> execution domain ...` with no errors. Note: these run on Supabase's edge runtime, not your local Deno — local `functions serve` behavior may differ slightly.
+
+Verify with curl (use your project ref; no auth needed for these two endpoints — host-op checks its own host code):
+
+- **host-op ping with a wrong code** → must be rejected:
+  ```sh
+  curl -s -X POST "https://<project-ref>.supabase.co/functions/v1/host-op" \
+    -H 'Content-Type: application/json' \
+    -H 'x-host-code: definitely-wrong' \
+    -d '{"action":"ping"}'
+  ```
+  ✅ Expect: an invalid-host-code response (401-style `{"ok":false,...}` mentioning host code).
+- **frostbyte with no due tick** → graceful response:
+  ```sh
+  curl -s -X POST "https://<project-ref>.supabase.co/functions/v1/frostbyte" \
+    -H 'Content-Type: application/json' \
+    -d '{"tick":"watch"}'
+  ```
+  ✅ Expect: `{"ok":true,...}` (skipped, or "not configured" if the game hasn't started — either is graceful, not a 500).
+
+---
+
+## 8. Configure the frontend env
+
+1. Create `.env` at the repo root (it is gitignored — confirm with `git check-ignore .env`):
+   ```sh
+   cat > .env <<'EOF'
+   VITE_SUPABASE_URL=https://<project-ref>.supabase.co
+   VITE_SUPABASE_ANON_KEY=<anon-public-key>
+   EOF
+   ```
+   The anon key is public-by-design (it ships in the bundle). The **service_role key NEVER goes here** or anywhere client-side.
+2. Typecheck and build:
+   ```sh
+   pnpm check
+   pnpm build
+   ```
+   ✅ Verify: both pass. The env-present build is **~540 kB / ~158 kB gzip** (supabase-js + leaflet bundled). If you see a deceptively small bundle (~100 kB range), the `.env` wasn't picked up — env-less builds tree-shake supabase-js. Confirm `dist/` contains the URL by `grep -l "<project-ref>" dist/assets/*`.
+
+---
+
+## 9. Deploy to GitHub Pages
+
+One-time setup:
+
+1. Open `https://github.com/<github-username>/christmas-scavenger-hunt` → **Settings** → **Pages** (left sidebar).
+2. Under **Build and deployment** → **Source**: choose **Deploy from a branch**. Branch: `gh-pages`, folder: `/ (root)`. If `gh-pages` doesn't exist yet in the dropdown, do step 3 first, then come back and select it.
+3. Deploy:
+   ```sh
+   mise run deploy
+   ```
+   What this runs (from `mise.toml` → `package.json`): `pnpm build` (vite build) then `gh-pages -d dist`, which pushes the `dist/` folder to the `gh-pages` branch.
+4. Wait 1–2 minutes for the GitHub Pages build: repo → **Actions** tab shows a `pages build and deployment` run going green.
+
+Site URL: `https://<github-username>.github.io/christmas-scavenger-hunt/`
+
+✅ Verify: load the URL in your phone or browser — the app shell renders and the **join screen shows the seeded roster** (16 names). If it shows a blank page or 404, see troubleshooting below.
+
+---
+
+## 10. End-to-end rehearsal on the hosted stack
+
+Do this on your phone (that's the design target) plus the host panel on a laptop. Ordered script:
+
+1. **Join**: open the site, enter team code `XMAS`, pick a name from the roster (e.g. `Chase K.`).
+2. **Pick a task**: open the task list, select an easy task (e.g. "Candy cane hunt").
+3. **Submit**: take/choose a test **photo**, submit → then a short **video** on another task.
+4. **Feed**: the feed card appears (realtime) within a second or two — no refresh needed.
+5. **Scoreboard**: your team shows points (photo easy = 10).
+6. **Map check-in**: open the map, check in at your location — your marker appears (GPS is marker-only, never used to validate).
+7. **Host panel**: on the laptop, open the host panel, paste `HOST_CODE` from Pass. It should authenticate (correct code always wins, even mid-lockout).
+8. **Clock**: click **start clock**. Then test the host flows: **flag/reject** the test submission (feed shows the state change; scoreboard drops the points), and **award a manual bonus** to a team.
+9. **Scoreboard updates** live for each of those.
+10. **Frostbyte tick**: the narrator posts at elapsed minutes 15/30/45/60/75. To test fast: in the host panel set **soft/hard limits to 1/2 minutes**, start the clock, wait ~2 minutes for a narrator post in the feed, then **set the real values back (60/90)** and restart the clock when ready. The host panel invokes frostbyte every 30s while running; verify via dashboard → **Table Editor → narrator_posts** if you miss the feed card.
+
+Common failures:
+
+| Symptom | Cause / fix |
+| --- | --- |
+| CLI says project not found on `link` | Wrong `<project-ref>` — re-copy from the dashboard URL, not the project name |
+| `db push` password prompt keeps looping | Wrong DB password — use "Reset database password" in dashboard → Settings → Database, update Pass, retry |
+| Pages shows 404 / blank page | Missing/incorrect base path — confirm `vite.config.js` has `base: './'` (relative paths work on any Pages subpath), re-run `mise run deploy`, hard-refresh (Ctrl+Shift+R) |
+| Function returns 401 | Missing/typo'd secret or header — re-check `secrets list`, and that the wrong-code curl was intentional (401 on bad code is correct) |
+| Join screen roster empty | Seeder didn't run against this project — redo step 5, check the URL you exported |
+
+---
+
+## 11. Reset test data before game day
+
+Run in dashboard → **SQL Editor** (this uses service role, so no RLS interference). **Order matters** (foreign keys):
+
+```sql
+delete from bonus_votes;
+delete from bonus_awards;
+delete from media;
+delete from submissions;
+delete from narrator_posts;
+-- optionally clear the roster so join screen is clean:
+update people set team_id = null;
+-- reset the clock and limits:
+update game_state set game_start = null, ended_at = null,
+  soft_limit_minutes = 60, hard_limit_minutes = 90;
+```
+
+Teams, people, categories, tasks, and pairs are kept.
+
+✅ Verify: open the app — scoreboard reads zero for every team, feed is empty, join screen works again.
+
+---
+
+## 12. Game-day checklist
+
+- [ ] Secrets set and confirmed (`secrets list`: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`)
+- [ ] Functions deployed (`host-op`, `frostbyte`) and step 7 curls pass
+- [ ] Pages live: `https://<github-username>.github.io/christmas-scavenger-hunt/` loads with the roster
+- [ ] Rehearsal data cleared (step 11), scoreboard zero
+- [ ] Host phone has Proton Pass with `christmas-scavenger-host-code`
+- [ ] Real limits confirmed 60/90 in the host panel
+
+**If the host code is forgotten**: generate a new one (`openssl rand -base64 18`), save it to Pass, then `npx supabase@3.1.0 secrets set HOST_CODE='<new-code>'`. No redeploy of the function is needed — the secret is read at invocation.
