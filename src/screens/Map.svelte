@@ -227,7 +227,7 @@
 </script>
 
 <div class="map-wrap">
-  <div class="map-canvas" bind:this={mapEl} aria-label="Scavenger hunt map"></div>
+  <div class="map-canvas" bind:this={mapEl} aria-label="Christmas Quest map"></div>
 
   {#if connected === false}
     <div class="map-banner">Reconnecting to live updates…</div>

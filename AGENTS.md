@@ -1,11 +1,11 @@
-# AGENTS.md — Christmas Scavenger Hunt App
+# AGENTS.md — Christmas Quest App
 
-Static web app (GitHub Pages + Supabase) for a scavenger hunt on **Dec 23, 2026** — hard deadline.
+Static web app (GitHub Pages + Supabase) for Christmas Quest on **Dec 23, 2026** — hard deadline.
 
 ## Plan / Spec (authoritative)
 
-- Linear project **P-P-13** "Christmas Scavenger Hunt App"
-- Spec file: `~/.hermes/plans/christmas-scavenger-hunt.md` (data model, screens, build order live there — do not duplicate here)
+- Linear project **P-P-13** "Christmas Quest App"
+- Spec file: `~/.hermes/plans/christmas-quest.md` (data model, screens, build order live there — do not duplicate here)
 
 ## Repo status
 

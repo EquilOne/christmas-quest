@@ -1,5 +1,5 @@
 # Supabase CLI local config — minimal. project_id is the local docker volume name.
-project_id = "christmas-scavenger-hunt"
+project_id = "christmas-quest"
 
 [api]
 enabled = true

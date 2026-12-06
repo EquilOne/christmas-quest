@@ -128,7 +128,7 @@
 <main class="screen">
   {#if step === 'code'}
     <form class="card" onsubmit={submitCode}>
-      <h1>🎄 Scavenger Hunt</h1>
+      <h1>🎄 Christmas Quest</h1>
       <p class="muted">Enter your team's 4-letter code to join.</p>
       <input
         class="code-input"

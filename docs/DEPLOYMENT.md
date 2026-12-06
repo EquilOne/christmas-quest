@@ -1,8 +1,8 @@
-# DEPLOYMENT — Christmas Scavenger Hunt
+# DEPLOYMENT — Christmas Quest
 
 First-time deployment guide for the hosted stack (Supabase + GitHub Pages). Written for someone who has never deployed anything: every step says what to type, what output to expect, and how to verify before moving on.
 
-> This document is also the body of the deployment tracking issue (Linear **P-P-13** "Christmas Scavenger Hunt App").
+> This document is also the body of the deployment tracking issue (Linear **P-P-13** "Christmas Quest App").
 
 Hard deadline: **Dec 23, 2026**. Do not rush step 5's warnings.
 
@@ -11,7 +11,7 @@ Secrets created during this deployment live in **Proton Pass** (retrieved via th
 | Secret | Created in | Where used |
 | --- | --- | --- |
 | Supabase database password | Step 2 (you generate it) | `db push` prompt, dashboard |
-| `HOST_CODE` | Step 6 (you generate it) | Supabase secret + host panel login; save to Pass as `christmas-scavenger-host-code` |
+| `HOST_CODE` | Step 6 (you generate it) | Supabase secret + host panel login; save to Pass as `christmas-quest-host-code` |
 | `OPENROUTER_API_KEY` | **Already exists in Proton Pass** | Supabase secret (Frostbyte) |
 
 Never commit any secret. Never paste the service_role key into chat, docs, or issues.
@@ -26,7 +26,7 @@ All of these must already be true. Check each one; do not skip a check.
    ```sh
    git remote -v
    ```
-   ✅ Verify: prints an `origin` line pointing at `github.com/<github-username>/christmas-scavenger-hunt`. If nothing prints, you are in the wrong directory or the repo has no remote — fix that first.
+   ✅ Verify: prints an `origin` line pointing at `github.com/<github-username>/christmas-quest`. If nothing prints, you are in the wrong directory or the repo has no remote — fix that first.
 2. Node 24 + pnpm via mise.
    ```sh
    mise run build
@@ -50,15 +50,15 @@ All of these must already be true. Check each one; do not skip a check.
 
 1. Open https://supabase.com/dashboard in your browser and sign in.
 2. Click **New project** (top right).
-   - **Name**: `christmas-scavenger-hunt`
-   - **Database Password**: click **Generate a password**, then **immediately copy it into Proton Pass** (new entry, e.g. `christmas-scavenger-db-password`). You cannot view this password later — losing it means resetting it. Do not proceed until it is saved.
+   - **Name**: `christmas-quest`
+   - **Database Password**: click **Generate a password**, then **immediately copy it into Proton Pass** (new entry, e.g. `christmas-quest-db-password`). You cannot view this password later — losing it means resetting it. Do not proceed until it is saved.
    - **Region**: choose the region closest to the players (Dallas-area event → `us-central` / `Central US` if offered, else the nearest US region).
    - Plan: Free tier is fine for this event.
 3. Click **Create new project**. Provisioning takes 1–3 minutes; the dashboard shows a spinner then lands on the project home page.
 4. Find the **Project URL** and API keys: left sidebar → **Project Settings** (gear) → **API**.
    - **Project URL** — looks like `https://<project-ref>.supabase.co`
    - **anon public** key — long `eyJ...` string
-   - **service_role** key — second long `eyJ...` string. **This is the master key. Copy it into Proton Pass now** (`christmas-scavenger-service-role`), never into any file in the repo.
+   - **service_role** key — second long `eyJ...` string. **This is the master key. Copy it into Proton Pass now** (`christmas-quest-service-role`), never into any file in the repo.
 5. Find the **project ref**: it is the 20-character string in the dashboard URL between `/project/` and `/`, e.g. `https://supabase.com/dashboard/project/abcdefghijklmnopqrst` → ref is `abcdefghijklmnopqrst`. It is also the first segment of the Project URL. Write it down; you'll use it repeatedly.
 
 ✅ Verify: you have four things written down — project ref, DB password (in Pass), anon key, service_role key (in Pass).
@@ -146,7 +146,7 @@ Two functions need secrets. Supabase injects `SUPABASE_URL` and `SUPABASE_SERVIC
    ```sh
    openssl rand -base64 18
    ```
-   Save it to Proton Pass as `christmas-scavenger-host-code`, then:
+   Save it to Proton Pass as `christmas-quest-host-code`, then:
    ```sh
    npx supabase@3.1.0 secrets set HOST_CODE='<the-generated-code>'
    ```
@@ -216,7 +216,7 @@ Verify with curl (use your project ref; no auth needed for these two endpoints �
 
 One-time setup:
 
-1. Open `https://github.com/<github-username>/christmas-scavenger-hunt` → **Settings** → **Pages** (left sidebar).
+1. Open `https://github.com/<github-username>/christmas-quest` → **Settings** → **Pages** (left sidebar).
 2. Under **Build and deployment** → **Source**: choose **Deploy from a branch**. Branch: `gh-pages`, folder: `/ (root)`. If `gh-pages` doesn't exist yet in the dropdown, do step 3 first, then come back and select it.
 3. Deploy:
    ```sh
@@ -225,7 +225,7 @@ One-time setup:
    What this runs (from `mise.toml` → `package.json`): `pnpm build` (vite build) then `gh-pages -d dist`, which pushes the `dist/` folder to the `gh-pages` branch.
 4. Wait 1–2 minutes for the GitHub Pages build: repo → **Actions** tab shows a `pages build and deployment` run going green.
 
-Site URL: `https://<github-username>.github.io/christmas-scavenger-hunt/`
+Site URL: `https://<github-username>.github.io/christmas-quest/`
 
 ✅ Verify: load the URL in your phone or browser — the app shell renders and the **join screen shows the seeded roster** (16 names). If it shows a blank page or 404, see troubleshooting below.
 
@@ -285,9 +285,9 @@ Teams, people, categories, tasks, and pairs are kept.
 
 - [ ] Secrets set and confirmed (`secrets list`: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`)
 - [ ] Functions deployed (`host-op`, `frostbyte`) and step 7 curls pass
-- [ ] Pages live: `https://<github-username>.github.io/christmas-scavenger-hunt/` loads with the roster
+- [ ] Pages live: `https://<github-username>.github.io/christmas-quest/` loads with the roster
 - [ ] Rehearsal data cleared (step 11), scoreboard zero
-- [ ] Host phone has Proton Pass with `christmas-scavenger-host-code`
+- [ ] Host phone has Proton Pass with `christmas-quest-host-code`
 - [ ] Real limits confirmed 60/90 in the host panel
 
 **If the host code is forgotten**: generate a new one (`openssl rand -base64 18`), save it to Pass, then `npx supabase@3.1.0 secrets set HOST_CODE='<new-code>'`. No redeploy of the function is needed — the secret is read at invocation.
