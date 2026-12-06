@@ -1,3 +1,5 @@
+import { clearHostCode } from './host'
+
 export interface SessionData {
   teamCode: string | null
   teamId: string | null
@@ -22,6 +24,8 @@ function load(): SessionData {
 export const session = $state<SessionData>(load())
 
 export function setSession(next: Partial<SessionData>): void {
+  if (('teamId' in next && next.teamId !== session.teamId) ||
+    ('personName' in next && next.personName !== session.personName)) clearHostCode()
   Object.assign(session, next)
   try {
     localStorage.setItem(KEY, JSON.stringify({ ...session }))
@@ -31,6 +35,11 @@ export function setSession(next: Partial<SessionData>): void {
 }
 
 export function clearSession(): void {
-  localStorage.removeItem(KEY)
   Object.assign(session, { teamCode: null, teamId: null, personName: null })
+  clearHostCode()
+  try {
+    localStorage.removeItem(KEY)
+  } catch {
+    return
+  }
 }

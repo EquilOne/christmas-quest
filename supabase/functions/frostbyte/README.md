@@ -27,8 +27,8 @@ never reach the prompt (C6/C18).
 
 `{ tick: 'watch' }` makes the function self-sufficient: it computes the elapsed
 game minute from server time, fires the highest due-but-unposted tick, and
-fires the wrap-up once `ended_at` is set. The host panel invokes it every 30s
-while the game runs (HostPanel is always open at base camp).
+fires the wrap-up once `ended_at` is set. Keep an unlocked Host Panel open at
+base camp; it invokes the watcher every 30s. Player feeds don't invoke it.
 
 Alternative driver: a Supabase cron schedule
 (`supabase functions schedule` / a `pg_cron`+`net.http_post` job or an

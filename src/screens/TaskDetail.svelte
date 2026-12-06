@@ -4,8 +4,9 @@
     compressImage,
     videoDurationSeconds,
     fmtSeconds,
-    getPosition,
-    uploadToBucket,
+    submitEvidence,
+    discardPendingVideo,
+    restorePendingVideo,
     MAX_VIDEO_BYTES,
     MAX_VIDEO_SECONDS,
   } from '../lib/media'
@@ -21,6 +22,7 @@
   import { colorName, type TaskRow, type TeamInfo, type SubmissionRow } from '../lib/config'
   import { castVote } from '../lib/host'
   import { pagedAll, tableOrder } from '../lib/paged'
+  import { serializeRefresh } from '../lib/refresh'
   import type { BonusRow } from '../lib/bonuses'
   import type { Supabase } from '../lib/supabase'
 
@@ -43,6 +45,7 @@
   let limits = $state<GameLimits>(DEFAULT_LIMITS)
   // C21: query error ≠ "not started" — keep last known good state, disable submit.
   let clockError = $state(false)
+  let clockLoaded = $state(false)
   let now = $state(Date.now())
   let file = $state<Blob | File | null>(null) // ready-to-upload Blob/File
   let previewUrl = $state<string | null>(null)
@@ -51,11 +54,12 @@
   let stage = $state('')
   let error = $state<string | null>(null)
   let done = $state(false)
+  let restoredVideo = $state(false)
 
   // M7 voting: open vote bonus for this task + its candidate submissions.
-  let voteBonus = $state<BonusRow | null>(null)
+  let voteBonuses = $state<BonusRow[]>([])
   let candidates = $state<SubmissionRow[]>([])
-  let myVoteSubmissionId = $state<string | null>(null)
+  let myVotes = $state<Record<string, string>>({})
   let voteBusy = $state(false)
   let voteError = $state<string | null>(null)
   let voteNotice = $state<string | null>(null)
@@ -64,11 +68,12 @@
   let videoInput = $state<HTMLInputElement | null>(null)
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
+  const notStarted = $derived(gameStart == null || gameStart > now)
   const gameEnded = $derived(endedAt !== null)
   const hardStopped = $derived(gameEnded || (gameStart !== null && minutes >= limits.hard))
   // C21 fail-closed: a clock failure blocks submission rather than assuming
   // full points.
-  const submitBlocked = $derived(hardStopped || clockError)
+  const submitBlocked = $derived(!clockLoaded || notStarted || hardStopped || clockError)
   const currentPoints = $derived(decayedPoints(task.points, minutes, limits))
 
   // Revoke the object URL whenever it changes or the screen unmounts.
@@ -87,8 +92,25 @@
     if (previewUrl) URL.revokeObjectURL(previewUrl)
   })
 
+  $effect(() => {
+    let current = true
+    void restorePendingVideo(supabase, team.id, personName, task.id).then((restored) => {
+      if (!current || !restored || file || busy) return
+      if (restored.committed) {
+        done = true
+      } else {
+        file = restored.file
+        previewUrl = URL.createObjectURL(restored.file)
+        kind = 'video'
+        restoredVideo = true
+      }
+    })
+    return () => { current = false }
+  })
+
   async function applyGameState(): Promise<void> {
     const gs: GameState = await getGameState(supabase)
+    clockLoaded = true
     if (gs.status === 'error') {
       clockError = true
       return
@@ -114,41 +136,43 @@
   // — vote writes route through the cast-vote host-op action.
   $effect(() => {
     let aliveEffect = true
-    void (async () => {
-      const [bonusRes, subRes] = await Promise.all([
-        supabase
-          .from('bonuses')
-          .select('*')
-          .eq('rule_type', 'vote')
-          .eq('active', true),
+    const taskId = task.id
+    const voterKey = personName
+    const loadVotes = serializeRefresh(async () => {
+      const [bonusRes, subRes, votesRes] = await Promise.all([
+        pagedAll<BonusRow>(
+          () => supabase.from('bonuses').select('*')
+            .eq('rule_type', 'vote').eq('active', true).eq('config->>task_id', taskId),
+          tableOrder('bonuses'),
+        ),
         pagedAll<SubmissionRow>(
           () =>
             supabase.from('submissions')
               .select('*')
-              .eq('task_id', task.id),
+              .eq('task_id', taskId).eq('status', 'approved'),
           tableOrder('submissions'),
+        ),
+        pagedAll<{ id: string; created_at: string; bonus_id: string; submission_id: string }>(
+          () => supabase.from('bonus_votes').select('id, created_at, bonus_id, submission_id').eq('voter_key', voterKey),
+          tableOrder('bonus_votes'),
         ),
       ])
       if (!aliveEffect) return
-      candidates = (subRes.data ?? []).filter((s) => s.status === 'approved')
-      const cfgTask = (b: BonusRow) => (b.config as { task_id?: unknown } | null)?.task_id
-      voteBonus =
-        (bonusRes.data ?? []).find(
-          (b) => cfgTask(b) === task.id && !(b.config as { judged?: unknown } | null)?.judged,
-        ) ?? null
-      if (voteBonus) {
-        const { data: votes } = await supabase
-          .from('bonus_votes')
-          .select('submission_id, voter_key')
-          .eq('bonus_id', voteBonus.id)
-          .eq('voter_key', personName)
-        if (aliveEffect) myVoteSubmissionId = (votes?.[0] as { submission_id: string } | undefined)?.submission_id ?? null
-      } else {
-        myVoteSubmissionId = null
+      if (!bonusRes.error && !subRes.error && !votesRes.error) {
+        voteBonuses = bonusRes.data.filter((b) => !(b.config as { judged?: boolean } | null)?.judged)
+        candidates = subRes.data
+        myVotes = Object.fromEntries(votesRes.data.map((v) => [v.bonus_id, v.submission_id]))
       }
-    })()
+    })
+    const channel = supabase.channel(`task-votes:${taskId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bonuses' }, loadVotes)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions', filter: `task_id=eq.${taskId}` }, loadVotes)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bonus_votes' }, loadVotes)
+      .subscribe((status) => { if (status === 'SUBSCRIBED') void loadVotes() })
+    void loadVotes()
     return () => {
       aliveEffect = false
+      void supabase.removeChannel(channel)
     }
   })
 
@@ -156,18 +180,18 @@
     return s.team_id === team.id
   }
 
-  async function vote(s: SubmissionRow): Promise<void> {
-    if (!voteBonus || voteBusy) return
+  async function vote(bonusId: string, s: SubmissionRow): Promise<void> {
+    if (voteBusy) return
     voteBusy = true
     voteError = null
     voteNotice = null
     try {
       await castVote(supabase, {
-        bonusId: voteBonus.id,
+        bonusId,
         submissionId: s.id,
         voterKey: personName,
       })
-      myVoteSubmissionId = s.id
+      myVotes[bonusId] = s.id
       voteNotice = 'Vote saved — you can change it until voting closes.'
     } catch (e) {
       voteError =
@@ -230,11 +254,13 @@
   }
 
   function reset() {
+    void discardPendingVideo(file)
     file = null
     previewUrl = null
     kind = null
     error = null
     done = false
+    restoredVideo = false
   }
 
   async function submit() {
@@ -251,40 +277,12 @@
       error = "Can't reach the game clock — submissions are paused. Check your connection."
       return
     }
+    if (!clockLoaded || notStarted) return
     busy = true
     error = null
     stage = kind === 'video' ? 'Uploading video…' : 'Uploading photo…'
     try {
-      const bucket = kind === 'video' ? 'media' : 'images'
-      const ext =
-        kind === 'video' && 'name' in file
-          ? (file.name.split('.').pop()?.toLowerCase() ?? 'mp4')
-          : 'jpg'
-      const path = `${team.id}/${task.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
-      await uploadToBucket(bucket, path, file)
-
-      stage = 'Checking in…'
-      const pos = await getPosition() // display-only check-in data; never validated
-
-      stage = 'Submitting…'
-      const { data: sub, error: subErr } = await supabase
-        .from('submissions')
-        .insert({
-          task_id: task.id,
-          team_id: team.id,
-          person_name: personName,
-          status: 'approved',
-          lat: pos?.lat ?? null,
-          lng: pos?.lng ?? null,
-        })
-        .select('id')
-        .single()
-      if (subErr || !sub) throw new Error("Couldn't save the submission — try again.")
-
-      const { error: mediaErr } = await supabase
-        .from('media')
-        .insert({ submission_id: sub.id, type: kind, storage_path: path })
-      if (mediaErr) throw new Error('Submitted, but the evidence file may be missing. Show your host.')
+      await submitEvidence(supabase, { teamId: team.id, taskId: task.id, personName, kind, file })
 
       reset()
       done = true
@@ -318,31 +316,37 @@
       <p class="error-box">🏁 Game over.</p>
     {:else if hardStopped}
       <p class="error-box">⏱ Time's up — submissions closed.</p>
+    {:else if clockLoaded && !clockError && notStarted}
+      <p class="muted">You can submit evidence once the host starts the game.</p>
     {/if}
   </div>
 
-  {#if voteBonus && candidates.length > 0}
+  {#if voteBonuses.length > 0}
+    {#if voteNotice}<p class="vote-note">{voteNotice}</p>{/if}
+    {#if voteError}<p class="error-box">{voteError}</p>{/if}
+  {/if}
+  {#each voteBonuses as voteBonus (voteBonus.id)}
     <div class="card">
       <h2 class="vote-title">🗳 {voteBonus.name}</h2>
       <p class="muted tiny">Vote for your favorite — change it any time until voting closes.</p>
-      {#if voteNotice}<p class="vote-note">{voteNotice}</p>{/if}
-      {#if voteError}<p class="error-box">{voteError}</p>{/if}
       {#each candidates as s (s.id)}
         <div class="vote-row">
           <span class="vote-who">{s.person_name}</span>
           <button
             class="btn btn-secondary"
             type="button"
-            disabled={voteBusy || isOwnTeam(s) || hardStopped}
-            aria-pressed={myVoteSubmissionId === s.id}
-            onclick={() => vote(s)}
+            disabled={voteBusy || isOwnTeam(s)}
+            aria-pressed={myVotes[voteBonus.id] === s.id}
+            onclick={() => vote(voteBonus.id, s)}
           >
-            {isOwnTeam(s) ? 'Your team' : myVoteSubmissionId === s.id ? '✓ Voted' : 'Vote'}
+            {isOwnTeam(s) ? 'Your team' : myVotes[voteBonus.id] === s.id ? '✓ Voted' : 'Vote'}
           </button>
         </div>
+      {:else}
+        <p class="muted tiny">No approved submissions yet.</p>
       {/each}
     </div>
-  {/if}
+  {/each}
 
   {#if done}
     <div class="card center">
@@ -383,7 +387,7 @@
           {/if}
         </div>
         <button class="btn btn-primary" type="button" disabled={busy} onclick={submit}>
-          {busy ? stage : 'Submit ✅'}
+          {busy ? stage : restoredVideo ? 'Resume video upload' : 'Submit ✅'}
         </button>
         <button class="btn btn-danger" type="button" disabled={busy} onclick={reset}>
           Choose different file

@@ -5,6 +5,15 @@ import { pagedAll, tableOrder } from './paged'
 
 export type JoinResult = { ok: false; message: string } | { ok: true; team: TeamInfo }
 
+export async function validateTeamCode(code: string): Promise<JoinResult> {
+  const joinCode = code.trim().toUpperCase()
+  if (!/^[A-Z]{4}$/.test(joinCode)) return { ok: false, message: 'Team codes are 4 letters.' }
+  const { data, error } = await supabase!.from('teams').select('*').eq('join_code', joinCode).maybeSingle()
+  if (error) return { ok: false, message: "Can't reach the game right now. Try again." }
+  if (!data) return { ok: false, message: `No team with code “${joinCode}”. Double-check the 4 letters.` }
+  return { ok: true, team: data }
+}
+
 export async function joinTeam(code: string, personName: string): Promise<JoinResult> {
   const joinCode = code.trim().toUpperCase()
   // C20: roster-sized lists page (keyset — see paged.ts). Fresh fetch on
@@ -85,7 +94,7 @@ export async function joinTeam(code: string, personName: string): Promise<JoinRe
 
   // Claiming (and resume) goes through the `claim-player` host-op action —
   // anon UPDATE(team_id) on people is revoked. 409 = picked on another device.
-  const claimed = await claimPlayer(supabase!, me.id, team.id)
+  const claimed = await claimPlayer(supabase!, me.id, team.id, joinCode)
   if (!claimed.ok) {
     return {
       ok: false,
@@ -101,7 +110,7 @@ export async function joinTeam(code: string, personName: string): Promise<JoinRe
   if (partner && !partner.teamId) {
     const partnerPerson = people.find((p) => p.name === partner.name)
     if (partnerPerson) {
-      const partnerClaim = await claimPlayer(supabase!, partnerPerson.id, team.id)
+      const partnerClaim = await claimPlayer(supabase!, partnerPerson.id, team.id, joinCode)
       if (!partnerClaim.ok) {
         return {
           ok: false,

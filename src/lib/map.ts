@@ -43,7 +43,9 @@ export const CATEGORY_STYLE: Record<string, CategoryStyle> = {
 }
 
 export function categoryStyle(category: string): CategoryStyle {
-  return CATEGORY_STYLE[category] ?? { icon: '📌', color: '#374151', label: 'Task' }
+  return Object.hasOwn(CATEGORY_STYLE, category)
+    ? CATEGORY_STYLE[category]
+    : { icon: '📌', color: '#374151', label: category }
 }
 
 // Tasks with pins only (lat/lng nullable per data model).
@@ -109,8 +111,6 @@ export function buildTeamPaths(snap: MapSnapshot): TeamPath[] {
 }
 
 export interface MapRealtimeHandlers {
-  onSubmissionInsert: (row: SubmissionRow) => void
-  onSubmissionUpdate: (row: SubmissionRow) => void
   onResync: () => void
   onConnected: (connected: boolean) => void
 }
@@ -120,7 +120,6 @@ export interface MapRealtimeHandlers {
 // check-ins missed while offline aren't lost. Submissions only: tasks and
 // teams are static during the game. Returns an unsubscribe fn.
 export function subscribeMap(sb: Supabase, h: MapRealtimeHandlers): () => void {
-  let everSubscribed = false
   let connected = false
 
   const channel = sb
@@ -128,22 +127,15 @@ export function subscribeMap(sb: Supabase, h: MapRealtimeHandlers): () => void {
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'submissions' },
-      (payload) => {
-        const row = payload.new as unknown as SubmissionRow
-        if (!row?.id) return
-        if (payload.eventType === 'INSERT') h.onSubmissionInsert(row)
-        else if (payload.eventType === 'UPDATE') h.onSubmissionUpdate(row)
-      },
+      h.onResync,
     )
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
-        const first = !everSubscribed
-        everSubscribed = true
         if (!connected) {
           connected = true
           h.onConnected(true)
         }
-        if (!first) h.onResync()
+        h.onResync()
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
         if (connected) {
           connected = false

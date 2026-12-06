@@ -32,7 +32,8 @@ contains either — the host panel authenticates by sending the host code in the
   no per-IP limiting exists, by design.
 - **Free-name join path (C4 — accepted trust decision)**: `create-person`
   without a host code is a player-facing feature and stays public, but ONLY
-  while `game_state.allow_free_names` is true, and is rate-limited harder
+  when the request includes an existing `joinCode` and
+  `game_state.allow_free_names` is true, and is rate-limited harder
   (**5/min global**). Accepted risk: anyone can create roster names while the
   flag is on; the host can turn it off mid-game and delete stray people.
 
@@ -46,7 +47,7 @@ Host actions (host code required): `ping`, `reject-submission`,
 `set-captain`, `rename-team`, `clock-start` (`force` restarts; M21 narrator
 claims are keyed per `game_start`, so a restart never collides with old
 claims), `clock-stop`, `set-limits`, `insert-bonus`, `update-bonus`,
-`award-bonus`, `award-computed`, `close-vote`, `create-team`, `update-team`,
+`award-bonus`, `award-computed`, `close-vote`, `reopen-vote`, `create-team`, `update-team`,
 `delete-team` (blocked with members or submissions), `create-person`,
 `update-person`, `delete-person`, `create-pair`, `delete-pair`,
 `create-category`, `update-category`, `delete-category`, `create-task`,
@@ -69,11 +70,13 @@ claims), `clock-stop`, `set-limits`, `insert-bonus`, `update-bonus`,
 
 ### Host validation contracts
 
-- `close-vote { bonusId }` (M6): calls the `close_vote(bonus uuid)` SQL
-  function — tally, award insertion, and bonus deactivation happen in ONE
-  statement (single transaction). Plurality wins; ties break on submission
-  time per `config.tiebreak` (`earliest` default / `latest`), then id. Only
-  votes on approved submissions count.
+- `close-vote { bonusId, round }`: atomically records the result and replaces
+  the previous award, or removes it from scoring when no votes are eligible.
+  Plurality wins; ties use `config.tiebreak` (`earliest` default / `latest`),
+  then submission ID. Retrying the same closed round returns its stored result.
+- `reopen-vote { bonusId, round }`: opens the next round without changing the
+  prior score or clearing ballots. `round` is the bonus's current `vote_round`;
+  stale requests cannot close or reopen a later round.
 - `award-bonus` / `award-computed` (C12): validate the submission is
   **approved**, belongs to the **award's team**, the bonus rule type matches
   (vote bonuses can only award their own task's submissions; sweeps are never

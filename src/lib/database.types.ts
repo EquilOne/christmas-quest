@@ -8,7 +8,9 @@ export type Database = {
           awarded_at: string;
           bonus_id: string;
           id: string;
+          is_vote: boolean;
           submission_id: string | null;
+          superseded_at: string | null;
           team_id: string;
         };
         ComputedFields: never;
@@ -16,14 +18,18 @@ export type Database = {
           awarded_at?: string;
           bonus_id: string;
           id?: string;
+          is_vote?: boolean;
           submission_id?: string | null;
+          superseded_at?: string | null;
           team_id: string;
         };
         Update: {
           awarded_at?: string;
           bonus_id?: string;
           id?: string;
+          is_vote?: boolean;
           submission_id?: string | null;
+          superseded_at?: string | null;
           team_id?: string;
         };
         Relationships: [
@@ -99,6 +105,7 @@ export type Database = {
           name: string;
           points: number;
           rule_type: string;
+          vote_round: number;
         };
         ComputedFields: never;
         Insert: {
@@ -109,6 +116,7 @@ export type Database = {
           name: string;
           points: number;
           rule_type: string;
+          vote_round?: number;
         };
         Update: {
           active?: boolean;
@@ -118,6 +126,7 @@ export type Database = {
           name?: string;
           points?: number;
           rule_type?: string;
+          vote_round?: number;
         };
         Relationships: [];
       };
@@ -275,6 +284,7 @@ export type Database = {
           lat: number | null;
           lng: number | null;
           person_name: string;
+          revision: number;
           status: string;
           task_id: string;
           team_id: string;
@@ -316,6 +326,12 @@ export type Database = {
             referencedColumns: ["id"];
           },
         ];
+      };
+      narrator_posts: {
+        Row: { id: string; tick: number; body: string; created_at: string; game_start: string | null };
+        Insert: { id?: string; tick: number; body: string; created_at?: string; game_start?: string | null };
+        Update: { body?: string };
+        Relationships: [];
       };
       tasks: {
         Row: {
@@ -400,7 +416,10 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
-      [_ in never]: never;
+      prepare_evidence: {
+        Args: { p_id: string; p_team: string; p_task: string; p_name: string; p_lat: number | null; p_lng: number | null };
+        Returns: undefined;
+      };
     };
     Enums: {
       [_ in never]: never;

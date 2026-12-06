@@ -1,0 +1,101 @@
+import type { UploadOptions } from 'tus-js-client'
+
+type TusStore = NonNullable<UploadOptions['urlStorage']>
+type PreviousUpload = Awaited<ReturnType<TusStore['findAllUploads']>>[number]
+
+export interface VideoDraft {
+  scope: string
+  id: string
+  file: Blob
+  taskId: string
+  personName: string
+  expiresAt: number
+  upload?: PreviousUpload
+}
+
+function openDrafts(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('christmas-quest-video', 1)
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('drafts', { keyPath: 'scope' }).createIndex('expiresAt', 'expiresAt')
+    }
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+    request.onblocked = () => reject(request.error)
+  })
+}
+
+async function transact<T>(
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore, result: (data: T) => void) => void,
+): Promise<T | undefined> {
+  const db = await openDrafts()
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('drafts', mode)
+      let data: T | undefined
+      tx.oncomplete = () => resolve(data)
+      tx.onabort = () => reject(tx.error)
+      run(tx.objectStore('drafts'), (value) => { data = value })
+    })
+  } finally {
+    db.close()
+  }
+}
+
+export function readVideoDraft(scope: string): Promise<VideoDraft | undefined> {
+  return transact<VideoDraft>('readwrite', (store, result) => {
+    const request = store.get(scope)
+    request.onsuccess = () => {
+      const draft: VideoDraft | undefined = request.result
+      if (!draft) return
+      if (draft.expiresAt > Date.now()) result(draft)
+      else store.delete(scope)
+    }
+  })
+}
+
+export async function saveVideoDraft(draft: VideoDraft): Promise<void> {
+  await transact('readwrite', (store) => {
+    const expired = store.index('expiresAt').openCursor(IDBKeyRange.upperBound(Date.now()))
+    expired.onsuccess = () => {
+      const cursor = expired.result
+      if (cursor) {
+        if (cursor.primaryKey !== draft.scope) cursor.delete()
+        cursor.continue()
+      }
+    }
+    store.put(draft)
+  })
+}
+
+async function updateVideoDraft(draft: VideoDraft, remove: boolean): Promise<void> {
+  await transact('readwrite', (store) => {
+    const request = store.get(draft.scope)
+    request.onsuccess = () => {
+      const current: VideoDraft | undefined = request.result
+      if (current?.id !== draft.id) return
+      if (remove) store.delete(draft.scope)
+      else store.put(draft)
+    }
+  })
+}
+
+export const deleteVideoDraft = (draft: VideoDraft) => updateVideoDraft(draft, true)
+
+export function videoUrlStorage(draft: VideoDraft): TusStore {
+  const find = async () => draft.upload ? [draft.upload] : []
+  return {
+    findAllUploads: find,
+    findUploadsByFingerprint: find,
+    async addUpload(_, upload) {
+      draft.upload = { ...upload, urlStorageKey: draft.id }
+      await updateVideoDraft(draft, false).catch(() => undefined)
+      return draft.id
+    },
+    async removeUpload() {
+      delete draft.upload
+      await updateVideoDraft(draft, false).catch(() => undefined)
+    },
+  }
+}

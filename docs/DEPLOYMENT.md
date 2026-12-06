@@ -264,6 +264,7 @@ Run in dashboard → **SQL Editor** (this uses service role, so no RLS interfere
 
 ```sql
 delete from bonus_votes;
+delete from vote_decisions;
 delete from bonus_awards;
 delete from media;
 delete from submissions;

@@ -16,17 +16,15 @@
     type FeedThread,
     type FeedBonusEvent,
     type MediaRow,
-    type BonusAwardRow,
     type NarratorPostRow,
   } from '../lib/feed'
-  import { startNarratorWatcher } from '../lib/narrator'
 
   let { supabase }: { supabase: Supabase } = $props()
 
   let snap = $state<FeedSnapshot | null>(null)
   let loading = $state(true)
   let loadError = $state(false)
-  let connected = $state(true)
+  let connected = $state(false)
   let now = $state(Date.now())
 
   // C17: realtime events can arrive before the snapshot resolves (and during a
@@ -58,8 +56,7 @@
       s.submissions.push(row)
       return 'applied'
     }
-    // Reconcile: the newer created_at wins; equal timestamps keep snapshot data.
-    if (row.created_at > s.submissions[i].created_at) {
+    if (row.revision > s.submissions[i].revision) {
       s.submissions[i] = row
       return 'applied'
     }
@@ -80,25 +77,33 @@
   // re-arms the NEW marker instead of being swallowed by the old seen set.
   let seenKeys = new SvelteSet<string>()
 
-  type FlagState = 'sending' | 'flagged' | 'host-side'
+  type FlagState = 'sending' | 'host-side'
   let flagState = $state<Record<string, FlagState>>({})
 
+  let refreshing = false
+  let refreshAgain = false
+
   async function load(): Promise<void> {
-    loading = true
-    loadError = false
-    const s = await fetchFeedSnapshot(supabase)
-    if (!s) {
-      loadError = true
-      loading = false
-      // Buffered events replay on the next successful load.
+    if (refreshing) {
+      refreshAgain = true
       return
     }
-    snap = s
-    loading = false
-    drainBuffer()
+    refreshing = true
+    try {
+      do {
+        refreshAgain = false
+        buffering = true
+        const s = await fetchFeedSnapshot(supabase)
+        loadError = !s && !snap
+        if (s) snap = s
+        if (snap) drainBuffer()
+        else buffered = []
+        loading = false
+      } while (refreshAgain)
+    } finally {
+      refreshing = false
+    }
   }
-
-  load()
 
   function resync(): void {
     void load()
@@ -112,17 +117,23 @@
     bufferOr((s) => {
       const result = applySubmissionRow(s, row)
       if (result === 'applied') bump(submissionKey(row))
+      if (result === 'skip') resync()
       return result
     })()
   }
 
   function handleSubmissionUpdate(row: SubmissionRow): void {
-    bufferOr((s) => applySubmissionRow(s, row))()
+    bufferOr((s) => {
+      const result = applySubmissionRow(s, row)
+      if (result === 'skip') resync()
+      return result
+    })()
   }
 
   function handleMediaInsert(row: MediaRow): void {
     bufferOr((s) => {
-      if (!s.media.some((m) => m.id === row.id)) s.media.push(row)
+      if (s.media.some((m) => m.id === row.id)) return 'stale'
+      s.media.push(row)
       const sub = s.submissions.find((x) => x.id === row.submission_id)
       if (!sub) {
         // Media arrived before its submission event landed — refetch to be safe.
@@ -134,19 +145,9 @@
     })()
   }
 
-  async function handleAwardInsert(row: BonusAwardRow): Promise<void> {
-    bufferOr((s) => {
-      if (!s.awards.some((a) => a.id === row.id)) s.awards.push(row)
-      return 'applied'
-    })()
-    if (snap && !snap.bonuses.some((b) => b.id === row.bonus_id)) {
-      const { data, error } = await supabase.from('bonuses').select('*')
-      if (!error && data && snap) snap.bonuses = data
-    }
-  }
-
   function handleNarratorInsert(row: NarratorPostRow): void {
     bufferOr((s) => {
+      if (!row.game_start || Date.parse(row.game_start) !== Date.parse(s.narratorGameStart ?? '')) return 'skip'
       if (row.body && !s.narratorPosts.some((p) => p.id === row.id)) s.narratorPosts.push(row)
       return 'applied'
     })()
@@ -156,7 +157,7 @@
   // in after generation — so UPDATE carries the post content.
   function handleNarratorUpdate(row: NarratorPostRow): void {
     bufferOr((s) => {
-      if (!row.body) return 'skip'
+      if (!row.body || !row.game_start || Date.parse(row.game_start) !== Date.parse(s.narratorGameStart ?? '')) return 'skip'
       const i = s.narratorPosts.findIndex((p) => p.id === row.id)
       if (i === -1) s.narratorPosts.push(row)
       else if (row.body.length >= s.narratorPosts[i].body.length) s.narratorPosts[i] = row
@@ -169,28 +170,13 @@
       onSubmissionInsert: handleSubmissionInsert,
       onSubmissionUpdate: handleSubmissionUpdate,
       onMediaInsert: handleMediaInsert,
-      onAwardInsert: (row) => void handleAwardInsert(row),
       onNarratorInsert: handleNarratorInsert,
       onNarratorUpdate: handleNarratorUpdate,
       onResync: resync,
       onConnected: (c) => (connected = c),
     })
+    void load()
     return unsubscribe
-  })
-
-  // Frostbyte watcher — runs only while this screen is mounted. The server
-  // picks the due tick and computes standings itself; the client just invokes
-  // `{ tick: 'watch' }` on the interval and gates on the snapshot being loaded.
-  $effect(() => {
-    const watcher = startNarratorWatcher(
-      supabase,
-      () => Boolean(snap),
-      30_000,
-      // If this client's own post lands before the realtime channel was
-      // subscribed, the INSERT/UPDATE events were missed — refetch.
-      () => resync(),
-    )
-    return watcher.stop
   })
 
   $effect(() => {
@@ -255,7 +241,12 @@
     if (flagState[id]) return
     flagState = { ...flagState, [id]: 'sending' }
     const result = await flagSubmission(supabase, id)
-    flagState = { ...flagState, [id]: result === 'flagged' ? 'flagged' : 'host-side' }
+    if (result === 'flagged') {
+      await load()
+      delete flagState[id]
+    } else {
+      flagState[id] = 'host-side'
+    }
   }
 
   </script>
@@ -366,8 +357,6 @@
                   {/if}
                   {#if flagState[sub.id] === 'sending'}
                     <span class="flag-note">sending…</span>
-                  {:else if flagState[sub.id] === 'flagged'}
-                    <span class="flag-note ok-note">⚑ flagged</span>
                   {:else if flagState[sub.id] === 'host-side'}
                     <span class="flag-note">Flagging is host-side for now — tell the host!</span>
                   {:else if sub.status !== 'rejected' && sub.status !== 'flagged'}
@@ -574,10 +563,6 @@
     color: var(--muted);
     font-size: 0.82rem;
     font-weight: 600;
-  }
-
-  .flag-note.ok-note {
-    color: var(--gold);
   }
 
   .bonus-card {

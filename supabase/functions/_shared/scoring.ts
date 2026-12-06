@@ -8,6 +8,7 @@
 import { decayedPoints, effectiveMinutes, type GameLimits } from './game.ts'
 import {
   awardLines,
+  effectiveBonusAwards,
   earliestApproved,
   evaluateFirstTeam,
   evaluateSweeps,
@@ -92,6 +93,7 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
 
   const limits = input.limits ?? null
   const endedAt = input.endedAt ?? null
+  const awards = effectiveBonusAwards(input.bonusAwards)
   const taskById = new Map(input.tasks.map((t) => [t.id, t]))
 
   for (const e of earliestApproved(input.submissions, input.gameStart, limits, endedAt)) {
@@ -136,7 +138,7 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
       // the computed line just marks itself as awarded.
       const hasRow =
         sweep.bonusId != null &&
-        input.bonusAwards.some((a) => a.bonus_id === sweep.bonusId && a.team_id === line.teamId)
+        awards.some((a) => a.bonus_id === sweep.bonusId && a.team_id === line.teamId)
       sc.bonusLines.push({
         name: sweep.name,
         points: line.points,
@@ -150,36 +152,21 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
     }
   }
 
-  // first_team: reconcile computed winners with persisted rows per
-  // (bonus, team) — persisting one winner of n=2 must not suppress the other,
-  // and deactivating the bonus must not erase the computed projection.
-  const revalidate = {
-    submissions: input.submissions,
-    gameStart: input.gameStart,
-    limits,
-  }
-  const awardedPairs = new Set(
-    input.bonusAwards.map((a) => `${a.bonus_id}:${a.team_id}`),
-  )
   const evaluatedFirst = evaluateFirstTeam(
-    input.bonuses,
+    input.bonuses.map((b) => ({ ...b, active: true })),
     input.submissions,
     input.gameStart,
     limits,
     endedAt,
   )
-  // C11: stored awards whose underlying submission is no longer eligible show
-  // as voided and stop suppressing the recomputed live winner for that pair.
-  const voidedPairs = new Set<string>()
-  for (const team of input.teams) {
-    for (const al of awardLines(input.bonuses, input.bonusAwards, team.id, revalidate)) {
-      if (al.voided) voidedPairs.add(`${al.bonusId}:${team.id}`)
-    }
-  }
-  for (const p of voidedPairs) awardedPairs.delete(p)
-  const firstTeams = evaluatedFirst.map((ft) => ({
+  const winnerKeys = new Set(evaluatedFirst.flatMap((ft) =>
+    ft.winners.map((w) => `${ft.bonusId}:${w.teamId}:${w.submissionId}`)))
+  const revalidate = { submissions: input.submissions, gameStart: input.gameStart, limits, endedAt, winnerKeys }
+  const recorded = new Set(awards.map((a) => `${a.bonus_id}:${a.team_id}:${a.submission_id}`))
+  const active = new Set(input.bonuses.filter((b) => b.active).map((b) => b.id))
+  const firstTeams = evaluatedFirst.filter((ft) => active.has(ft.bonusId)).map((ft) => ({
     ...ft,
-    winners: ft.winners.filter((w) => !awardedPairs.has(`${ft.bonusId}:${w.teamId}`)),
+    winners: ft.winners.filter((w) => !recorded.has(`${ft.bonusId}:${w.teamId}:${w.submissionId}`)),
   }))
   for (const ft of firstTeams) {
     if (ft.winners.length === 0) continue
@@ -202,7 +189,7 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
   for (const team of input.teams) {
     const sc = scores.get(team.id)
     if (!sc) continue
-    for (const al of awardLines(input.bonuses, input.bonusAwards, team.id, revalidate)) {
+    for (const al of awardLines(input.bonuses, awards, team.id, revalidate)) {
       sc.bonusLines.push({
         name: al.name,
         points: al.points,

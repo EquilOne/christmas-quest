@@ -1,4 +1,5 @@
-import { supabase } from './supabase'
+import type { Supabase } from './supabase'
+import { deleteVideoDraft, readVideoDraft, saveVideoDraft, videoUrlStorage, type VideoDraft } from './video-drafts'
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024
@@ -74,8 +75,12 @@ export function videoDurationSeconds(file: Blob, timeoutMs = 10000): Promise<num
     )
     v.onloadedmetadata = () => {
       if (settled) return
-      settled = true
       const duration = v.duration
+      if (!Number.isFinite(duration) || duration <= 0) {
+        fail('Could not read that video — try a different file')
+        return
+      }
+      settled = true
       cleanup()
       resolve(duration)
     }
@@ -119,74 +124,120 @@ export function getPosition(deadlineMs = 12000): Promise<GeoPosition | null> {
   })
 }
 
-// ---------------------------------------------------------------------------
-// Upload path (M3 + M24).
-//
-// M3 client-side guards: single-file size sanity caps and a one-in-flight
-// throttle (two simultaneous uploads on a field phone is a bug, not a
-// feature). NOTE: per-user and aggregate bucket quota CANNOT be enforced
-// client-side — that needs server-side storage config (bucket file-size
-// limits + object counts), owned by the server lane.
-//
-// M24: the installed @supabase/storage-js exposes no public resumable/TUS
-// API, so large uploads retry with capped backoff instead (a dropped cellular
-// connection resumes the transfer at the HTTP layer when possible). Fallback
-// surfaces a friendly message — no silent data loss.
-// ---------------------------------------------------------------------------
-
-export const MAX_UPLOAD_ATTEMPTS = 3
-
-let inflightUpload: Promise<string> | null = null
-
-function uploadOnce(bucket: string, path: string, file: Blob): Promise<string> {
-  return (async () => {
-    const { error } = await supabase!.storage
-      .from(bucket)
-      .upload(path, file, { contentType: file.type, upsert: false })
-    if (error) throw error
-    return path
-  })()
+interface Evidence {
+  teamId: string
+  taskId: string
+  personName: string
+  proxyBy?: string
+  kind: 'video' | 'image'
+  file: Blob
 }
 
-export async function uploadToBucket(bucket: string, path: string, file: Blob): Promise<string> {
-  // Sanity guard. Videos are capped at the shared limit; photos keep the
-  // "never reject for size" rule but get an absurd-size safety net far above
-  // anything compressImage can emit.
-  const cap = bucket === 'media' ? MAX_VIDEO_BYTES : 4 * MAX_IMAGE_BYTES
-  if (file.size > cap) {
-    throw new Error(
-      bucket === 'media'
-        ? 'That video is over 50 MB — trim it down and retry.'
-        : 'That photo is too large — pick a different one.',
-    )
-  }
+const attempts = new WeakMap<Blob, { key: string; id: string; draft?: VideoDraft }>()
+let inflightUpload = Promise.resolve()
 
-  // One-in-flight throttle: serialize instead of racing two uploads.
-  const runPrevious = inflightUpload ?? Promise.resolve()
-  const run = runPrevious
-    .catch(() => undefined)
-    .then(async () => {
-      let lastError: unknown
-      for (let attempt = 1; attempt <= MAX_UPLOAD_ATTEMPTS; attempt++) {
-        try {
-          return await uploadOnce(bucket, path, file)
-        } catch (e) {
-          lastError = e
-          if (attempt < MAX_UPLOAD_ATTEMPTS) {
-            await new Promise((r) => setTimeout(r, 1000 * 2 ** (attempt - 1)))
-          }
-        }
-      }
-      throw new Error(
-        lastError instanceof Error && lastError.message
-          ? `Upload failed after retries: ${lastError.message}`
-          : "Upload failed — check your connection and try again.",
-      )
-    })
-  inflightUpload = run
-  try {
-    return await run
-  } finally {
-    if (inflightUpload === run) inflightUpload = null
+function videoScope(teamId: string, owner: string, taskId?: string): string {
+  return JSON.stringify([import.meta.env.VITE_SUPABASE_URL, teamId, owner, taskId ?? null])
+}
+
+function evidenceKey(scope: string, taskId: string, personName: string, kind: Evidence['kind']): string {
+  return JSON.stringify([scope, taskId, personName, kind])
+}
+
+async function evidenceCommitted(sb: Supabase, id: string, path: string): Promise<boolean> {
+  const { data } = await sb.from('media').select('id').eq('submission_id', id).eq('storage_path', path).maybeSingle()
+  return !!data
+}
+
+export async function restorePendingVideo(sb: Supabase, teamId: string, owner: string, taskId?: string) {
+  const scope = videoScope(teamId, owner, taskId)
+  const draft = await readVideoDraft(scope).catch(() => undefined)
+  if (!draft) return
+  if (await evidenceCommitted(sb, draft.id, `evidence/${draft.id}/video`)) {
+    await deleteVideoDraft(draft).catch(() => undefined)
+    return { committed: true as const }
   }
+  attempts.set(draft.file, {
+    id: draft.id, key: evidenceKey(scope, draft.taskId, draft.personName, 'video'), draft,
+  })
+  return { committed: false as const, file: draft.file, taskId: draft.taskId, personName: draft.personName }
+}
+
+export async function discardPendingVideo(file: Blob | null): Promise<void> {
+  const draft = file && attempts.get(file)?.draft
+  if (draft) await deleteVideoDraft(draft).catch(() => undefined)
+}
+
+async function uploadVideo(bucket: string, path: string, draft: VideoDraft): Promise<void> {
+  const { Upload } = await import('tus-js-client')
+  const endpoint = new URL('/storage/v1/upload/resumable', import.meta.env.VITE_SUPABASE_URL)
+  if (/^[a-z0-9]+\.supabase\.co$/.test(endpoint.hostname)) {
+    endpoint.hostname = endpoint.hostname.replace('.supabase.co', '.storage.supabase.co')
+  }
+  const key = import.meta.env.VITE_SUPABASE_ANON_KEY
+  if (!key) throw new Error('Storage is not configured.')
+  await new Promise<void>((resolve, reject) => {
+    const upload = new Upload(draft.file, {
+      endpoint: endpoint.href,
+      headers: { apikey: key, ...(key.startsWith('eyJ') ? { authorization: `Bearer ${key}` } : {}) },
+      metadata: { bucketName: bucket, objectName: path, contentType: draft.file.type || 'video/mp4' },
+      fingerprint: async () => `christmas-quest:${endpoint.href}:${path}`,
+      urlStorage: videoUrlStorage(draft),
+      chunkSize: 6 * 1024 * 1024,
+      retryDelays: [0, 1000, 3000, 5000],
+      removeFingerprintOnSuccess: true,
+      onSuccess: () => resolve(),
+      onError: reject,
+    })
+    void upload.findPreviousUploads().catch(() => []).then(([previous]) => {
+      if (previous) upload.resumeFromPreviousUpload(previous)
+      upload.start()
+    }).catch(reject)
+  })
+}
+
+export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<void> {
+  const { teamId, taskId, personName, proxyBy, kind, file } = evidence
+  const run = inflightUpload.then(async () => {
+    if (kind === 'video' && file.size > MAX_VIDEO_BYTES) throw new Error('That video is over 50 MB.')
+    const scope = videoScope(teamId, proxyBy ?? personName, proxyBy ? undefined : taskId)
+    const key = evidenceKey(scope, taskId, personName, kind)
+    let attempt = attempts.get(file)
+    if (!attempt || attempt.key !== key) {
+      const id = crypto.randomUUID()
+      const draft = kind === 'video'
+        ? { scope, id, taskId, personName, file, expiresAt: Date.now() + 86_400_000 }
+        : undefined
+      attempt = { key, id, draft }
+      attempts.set(file, attempt)
+      if (draft) await saveVideoDraft(draft).catch(() => undefined)
+    }
+    const { id, draft } = attempt
+    const bucket = kind === 'video' ? 'media' : 'images'
+    const path = `evidence/${id}/${kind === 'image' ? 'photo.jpg' : 'video'}`
+    if (await evidenceCommitted(sb, id, path)) {
+      if (draft) await deleteVideoDraft(draft).catch(() => undefined)
+      return
+    }
+    const pos = await getPosition().catch(() => null)
+    const { error: prepareError } = await sb.rpc('prepare_evidence', {
+      p_id: id, p_team: teamId, p_task: taskId, p_name: personName,
+      p_lat: pos?.lat ?? null, p_lng: pos?.lng ?? null,
+    })
+    if (prepareError) throw new Error(prepareError.message)
+    try {
+      if (draft) await uploadVideo(bucket, path, draft)
+      else {
+        const { error } = await sb.storage.from(bucket).upload(path, file, { contentType: file.type })
+        if (error) throw error
+      }
+    } catch (e) {
+      if (!(await evidenceCommitted(sb, id, path))) {
+        throw new Error(e instanceof Error ? e.message : 'Upload failed. Retry to resume.')
+      }
+    }
+    if (draft) await deleteVideoDraft(draft).catch(() => undefined)
+  })
+  inflightUpload = run.catch(() => undefined)
+  await run
 }

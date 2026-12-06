@@ -5,6 +5,7 @@
   import type { Supabase } from '../lib/supabase'
   import type { TaskRow } from '../lib/config'
   import { fmtFeedTime } from '../lib/feed'
+  import { serializeRefresh } from '../lib/refresh'
   import {
     fetchMapSnapshot,
     buildPins,
@@ -22,7 +23,7 @@
   let snap = $state<MapSnapshot | null>(null)
   let loading = $state(true)
   let loadError = $state(false)
-  let connected = $state(true)
+  let connected = $state(false)
   let tilesFailed = $state(false)
 
   let mapEl: HTMLDivElement | undefined = $state()
@@ -34,59 +35,39 @@
   let tileErrors = 0
   let tileLoads = 0
 
-  async function load(): Promise<void> {
-    loading = true
+  const load = serializeRefresh(async () => {
     loadError = false
     const s = await fetchMapSnapshot(supabase)
     if (!s) {
-      loadError = true
+      loadError = !snap
       loading = false
       return
     }
     snap = s
     loading = false
-  }
-
-  function resync(): void {
-    void load()
-  }
-
-  function handleSubmissionInsert(row: MapSnapshot['submissions'][number]): void {
-    if (!snap) return
-    // M30 (was inverted): new rows append locally, duplicates update in place;
-    // only rows referencing unknown tasks/teams force a reload.
-    const i = snap.submissions.findIndex((s) => s.id === row.id)
-    if (i === -1) snap.submissions.push(row)
-    else snap.submissions[i] = row
-    const known =
-      snap.tasks.some((t) => t.id === row.task_id) && snap.teams.some((t) => t.id === row.team_id)
-    if (!known) resync()
-  }
-
-  function handleSubmissionUpdate(row: MapSnapshot['submissions'][number]): void {
-    if (!snap) return
-    const i = snap.submissions.findIndex((s) => s.id === row.id)
-    if (i === -1) {
-      resync()
-      return
-    }
-    snap.submissions[i] = row
-  }
-
-  $effect(() => {
-    const unsubscribe = subscribeMap(supabase, {
-      onSubmissionInsert: handleSubmissionInsert,
-      onSubmissionUpdate: handleSubmissionUpdate,
-      onResync: resync,
-      onConnected: (c) => (connected = c),
-    })
-    return unsubscribe
   })
 
-  load()
+  $effect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const unsubscribe = subscribeMap(supabase, {
+      onResync: () => {
+        timer ??= setTimeout(() => {
+          timer = undefined
+          void load()
+        }, 300)
+      },
+      onConnected: (c) => (connected = c),
+    })
+    void load()
+    return () => {
+      clearTimeout(timer)
+      unsubscribe()
+    }
+  })
 
   const pins = $derived(snap ? buildPins(snap.tasks) : [])
   const teamPaths = $derived(snap ? buildTeamPaths(snap) : [])
+  const hasLocations = $derived(pins.length > 0 || teamPaths.some((p) => p.points.length > 0))
 
   function esc(s: string): string {
     return s
@@ -244,6 +225,8 @@
       <p>⚠️ Couldn't load map data.</p>
       <button class="btn btn-secondary" type="button" onclick={() => void load()}>Retry</button>
     </div>
+  {:else if !hasLocations}
+    <div class="map-overlay" role="status"><p class="muted">No task pins or GPS check-ins yet.</p></div>
   {:else if tilesFailed}
     <!-- m1: fallback view — tiles dead, pins unusable, but the data still is. -->
     <div class="map-overlay fallback">

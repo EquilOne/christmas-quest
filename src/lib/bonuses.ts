@@ -1,11 +1,27 @@
 import type { Database } from './database.types'
 import type { GameLimits } from './game'
-import { DEFAULT_LIMITS } from './game'
+import { DEFAULT_LIMITS, preciseTimestamp } from './game'
 
 export type BonusRow = Database['public']['Tables']['bonuses']['Row']
 export type BonusAwardRow = Database['public']['Tables']['bonus_awards']['Row']
 type TaskRow = Database['public']['Tables']['tasks']['Row']
 type SubmissionRow = Database['public']['Tables']['submissions']['Row']
+
+export function effectiveBonusAwards(awards: BonusAwardRow[]): BonusAwardRow[] {
+  const currentVotes = new Map<string, BonusAwardRow>()
+  const other: BonusAwardRow[] = []
+  for (const award of awards) {
+    if (award.superseded_at) continue
+    if (!award.is_vote) {
+      other.push(award)
+      continue
+    }
+    const prior = currentVotes.get(award.bonus_id)
+    if (!prior || preciseTimestamp(award.awarded_at) > preciseTimestamp(prior.awarded_at) ||
+      (award.awarded_at === prior.awarded_at && award.id > prior.id)) currentVotes.set(award.bonus_id, award)
+  }
+  return [...other, ...currentVotes.values()]
+}
 
 export const CATEGORY_LABELS: Record<string, string> = {
   fetch: 'Fetch Quest',
@@ -14,7 +30,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
 }
 
 export function categoryLabel(category: string): string {
-  return CATEGORY_LABELS[category] ?? category
+  return Object.hasOwn(CATEGORY_LABELS, category) ? CATEGORY_LABELS[category] : category
 }
 
 function ts(value: string): number {
@@ -42,7 +58,7 @@ function earnsBonus(
   limits?: GameLimits | null,
 ): boolean {
   if (!gameStart) return true
-  const at = ts(createdAt)
+  const at = preciseTimestamp(createdAt)
   if (!Number.isFinite(at)) return true
   const hard = (limits ?? DEFAULT_LIMITS).hard
   return at - gameStart < hard * 60000
@@ -196,9 +212,10 @@ export function evaluateSweeps(
         (b.config as { category?: unknown } | null)?.category === category,
     )
 
+    if (!bonusRow) continue
     results.push({
-      bonusId: bonusRow?.id ?? null,
-      name: bonusRow?.name ?? `${categoryLabel(category)} Sweep`,
+      bonusId: bonusRow.id,
+      name: bonusRow.name,
       category,
       tasksInCategory: catTasks.length,
       totalTasks,
@@ -248,21 +265,11 @@ export function evaluateFirstTeam(
   endedAt?: number | null,
 ): FirstTeamResult[] {
   const approved = subs
-    .filter(
-      (s) =>
-        s.status === 'approved' &&
-        earnsBonus(s.created_at, gameStart, limits) &&
-        (endedAt == null || ts(s.created_at) <= endedAt) &&
-        Number.isFinite(ts(s.created_at)),
-    )
-    .sort(
-      (a, b) =>
-        (rawBefore(a.created_at, b.created_at)
-          ? -1
-          : rawBefore(b.created_at, a.created_at)
-            ? 1
-            : 0) || a.id.localeCompare(b.id),
-    )
+    .map((sub) => ({ sub, at: preciseTimestamp(sub.created_at) }))
+    .filter(({ sub, at }) => sub.status === 'approved' && Number.isFinite(at) &&
+      gameStart != null && at < gameStart + (limits ?? DEFAULT_LIMITS).hard * 60_000 &&
+      (endedAt == null || at <= endedAt))
+    .sort((a, b) => a.at - b.at || (a.sub.id < b.sub.id ? -1 : a.sub.id > b.sub.id ? 1 : 0))
 
   const results: FirstTeamResult[] = []
   for (const b of bonuses) {
@@ -271,40 +278,38 @@ export function evaluateFirstTeam(
     // persisted remain authoritative and display via awardLines.
     if (!b.active) continue
     const cfg = b.config as { n?: unknown; task_ids?: unknown } | null
-    const nRaw = Number(cfg?.n ?? 1)
-    const taskIds = Array.isArray(cfg?.task_ids) ? (cfg!.task_ids as string[]) : null
+    const nRaw = typeof cfg?.n === 'number' && !Number.isNaN(cfg.n) ? cfg.n : 1
+    const taskIds = (Array.isArray(cfg?.task_ids) ? cfg.task_ids : [])
+      .filter((id): id is string => typeof id === 'string' &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+      .map((id) => id.toLowerCase())
     // Effective winner count (#10): with task_ids the cap is per ENTRY (one
     // winner per entry, teams dedupe across entries), not config.n — the
     // display logic keys off this same number, so a task_ids bonus with one
     // entry still shows "first to submit", never a phantom rank.
-    const n =
-      taskIds && taskIds.length > 0
-        ? taskIds.length
-        : Number.isFinite(nRaw) && nRaw >= 1
-          ? Math.floor(nRaw)
-          : 1
+    const n = taskIds.length || Math.min(2147483647, Math.max(1, Math.floor(nRaw)))
 
     const winners: FirstTeamResult['winners'] = []
     const seenTeams = new Set<string>()
-    if (taskIds) {
+    if (taskIds?.length) {
       // One winner per task_ids entry (m16): the earliest team (that hasn't
       // already won the bonus) with an approved submission in each listed
       // task. Teams dedupe across entries.
       for (const taskId of taskIds) {
-        const winner = approved.find((s) => s.task_id === taskId && !seenTeams.has(s.team_id))
+        const winner = approved.find(({ sub }) => sub.task_id === taskId && !seenTeams.has(sub.team_id))
         if (!winner) continue
-        seenTeams.add(winner.team_id)
+        seenTeams.add(winner.sub.team_id)
         winners.push({
-          teamId: winner.team_id,
-          at: ts(winner.created_at),
-          submissionId: winner.id,
+          teamId: winner.sub.team_id,
+          at: winner.at,
+          submissionId: winner.sub.id,
         })
       }
     } else {
-      for (const s of approved) {
+      for (const { sub: s, at } of approved) {
         if (seenTeams.has(s.team_id)) continue
         seenTeams.add(s.team_id)
-        winners.push({ teamId: s.team_id, at: ts(s.created_at), submissionId: s.id })
+        winners.push({ teamId: s.team_id, at, submissionId: s.id })
         if (winners.length >= n) break
       }
     }
@@ -332,6 +337,8 @@ export interface AwardLine {
 }
 
 export interface AwardRevalidation {
+  endedAt?: number | null
+  winnerKeys?: Set<string>
   submissions?: SubmissionRow[]
   gameStart?: number | null
   limits?: GameLimits | null
@@ -349,16 +356,19 @@ export function awardLines(
     : null
   const lines: AwardLine[] = []
   for (const a of awards) {
-    if (a.team_id !== teamId) continue
+    if (a.team_id !== teamId || a.superseded_at) continue
     const b = byId.get(a.bonus_id)
     if (!b) continue
 
     // Re-derive eligibility from the referenced submission (C11). Awards with
     // no submission attached (pure manual) stay authoritative.
-    let voided = false
+    let voided = b.rule_type === 'first_team' && revalidate?.winnerKeys != null &&
+      !revalidate.winnerKeys.has(`${b.id}:${teamId}:${a.submission_id}`)
     const sub = subById && a.submission_id ? (subById.get(a.submission_id) ?? null) : null
+    if (a.submission_id && subById && !sub) voided = true
     if (sub) {
-      if (sub.status !== 'approved') voided = true
+      if (sub.status !== 'approved' || sub.team_id !== teamId ||
+        (revalidate?.endedAt != null && preciseTimestamp(sub.created_at) > revalidate.endedAt)) voided = true
       else if (!earnsBonus(sub.created_at, revalidate?.gameStart, revalidate?.limits))
         voided = true
     }

@@ -17,6 +17,11 @@ export interface GameLimits {
 
 export const DEFAULT_LIMITS: GameLimits = { soft: DECAY_START_MIN, hard: HARD_STOP_MIN }
 
+export function preciseTimestamp(value: string): number {
+  const tail = value.match(/\.\d{3}(\d{1,3})(?:Z|[+-])/i)?.[1]
+  return Date.parse(value) + (tail ? Number(`0.${tail}`) : 0)
+}
+
 export interface GameState {
   gameStart: number | null
   /** Game end timestamp (host pressed "End game"); ms epoch, null while running. */
@@ -32,9 +37,9 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
       .select('game_start, ended_at, soft_limit_minutes, hard_limit_minutes')
       .limit(1)
       .maybeSingle()
-    if (error) return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, status: 'error' }
-    const start = data?.game_start ? new Date(data.game_start).getTime() : NaN
-    const end = data?.ended_at ? new Date(data.ended_at).getTime() : NaN
+    if (error || !data) return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, status: 'error' }
+    const start = data.game_start ? preciseTimestamp(data.game_start) : NaN
+    const end = data.ended_at ? preciseTimestamp(data.ended_at) : NaN
     const soft = Number(data?.soft_limit_minutes)
     const hard = Number(data?.hard_limit_minutes)
     return {

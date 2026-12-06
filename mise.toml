@@ -11,5 +11,4 @@ run = "pnpm build"
 
 [tasks.deploy]
 description = "Build and deploy to GitHub Pages"
-depends = ["build"]
 run = "pnpm run deploy"

@@ -2,8 +2,7 @@ import type { Supabase } from './supabase'
 
 // Host ops all go through the `host-op` Edge Function, which holds the
 // service-role key. The client authenticates with a shared host code sent in a
-// header — the code lives in sessionStorage (per-tab, never persisted to disk
-// beyond the tab) so the secret doesn't outlive the browsing session.
+// header — the code lives only in memory.
 
 const HOST_CODE_KEY = 'csh-host-code'
 
@@ -28,26 +27,14 @@ export function hostInstanceId(): string {
   }
 }
 
-// m11: sessionStorage can throw (Safari private mode / security settings) —
-// fall back to an in-memory value so the unlocked panel survives within the
-// tab instead of silently forgetting the code.
 let memoryHostCode: string | null = null
 
 export function getHostCode(): string | null {
-  try {
-    return sessionStorage.getItem(HOST_CODE_KEY) ?? memoryHostCode
-  } catch {
-    return memoryHostCode
-  }
+  return memoryHostCode
 }
 
 export function setHostCode(code: string): void {
   memoryHostCode = code
-  try {
-    sessionStorage.setItem(HOST_CODE_KEY, code)
-  } catch {
-    // Memory-only fallback already applied above.
-  }
 }
 
 export function clearHostCode(): void {
@@ -65,7 +52,11 @@ export interface HostOpResponse {
   [k: string]: unknown
 }
 
-export class HostOpError extends Error {}
+export class HostOpError extends Error {
+  constructor(message: string, readonly status?: number) {
+    super(message)
+  }
+}
 
 async function callFn(
   supabase: Supabase,
@@ -80,12 +71,12 @@ async function callFn(
   })
   if (error) {
     // FunctionsHttpError carries the function's JSON error body in `context`.
-    const ctx = (error as { context?: { json?: () => Promise<HostOpResponse> } }).context
+    const ctx = (error as { context?: { status?: number; json?: () => Promise<HostOpResponse> } }).context
     if (ctx?.json) {
       const body = await ctx.json().catch(() => null)
-      if (body?.error) throw new HostOpError(String(body.error))
+      if (body?.error) throw new HostOpError(String(body.error), ctx.status)
     }
-    throw new HostOpError(error.message || 'Host op failed')
+    throw new HostOpError(error.message || 'Host op failed', ctx?.status)
   }
   if (!data?.ok) throw new HostOpError(data?.error ?? 'Host op failed')
   return data
@@ -115,11 +106,6 @@ export async function castVote(
   await callFn(supabase, { action: 'cast-vote', ...vote })
 }
 
-// M6/#11: closing a vote bonus is ONE server-side transaction — the
-// `close-vote` action calls the `close_vote(bonus uuid)` SQL function, which
-// tallies, awards the plurality winner, and deactivates atomically. The UI
-// never decides the award from a local tally (a paging error previously read
-// as "zero votes" and closed without awarding).
 export interface CloseVoteResult {
   awarded: boolean
   reason?: string
@@ -128,8 +114,8 @@ export interface CloseVoteResult {
   votes?: number
 }
 
-export async function closeVote(supabase: Supabase, bonusId: string): Promise<CloseVoteResult> {
-  const res = await invoke(supabase, 'close-vote', { bonusId })
+export async function closeVote(supabase: Supabase, bonusId: string, round: number): Promise<CloseVoteResult> {
+  const res = await invoke(supabase, 'close-vote', { bonusId, round })
   return {
     awarded: Boolean(res.awarded),
     reason: typeof res.reason === 'string' ? res.reason : undefined,
@@ -137,6 +123,10 @@ export async function closeVote(supabase: Supabase, bonusId: string): Promise<Cl
     teamId: typeof res.teamId === 'string' ? res.teamId : undefined,
     votes: typeof res.votes === 'number' ? res.votes : undefined,
   }
+}
+
+export async function reopenVote(supabase: Supabase, bonusId: string, round: number): Promise<void> {
+  await invoke(supabase, 'reopen-vote', { bonusId, round })
 }
 
 // Player action: joining claims a roster person onto a team through the
@@ -148,14 +138,13 @@ export async function claimPlayer(
   supabase: Supabase,
   personId: string,
   teamId: string,
+  joinCode?: string,
 ): Promise<{ ok: boolean; conflict: boolean }> {
   try {
-    await callFn(supabase, { action: 'claim-player', personId, teamId })
+    await callFn(supabase, { action: 'claim-player', personId, teamId, joinCode })
     return { ok: true, conflict: false }
   } catch (e) {
-    const message = e instanceof Error ? e.message : ''
-    if (/409|conflict|already/i.test(message)) return { ok: false, conflict: true }
-    return { ok: false, conflict: false }
+    return { ok: false, conflict: e instanceof HostOpError && e.status === 409 }
   }
 }
 
@@ -164,15 +153,13 @@ export async function claimPlayer(
 // action.
 
 // Verify a candidate code without storing it. Caller decides whether to persist.
-export async function verifyHostCode(supabase: Supabase, candidate: string): Promise<boolean> {
+export async function verifyHostCode(supabase: Supabase, candidate: string): Promise<void> {
+  if (candidate.length < 12) throw new HostOpError('The host code must be at least 12 characters.')
   try {
-    const { error } = await supabase.functions.invoke('host-op', {
-      headers: { 'x-host-instance': hostInstanceId(), 'x-host-code': candidate },
-      body: { action: 'ping' },
-    })
-    return !error
-  } catch {
-    return false
+    await callFn(supabase, { action: 'ping' }, { 'x-host-code': candidate })
+  } catch (e) {
+    if (e instanceof HostOpError && e.status && e.status < 500) throw e
+    throw new HostOpError("Couldn't contact host controls. Check your connection or server configuration.")
   }
 }
 
@@ -295,10 +282,12 @@ export async function deleteTeam(supabase: Supabase, teamId: string): Promise<vo
 // Host-code-free path (free-name join); the function validates against
 // game_state.allow_free_names and rate-limits. With a host code it always works.
 export async function createPerson(supabase: Supabase, name: string): Promise<string> {
-  const code = getHostCode()
-  const res = code
-    ? await callFn(supabase, { action: 'create-person', name }, { 'x-host-code': code })
-    : await callFn(supabase, { action: 'create-person', name })
+  const res = await invoke(supabase, 'create-person', { name })
+  return String(res.personId)
+}
+
+export async function createFreePerson(supabase: Supabase, name: string, joinCode: string): Promise<string> {
+  const res = await callFn(supabase, { action: 'create-person', name, joinCode })
   return String(res.personId)
 }
 

@@ -3,9 +3,9 @@ import type { TaskRow, TeamRow, SubmissionRow } from './config'
 import { colorHex, colorName } from './config'
 import type { Database } from './database.types'
 import { flagSubmission as flagViaHostOp } from './host'
-import { sweepBasePoints } from './bonuses'
+import { effectiveBonusAwards, sweepBasePoints } from './bonuses'
 import { pagedAll, pagedTable, tableOrder } from './paged'
-import { fetchAllNarratorPosts, type NarratorPostRow } from './narrator'
+import { fetchNarratorHistory, type NarratorPostRow } from './narrator'
 
 export type MediaRow = Database['public']['Tables']['media']['Row']
 export type BonusRow = Database['public']['Tables']['bonuses']['Row']
@@ -20,6 +20,7 @@ export interface FeedSnapshot {
   bonuses: BonusRow[]
   awards: BonusAwardRow[]
   narratorPosts: NarratorPostRow[]
+  narratorGameStart: string | null
 }
 
 export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | null> {
@@ -33,7 +34,7 @@ export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | nu
     pagedAll<MediaRow>(() => sb.from('media').select('*'), tableOrder('media')),
     pagedAll<BonusRow>(() => sb.from('bonuses').select('*'), tableOrder('bonuses')),
     pagedAll<BonusAwardRow>(() => sb.from('bonus_awards').select('*'), tableOrder('bonus_awards')),
-    fetchAllNarratorPosts(sb),
+    fetchNarratorHistory(sb),
   ])
   if (tasks.error || teams.error || subs.error || media.error || bonuses.error || awards.error) {
     return null
@@ -45,7 +46,8 @@ export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | nu
     media: media.data ?? [],
     bonuses: bonuses.data ?? [],
     awards: awards.data ?? [],
-    narratorPosts: narrator ?? [],
+    narratorPosts: narrator.posts,
+    narratorGameStart: narrator.gameStart,
   }
 }
 
@@ -144,7 +146,7 @@ export function buildBonusEvents(snap: FeedSnapshot): FeedBonusEvent[] {
     if (first) firstAwardId.add(first.id)
   }
   const events: FeedBonusEvent[] = []
-  for (const a of snap.awards) {
+  for (const a of effectiveBonusAwards(snap.awards)) {
     const bonus = bonusById.get(a.bonus_id)
     const team = teamById.get(a.team_id)
     if (!bonus || !team) continue
@@ -202,7 +204,6 @@ export interface FeedRealtimeHandlers {
   onSubmissionInsert: (row: SubmissionRow) => void
   onSubmissionUpdate: (row: SubmissionRow) => void
   onMediaInsert: (row: MediaRow) => void
-  onAwardInsert: (row: BonusAwardRow) => void
   onNarratorInsert: (row: NarratorPostRow) => void
   onNarratorUpdate: (row: NarratorPostRow) => void
   onResync: () => void
@@ -215,11 +216,11 @@ export interface FeedRealtimeHandlers {
 // After a drop/reconnect the channel re-SUBSCRIBEs; we then refetch a full
 // snapshot so events missed while offline are not lost.
 export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void {
-  let everSubscribed = false
   let connected = false
 
   const channel = sb
     .channel('feed')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, h.onResync)
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'submissions' },
@@ -240,11 +241,8 @@ export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void
     )
     .on(
       'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'bonus_awards' },
-      (payload) => {
-        const row = payload.new as unknown as BonusAwardRow
-        if (row?.id) h.onAwardInsert(row)
-      },
+      { event: '*', schema: 'public', table: 'bonus_awards' },
+      h.onResync,
     )
     .on(
       'postgres_changes',
@@ -266,13 +264,11 @@ export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void
     )
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
-        const first = !everSubscribed
-        everSubscribed = true
         if (!connected) {
           connected = true
           h.onConnected(true)
         }
-        if (!first) h.onResync()
+        h.onResync()
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
         if (connected) {
           connected = false

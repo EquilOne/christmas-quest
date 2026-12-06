@@ -29,6 +29,7 @@ import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
 import { computeScoreboard, rankScores } from '../_shared/scoring.ts'
 import type { BonusAwardRow, BonusRow, SubmissionRow, TaskRow, TeamRow } from '../_shared/scoring.ts'
 import { pagedAll, tableOrder } from '../_shared/paged.ts'
+import { preciseTimestamp } from '../_shared/game.ts'
 
 const OPENROUTER_API_KEY = Deno.env.get('OPENROUTER_API_KEY') ?? ''
 const OPENROUTER_MODEL = Deno.env.get('OPENROUTER_MODEL') ?? 'google/gemini-3.8-flash'
@@ -126,8 +127,8 @@ async function computeStandings(
     submissions: subsR.data,
     bonuses: bonusesR.data,
     bonusAwards: awardsR.data,
-    gameStart: new Date(gs.game_start).getTime(),
-    endedAt: gs.ended_at ? new Date(gs.ended_at).getTime() : null,
+    gameStart: preciseTimestamp(gs.game_start),
+    endedAt: gs.ended_at ? preciseTimestamp(gs.ended_at) : null,
     limits: {
       soft: Number(gs.soft_limit_minutes) || 60,
       hard: Number(gs.hard_limit_minutes) || 90,
@@ -226,23 +227,12 @@ async function generatePost(tick: number, minute: number, standings: Standing[])
 // restart gets a fresh namespace (M21) and old claims never collide. An empty
 // claim body means generation is in flight; older than CLAIM_STALE_MS it is
 // recyclable (M18) — the claiming instance died before posting.
-// NOTE (#23): Postgres renders timestamptz as `+00:00` while JS emits `Z`, so
-// game_start values are ALWAYS compared as parsed epoch ms — raw string
-// equality would never match and posted rows / stale claims would be missed.
-// SQL-side .eq('game_start', iso) comparisons stay string-based: Postgres
-// parses the literal before comparing timestamptz values.
 // ---------------------------------------------------------------------------
-type ClaimResult = 'claimed' | 'posted' | 'in-flight' | 'error'
-
-function sameGameStart(rowGameStart: string, gameStartMs: number): boolean {
-  const t = new Date(rowGameStart).getTime()
-  return Number.isFinite(t) && t === gameStartMs
-}
+type ClaimResult = { id: string } | 'posted' | 'in-flight' | 'error'
 
 async function tryClaim(
   admin: SupabaseClient,
   tick: number,
-  gameStartMs: number,
   gameStartIso: string,
 ): Promise<ClaimResult> {
   const ins = await admin
@@ -250,97 +240,82 @@ async function tryClaim(
     .insert({ tick, body: '', game_start: gameStartIso })
     .select('id')
     .single()
-  if (!ins.error) return 'claimed'
+  if (!ins.error) return { id: ins.data.id }
   if (ins.error.code !== '23505') return 'error'
 
-  const { data: rows } = await admin
+  const { data: mine, error } = await admin
     .from('narrator_posts')
-    .select('id, body, created_at, game_start')
+    .select('id, body, created_at')
     .eq('tick', tick)
-  const mine = (rows ?? []).find((r) => sameGameStart(r.game_start, gameStartMs))
-  if (!mine) return 'in-flight' // raced under a game_start we can't see; be safe
+    .eq('game_start', gameStartIso)
+    .maybeSingle()
+  if (error) return 'error'
+  if (!mine) return 'in-flight'
   if (mine.body && mine.body.length > 0) return 'posted'
   if (Date.now() - new Date(mine.created_at).getTime() < CLAIM_STALE_MS) return 'in-flight'
 
   // Stale empty claim: recycle it (delete + re-claim).
-  const del = await admin.from('narrator_posts').delete().eq('id', mine.id)
+  const del = await admin.from('narrator_posts').delete().eq('id', mine.id).eq('body', '').select('id')
   if (del.error) return 'error'
+  if (!del.data.length) return 'in-flight'
   const reclaim = await admin
     .from('narrator_posts')
     .insert({ tick, body: '', game_start: gameStartIso })
     .select('id')
     .single()
-  if (!reclaim.error) return 'claimed'
+  if (!reclaim.error) return { id: reclaim.data.id }
   if (reclaim.error.code === '23505') return 'in-flight'
   return 'error'
 }
 
-async function isPosted(
-  admin: SupabaseClient,
-  tick: number,
-  gameStartMs: number,
-): Promise<boolean> {
-  const { data: rows } = await admin
-    .from('narrator_posts')
-    .select('body, game_start')
-    .eq('tick', tick)
-  return (rows ?? []).some((r) => sameGameStart(r.game_start, gameStartMs) && r.body && r.body.length > 0)
-}
-
-async function releaseClaim(admin: SupabaseClient, tick: number, gameStartIso: string): Promise<void> {
-  await admin
-    .from('narrator_posts')
-    .delete()
-    .eq('tick', tick)
-    .eq('game_start', gameStartIso)
+async function releaseClaim(admin: SupabaseClient, id: string): Promise<void> {
+  await admin.from('narrator_posts').delete().eq('id', id).eq('body', '')
 }
 
 async function runTick(
   admin: SupabaseClient,
   tick: number,
-  gameStartMs: number,
-  endedAtMs: number | null,
-  standings: Standing[],
+  gs: GameStateLite,
 ): Promise<Response> {
-  const gameStartIso = new Date(gameStartMs).toISOString()
-
-  const claim = await tryClaim(admin, tick, gameStartMs, gameStartIso)
+  const claim = await tryClaim(admin, tick, gs.game_start)
   if (claim === 'posted' || claim === 'in-flight') {
-    return json({ ok: true, tick, posted: false, skipped: true })
+    return json({ ok: true, tick, posted: false, skipped: true, reason: claim === 'posted' ? 'already posted' : 'in flight' })
   }
   if (claim === 'error') return fail('Could not claim the tick', 500)
 
   const nowMs = Date.now()
   const prev = lastClaim.get(tick)
   if (prev != null && nowMs - prev < RATE_WINDOW_MS) {
-    await releaseClaim(admin, tick, gameStartIso)
+    await releaseClaim(admin, claim.id)
     return fail('Rate limited — one narrator attempt per tick per 10s', 429)
   }
   lastClaim.set(tick, nowMs)
 
-  const minuteForPrompt =
-    tick === OVER_TICK ? Math.round(((endedAtMs ?? Date.now()) - gameStartMs) / 60_000) : tick
+  const minuteForPrompt = tick === OVER_TICK && gs.ended_at
+    ? Math.round((Date.parse(gs.ended_at) - Date.parse(gs.game_start)) / 60_000)
+    : tick
   let text: string | null = null
   try {
-    text = await generatePost(tick, minuteForPrompt, standings)
+    const standings = await computeStandings(admin, gs)
+    if (standings) text = await generatePost(tick, minuteForPrompt, standings)
   } catch {
     text = null
   }
   if (text === null) {
     // LLM failure: post nothing. Roll back the claim so the tick can be
     // retried by any caller later; the next tick also tries on its own.
-    await releaseClaim(admin, tick, gameStartIso)
+    await releaseClaim(admin, claim.id)
     return fail('Narrator generation failed — tick left unclaimed', 502)
   }
 
   const upd = await admin
     .from('narrator_posts')
     .update({ body: text })
-    .eq('tick', tick)
-    .eq('game_start', gameStartIso)
+    .eq('id', claim.id)
+    .eq('body', '')
     .select('id')
   if (upd.error || !upd.data?.length) {
-    await releaseClaim(admin, tick, gameStartIso)
+    await releaseClaim(admin, claim.id)
     return fail(upd.error?.message ?? 'Failed to store narrator post', 500)
   }
   return json({ ok: true, tick, posted: true })
@@ -398,18 +373,16 @@ Deno.serve(async (req) => {
       // wrap-up once ended_at is set (M19: honor current limits — tick due-ness
       // comes from server time, the wrap-up from the real end).
       if (!OPENROUTER_API_KEY) return json({ ok: false, error: 'not configured' })
-      const standings = await computeStandings(admin, gs)
-      if (standings === null) return fail('Could not compute standings', 500)
       if (endedAtMs != null) {
-        if (await isPosted(admin, OVER_TICK, startMs)) {
-          return json({ ok: true, tick: 'watch', posted: false, skipped: true })
-        }
-        return await runTick(admin, OVER_TICK, startMs, endedAtMs, standings)
+        return await runTick(admin, OVER_TICK, gs)
       }
-      for (const t of [...TICK_MINUTES].reverse()) {
-        if (t > elapsedMin) continue
-        if (await isPosted(admin, t, startMs)) continue
-        return await runTick(admin, t, startMs, null, standings)
+      const due = TICK_MINUTES.filter((t) => t <= elapsedMin && t < gs.hard_limit_minutes)
+      if (due.length) {
+        const { data: posts, error } = await admin.from('narrator_posts').select('tick')
+          .eq('game_start', gs.game_start).in('tick', due).neq('body', '')
+        if (error) return fail('Could not read narrator status', 500)
+        const selected = due.reverse().find((t) => !posts.some((p) => p.tick === t))
+        if (selected != null) return await runTick(admin, selected, gs)
       }
       return json({ ok: true, tick: 'watch', posted: false, skipped: true, reason: 'no due tick' })
     }
@@ -427,9 +400,7 @@ Deno.serve(async (req) => {
       return json({ ok: false, error: 'not configured' })
     }
 
-    const standings = await computeStandings(admin, gs)
-    if (standings === null) return fail('Could not compute standings', 500)
-    return await runTick(admin, tick, startMs, endedAtMs, standings)
+    return await runTick(admin, tick, gs)
   } catch (e) {
     return fail(e instanceof Error ? e.message : 'Unexpected error', 500)
   }

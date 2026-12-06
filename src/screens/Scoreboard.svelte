@@ -14,13 +14,11 @@
     elapsedMinutes,
     fmtCountdown,
     getGameState,
-    subscribeGameState,
     type GameLimits,
-    type GameState,
   } from '../lib/game'
   import { pagedAll, tableOrder } from '../lib/paged'
+  import { serializeRefresh } from '../lib/refresh'
   import type { Supabase } from '../lib/supabase'
-  import HostPanel from './HostPanel.svelte'
 
   // Props contract for integration (App.svelte routing is owned by another lane):
   //   <Scoreboard supabase={supabase} />
@@ -28,7 +26,7 @@
   // bonus_awards, people and game_state itself; no session/team required
   // (every visitor sees the same board, which is also the future host panel
   // home, P-1448).
-  let { supabase }: { supabase: Supabase } = $props()
+  let { supabase, setup = false }: { supabase: Supabase; setup?: boolean } = $props()
 
   let teams = $state<TeamRow[]>([])
   let tasks = $state<TaskRow[]>([])
@@ -39,7 +37,9 @@
   let gameStart = $state<number | null>(null)
   let endedAt = $state<number | null>(null)
   let limits = $state<GameLimits | null>(null)
-  let clockError = $state(false)
+  let clockError = $state(true)
+  let lastBoard = $state.raw<ScoreboardData | null>(null)
+  let showHost = $state(false)
   let loading = $state(true)
   let loadError = $state<string | null>(null)
   let expanded = $state<Set<string>>(new Set())
@@ -47,10 +47,7 @@
 
   const ended = $derived(endedAt !== null)
   const minutes = $derived(elapsedMinutes(gameStart, now))
-  const scoreboard = $derived(
-    computeScoreboard({ teams, tasks, submissions, bonuses, bonusAwards, gameStart, endedAt, limits }),
-  )
-  const ranked = $derived(rankScores(scoreboard.scores))
+  const ranked = $derived(lastBoard ? rankScores(lastBoard.scores) : [])
 
   const membersByTeam = $derived.by(() => {
     const map = new Map<string, string[]>()
@@ -89,7 +86,6 @@
   // reconnect — realtime events missed while offline must not be lost. Events
   // racing the in-flight load self-heal: every event schedules a full refetch.
   $effect(() => {
-    let everSubscribed = false
     const channel = supabase
       .channel('scoreboard-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, scheduleRefresh)
@@ -98,21 +94,18 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'people' }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, scheduleRefresh)
       .subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          if (everSubscribed) scheduleRefresh()
-          everSubscribed = true
-        }
+        if (status === 'SUBSCRIBED') scheduleRefresh()
       })
     return () => {
       void supabase.removeChannel(channel)
     }
   })
 
-  async function load() {
+  const load = serializeRefresh(async () => {
     loadError = null
     // Keyset paging (see lib/paged.ts); order specs come from tableOrder —
     // people/tasks/bonuses have no created_at column (#16).
-    const [teamsRes, tasksRes, subsRes, bonusesRes, awardsRes, peopleRes] = await Promise.all([
+    const [teamsRes, tasksRes, subsRes, bonusesRes, awardsRes, peopleRes, gs] = await Promise.all([
       pagedAll<TeamRow>(() => supabase.from('teams').select('*'), tableOrder('teams')),
       pagedAll<TaskRow>(() => supabase.from('tasks').select('*'), tableOrder('tasks')),
       pagedAll<SubmissionRow>(() => supabase.from('submissions').select('*'), tableOrder('submissions')),
@@ -122,6 +115,7 @@
         supabase.from('people').select('id, name, team_id'),
         tableOrder('people'),
       ),
+      getGameState(supabase),
     ])
     const failed = [teamsRes, tasksRes, subsRes, bonusesRes, awardsRes, peopleRes].find(
       (r) => r.error,
@@ -136,7 +130,6 @@
       bonusAwards = awardsRes.data
       people = peopleRes.data
     }
-    const gs: GameState = await getGameState(supabase)
     if (gs.status === 'error') {
       // C21: keep the last known good clock state, flag unavailable.
       clockError = true
@@ -145,9 +138,10 @@
       gameStart = gs.gameStart
       endedAt = gs.endedAt
       limits = gs.limits
+      if (!failed) lastBoard = computeScoreboard({ teams, tasks, submissions, bonuses, bonusAwards, gameStart, endedAt, limits })
     }
     loading = false
-  }
+  })
 
   load()
 
@@ -170,7 +164,7 @@
 <header class="header">
   <h1>🏆 Scoreboard</h1>
   {#if clockError}
-    <p class="status muted">⚠️ Clock unavailable — showing last known state</p>
+    <p class="status muted">⚠️ Clock unavailable{lastBoard ? ' — showing last verified scores' : ''}</p>
   {:else if ended}
     <p class="status muted">🏁 Game over — final standings</p>
   {:else if gameStart == null}
@@ -184,27 +178,42 @@
   {/if}
 </header>
 
-<!-- Reserved flat header area: host panel + captain view (host/captain-gated inside) -->
-<HostPanel
-  supabase={supabase}
-  scoreboard={scoreboard}
-  bonusAwards={bonusAwards}
-  teams={teams}
-  people={people}
-  submissions={submissions}
-  tasks={tasks}
-  bonuses={bonuses}
-  gameStart={gameStart}
-  ended={ended}
-  limits={limits}
-  onChanged={load}
-/>
+{#if !setup}
+  <button class="btn btn-secondary" type="button" aria-expanded={showHost} onclick={() => (showHost = !showHost)}>
+    {showHost ? 'Hide' : 'Show'} host & captain controls
+  </button>
+{/if}
+{#if setup || showHost}
+  {#await import('./HostPanel.svelte')}
+    <p class="muted center-note">Loading controls…</p>
+  {:then { default: HostPanel }}
+    <HostPanel
+      {supabase}
+      scoreboard={lastBoard}
+      {teams}
+      {people}
+      {submissions}
+      {tasks}
+      {bonuses}
+      {gameStart}
+      {clockError}
+      {ended}
+      {limits}
+      onChanged={load}
+    />
+  {:catch}
+    <p class="error-box">Couldn't load host controls. Reload and try again.</p>
+  {/await}
+{/if}
 
 <main class="list">
   {#if loading}
     <p class="muted center-note">Loading scores…</p>
   {:else if loadError}
     <p class="error-box">{loadError}</p>
+    <button class="btn btn-secondary" type="button" onclick={load}>Retry</button>
+  {:else if !lastBoard}
+    <p class="error-box">Scores aren't available until the game clock can be verified.</p>
     <button class="btn btn-secondary" type="button" onclick={load}>Retry</button>
   {:else if ranked.length === 0}
     <p class="muted center-note">No teams yet — check back once everyone joins!</p>

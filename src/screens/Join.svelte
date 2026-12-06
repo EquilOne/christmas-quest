@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { ROSTER, type TeamInfo } from '../lib/config'
-  import { joinTeam } from '../lib/join'
-  import { createPerson } from '../lib/host'
+  import type { TeamInfo } from '../lib/config'
+  import { joinTeam, validateTeamCode } from '../lib/join'
+  import { createFreePerson } from '../lib/host'
   import { pagedAll, tableOrder } from '../lib/paged'
   import type { Supabase } from '../lib/supabase'
 
@@ -13,10 +13,6 @@
   let busy = $state(false)
   let error = $state<string | null>(null)
 
-  // Runtime source: the people table. config/game.json is only a fallback for
-  // a not-yet-seeded database. Fetched fresh on demand — never cached; a
-  // failure surfaces a retry instead of persisting (M13). C20: roster-sized
-  // lists page past the PostgREST 1000-row cap.
   let rosterNames = $state<string[]>([])
   let allowFreeNames = $state(false)
   let partnerByPerson = $state<Map<string, string>>(new Map())
@@ -53,13 +49,7 @@
       return
     }
     const people = peopleRes.data
-    const names = [...new Set(people.map((p) => p.name))]
-    rosterNames = names.length > 0 ? names : ROSTER
-    if (rosterNames.length === 0) {
-      rosterError = true
-      rosterLoading = false
-      return
-    }
+    rosterNames = people.map((p) => p.name)
     const nameById = new Map(people.map((p) => [p.id, p.name]))
     const partner = new Map<string, string>()
     for (const pair of pairsRes.data) {
@@ -76,14 +66,20 @@
     rosterLoading = false
   }
 
-  function submitCode(e: SubmitEvent) {
+  async function submitCode(e: SubmitEvent) {
     e.preventDefault()
-    const c = code.trim().toUpperCase()
-    if (c.length !== 4) {
-      error = 'Team codes are 4 letters.'
+    if (busy) return
+    error = null
+    busy = true
+    const result = await validateTeamCode(code)
+    busy = false
+    if (!result.ok) {
+      error = result.message
       return
     }
-    error = null
+    code = result.team.join_code
+    rosterLoaded = false
+    rosterError = false
     step = 'name'
   }
 
@@ -108,7 +104,7 @@
     addingName = true
     error = null
     try {
-      await createPerson(supabase, n)
+      await createFreePerson(supabase, n, code)
       newFreeName = ''
       rosterLoaded = false
       await loadRoster()
@@ -136,16 +132,18 @@
         autocomplete="off"
         autocapitalize="characters"
         maxlength="4"
+        aria-label="Team code"
+        disabled={busy}
         placeholder="e.g. XMAS"
         bind:value={code}
         oninput={() => (code = code.toUpperCase())}
       />
       {#if error}<p class="error-box">{error}</p>{/if}
-      <button class="btn btn-primary" type="submit">Next</button>
+      <button class="btn btn-primary" type="submit" disabled={busy}>{busy ? 'Checking…' : 'Next'}</button>
     </form>
   {:else}
     <div class="card">
-      <button class="back" type="button" onclick={back}>← {code}</button>
+      <button class="back" type="button" disabled={busy || addingName || rosterLoading} onclick={back}>← {code}</button>
       <h1>Who are you?</h1>
       <p class="muted">Tap your name to join this team.</p>
       {#if rosterLoading}
@@ -156,12 +154,18 @@
           Retry
         </button>
       {:else}
+        {#if rosterNames.length === 0}
+          <p class="muted">{allowFreeNames ? 'No names have been added yet. Add yours below.' : 'No roster yet. Ask the host to add you, then retry.'}</p>
+          {#if !allowFreeNames}
+            <button class="btn btn-secondary" type="button" onclick={loadRoster}>Retry</button>
+          {/if}
+        {/if}
         <div class="name-grid">
           {#each rosterNames as n (n)}
             <button
               class="name-btn"
               type="button"
-              disabled={busy}
+              disabled={busy || addingName}
               onclick={() => pickName(n)}>{n}</button
             >
           {/each}

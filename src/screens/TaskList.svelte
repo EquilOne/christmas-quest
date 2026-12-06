@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { colorName, colorHex, type TaskRow, type TeamInfo } from '../lib/config'
+  import { colorName, colorHex, type SubmissionRow, type TaskRow, type TeamInfo } from '../lib/config'
+  import { earliestApproved } from '../lib/bonuses'
   import {
     getGameState,
     subscribeGameState,
@@ -41,7 +42,7 @@
   let tasks = $state<TaskRow[]>([])
   // submission created_at per (task) with approved status — drives the M15
   // "past the limit" marker instead of a blanket Done ✓.
-  let approvedAt = $state<Map<string, string>>(new Map())
+  let submissions = $state<SubmissionRow[]>([])
   let categoryOrder = $state<Category[]>(FALLBACK_ORDER)
   let loading = $state(true)
   let loadError = $state<string | null>(null)
@@ -62,6 +63,8 @@
   const hardStopped = $derived(
     gameEnded || (gameStart !== null && minutes >= limits.hard),
   )
+  const approvedTasks = $derived(new Set(submissions.filter((s) => s.status === 'approved').map((s) => s.task_id)))
+  const eligibleTasks = $derived(new Set(earliestApproved(submissions, gameStart, limits, endedAt).map((s) => s.taskId)))
 
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 1000)
@@ -93,9 +96,9 @@
     // C20: roster-sized lists page past the PostgREST 1000-row cap.
     const [tasksRes, subsRes, catsRes] = await Promise.all([
       pagedAll<TaskRow>(() => supabase.from('tasks').select('*'), tableOrder('tasks')),
-      pagedAll<{ task_id: string; status: string; created_at: string; id: string }>(() =>
+      pagedAll<SubmissionRow>(() =>
         supabase.from('submissions')
-          .select('task_id, status, created_at, id')
+          .select('*')
           .eq('team_id', team.id),
         tableOrder('submissions'),
       ),
@@ -112,29 +115,17 @@
     }
     // M15: Done ✓ means the approved submission still earns points — a
     // submission past the hard limit shows "0 pts (past the limit)" instead.
-    const latest = new Map<string, string>()
-    for (const s of subsRes.data) {
-      if (s.status !== 'approved') continue
-      const cur = latest.get(s.task_id)
-      if (!cur || s.created_at > cur) latest.set(s.task_id, s.created_at)
-    }
-    approvedAt = latest
+    submissions = subsRes.data
     loading = false
     await applyGameState()
   }
 
   function taskDone(task: TaskRow): boolean {
-    const at = approvedAt.get(task.id)
-    if (!at) return false
-    if (!gameStart) return true
-    // M15: an approved submission at/after the hard limit earns 0 — not Done ✓.
-    return new Date(at).getTime() - gameStart < limits.hard * 60000
+    return !clockError && eligibleTasks.has(task.id)
   }
 
   function taskPastLimit(task: TaskRow): boolean {
-    const at = approvedAt.get(task.id)
-    if (!at || !gameStart) return false
-    return new Date(at).getTime() - gameStart >= limits.hard * 60000
+    return !clockError && approvedTasks.has(task.id) && !eligibleTasks.has(task.id)
   }
 
   load()
@@ -256,12 +247,9 @@
     flex-shrink: 0;
   }
 
-  .muted {
+  .header .muted {
     color: rgba(255, 255, 255, 0.75);
     margin: 4px 0 0;
-  }
-
-  .header .muted {
     font-size: 0.9rem;
   }
 

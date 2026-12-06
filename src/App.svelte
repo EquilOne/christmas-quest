@@ -1,7 +1,7 @@
 <script lang="ts">
   import { supabase, ENV_MISSING } from './lib/supabase'
-  import { CONFIG_LOADED } from './lib/config'
   import { session, setSession, clearSession } from './lib/session.svelte'
+  import { clearHostCode } from './lib/host'
   import { fetchTeam } from './lib/join'
   import type { TaskRow, TeamInfo } from './lib/config'
   import Join from './screens/Join.svelte'
@@ -9,41 +9,21 @@
   import TaskDetail from './screens/TaskDetail.svelte'
   import Feed from './screens/Feed.svelte'
   import Scoreboard from './screens/Scoreboard.svelte'
-  import Map from './screens/Map.svelte'
 
   let screen = $state<'list' | 'detail' | 'feed' | 'scoreboard' | 'map'>('list')
   let currentTask = $state<TaskRow | null>(null)
   let team = $state<TeamInfo | null>(null)
   let teamLoadFailed = $state(false)
 
-  // M16: config/game.json is a convenience, not a gate. Bootstrap probes BOTH
-  // paths — the bundled config and the seeded DB — and proceeds when either
-  // yields a usable game. Only a config-less build with a dead or empty DB
-  // blocks the app (Join falls back to a DB-sourced roster either way).
-  let probed = $state(false)
-  let probing = $state(false)
-  let dbProbeFailed = $state(false)
-  let dbUsable = $state(false)
-
-  async function probeDb(): Promise<void> {
-    probing = true
-    dbProbeFailed = false
-    probed = true
-    const { data, error } = await supabase!.from('teams').select('id').limit(1)
-    dbProbeFailed = Boolean(error)
-    dbUsable = !error && (data?.length ?? 0) > 0
-    probing = false
-  }
-
-  $effect(() => {
-    if (!ENV_MISSING && !CONFIG_LOADED && !probed && !probing) void probeDb()
-  })
+  let hostSetup = $state(false)
 
   const joined = $derived(Boolean(session.teamId && session.personName))
 
   $effect(() => {
     if (!session.teamId || team || teamLoadFailed) return
-    fetchTeam(session.teamId).then((r) => {
+    const teamId = session.teamId
+    fetchTeam(teamId).then((r) => {
+      if (session.teamId !== teamId) return
       if (r.status === 'ok') team = r.team
       else if (r.status === 'missing') clearSession()
       else teamLoadFailed = true
@@ -65,6 +45,11 @@
     teamLoadFailed = false
     currentTask = null
     screen = 'list'
+  }
+
+  function exitHostSetup() {
+    clearHostCode()
+    hostSetup = false
   }
 
   function openTask(task: TaskRow) {
@@ -110,38 +95,14 @@
       </p>
     </div>
   </main>
-{:else if !CONFIG_LOADED && !dbUsable}
-  {#if probing}
-    <main class="screen">
-      <div class="card center">
-        <h1>⏳ One moment…</h1>
-        <p class="muted">Checking the game…</p>
-      </div>
-    </main>
-  {:else if dbProbeFailed}
-    <main class="screen">
-      <div class="card center">
-        <h1>⚠️ Can't reach the game</h1>
-        <p class="muted">
-          The game database didn't respond. Check your connection and try again.
-        </p>
-        <button class="btn btn-secondary" type="button" onclick={() => void probeDb()}>Retry</button>
-      </div>
-    </main>
-  {:else}
-    <main class="screen">
-      <div class="card center">
-        <h1>⚙️ Game not set up yet</h1>
-        <p class="muted">
-          The host hasn't seeded this game yet. Teams and roster land via
-          <code>config/game.json</code> + <code>scripts/seed-game.mjs</code> or the host panel.
-        </p>
-        <button class="btn btn-secondary" type="button" onclick={() => void probeDb()}>Retry</button>
-      </div>
-    </main>
-  {/if}
 {:else if !joined}
-  <Join supabase={supabase!} onjoined={handleJoined} />
+  {#if hostSetup}
+    <button class="btn btn-secondary" type="button" onclick={exitHostSetup}>← Back to join</button>
+    <Scoreboard supabase={supabase!} setup />
+  {:else}
+    <Join supabase={supabase!} onjoined={handleJoined} />
+    <button class="btn btn-secondary" type="button" onclick={() => (hostSetup = true)}>Host setup</button>
+  {/if}
 {:else if !team}
   <main class="screen">
     <div class="card center">
@@ -173,7 +134,13 @@
   </div>
 {:else if screen === 'map'}
   <div class="screen-body">
-    <Map supabase={supabase!} onOpenTask={openTask} />
+    {#await import('./screens/Map.svelte')}
+      <p class="muted">Loading map…</p>
+    {:then { default: MapScreen }}
+      <MapScreen supabase={supabase!} onOpenTask={openTask} />
+    {:catch}
+      <p class="error-box">Couldn't load the map. Reload and try again.</p>
+    {/await}
   </div>
 {:else}
   <div class="screen-body">

@@ -8,6 +8,7 @@
     awardComputed,
     approveSubmission,
     castVote,
+    claimPlayer,
     insertBonus,
     rejectSubmission,
     renameTeam,
@@ -15,7 +16,6 @@
     setLimits,
     startGameClock,
     stopGameClock,
-    updateBonus,
     updateTask,
     verifyHostCode,
     getHostCode,
@@ -38,47 +38,48 @@
     replaceTasks,
     setFreeNames,
     closeVote,
+    reopenVote,
   } from '../lib/host'
   import { mediaPublicUrl, type MediaRow } from '../lib/feed'
-  import { untrack } from 'svelte'
+  import { onDestroy, untrack } from 'svelte'
   import { DEFAULT_LIMITS, elapsedMinutes } from '../lib/game'
   import { pagedAll, tableOrder } from '../lib/paged'
-  import type { BonusAwardRow, BonusRow, ScoreboardData, SubmissionRow } from '../lib/scoring'
+  import type { BonusRow, ScoreboardData, SubmissionRow } from '../lib/scoring'
+  import { startNarratorWatcher } from '../lib/narrator'
   import {
     compressImage,
     videoDurationSeconds,
     fmtSeconds,
-    getPosition,
-    uploadToBucket,
+    submitEvidence,
+    discardPendingVideo,
+    restorePendingVideo,
     MAX_VIDEO_BYTES,
     MAX_VIDEO_SECONDS,
   } from '../lib/media'
 
-  type VoteRow = Database['public']['Tables']['bonus_votes']['Row']
-
   let {
     supabase,
     scoreboard,
-    bonusAwards,
     teams,
     people,
     submissions,
     tasks,
     bonuses,
     gameStart,
+    clockError,
     ended,
     limits,
     onChanged,
   }: {
     supabase: Supabase
-    scoreboard: ScoreboardData
-    bonusAwards: BonusAwardRow[]
+    scoreboard: ScoreboardData | null
     teams: TeamRow[]
     people: { id: string; name: string; team_id: string | null }[]
     submissions: SubmissionRow[]
     tasks: TaskRow[]
     bonuses: BonusRow[]
     gameStart: number | null
+    clockError: boolean
     ended: boolean
     limits: { soft: number; hard: number } | null
     onChanged: () => void
@@ -91,26 +92,36 @@
   let codeInput = $state('')
   let gateError = $state<string | null>(null)
   let checking = $state(false)
+  let mounted = true
+  onDestroy(() => { mounted = false })
 
   async function unlock() {
     if (!codeInput.trim() || checking) return
+    const candidate = codeInput.trim()
     checking = true
     gateError = null
-    const ok = await verifyHostCode(supabase, codeInput.trim())
-    if (ok) {
-      setHostCode(codeInput.trim())
+    try {
+      await verifyHostCode(supabase, candidate)
+      if (!mounted) return
+      setHostCode(candidate)
       codeInput = ''
       unlocked = true
-    } else {
-      gateError = "That code doesn't match. Ask Chase for the host code."
+    } catch (e) {
+      gateError = e instanceof Error ? e.message : "Couldn't unlock host controls."
+    } finally {
+      checking = false
     }
-    checking = false
   }
 
   function lock() {
     clearHostCode()
     unlocked = false
   }
+
+  $effect(() => {
+    if (!unlocked) return
+    return startNarratorWatcher(supabase, () => ({ gameStart: clockError ? null : gameStart, ended })).stop
+  })
 
   // -------------------------------------------------------------------------
   // Shared action state (one toast area at the top of the panel).
@@ -154,19 +165,22 @@
   // Game clock.
   // -------------------------------------------------------------------------
   const doStartClock = wrap(async () => {
+    if (clockError) return
+    const restart = ended
     if (
       !confirm(
-        `Start the game clock now? This sets the ${activeLimits.soft}/${activeLimits.hard}-minute timers and cannot be undone.`,
+        `${restart ? 'Restart' : 'Start'} the game clock now? This sets fresh ${activeLimits.soft}/${activeLimits.hard}-minute timers.`,
       )
     ) {
       return
     }
-    await startGameClock(supabase, false)
+    await startGameClock(supabase, restart)
     onChanged()
     notice = 'Game on! Clock started.'
   })
 
   const doStopClock = wrap(async () => {
+    if (clockError) return
     if (!confirm('End the game? This stops the clock for everyone.')) return
     await stopGameClock(supabase)
     onChanged()
@@ -343,7 +357,7 @@
   })
 
   const voteBonuses = $derived(bonuses.filter((b) => b.rule_type === 'vote'))
-  const manualBonuses = $derived(bonuses.filter((b) => b.rule_type === 'manual'))
+  const awardableBonuses = $derived(bonuses.filter((b) => b.active && (b.rule_type === 'manual' || (b.rule_type === 'vote' && isJudged(b)))))
 
   function isJudged(b: BonusRow): boolean {
     return Boolean((b.config as { judged?: unknown } | null)?.judged)
@@ -356,73 +370,34 @@
   const doToggleVoting = (b: BonusRow) =>
     wrap(async () => {
       if (b.active) {
-        // Non-authoritative preview tally for the confirm dialog only — the
-        // award decision itself is the server's close_vote transaction (#11).
-        let preview: string | null = null
-        try {
-          const { data: votes } = await pagedAll<VoteRow>(
-            () =>
-              supabase
-                .from('bonus_votes')
-                .select('*')
-                .eq('bonus_id', b.id),
-            tableOrder('bonus_votes'),
-          )
-          const tally = new Map<string, number>()
-          for (const v of votes) {
-            tally.set(v.submission_id, (tally.get(v.submission_id) ?? 0) + 1)
-          }
-          if (tally.size > 0) {
-            const max = Math.max(...tally.values())
-            const top = [...tally.entries()].filter(([, n]) => n === max).map(([id]) => id)
-            const previewWinner = submissions
-              .filter((s) => top.includes(s.id) && s.status === 'approved')
-              .sort((a, c) => a.created_at.localeCompare(c.created_at))[0]
-            if (previewWinner) {
-              preview = `Winner: ${teamLabel(previewWinner.team_id)} (${max} vote${max === 1 ? '' : 's'})`
-            }
-          }
-        } catch {
-          // Preview is best-effort; closing still goes through the server.
-        }
-        if (
-          !confirm(
-            `Close voting on “${b.name}”?\n${preview ?? 'The plurality winner is awarded automatically (tie: earliest submission).'}`,
-          )
-        ) {
-          return
-        }
-        // M6: tally + award + deactivate happen in ONE server transaction.
-        const result = await closeVote(supabase, b.id)
+        if (!confirm(`Close voting on “${b.name}”? The official result replaces any previous award.`)) return
+        const result = await closeVote(supabase, b.id, b.vote_round)
         onChanged()
         notice = result.awarded
           ? `Voting closed — ${teamLabel(result.teamId!)} wins “${b.name}” (${result.votes} vote${result.votes === 1 ? '' : 's'}).`
-          : 'Voting closed — no votes cast, no award.'
+          : result.reason === 'already closed' ? 'Voting was already closed.' : 'Voting closed — no eligible votes, no award.'
       } else {
-        if (!confirm(`Open voting on “${b.name}”?`)) return
-        await updateBonus(supabase, b.id, { active: true })
+        if (!confirm(`Open voting on “${b.name}”? The previous award stays until voting closes.`)) return
+        await reopenVote(supabase, b.id, b.vote_round)
         onChanged()
         notice = `Voting open for “${b.name}”.`
       }
-    })
-
-  const doRemoveBonus = (b: BonusRow) =>
-    wrap(async () => {
-      if (!confirm(`Deactivate “${b.name}”? It stops counting everywhere.`)) return
-      await updateBonus(supabase, b.id, { active: false })
-      onChanged()
-      notice = `“${b.name}” deactivated.`
     })
 
   // Manual + judged awarding: pick bonus, team, optional submission.
   let awardBonusId = $state('')
   let awardTeamId = $state('')
   let awardSubmissionId = $state('')
+  const selectedBonus = $derived(awardableBonuses.find((b) => b.id === awardBonusId))
+  const awardCandidates = $derived(submissions.filter((s) => s.status === 'approved' && s.team_id === awardTeamId &&
+    (!selectedBonus || selectedBonus.rule_type === 'manual' || s.task_id === voteTaskId(selectedBonus))))
+  const awardReady = $derived(!!selectedBonus && !!awardTeamId &&
+    (awardSubmissionId ? awardCandidates.some((s) => s.id === awardSubmissionId) : selectedBonus.rule_type === 'manual'))
 
   const doAward = wrap(async () => {
-    const bonus = bonuses.find((b) => b.id === awardBonusId)
-    if (!bonus || !awardTeamId) {
-      error = 'Pick a bonus and a team first.'
+    const bonus = selectedBonus
+    if (!bonus || !awardReady) {
+      error = 'Pick an active bonus, a team, and a submission if required.'
       return
     }
     if (
@@ -449,7 +424,7 @@
   // by design — persisting them would double-count.
   // -------------------------------------------------------------------------
   const pendingFirstTeam = $derived(
-    scoreboard.firstTeams.flatMap((ft) =>
+    (clockError ? [] : scoreboard?.firstTeams ?? []).flatMap((ft) =>
       ft.winners.map((w) => ({ bonusId: ft.bonusId, bonusName: ft.name, ...w })),
     ),
   )
@@ -554,7 +529,7 @@
         category: t.category,
         difficulty: t.difficulty,
         points: t.points,
-        customPoints: !Object.values(DIFFICULTY_POINTS).includes(t.points),
+        customPoints: t.points !== DIFFICULTY_POINTS[t.difficulty as TaskEdit['difficulty']],
         dirty: false,
       }
     )
@@ -598,8 +573,8 @@
         return
       }
       const points = Number(edit.points)
-      if (!Number.isInteger(points) || points < 0 || points > 500) {
-        error = 'Points must be a whole number between 0 and 500.'
+      if (!Number.isInteger(points) || points < 0 || points > 1000) {
+        error = 'Points must be a whole number between 0 and 1000.'
         return
       }
       await updateTask(supabase, taskId, {
@@ -625,7 +600,6 @@
   })
 
   let renameInput = $state('')
-  let renameTeamId = $state('')
 
   const doRename = wrap(async () => {
     const name = renameInput.trim()
@@ -644,9 +618,9 @@
       if (partner && !confirm(`Assign ${person!.name}? Their pair partner ${partner} will be seated too.`)) {
         return
       }
-      const { error: assignErr } = await supabase.from('people').update({ team_id: teamId }).eq('id', personId)
-      if (assignErr) {
-        error = `Couldn't assign ${person?.name ?? 'them'} — try again.`
+      const result = await claimPlayer(supabase, personId, teamId)
+      if (!result.ok) {
+        error = result.conflict ? 'That person was already assigned.' : `Couldn't assign ${person?.name ?? 'them'} — try again.`
         return
       }
       onChanged()
@@ -665,6 +639,7 @@
   let subPreview = $state<string | null>(null)
   let subStage = $state('')
   let subError = $state<string | null>(null)
+  let restoredProxy = $state(false)
   let photoInput = $state<HTMLInputElement | null>(null)
   let videoInput = $state<HTMLInputElement | null>(null)
 
@@ -675,11 +650,30 @@
     }
   })
 
+  $effect(() => {
+    const teamId = captainTeam?.id
+    const owner = session.personName
+    if (!teamId || !owner) return
+    let current = true
+    void restorePendingVideo(supabase, teamId, owner).then((restored) => {
+      if (!current || !restored || restored.committed || subFile || subStage || subTeammate || subTaskId) return
+      subTeammate = restored.personName
+      subTaskId = restored.taskId
+      subFile = restored.file
+      subPreview = URL.createObjectURL(restored.file)
+      subKind = 'video'
+      restoredProxy = true
+    })
+    return () => { current = false }
+  })
+
   function resetProxyFile() {
+    void discardPendingVideo(subFile)
     subFile = null
     subPreview = null
     subKind = null
     subError = null
+    restoredProxy = false
   }
 
   async function onProxyPhotoPick(e: Event) {
@@ -724,51 +718,37 @@
   }
 
   const doProxySubmit = wrap(async () => {
-    if (!captainTeam || !subFile || !subKind || !subTeammate || !subTaskId) {
+    const proxyBy = session.personName
+    if (!captainTeam || !proxyBy || !subFile || !subKind || !subTeammate || !subTaskId) {
       subError = 'Pick a teammate, a task, and a file.'
       return
     }
-    if (ended || (gameStart && minutes >= activeLimits.hard)) {
+    if (clockError || gameStart == null) {
+      subError = clockError ? 'Clock unavailable — submissions are paused.' : 'The game has not started yet.'
+      return
+    }
+    if (ended || minutes >= activeLimits.hard) {
       subError = "Time's up — submissions are closed."
       return
     }
+    subError = null
+    const personName = subTeammate
     subStage = subKind === 'video' ? 'Uploading video…' : 'Uploading photo…'
-    const task = taskById.get(subTaskId)
-    if (!task) throw new Error('Pick a task first.')
-    const bucket = subKind === 'video' ? 'media' : 'images'
-    const ext =
-      subKind === 'video' && 'name' in subFile
-        ? (subFile.name.split('.').pop()?.toLowerCase() ?? 'mp4')
-        : 'jpg'
-    const path = `${captainTeam.id}/${task.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
-    await uploadToBucket(bucket, path, subFile)
-
-    subStage = 'Checking in…'
-    const pos = await getPosition()
-    subStage = 'Submitting…'
-    const { data: sub, error: subErr } = await supabase
-      .from('submissions')
-      .insert({
-        task_id: task.id,
-        team_id: captainTeam.id,
-        person_name: subTeammate,
-        status: 'approved',
-        lat: pos?.lat ?? null,
-        lng: pos?.lng ?? null,
+    try {
+      await submitEvidence(supabase, {
+        teamId: captainTeam.id, taskId: subTaskId, personName, proxyBy, kind: subKind, file: subFile,
       })
-      .select('id')
-      .single()
-    if (subErr || !sub) throw new Error("Couldn't save the submission — try again.")
-    const { error: mediaErr } = await supabase
-      .from('media')
-      .insert({ submission_id: sub.id, type: subKind, storage_path: path })
-    if (mediaErr) throw new Error('Submitted, but the file may be missing. Show your host.')
+    } catch (e) {
+      subError = e instanceof Error ? e.message : "Couldn't submit evidence."
+      return
+    } finally {
+      subStage = ''
+    }
 
     resetProxyFile()
-    const teammate = subTeammate
     subTeammate = ''
     onChanged()
-    notice = `Submitted for ${teammate}.`
+    notice = `Submitted for ${personName}.`
   })
 
   // -------------------------------------------------------------------------
@@ -1109,6 +1089,9 @@
           inputmode="text"
           autocomplete="off"
           placeholder="Host code"
+          aria-label="Host code"
+          minlength="12"
+          disabled={checking}
           bind:value={codeInput}
           onkeydown={(e) => e.key === 'Enter' && unlock()}
         />
@@ -1124,7 +1107,9 @@
     <!-- Game clock -->
     <div class="card">
       <h2>⏱ Game clock</h2>
-      {#if ended}
+      {#if clockError}
+        <p class="error-box">Clock unavailable — clock controls and evidence uploads are paused.</p>
+      {:else if ended}
         <p class="muted">🏁 Ended.</p>
         <button class="btn btn-danger" type="button" disabled={busy} onclick={doStartClock}>
           Restart clock (fresh {activeLimits.soft}/{activeLimits.hard})
@@ -1218,16 +1203,19 @@
           {#if members.length === 0}
             <span class="muted tiny">no members yet</span>
           {:else}
-            <select bind:value={captainPick[team.id]}>
-              <option value="">
-                {team.captain_person_id
-                  ? (people.find((p) => p.id === team.captain_person_id)?.name ?? 'Current captain')
-                  : 'Pick captain…'}
-              </option>
-              {#each members as m (m.id)}
-                <option value={m.id}>{m.name}</option>
-              {/each}
-            </select>
+            <label class="select-field">
+              <span>Captain for {colorName(team)}</span>
+              <select bind:value={captainPick[team.id]}>
+                <option value="">
+                  {team.captain_person_id
+                    ? (people.find((p) => p.id === team.captain_person_id)?.name ?? 'Current captain')
+                    : 'Pick captain…'}
+                </option>
+                {#each members as m (m.id)}
+                  <option value={m.id}>{m.name}</option>
+                {/each}
+              </select>
+            </label>
             <button
               class="btn btn-secondary"
               type="button"
@@ -1257,34 +1245,45 @@
                 · {b.active ? 'OPEN' : 'closed'}
               </span>
             </div>
-            <button class="btn btn-secondary" type="button" disabled={busy} onclick={doToggleVoting(b)}>
-              {b.active ? 'Close & award' : 'Open voting'}
-            </button>
+            {#if !isJudged(b)}
+              <button class="btn btn-secondary" type="button" disabled={busy} onclick={doToggleVoting(b)}>
+                {b.active ? 'Close & award' : 'Open voting'}
+              </button>
+            {/if}
           </div>
         {/each}
       {/if}
 
       <!-- Judged / manual awarding -->
       <h3 class="sub">Award a bonus</h3>
-      <select bind:value={awardBonusId}>
-        <option value="">Pick bonus…</option>
-        {#each [...manualBonuses, ...voteBonuses.filter((b) => isJudged(b))] as b (b.id)}
-          <option value={b.id}>{b.name} ({b.points} pts)</option>
-        {/each}
-      </select>
-      <select bind:value={awardTeamId}>
-        <option value="">Pick team…</option>
-        {#each teams as t (t.id)}
-          <option value={t.id}>{colorName(t)}</option>
-        {/each}
-      </select>
-      <select bind:value={awardSubmissionId}>
-        <option value="">No specific submission</option>
-        {#each submissions.filter((s) => s.status === 'approved') as s (s.id)}
-          <option value={s.id}>{teamLabel(s.team_id)} — {taskById.get(s.task_id)?.title ?? 'task'}</option>
-        {/each}
-      </select>
-      <button class="btn btn-primary" type="button" disabled={busy || !awardBonusId || !awardTeamId} onclick={doAward}>
+      <label class="select-field">
+        <span>Bonus to award</span>
+        <select bind:value={awardBonusId} onchange={() => (awardSubmissionId = '')}>
+          <option value="">Pick bonus…</option>
+          {#each awardableBonuses as b (b.id)}
+            <option value={b.id}>{b.name} ({b.points} pts)</option>
+          {/each}
+        </select>
+      </label>
+      <label class="select-field">
+        <span>Team receiving award</span>
+        <select bind:value={awardTeamId} onchange={() => (awardSubmissionId = '')}>
+          <option value="">Pick team…</option>
+          {#each teams as t (t.id)}
+            <option value={t.id}>{colorName(t)}</option>
+          {/each}
+        </select>
+      </label>
+      <label class="select-field">
+        <span>Award submission</span>
+        <select bind:value={awardSubmissionId}>
+          <option value="">{selectedBonus?.rule_type === 'vote' ? 'Pick submission…' : 'No specific submission'}</option>
+          {#each awardCandidates as s (s.id)}
+            <option value={s.id}>{teamLabel(s.team_id)} — {taskById.get(s.task_id)?.title ?? 'task'}</option>
+          {/each}
+        </select>
+      </label>
+      <button class="btn btn-primary" type="button" disabled={busy || !awardReady} onclick={doAward}>
         Award
       </button>
     </div>
@@ -1293,19 +1292,25 @@
     <div class="card">
       <h2>🙋 Proxy vote</h2>
       <p class="muted tiny">Cast a vote for someone not using the app.</p>
-      <select bind:value={proxyBonusId}>
-        <option value="">Open vote bonus…</option>
-        {#each openVoteBonuses as b (b.id)}
-          <option value={b.id}>{b.name} — {voteBonusTaskTitle(b)}</option>
-        {/each}
-      </select>
-      {#if proxyBonusId}
-        <select bind:value={proxySubmissionId}>
-          <option value="">Submission…</option>
-          {#each proxyCandidates as c (c.id)}
-            <option value={c.id}>{teamLabel(c.team_id)} — {taskById.get(c.task_id)?.title}</option>
+      <label class="select-field">
+        <span>Bonus for proxy vote</span>
+        <select bind:value={proxyBonusId}>
+          <option value="">Open vote bonus…</option>
+          {#each openVoteBonuses as b (b.id)}
+            <option value={b.id}>{b.name} — {voteBonusTaskTitle(b)}</option>
           {/each}
         </select>
+      </label>
+      {#if proxyBonusId}
+        <label class="select-field">
+          <span>Submission for proxy vote</span>
+          <select bind:value={proxySubmissionId}>
+            <option value="">Submission…</option>
+            {#each proxyCandidates as c (c.id)}
+              <option value={c.id}>{teamLabel(c.team_id)} — {taskById.get(c.task_id)?.title}</option>
+            {/each}
+          </select>
+        </label>
         <input type="text" placeholder="Voter's name" bind:value={proxyVoter} />
         <button
           class="btn btn-primary"
@@ -1341,7 +1346,7 @@
           <input type="text" placeholder="Team name" maxlength="40" bind:value={teamEdits[team.id].name} />
           <span class="muted tiny code-chip">{team.join_code}</span>
           <button class="btn btn-secondary" type="button" disabled={busy} onclick={doSaveTeam(team.id)}>Save</button>
-          <button class="btn btn-danger" type="button" disabled={busy} onclick={doDeleteTeam(team.id)}>✕</button>
+          <button class="btn btn-danger" type="button" disabled={busy} aria-label={`Delete team ${colorName(team)}`} onclick={doDeleteTeam(team.id)}>✕</button>
         </div>
       {/each}
       <div class="setup-row">
@@ -1356,7 +1361,7 @@
           <input type="text" maxlength="60" bind:value={personEdits[p.id]} aria-label="Person name" />
           <span class="muted tiny">{p.team_id ? teamLabel(p.team_id) : 'unassigned'}</span>
           <button class="btn btn-secondary" type="button" disabled={busy} onclick={doSavePerson(p.id)}>Save</button>
-          <button class="btn btn-danger" type="button" disabled={busy} onclick={doDeletePerson(p.id)}>✕</button>
+          <button class="btn btn-danger" type="button" disabled={busy} aria-label={`Delete ${p.name}`} onclick={doDeletePerson(p.id)}>✕</button>
         </div>
       {/each}
       <div class="setup-row">
@@ -1384,18 +1389,24 @@
         <p class="muted tiny">No pairs yet.</p>
       {/if}
       <div class="setup-row">
-        <select bind:value={pairAId}>
-          <option value="">Person A…</option>
-          {#each people as p (p.id)}
-            <option value={p.id}>{p.name}</option>
-          {/each}
-        </select>
-        <select bind:value={pairBId}>
-          <option value="">Person B…</option>
-          {#each people as p (p.id)}
-            <option value={p.id}>{p.name}</option>
-          {/each}
-        </select>
+        <label class="select-field">
+          <span>First person in pair</span>
+          <select bind:value={pairAId}>
+            <option value="">Person A…</option>
+            {#each people as p (p.id)}
+              <option value={p.id}>{p.name}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="select-field">
+          <span>Second person in pair</span>
+          <select bind:value={pairBId}>
+            <option value="">Person B…</option>
+            {#each people as p (p.id)}
+              <option value={p.id}>{p.name}</option>
+            {/each}
+          </select>
+        </label>
         <input type="text" placeholder="Label (optional)" maxlength="40" bind:value={pairLabelInput} />
         <button
           class="btn btn-secondary"
@@ -1420,7 +1431,7 @@
           />
           <span class="muted tiny">{categoryUseCount.get(c.name) ?? 0} tasks</span>
           <button class="btn btn-secondary" type="button" disabled={busy} onclick={doSaveCategory(c.id)}>Save</button>
-          <button class="btn btn-danger" type="button" disabled={busy} onclick={doDeleteCategory(c.id)}>✕</button>
+          <button class="btn btn-danger" type="button" disabled={busy} aria-label={`Delete category ${c.name}`} onclick={doDeleteCategory(c.id)}>✕</button>
         </div>
       {/each}
       <div class="setup-row">
@@ -1443,17 +1454,23 @@
         <input type="text" placeholder="Description (optional)" maxlength="500" bind:value={taskDesc} />
       </div>
       <div class="setup-row">
-        <select bind:value={taskCategory}>
-          <option value="">Category…</option>
-          {#each categories as c (c.id)}
-            <option value={c.name}>{c.name}</option>
-          {/each}
-        </select>
-        <select value={taskDifficulty} onchange={(e) => setNewTaskDifficulty((e.target as HTMLSelectElement).value as 'easy' | 'medium' | 'hard')}>
-          <option value="easy">easy ({DIFFICULTY_POINTS.easy})</option>
-          <option value="medium">medium ({DIFFICULTY_POINTS.medium})</option>
-          <option value="hard">hard ({DIFFICULTY_POINTS.hard})</option>
-        </select>
+        <label class="select-field">
+          <span>New task category</span>
+          <select bind:value={taskCategory}>
+            <option value="">Category…</option>
+            {#each categories as c (c.id)}
+              <option value={c.name}>{c.name}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="select-field">
+          <span>New task difficulty</span>
+          <select value={taskDifficulty} onchange={(e) => setNewTaskDifficulty((e.target as HTMLSelectElement).value as 'easy' | 'medium' | 'hard')}>
+            <option value="easy">easy ({DIFFICULTY_POINTS.easy})</option>
+            <option value="medium">medium ({DIFFICULTY_POINTS.medium})</option>
+            <option value="hard">hard ({DIFFICULTY_POINTS.hard})</option>
+          </select>
+        </label>
         <input
           class="order-input"
           type="number"
@@ -1488,7 +1505,7 @@
         <div class="setup-row">
           <span class="task-line">{t.title}</span>
           <span class="muted tiny">{t.category} · {t.points} pts</span>
-          <button class="btn btn-danger" type="button" disabled={busy} onclick={doDeleteTask(t.id)}>✕</button>
+          <button class="btn btn-danger" type="button" disabled={busy} aria-label={`Delete task ${t.title}`} onclick={doDeleteTask(t.id)}>✕</button>
         </div>
       {/each}
 
@@ -1526,12 +1543,15 @@
       <input type="text" placeholder="Name (e.g. Best Spirit)" bind:value={newBonusName} />
       <div class="two-col">
         <input type="number" min="0" bind:value={newBonusPoints} />
-        <select bind:value={newBonusRule}>
-          <option value="manual">manual</option>
-          <option value="vote">vote</option>
-          <option value="first_team">first_team</option>
-          <option value="sweep_category">sweep_category</option>
-        </select>
+        <label class="select-field">
+          <span>Bonus rule</span>
+          <select bind:value={newBonusRule}>
+            <option value="manual">manual</option>
+            <option value="vote">vote</option>
+            <option value="first_team">first_team</option>
+            <option value="sweep_category">sweep_category</option>
+          </select>
+        </label>
       </div>
       <input type="text" placeholder="Description (optional)" bind:value={newBonusDesc} />
       <input type="text" placeholder={'Config JSON (optional, e.g. {"category":"fetch"})'} bind:value={newBonusConfig} />
@@ -1581,29 +1601,35 @@
                 oninput={(e) => setTaskEdit(t.id, { title: (e.target as HTMLInputElement).value })}
               />
               <div class="two-col">
-                <select
-                  value={edit.category}
-                  onchange={(e) => setTaskEdit(t.id, { category: (e.target as HTMLSelectElement).value })}
-                >
-                  <option value="fetch">Fetch Quest</option>
-                  <option value="landmark">Landmarks</option>
-                  <option value="action">Actions</option>
-                </select>
-                <select
-                  value={edit.difficulty}
-                  onchange={(e) =>
-                    setTaskDifficulty(t.id, (e.target as HTMLSelectElement).value as 'easy' | 'medium' | 'hard')}
-                >
-                  <option value="easy">easy ({DIFFICULTY_POINTS.easy})</option>
-                  <option value="medium">medium ({DIFFICULTY_POINTS.medium})</option>
-                  <option value="hard">hard ({DIFFICULTY_POINTS.hard})</option>
-                </select>
+                <label class="select-field">
+                  <span>Category for {t.title}</span>
+                  <select
+                    value={edit.category}
+                    onchange={(e) => setTaskEdit(t.id, { category: (e.target as HTMLSelectElement).value })}
+                  >
+                    {#each categories as category (category.id)}
+                      <option value={category.name}>{category.name}</option>
+                    {/each}
+                  </select>
+                </label>
+                <label class="select-field">
+                  <span>Difficulty for {t.title}</span>
+                  <select
+                    value={edit.difficulty}
+                    onchange={(e) =>
+                      setTaskDifficulty(t.id, (e.target as HTMLSelectElement).value as 'easy' | 'medium' | 'hard')}
+                  >
+                    <option value="easy">easy ({DIFFICULTY_POINTS.easy})</option>
+                    <option value="medium">medium ({DIFFICULTY_POINTS.medium})</option>
+                    <option value="hard">hard ({DIFFICULTY_POINTS.hard})</option>
+                  </select>
+                </label>
               </div>
               <div class="two-col">
                 <input
                   type="number"
                   min="0"
-                  max="500"
+                  max="1000"
                   value={edit.points}
                   disabled={!edit.customPoints}
                   oninput={(e) => setTaskEdit(t.id, { points: Number((e.target as HTMLInputElement).value) })}
@@ -1675,18 +1701,24 @@
       {/if}
 
       <h3 class="sub">Submit for a teammate</h3>
-      <select bind:value={subTeammate}>
-        <option value="">Who's it for?</option>
-        {#each teamMembers as m (m.id)}
-          <option value={m.name}>{m.name}</option>
-        {/each}
-      </select>
-      <select bind:value={subTaskId}>
-        <option value="">Pick task…</option>
-        {#each tasks as t (t.id)}
-          <option value={t.id}>{t.title} ({t.points} pts)</option>
-        {/each}
-      </select>
+      <label class="select-field">
+        <span>Teammate receiving credit</span>
+        <select bind:value={subTeammate} disabled={busy || restoredProxy}>
+          <option value="">Who's it for?</option>
+          {#each teamMembers as m (m.id)}
+            <option value={m.name}>{m.name}</option>
+          {/each}
+        </select>
+      </label>
+      <label class="select-field">
+        <span>Evidence task</span>
+        <select bind:value={subTaskId} disabled={busy || restoredProxy}>
+          <option value="">Pick task…</option>
+          {#each tasks as t (t.id)}
+            <option value={t.id}>{t.title} ({t.points} pts)</option>
+          {/each}
+        </select>
+      </label>
       {#if subFile}
         <div class="preview">
           {#if subKind === 'image'}
@@ -1710,8 +1742,8 @@
         </div>
       {:else}
         <div class="two-col">
-          <button class="btn btn-primary" type="button" disabled={busy} onclick={doProxySubmit}>
-            {busy ? subStage || 'Submitting…' : 'Submit ✅'}
+          <button class="btn btn-primary" type="button" disabled={busy || clockError || !gameStart || ended || minutes >= activeLimits.hard} onclick={doProxySubmit}>
+            {busy ? subStage || 'Submitting…' : restoredProxy ? 'Resume video upload' : 'Submit ✅'}
           </button>
           <button class="btn btn-danger" type="button" disabled={busy} onclick={resetProxyFile}>
             Different file
@@ -1864,6 +1896,14 @@
 
   .two-col > * {
     flex: 1;
+  }
+
+  .select-field {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+    font-size: 0.9rem;
+    font-weight: 600;
   }
 
   .limit-field {
