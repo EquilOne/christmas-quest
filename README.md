@@ -1,6 +1,6 @@
 # Christmas Quest
 
-A mobile-first web app for a live, team-vs-team scavenger hunt: real-time feed, map, and scoreboard over a Supabase backend, deployed as a static site.
+A mobile-first web app for a live, team-vs-team Christmas Quest: real-time feed, map, and scoreboard over a Supabase backend, deployed as a static site.
 
 ## What It Does
 
