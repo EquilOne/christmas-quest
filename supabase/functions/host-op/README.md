@@ -70,6 +70,14 @@ claims), `clock-stop`, `set-limits`, `insert-bonus`, `update-bonus`,
 
 ### Host validation contracts
 
+- `set-limits { softLimitMinutes, hardLimitMinutes }` (P-1503): allowed only
+  while `game_state.game_start` is null — the update is filtered on
+  `game_start IS NULL`, so a started clock returns **409** ("Time limits are
+  locked once the game starts"). Limits re-open whenever `game_start` is null
+  again (fresh/new game). A `BEFORE UPDATE` trigger on `game_state`
+  (`lock_time_limits_once_started`, migration 20261224000001) is the backstop
+  for writes that bypass this function. Other game settings (point values,
+  teams, categories, tasks, `allow_free_names`, bonuses) stay editable anytime.
 - `close-vote { bonusId, round }`: atomically records the result and replaces
   the previous award, or removes it from scoring when no votes are eligible.
   Plurality wins; ties use `config.tiebreak` (`earliest` default / `latest`),

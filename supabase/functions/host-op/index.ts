@@ -459,6 +459,8 @@ Deno.serve(async (req) => {
         if ((softLimitMinutes as number) >= (hardLimitMinutes as number)) {
           return fail('softLimitMinutes must be strictly less than hardLimitMinutes')
         }
+        // P-1503: limits lock once the clock starts; editable again whenever
+        // game_start is null (fresh game). DB trigger is the backstop.
         const { error, data } = await admin
           .from('game_state')
           .update({
@@ -466,8 +468,10 @@ Deno.serve(async (req) => {
             hard_limit_minutes: hardLimitMinutes as number,
           })
           .eq('id', 1)
+          .is('game_start', null)
           .select('soft_limit_minutes, hard_limit_minutes')
         if (error) return fail(error.message, 400)
+        if (!data.length) return fail('Time limits are locked once the game starts', 409)
         return json({
           ok: true,
           action: 'set-limits',

@@ -200,6 +200,10 @@
   })
 
   const doSetLimits = wrap(async () => {
+    if (gameStart != null) {
+      error = 'Time limits are locked once the game starts.'
+      return
+    }
     const soft = Number(limitsSoft)
     const hard = Number(limitsHard)
     if (!Number.isInteger(soft) || soft < 1 || !Number.isInteger(hard) || hard < 1) {
@@ -216,7 +220,7 @@
     }
     if (
       !confirm(
-        `Set time limits to soft ${soft} min / hard ${hard} min?\nScores are computed live — this applies to all scoring immediately, including past submissions.`,
+        `Set time limits to soft ${soft} min / hard ${hard} min?\nThis locks once the game clock starts.`,
       )
     ) {
       return
@@ -226,6 +230,10 @@
     onChanged()
     notice = `Time limits updated: ${soft}/${hard} min.`
   })
+
+  // P-1503: limits lock once the clock starts; editable again while
+  // game_start is null (fresh/new game).
+  const limitsLocked = $derived(gameStart != null)
 
   // -------------------------------------------------------------------------
   // Flagged queue.
@@ -1134,23 +1142,26 @@
         </button>
       {/if}
 
-      <!-- Time limits: host-configurable; live scoring makes changes apply
-           retroactively by design. -->
+      <!-- Time limits: host-configurable until the clock starts; locked for
+           the rest of the game (P-1503). -->
       <h3 class="sub">Time limits (minutes)</h3>
+      {#if limitsLocked}
+        <p class="muted tiny">🔒 Locked — time limits can't change once the game starts.</p>
+      {/if}
       <div class="two-col">
         <label class="limit-field">
           <span class="muted tiny">Soft (decay starts)</span>
-          <input type="number" min="1" max="599" bind:value={limitsSoft} oninput={() => (limitsDirty = true)} />
+          <input type="number" min="1" max="599" bind:value={limitsSoft} oninput={() => (limitsDirty = true)} disabled={limitsLocked} />
         </label>
         <label class="limit-field">
           <span class="muted tiny">Hard (submissions close)</span>
-          <input type="number" min="2" max="600" bind:value={limitsHard} oninput={() => (limitsDirty = true)} />
+          <input type="number" min="2" max="600" bind:value={limitsHard} oninput={() => (limitsDirty = true)} disabled={limitsLocked} />
         </label>
       </div>
       <button
         class="btn btn-secondary"
         type="button"
-        disabled={busy}
+        disabled={busy || limitsLocked}
         onclick={doSetLimits}
       >
         Save limits
