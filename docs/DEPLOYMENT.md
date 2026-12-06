@@ -91,13 +91,15 @@ npx supabase@3.1.0 db push
 ```
 
 - It prompts for the database password — paste the one from Proton Pass.
-- Expected output: a list of **13 migrations** applied (files `20261115000001_tables.sql` through `20261221000001_remediation_t1.sql`), ending with a confirmation like `Finished supabase db push.`
+- Expected output: a list of **16 migrations** applied (files `20261115000001_tables.sql` through `20261224000001_lock_time_limits.sql` — note `20261115000003_storage.sql` is storage-only), ending with a confirmation like `Finished supabase db push.`
 
 > ⚠️ **NEVER run `npx supabase@3.1.0 db reset` against this hosted project.** `db reset` is for the local stack only; against hosted it drops all data.
 
+> ⚠️ **Apply migrations BEFORE deploying the `host-op` Edge function and the Pages frontend.** A mismatched order (new function/frontend against an old schema) makes RPC calls fail with `PGRST202` errors. If you see `PGRST202`, re-run `db push` and redeploy the function.
+
 Verify:
 
-- Dashboard → **Table Editor** (left sidebar): you should see tables including `teams`, `people`, `player_pairs`, `categories`, `tasks`, `submissions`, `media`, `bonus_awards`, `bonus_votes`, `narrator_posts`, `game_state`, `rate_limit`, `host_lockout`.
+- Dashboard → **Table Editor** (left sidebar): you should see tables including `teams`, `people`, `player_pairs`, `categories`, `tasks`, `submissions`, `media`, `bonus_awards`, `bonus_votes`, `evidence_intents`, `vote_decisions`, `narrator_posts`, `game_state`, `rate_limit`, `host_lockout`.
 - Optional sanity check (prints a schema dump; confirm it doesn't error):
   ```sh
   npx supabase@3.1.0 db dump --file /tmp/opencode/schema-check.sql
@@ -222,7 +224,7 @@ One-time setup:
    ```sh
    mise run deploy
    ```
-   What this runs (from `mise.toml` → `package.json`): `pnpm build` (vite build) then `gh-pages -d dist`, which pushes the `dist/` folder to the `gh-pages` branch.
+   What this runs (from `mise.toml` → `package.json`): a deploy-mode build (`QUEST_DEPLOY=1 vite build`) then `gh-pages -d dist`, which pushes the `dist/` folder to the `gh-pages` branch. The deploy build **fails fast (exit 1)** if `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` are missing — so `.env` from step 8 must exist first.
 4. Wait 1–2 minutes for the GitHub Pages build: repo → **Actions** tab shows a `pages build and deployment` run going green.
 
 Site URL: `https://<github-username>.github.io/christmas-quest/`
@@ -236,15 +238,18 @@ Site URL: `https://<github-username>.github.io/christmas-quest/`
 Do this on your phone (that's the design target) plus the host panel on a laptop. Ordered script:
 
 1. **Join**: open the site, enter team code `XMAS`, pick a name from the roster (e.g. `Chase K.`).
-2. **Pick a task**: open the task list, select an easy task (e.g. "Candy cane hunt").
-3. **Submit**: take/choose a test **photo**, submit → then a short **video** on another task.
-4. **Feed**: the feed card appears (realtime) within a second or two — no refresh needed.
-5. **Scoreboard**: your team shows points (photo easy = 10).
-6. **Map check-in**: open the map, check in at your location — your marker appears (GPS is marker-only, never used to validate).
-7. **Host panel**: on the laptop, open the host panel, paste `HOST_CODE` from Pass. It should authenticate (correct code always wins, even mid-lockout).
-8. **Clock**: click **start clock**. Then test the host flows: **flag/reject** the test submission (feed shows the state change; scoreboard drops the points), and **award a manual bonus** to a team.
-9. **Scoreboard updates** live for each of those.
-10. **Frostbyte tick**: the narrator posts at elapsed minutes 15/30/45/60/75. To test fast: in the host panel set **soft/hard limits to 1/2 minutes**, start the clock, wait ~2 minutes for a narrator post in the feed, then **set the real values back (60/90)** and restart the clock when ready. The host panel invokes frostbyte every 30s while running; verify via dashboard → **Table Editor → narrator_posts** if you miss the feed card.
+2. **Host panel**: on the laptop, open the host panel, paste `HOST_CODE` from Pass. It should authenticate (correct code always wins, even mid-lockout).
+3. **Clock**: click **start clock** — do this before submitting anything; submissions are rejected while the clock hasn't started.
+4. **Pick a task**: open the task list, select an easy task (e.g. "Candy cane hunt").
+5. **Submit**: take/choose a test **photo**, submit → then a short **video** on another task.
+6. **Feed**: the feed card appears (realtime) within a second or two — no refresh needed.
+7. **Scoreboard**: your team shows points (photo easy = 10).
+8. **Map check-in**: open the map, check in at your location — your marker appears (GPS is marker-only, never used to validate).
+9. **Host flows**: **flag/reject** the test submission (feed shows the state change; scoreboard drops the points), and **award a manual bonus** to a team.
+10. **Scoreboard updates** live for each of those.
+11. **Frostbyte tick**: the narrator posts at elapsed minutes 15/30/45/60/75. To test fast: set **soft/hard limits to 1/2 minutes in the host panel *before* starting the clock** (limits lock once the clock starts), then start the clock and wait ~2 minutes for a narrator post in the feed. After the check, stop/reset the clock, set the real values (60/90), and start again for the real game. The host panel invokes frostbyte every 30s while running; verify via dashboard → **Table Editor → narrator_posts** if you miss the feed card.
+12. **Vote round**: as host, close a vote, then reopen it, then close it again — the feed/status should track each transition.
+13. **Video upload interruption**: start a video upload, reload the page mid-upload, then retry — the second upload should succeed cleanly.
 
 Common failures:
 
@@ -289,6 +294,6 @@ Teams, people, categories, tasks, and pairs are kept.
 - [ ] Pages live: `https://<github-username>.github.io/christmas-quest/` loads with the roster
 - [ ] Rehearsal data cleared (step 11), scoreboard zero
 - [ ] Host phone has Proton Pass with `christmas-quest-host-code`
-- [ ] Real limits confirmed 60/90 in the host panel
+- [ ] Real limits confirmed 60/90 in the host panel before the clock starts (time limits are editable **pre-game only** — they lock once the clock starts; point values are editable anytime)
 
 **If the host code is forgotten**: generate a new one (`openssl rand -base64 18`), save it to Pass, then `npx supabase@3.1.0 secrets set HOST_CODE='<new-code>'`. No redeploy of the function is needed — the secret is read at invocation.
