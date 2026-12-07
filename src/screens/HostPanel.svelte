@@ -82,7 +82,7 @@
     clockError: boolean
     ended: boolean
     limits: { soft: number; hard: number } | null
-    onChanged: () => void
+    onChanged: () => void | Promise<void>
   } = $props()
 
   // -------------------------------------------------------------------------
@@ -167,16 +167,45 @@
   const doStartClock = wrap(async () => {
     if (clockError) return
     const restart = ended
+    // Restart-carries-limits (P-1503): the optional fields below are prefilled
+    // with the current values; sending them only when changed. Empty/unchanged
+    // keeps the current limits; the server stays authoritative.
+    let limits: { soft: number; hard: number } | undefined
+    if (restart && (!restartLimitEmpty(restartSoft) || !restartLimitEmpty(restartHard))) {
+      if (restartLimitEmpty(restartSoft) || restartLimitEmpty(restartHard)) {
+        error = 'Set both limits, or clear both to keep the current values.'
+        return
+      }
+      const soft = Number(restartSoft)
+      const hard = Number(restartHard)
+      if (soft !== activeLimits.soft || hard !== activeLimits.hard) {
+        if (!Number.isInteger(soft) || soft < 1 || !Number.isInteger(hard) || hard < 1) {
+          error = 'Limits must be whole minutes, at least 1.'
+          return
+        }
+        if (hard > 600) {
+          error = 'Hard limit capped at 600 minutes.'
+          return
+        }
+        if (soft >= hard) {
+          error = 'Soft limit must be less than the hard limit.'
+          return
+        }
+        limits = { soft, hard }
+      }
+    }
     if (
       !confirm(
-        `${restart ? 'Restart' : 'Start'} the game clock now? This sets fresh ${activeLimits.soft}/${activeLimits.hard}-minute timers.`,
+        `${restart ? 'Restart' : 'Start'} the game clock now? This sets fresh ${restartPreview.soft}/${restartPreview.hard}-minute timers.`,
       )
     ) {
       return
     }
-    await startGameClock(supabase, restart)
-    onChanged()
-    notice = 'Game on! Clock started.'
+    await startGameClock(supabase, restart, limits)
+    await onChanged()
+    notice = limits
+      ? `Game on! Clock restarted with new limits: ${limits.soft}/${limits.hard} min.`
+      : 'Game on! Clock started.'
   })
 
   const doStopClock = wrap(async () => {
@@ -227,8 +256,43 @@
     }
     await setLimits(supabase, soft, hard)
     limitsDirty = false
-    onChanged()
+    await onChanged()
     notice = `Time limits updated: ${soft}/${hard} min.`
+  })
+
+  // F4: if the clock starts while unsaved limit edits exist, drop them and
+  // reseed from the server values — disabled inputs must never show numbers
+  // the server would reject.
+  $effect(() => {
+    if (gameStart == null || !limitsDirty) return
+    limitsDirty = false
+    if (limits) {
+      limitsSoft = limits.soft
+      limitsHard = limits.hard
+    }
+  })
+
+  // Restart-carries-limits: restart-only fields, seeded from the effective
+  // values while the game shows as ended; reseeding stops once the host edits.
+  // Svelte binds cleared number inputs as null, so empty means '' or null.
+  let restartSoft = $state<number | ''>('')
+  let restartHard = $state<number | ''>('')
+  let restartLimitsTouched = false
+  const restartLimitEmpty = (v: number | '' | null | undefined): boolean => v === '' || v == null
+  const restartPreview = $derived(
+    restartLimitEmpty(restartSoft) || restartLimitEmpty(restartHard)
+      ? activeLimits
+      : { soft: Number(restartSoft), hard: Number(restartHard) },
+  )
+  $effect(() => {
+    if (!ended) {
+      restartLimitsTouched = false
+      return
+    }
+    if (!restartLimitsTouched) {
+      restartSoft = activeLimits.soft
+      restartHard = activeLimits.hard
+    }
   })
 
   // P-1503: limits lock once the clock starts; editable again while
@@ -1119,8 +1183,24 @@
         <p class="error-box">Clock unavailable — clock controls and evidence uploads are paused.</p>
       {:else if ended}
         <p class="muted">🏁 Ended.</p>
+        <!-- Restart-carries-limits (P-1503): optional new limits applied
+             atomically with the fresh game_start; as-is keeps current. -->
+        <p class="muted tiny">
+          New limits for the restarted game (optional — leave as-is to keep
+          {activeLimits.soft}/{activeLimits.hard}):
+        </p>
+        <div class="two-col">
+          <label class="limit-field">
+            <span class="muted tiny">Soft (decay starts)</span>
+            <input type="number" min="1" max="599" bind:value={restartSoft} oninput={() => (restartLimitsTouched = true)} disabled={busy} />
+          </label>
+          <label class="limit-field">
+            <span class="muted tiny">Hard (submissions close)</span>
+            <input type="number" min="2" max="600" bind:value={restartHard} oninput={() => (restartLimitsTouched = true)} disabled={busy} />
+          </label>
+        </div>
         <button class="btn btn-danger" type="button" disabled={busy} onclick={doStartClock}>
-          Restart clock (fresh {activeLimits.soft}/{activeLimits.hard})
+          Restart clock (fresh {restartPreview.soft}/{restartPreview.hard})
         </button>
       {:else if gameStart == null}
         <p class="muted">Not started. Full points until the clock runs.</p>

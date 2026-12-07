@@ -46,7 +46,8 @@ submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
 Host actions (host code required): `ping`, `reject-submission`,
 `set-captain`, `rename-team`, `clock-start` (`force` restarts; M21 narrator
 claims are keyed per `game_start`, so a restart never collides with old
-claims), `clock-stop`, `set-limits`, `insert-bonus`, `update-bonus`,
+claims; may carry new `softLimitMinutes`/`hardLimitMinutes` applied atomically
+with the fresh `game_start`), `clock-stop`, `set-limits`, `insert-bonus`, `update-bonus`,
 `award-bonus`, `award-computed`, `close-vote`, `reopen-vote`, `create-team`, `update-team`,
 `delete-team` (blocked with members or submissions), `create-person`,
 `update-person`, `delete-person`, `create-pair`, `delete-pair`,
@@ -70,14 +71,27 @@ claims), `clock-stop`, `set-limits`, `insert-bonus`, `update-bonus`,
 
 ### Host validation contracts
 
+- `clock-start { force?, softLimitMinutes?, hardLimitMinutes? }` (P-1503):
+  starts the clock (requires `game_start` null) or force-restarts an ended
+  game. Optional limits are validated exactly like `set-limits` (pair must be
+  provided together) and applied in the **same atomic update** as the fresh
+  `game_start` — a restart **carries limits** (P-1503 host decision): the DB
+  trigger permits limit changes only when `game_start` itself changes, is
+  null, or is being cleared. Omitted limits keep the previous values. The
+  host panel's restart control exposes these fields prefilled with the
+  current values and omits them unless the host changes both.
 - `set-limits { softLimitMinutes, hardLimitMinutes }` (P-1503): allowed only
   while `game_state.game_start` is null — the update is filtered on
   `game_start IS NULL`, so a started clock returns **409** ("Time limits are
-  locked once the game starts"). Limits re-open whenever `game_start` is null
-  again (fresh/new game). A `BEFORE UPDATE` trigger on `game_state`
-  (`lock_time_limits_once_started`, migration 20261224000001) is the backstop
-  for writes that bypass this function. Other game settings (point values,
-  teams, categories, tasks, `allow_free_names`, bonuses) stay editable anytime.
+  locked once the game starts"). To change limits mid-cycle, restart via
+  `clock-start` with the new limits. A `BEFORE UPDATE` trigger on
+  `game_state` (`lock_time_limits_once_started`, migration 20261224000001) is
+  the backstop for writes that bypass these actions, and a second trigger
+  (migration 20261224000002) blocks deleting (or truncating) the `game_state`
+  row — a delete-and-reinsert would otherwise reset `game_start` and bypass
+  the lock. Point values are editable until a task has submissions (a
+  task with submissions is frozen — 409 from `update-task`); teams,
+  categories, `allow_free_names`, and bonuses stay editable anytime.
 - `close-vote { bonusId, round }`: atomically records the result and replaces
   the previous award, or removes it from scoring when no votes are eligible.
   Plurality wins; ties use `config.tiebreak` (`earliest` default / `latest`),

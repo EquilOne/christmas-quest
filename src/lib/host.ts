@@ -183,8 +183,15 @@ export async function renameTeam(supabase: Supabase, teamId: string, name: strin
   await invoke(supabase, 'rename-team', { teamId, name })
 }
 
-export async function startGameClock(supabase: Supabase, force = false): Promise<void> {
-  await invoke(supabase, 'clock-start', { force })
+export async function startGameClock(
+  supabase: Supabase,
+  force = false,
+  limits?: { soft: number; hard: number },
+): Promise<void> {
+  await invoke(supabase, 'clock-start', {
+    force,
+    ...(limits ? { softLimitMinutes: limits.soft, hardLimitMinutes: limits.hard } : {}),
+  })
 }
 
 export async function stopGameClock(supabase: Supabase): Promise<void> {
@@ -196,8 +203,9 @@ export interface GameLimits {
   hard: number
 }
 
-// Host-configurable time limits. Changing them mid-game applies to all
-// scoring immediately (scores are computed live).
+// Host-configurable time limits. Editable pre-game only (409 once the clock
+// starts); to change them mid-cycle, restart via clock-start, which carries
+// the new limits atomically with the fresh game_start.
 export async function setLimits(supabase: Supabase, soft: number, hard: number): Promise<void> {
   await invoke(supabase, 'set-limits', { softLimitMinutes: soft, hardLimitMinutes: hard })
 }

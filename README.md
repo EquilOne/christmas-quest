@@ -52,7 +52,7 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 
 - `config/game.json` is the event data file — roster, mom/kid pairs, teams, categories, and optionally tasks — seeded idempotently as data by `scripts/seed-game.mjs` (override with a `GAME_CONFIG_JSON` env var: JSON string or file path)
 - Teams, roster, pairs, categories, and tasks are also editable at runtime via the host panel
-- Point values and time limits are configurable game settings, tunable mid-game (defaults: 10/25/50 pts; 60 min full / 90 min stop)
+- Point values are configurable game settings (defaults: 10/25/50 pts), editable via the host panel **until a task has submissions** (that task is then frozen); time limits (defaults: 60 min full / 90 min stop) are editable **pre-game only**, or carried onto a restart via the host panel's restart controls
 - Tasks carry optional coordinates so they can appear on the map
 - Adding a bonus type means inserting a row in the extensible `bonuses` table — it works mid-game
 

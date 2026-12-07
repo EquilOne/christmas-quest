@@ -91,11 +91,11 @@ npx supabase@3.1.0 db push
 ```
 
 - It prompts for the database password — paste the one from Proton Pass.
-- Expected output: a list of **16 migrations** applied (files `20261115000001_tables.sql` through `20261224000001_lock_time_limits.sql` — note `20261115000003_storage.sql` is storage-only), ending with a confirmation like `Finished supabase db push.`
+- Expected output: a list of **17 migrations** applied (files `20261115000001_tables.sql` through `20261224000002_game_state_guard.sql` — note `20261115000003_storage.sql` is storage-only), ending with a confirmation like `Finished supabase db push.`
 
 > ⚠️ **NEVER run `npx supabase@3.1.0 db reset` against this hosted project.** `db reset` is for the local stack only; against hosted it drops all data.
 
-> ⚠️ **Apply migrations BEFORE deploying the `host-op` Edge function and the Pages frontend.** A mismatched order (new function/frontend against an old schema) makes RPC calls fail with `PGRST202` errors. If you see `PGRST202`, re-run `db push` and redeploy the function.
+> ⚠️ **Apply migrations BEFORE deploying the `host-op` Edge function and the Pages frontend.** A mismatched order (new function/frontend against an old schema) makes RPC calls fail with `PGRST202` errors. If you see `PGRST202`, re-run `db push` and redeploy the function. `PGRST202` can also appear from a stale PostgREST schema cache after migrations even when the function is deployed — the fix is a schema reload (dashboard: **Settings → API → reload schema**, or `NOTIFY pgrst, 'reload schema';`), not another re-push.
 
 Verify:
 
@@ -247,7 +247,7 @@ Do this on your phone (that's the design target) plus the host panel on a laptop
 8. **Map check-in**: open the map, check in at your location — your marker appears (GPS is marker-only, never used to validate).
 9. **Host flows**: **flag/reject** the test submission (feed shows the state change; scoreboard drops the points), and **award a manual bonus** to a team.
 10. **Scoreboard updates** live for each of those.
-11. **Frostbyte tick**: the narrator posts at elapsed minutes 15/30/45/60/75. To test fast: set **soft/hard limits to 1/2 minutes in the host panel *before* starting the clock** (limits lock once the clock starts), then start the clock and wait ~2 minutes for a narrator post in the feed. After the check, stop/reset the clock, set the real values (60/90), and start again for the real game. The host panel invokes frostbyte every 30s while running; verify via dashboard → **Table Editor → narrator_posts** if you miss the feed card.
+11. **Frostbyte tick**: the narrator posts at elapsed minutes 15/30/45/60/75. To test fast: set **soft/hard limits to 1/2 minutes in the host panel *before* the first clock start** (limits lock once the clock starts), then start the clock and wait ~2 minutes for a narrator post in the feed. After the check, open the host panel's **RESTART** control on the ended-state card: it shows optional **Soft/Hard limit fields prefilled with the current values** — set them back to 60/90 (empty/unchanged fields carry the existing limits) and restart. No dashboard SQL and no step-11 reset are needed mid-rehearsal. The host panel invokes frostbyte every 30s while running; verify via dashboard → **Table Editor → narrator_posts** if you miss the feed card.
 12. **Vote round**: as host, close a vote, then reopen it, then close it again — the feed/status should track each transition.
 13. **Video upload interruption**: start a video upload, reload the page mid-upload, then retry — the second upload should succeed cleanly.
 
@@ -294,6 +294,6 @@ Teams, people, categories, tasks, and pairs are kept.
 - [ ] Pages live: `https://<github-username>.github.io/christmas-quest/` loads with the roster
 - [ ] Rehearsal data cleared (step 11), scoreboard zero
 - [ ] Host phone has Proton Pass with `christmas-quest-host-code`
-- [ ] Real limits confirmed 60/90 in the host panel before the clock starts (time limits are editable **pre-game only** — they lock once the clock starts; point values are editable anytime)
+- [ ] Real limits confirmed 60/90 in the host panel before the clock starts (time limits are editable **pre-game only** — they lock once the clock starts; mid-cycle changes go through RESTART, which carries new limits; point values are editable **until a task has submissions** — per-task lock)
 
 **If the host code is forgotten**: generate a new one (`openssl rand -base64 18`), save it to Pass, then `npx supabase@3.1.0 secrets set HOST_CODE='<new-code>'`. No redeploy of the function is needed — the secret is read at invocation.

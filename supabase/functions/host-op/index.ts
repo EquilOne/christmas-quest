@@ -427,16 +427,41 @@ Deno.serve(async (req) => {
         // One-way: refuses when a clock already exists unless force restarts.
         // M21: a restart gets a fresh narrator-claim namespace via the
         // game_start column on narrator_posts, so old claims never collide.
+        // P-1503: optional limits are applied in the SAME update as the fresh
+        // game_start — a restart (or first start) can carry new limits; the
+        // DB trigger only allows that because game_start itself changes.
         const force = (body as { force?: unknown }).force === true
         const now = new Date().toISOString()
-        const q = admin
-          .from('game_state')
-          .update({ game_start: now, ended_at: null })
-          .eq('id', 1)
-        const { data, error } = await (force ? q.not('ended_at', 'is', null) : q.is('game_start', null)).select('id')
+        const { softLimitMinutes, hardLimitMinutes } = body as {
+          softLimitMinutes?: unknown
+          hardLimitMinutes?: unknown
+        }
+        const patch: Record<string, unknown> = { game_start: now, ended_at: null }
+        if (softLimitMinutes !== undefined || hardLimitMinutes !== undefined) {
+          if (!isInt(softLimitMinutes, 1)) return fail('softLimitMinutes must be an integer ≥ 1')
+          if (!isInt(hardLimitMinutes, 1)) return fail('hardLimitMinutes must be an integer ≥ 1')
+          if ((hardLimitMinutes as number) > 600) return fail('hardLimitMinutes capped at 600')
+          if ((softLimitMinutes as number) >= (hardLimitMinutes as number)) {
+            return fail('softLimitMinutes must be strictly less than hardLimitMinutes')
+          }
+          patch.soft_limit_minutes = softLimitMinutes
+          patch.hard_limit_minutes = hardLimitMinutes
+        }
+        const q = admin.from('game_state').update(patch).eq('id', 1)
+        const { data, error } = await (force
+          ? q.not('ended_at', 'is', null)
+          : q.is('game_start', null)
+        ).select('id, soft_limit_minutes, hard_limit_minutes')
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Clock state changed — refresh before starting', 409)
-        return json({ ok: true, action: 'clock-start', game_start: now, restarted: force })
+        return json({
+          ok: true,
+          action: 'clock-start',
+          game_start: now,
+          restarted: force,
+          soft_limit_minutes: data?.[0]?.soft_limit_minutes,
+          hard_limit_minutes: data?.[0]?.hard_limit_minutes,
+        })
       }
 
       case 'clock-stop': {
