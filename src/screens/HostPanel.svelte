@@ -25,6 +25,7 @@
     createTeam,
     updateTeam,
     deleteTeam,
+    setTeamCount,
     createPerson,
     updatePerson,
     deletePerson,
@@ -46,6 +47,7 @@
   import { pagedAll, tableOrder } from '../lib/paged'
   import type { BonusRow, ScoreboardData, SubmissionRow } from '../lib/scoring'
   import { startNarratorWatcher } from '../lib/narrator'
+  import BugReportQueue from './BugReportQueue.svelte'
   import {
     compressImage,
     videoDurationSeconds,
@@ -881,6 +883,10 @@
   let newTeamName = $state('')
   let teamEdits = $state<Record<string, { color: string; name: string }>>({})
 
+  // Team count bounds mirror the set-team-count validation in host-op.
+  const MIN_TEAMS = 1
+  const MAX_TEAMS = 8
+
   $effect.pre(() => {
     const current = untrack(() => teamEdits)
     const next: Record<string, { color: string; name: string }> = {}
@@ -916,6 +922,26 @@
       onChanged()
       notice = 'Team deleted.'
     })
+
+  const doGrowTeams = wrap(async () => {
+    const result = await setTeamCount(supabase, teams.length + 1)
+    onChanged()
+    notice = `Team added — join code ${result.joinCodes.join(', ')}.`
+  })
+
+  const doShrinkTeams = wrap(async () => {
+    const target = teams.length - 1
+    if (
+      !confirm(
+        `Shrink to ${target} team${target === 1 ? '' : 's'}? The newest team is removed: teams with members, submissions, or awards block the change.`,
+      )
+    ) {
+      return
+    }
+    const result = await setTeamCount(supabase, target)
+    onChanged()
+    notice = `Team removed — join code ${result.removedCodes.join(', ')}.`
+  })
 
   // --- Roster ---
   let newPersonName = $state('')
@@ -1283,6 +1309,8 @@
       {/if}
     </div>
 
+    <BugReportQueue {supabase} {teamLabel} taskLabel={(id) => taskById.get(id)?.title ?? id} />
+
     <!-- Captains -->
     <div class="card">
       <h2>🎖 Captains</h2>
@@ -1426,6 +1454,28 @@
       </div>
 
       <h3 class="sub">Teams</h3>
+      <div class="setup-row">
+        <span>Number of teams</span>
+        <button
+          class="btn btn-secondary"
+          type="button"
+          disabled={busy || teams.length <= MIN_TEAMS}
+          aria-label="Remove a team"
+          onclick={doShrinkTeams}
+        >
+          −
+        </button>
+        <span class="muted tiny team-count">{teams.length}</span>
+        <button
+          class="btn btn-secondary"
+          type="button"
+          disabled={busy || teams.length >= MAX_TEAMS}
+          aria-label="Add a team"
+          onclick={doGrowTeams}
+        >
+          +
+        </button>
+      </div>
       {#each teams as team (team.id)}
         <div class="setup-row">
           <input
@@ -2114,6 +2164,11 @@
   .code-chip {
     font-weight: 700;
     letter-spacing: 0.1em;
+  }
+
+  .team-count {
+    min-width: 1.5em;
+    text-align: center;
   }
 
   .task-line {

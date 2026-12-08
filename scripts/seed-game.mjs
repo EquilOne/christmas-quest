@@ -18,6 +18,10 @@
 // submissions are frozen (DB trigger); identical definitions are skipped, and
 // a genuine change to a frozen task fails the seed.
 //
+// Team count is data: the `teams` array length is the default (4 for the Dec 23
+// event). After seeding, the host resizes via the panel (host-op
+// `set-team-count`, 1–8); re-seeding never resurrects removed teams.
+//
 // Requires the service-role key (RLS blocks anon writes to most tables); never
 // commit it. Works against a local stack (supabase start → URL/key from
 // `supabase status`) or a hosted project.

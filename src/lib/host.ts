@@ -58,16 +58,18 @@ export class HostOpError extends Error {
   }
 }
 
-async function callFn(
+export async function callFn<T extends HostOpResponse = HostOpResponse>(
   supabase: Supabase,
   body: Record<string, unknown>,
   headers: Record<string, string> = {},
-): Promise<HostOpResponse> {
+  timeout?: number,
+): Promise<T> {
   // Every call carries the instance id: the server's host-code lockout is
   // per-instance (#13), so the bucket must exist even for the verify path.
   const { data, error } = await supabase.functions.invoke('host-op', {
     headers: { 'x-host-instance': hostInstanceId(), ...headers },
     body,
+    timeout,
   })
   if (error) {
     // FunctionsHttpError carries the function's JSON error body in `context`.
@@ -79,13 +81,17 @@ async function callFn(
     throw new HostOpError(error.message || 'Host op failed', ctx?.status)
   }
   if (!data?.ok) throw new HostOpError(data?.error ?? 'Host op failed')
-  return data
+  return data as T
 }
 
-async function invoke(supabase: Supabase, action: string, payload: object): Promise<HostOpResponse> {
+export async function invoke<T extends HostOpResponse = HostOpResponse>(
+  supabase: Supabase,
+  action: string,
+  payload: object,
+): Promise<T> {
   const code = getHostCode()
   if (!code) throw new HostOpError('Host code missing — unlock the host panel first.')
-  return callFn(supabase, { action, ...payload }, { 'x-host-code': code })
+  return callFn<T>(supabase, { action, ...payload }, { 'x-host-code': code })
 }
 
 // Player action (feed "flag for review") — routes through the Edge Function
@@ -285,6 +291,27 @@ export async function updateTeam(
 
 export async function deleteTeam(supabase: Supabase, teamId: string): Promise<void> {
   await invoke(supabase, 'delete-team', { teamId })
+}
+
+export interface SetTeamCountResult {
+  added: number
+  removed: number
+  joinCodes: string[]
+  removedCodes: string[]
+}
+
+// Resize the team roster to a target count (1–8, enforced server-side):
+// growing adds teams with fresh 4-letter codes and unused palette colors;
+// shrinking removes the newest teams first and is all-or-nothing: a team
+// with members, submissions, or bonus awards blocks the whole resize.
+export async function setTeamCount(supabase: Supabase, count: number): Promise<SetTeamCountResult> {
+  const res = await invoke(supabase, 'set-team-count', { count })
+  return {
+    added: Number(res.added ?? 0),
+    removed: Number(res.removed ?? 0),
+    joinCodes: Array.isArray(res.joinCodes) ? (res.joinCodes as string[]) : [],
+    removedCodes: Array.isArray(res.removedCodes) ? (res.removedCodes as string[]) : [],
+  }
 }
 
 // Host-code-free path (free-name join); the function validates against

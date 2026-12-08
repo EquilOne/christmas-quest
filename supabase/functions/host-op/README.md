@@ -49,7 +49,10 @@ claims are keyed per `game_start`, so a restart never collides with old
 claims; may carry new `softLimitMinutes`/`hardLimitMinutes` applied atomically
 with the fresh `game_start`), `clock-stop`, `set-limits`, `insert-bonus`, `update-bonus`,
 `award-bonus`, `award-computed`, `close-vote`, `reopen-vote`, `create-team`, `update-team`,
-`delete-team` (blocked with members or submissions), `create-person`,
+`delete-team` (blocked with members, submissions, or bonus awards), `set-team-count`
+(resize the team roster to 1–8: growing adds teams with fresh 4-letter codes and
+unused palette colors; shrinking removes the newest teams first, all-or-nothing
+under the same occupied-team guard), `create-person`,
 `update-person`, `delete-person`, `create-pair`, `delete-pair`,
 `create-category`, `update-category`, `delete-category`, `create-task`,
 `update-task`, `delete-task`, `replace-tasks`, `set-free-names`.

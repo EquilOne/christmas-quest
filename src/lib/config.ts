@@ -54,12 +54,17 @@ const COLOR_MAP: Record<string, string> = {
 }
 
 // Placeholder team colors from config/game.json → friendly names until captains
-// pick real ones in-app.
+// pick real ones in-app. The extra entries back the set-team-count palette in
+// supabase/functions/host-op (host-op TEAM_PALETTE).
 const HEX_NAMES: Record<string, string> = {
   '#e63946': 'Red',
   '#457b9d': 'Snow',
   '#2a9d8f': 'Green',
   '#e9c46a': 'Gold',
+  '#7c3aed': 'Purple',
+  '#ea580c': 'Orange',
+  '#db2777': 'Pink',
+  '#2563eb': 'Blue',
 }
 
 function isHexColor(c: string): boolean {
