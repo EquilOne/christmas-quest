@@ -50,8 +50,8 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 
 ### Config
 
-- `config/game.json` is the event data file — roster, mom/kid pairs, teams, categories, and optionally tasks — seeded idempotently as data by `scripts/seed-game.mjs` (override with a `GAME_CONFIG_JSON` env var: JSON string or file path)
-- Teams, roster, pairs, categories, and tasks are also editable at runtime via the host panel
+- `config/game.json` is the event data file — roster, mom/kid pairs, teams, categories, and optionally tasks — seeded idempotently as data by `scripts/seed-game.mjs` (override with a `GAME_CONFIG_JSON` env var: JSON string or file path). The `teams` array length is the seeded team count: add or remove entries for a different-sized event
+- Teams, roster, pairs, categories, and tasks are also editable at runtime via the host panel, including the **number of teams** (⚙️ Setup stepper, 1–8: growing adds teams with fresh 4-letter codes; shrinking removes the newest teams and is blocked while a team has members, submissions, or bonus awards)
 - Point values are configurable game settings (defaults: 10/25/50 pts), editable via the host panel **until a task has submissions** (that task is then frozen); time limits (defaults: 60 min full / 90 min stop) are editable **pre-game only**, or carried onto a restart via the host panel's restart controls
 - Tasks carry optional coordinates so they can appear on the map
 - Adding a bonus type means inserting a row in the extensible `bonuses` table — it works mid-game
@@ -60,7 +60,7 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 
 - **Vite 6 + Svelte 5** (TypeScript, strict svelte-check)
 - **Supabase** (Postgres + Storage + Realtime) and a Deno Edge Function
-- **GitHub Pages** hosting; **Leaflet + OSM** for the map
+- **GitHub Pages** hosting (production domain: `https://christmasquest.app`); **Leaflet + OSM** for the map
 - **pnpm + mise** (node 24)
 
 ## Setup
@@ -74,12 +74,14 @@ pnpm dev
 
 Local Supabase (optional, for migrations/Edge Function work):
 
-> **Warning:** `db reset` drops and recreates the local database — never run it against a database holding real game data (it's for local dev only). On a hosted project, apply migrations non-destructively with `supabase db push`.
+> **Warning:** `db reset` drops and recreates the local database — never run it against a database holding real game data (it's for local dev only). On a hosted project, apply migrations non-destructively with `supabase db push --remote` (the pinned CLI targets the local database by default; `--remote` selects the linked hosted project).
 
 ```sh
-npx supabase@3.1.0 start
-npx supabase@3.1.0 db reset   # applies supabase/migrations/ in order; requires Docker
+npx supabase start
+npx supabase db reset   # applies supabase/migrations/ in order; requires Docker
 ```
+
+The Supabase CLI is pinned as a devDependency (`supabase@3.5.0` in `package.json`), so plain `npx supabase` resolves the pinned version.
 
 Deploy: `mise run deploy` (build + gh-pages to GitHub Pages). Typecheck with `pnpm check`.
 

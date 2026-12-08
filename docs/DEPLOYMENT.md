@@ -13,8 +13,9 @@ Secrets created during this deployment live in **Proton Pass** (retrieved via th
 | Supabase database password | Step 2 (you generate it) | `db push` prompt, dashboard |
 | `HOST_CODE` | Step 6 (you generate it) | Supabase secret + host panel login; save to Pass as `christmas-quest-host-code` |
 | `OPENROUTER_API_KEY` | **Already exists in Proton Pass** | Supabase secret (Frostbyte) |
+| `GITHUB_TOKEN` | Step 6 (GitHub fine-grained token) | Supabase secret for creating bug report issues |
 
-Never commit any secret. Never paste the service_role key into chat, docs, or issues.
+Never commit any secret. Never paste the secret key (`sb_secret_...`, formerly `service_role`) into chat, docs, or issues.
 
 ---
 
@@ -55,13 +56,15 @@ All of these must already be true. Check each one; do not skip a check.
    - **Region**: choose the region closest to the players (Dallas-area event → `us-central` / `Central US` if offered, else the nearest US region).
    - Plan: Free tier is fine for this event.
 3. Click **Create new project**. Provisioning takes 1–3 minutes; the dashboard shows a spinner then lands on the project home page.
-4. Find the **Project URL** and API keys: left sidebar → **Project Settings** (gear) → **API**.
-   - **Project URL** — looks like `https://<project-ref>.supabase.co`
-   - **anon public** key — long `eyJ...` string
-   - **service_role** key — second long `eyJ...` string. **This is the master key. Copy it into Proton Pass now** (`christmas-quest-service-role`), never into any file in the repo.
+4. Find the **Project URL** and API keys. Keys now live under **Project Settings → API Keys** (there is no separate "API" settings page):
+   - **Project URL** — looks like `https://<project-ref>.supabase.co`. You can copy it from the **Connect** dialog (top bar) or the API Keys page.
+   - **Publishable key** — starts with `sb_publishable_...`. This is the public client key (replaces the old `anon` JWT).
+   - **Secret key** — starts with `sb_secret_...`. This is the master key (replaces the old `service_role` JWT). **Copy it into Proton Pass now** (`christmas-quest-service-role`), never into any file in the repo.
+
+   Legacy `eyJ...` JWT keys (anon / service_role) remain valid until end of 2026 and are interchangeable for these docs — but prefer the new `sb_publishable_` / `sb_secret_` keys when creating the project. `supabase-js` accepts `sb_publishable_` as-is wherever an anon key is expected.
 5. Find the **project ref**: it is the 20-character string in the dashboard URL between `/project/` and `/`, e.g. `https://supabase.com/dashboard/project/abcdefghijklmnopqrst` → ref is `abcdefghijklmnopqrst`. It is also the first segment of the Project URL. Write it down; you'll use it repeatedly.
 
-✅ Verify: you have four things written down — project ref, DB password (in Pass), anon key, service_role key (in Pass).
+✅ Verify: you have four things written down — project ref, DB password (in Pass), publishable key, secret key (in Pass).
 
 ---
 
@@ -71,38 +74,41 @@ Run from the repo root.
 
 1. Log in (opens a browser; approve the prompt):
    ```sh
-   npx supabase@3.1.0 login
+   npx supabase login
    ```
    Expected: `Supabase CLI logged in` (or "already logged in"). The browser shows a success page.
+
+> The Supabase CLI is pinned as a devDependency (`supabase@3.5.0` in `package.json`), so plain `npx supabase` everywhere in this guide resolves the pinned version — no `@<version>` suffix needed.
 2. Link the project:
    ```sh
-   npx supabase@3.1.0 link --project-ref <project-ref>
+   npx supabase link --project-ref <project-ref>
    ```
    Expected: `Linked to project <ref>` (it may also prompt for the DB password — enter the one from Pass).
 
-✅ Verify: `cat supabase/.temp/project-ref 2>/dev/null || npx supabase@3.1.0 projects list` shows your project. Linking wrote it to `supabase/.temp/`.
+✅ Verify: `cat supabase/.temp/project-ref 2>/dev/null || npx supabase projects list` shows your project. Linking wrote it to `supabase/.temp/`.
 
 ---
 
 ## 4. Push migrations
 
 ```sh
-npx supabase@3.1.0 db push
+npx supabase db push --remote
 ```
 
+- With the pinned CLI, `db push` and `db dump` target the **local** database by default; `--remote` targets the linked hosted project. Local-stack tools (`db start`, `db reset`) stay local-only: the hosted database is only ever touched by explicit `--remote` commands.
 - It prompts for the database password — paste the one from Proton Pass.
-- Expected output: a list of **17 migrations** applied (files `20261115000001_tables.sql` through `20261224000002_game_state_guard.sql` — note `20261115000003_storage.sql` is storage-only), ending with a confirmation like `Finished supabase db push.`
+- On a fresh project expect **18 migrations** (through `20261224000003_bug_reports.sql`), ending with a confirmation like `Finished supabase db push.`
 
-> ⚠️ **NEVER run `npx supabase@3.1.0 db reset` against this hosted project.** `db reset` is for the local stack only; against hosted it drops all data.
+> ⚠️ **NEVER run `npx supabase db reset` against this hosted project.** `db reset` is for the local stack only; against hosted it drops all data.
 
-> ⚠️ **Apply migrations BEFORE deploying the `host-op` Edge function and the Pages frontend.** A mismatched order (new function/frontend against an old schema) makes RPC calls fail with `PGRST202` errors. If you see `PGRST202`, re-run `db push` and redeploy the function. `PGRST202` can also appear from a stale PostgREST schema cache after migrations even when the function is deployed — the fix is a schema reload (dashboard: **Settings → API → reload schema**, or `NOTIFY pgrst, 'reload schema';`), not another re-push.
+> ⚠️ **Apply migrations BEFORE deploying the `host-op` Edge function and the Pages frontend.** A mismatched order (new function/frontend against an old schema) makes RPC calls fail with `PGRST202` errors. If you see `PGRST202`, re-run `db push --remote` and redeploy the function. `PGRST202` can also appear from a stale PostgREST schema cache after migrations even when the function is deployed — the fix is a schema reload (dashboard: **Settings → API Keys → reload schema**, or `NOTIFY pgrst, 'reload schema';`), not another re-push.
 
 Verify:
 
-- Dashboard → **Table Editor** (left sidebar): you should see tables including `teams`, `people`, `player_pairs`, `categories`, `tasks`, `submissions`, `media`, `bonus_awards`, `bonus_votes`, `evidence_intents`, `vote_decisions`, `narrator_posts`, `game_state`, `rate_limit`, `host_lockout`.
+- Dashboard → **Table Editor** (left sidebar): you should see tables including `teams`, `people`, `player_pairs`, `categories`, `tasks`, `submissions`, `media`, `bonus_awards`, `bonus_votes`, `evidence_intents`, `vote_decisions`, `narrator_posts`, `game_state`, `rate_limit`, `host_lockout`, `bug_reports`.
 - Optional sanity check (prints a schema dump; confirm it doesn't error):
   ```sh
-  npx supabase@3.1.0 db dump --file /tmp/opencode/schema-check.sql
+  npx supabase db dump --remote --file /tmp/opencode/schema-check.sql
   ```
 
 ✅ Verify: Table Editor shows the tables and `game_state` has row id 1.
@@ -113,12 +119,19 @@ Verify:
 
 The seeder is `scripts/seed-game.mjs`. It needs two env vars — exact names from the script: `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. It reads game definition from `config/game.json` unless `GAME_CONFIG_JSON` overrides it (we use the checked-in file).
 
-1. In the dashboard: **Project Settings → API**, click **copy** next to the `service_role` key. In your terminal:
+1. In the dashboard: **Project Settings → API Keys**, click **reveal/copy** next to the **Secret key** (`sb_secret_...`). Set the two env vars the seeder needs — but never paste a secret value into a shell command, because typed/pasted commands land in your shell history. Inject it from Proton Pass instead (adapt the show/print subcommand to your Pass CLI):
    ```sh
    export SUPABASE_URL="https://<project-ref>.supabase.co"
-   export SUPABASE_SERVICE_ROLE_KEY="<paste-service-role-key>"
+   export SUPABASE_SERVICE_ROLE_KEY="$(pass-cli show christmas-quest-service-role)"
    ```
-   This export lives **only in this shell session**. Never put it in `.env`, a file, or chat. Closing the terminal clears it.
+   If your Pass CLI cannot print a secret to stdout, use a hidden prompt instead (input is not echoed and is never recorded in history):
+   ```sh
+   printf 'Secret key (input hidden): '
+   read -rs SUPABASE_SERVICE_ROLE_KEY
+   export SUPABASE_SERVICE_ROLE_KEY
+   echo
+   ```
+   These exports live **only in this shell session**. Never put the secret in `.env`, a file, or chat. Closing the terminal clears it.
 2. Run the seeder:
    ```sh
    node scripts/seed-game.mjs
@@ -128,13 +141,14 @@ The seeder is `scripts/seed-game.mjs`. It needs two env vars — exact names fro
    Seed complete — categories: 3, teams: +4, people: +16, pairs: +2, tasks: +0, updated rows: 0. Source: config/game.json.
    ```
    Notes on the numbers:
-   - **4 teams** (join codes `XMAS`, `SNOW`, `JING`, `BELL`), **16 people**, **2 kid–mom pairs**, **3 categories** come from `config/game.json`.
+   - **4 teams by default** (join codes `XMAS`, `SNOW`, `ELFS`, `BELL`), **16 people**, **2 kid–mom pairs**, **3 categories** come from `config/game.json`. The team count is flexible: edit the `teams` array in `config/game.json` before seeding, or set it later in the host panel (**⚙️ Setup → Number of teams**, 1–8: growing adds teams with fresh 4-letter codes; shrinking removes the newest teams, blocked while a team still has members, submissions, or bonus awards).
    - **tasks: +0 is correct** — the 13 tasks are seeded by migration `20261119000001_placeholder_tasks.sql`, not by the script.
+   - **Initial test roster** — the four testers are already in the roster and appear on the join screen as `Chase K.`, `Liz K.`, `Naomi A.`, `Katy O.` (join matches `people.name` exactly). Extra testers can be added from the host panel.
 3. The script is **idempotent** — safe to re-run. It upserts by join_code/name and skips existing rows. It aborts non-zero with a `SEED ERROR: ...` line if any REST call fails.
 
-Verify: dashboard → **Table Editor** → row counts: `teams` 4, `people` 16, `player_pairs` 2, `categories` 3, `tasks` 13.
+Verify: dashboard → **Table Editor** → row counts: `teams` = the number of entries in `config/game.json`'s `teams` array (4 by default), `people` 16, `player_pairs` 2, `categories` 3, `tasks` 13.
 
-✅ Verify: all counts match, and `teams` shows join codes XMAS/SNOW/JING/BELL.
+✅ Verify: all counts match, and `teams` shows join codes XMAS/SNOW/ELFS/BELL.
 
 When done with this step, `unset SUPABASE_SERVICE_ROLE_KEY` (you'll re-export for nothing else — the Edge Functions get it injected automatically).
 
@@ -142,36 +156,30 @@ When done with this step, `unset SUPABASE_SERVICE_ROLE_KEY` (you'll re-export fo
 
 ## 6. Set Edge Function secrets
 
-Two functions need secrets. Supabase injects `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` automatically — you only set these:
+Supabase injects `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` automatically. Open your project's [Edge Function Secrets](https://supabase.com/dashboard/project/_/functions/secrets) in the Supabase Dashboard. Enter the keys and values below and click **Save**. Paste secret values only into the dashboard, not into shell commands.
 
-1. **Host code** (the shared secret you type into the host panel). Generate a strong one, ≥12 characters, mixed case + digits, e.g.:
-   ```sh
-   openssl rand -base64 18
-   ```
-   Save it to Proton Pass as `christmas-quest-host-code`, then:
-   ```sh
-   npx supabase@3.1.0 secrets set HOST_CODE='<the-generated-code>'
-   ```
-2. **OpenRouter** (Frostbyte narrator). Retrieve the key from Proton Pass, then:
-   ```sh
-   npx supabase@3.1.0 secrets set OPENROUTER_API_KEY='<key-from-pass>' OPENROUTER_MODEL='google/gemini-3.8-flash'
-   ```
+1. **Host code** (the shared secret you type into the host panel). Use Proton Pass to generate a random code of at least 12 characters with mixed case and digits. Save it as `christmas-quest-host-code` and set `HOST_CODE` to that value.
+2. **OpenRouter** (Frostbyte narrator). Set `OPENROUTER_API_KEY` to the key from Proton Pass and `OPENROUTER_MODEL` to `google/gemini-3.8-flash`.
 3. Do **not** set `OPENROUTER_BASE_URL` in production (it's a test-only override).
+4. **Bug reports** (`host-op`). Enable Issues on the destination repository and create the `bug` and `test-report` labels. Choose a private repository if reports should not be public. Save a fine-grained GitHub token scoped to that repository with **Issues: Read and write** in Proton Pass. Set `GITHUB_TOKEN` to that token and `GITHUB_REPO` to `<owner>/<repo>`.
+   Intake is closed by default. After deploying and verifying the function, set `BUG_REPORTS_OPEN` to `true` in the dashboard. Set it to `false` to pause intake; players are told to contact the game host, and the host can still triage existing reports.
 
 ✅ Verify:
 ```sh
-npx supabase@3.1.0 secrets list
+npx supabase secrets list
 ```
-Expected: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` listed.
+Expected: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, and (when configured) `GITHUB_TOKEN`, `GITHUB_REPO`, `BUG_REPORTS_OPEN` listed.
 
 ---
 
 ## 7. Deploy the Edge Functions
 
 ```sh
-npx supabase@3.1.0 functions deploy host-op
-npx supabase@3.1.0 functions deploy frostbyte
+npx supabase functions deploy host-op --no-verify-jwt
+npx supabase functions deploy frostbyte
 ```
+
+`host-op` serves players without user JWTs. Its handler still requires the host code for all host-only actions, including bug report access and triage.
 
 Expected output for each: `Deployed Function <name> ...` / `Function <name> execution domain ...` with no errors. Note: these run on Supabase's edge runtime, not your local Deno — local `functions serve` behavior may differ slightly.
 
@@ -201,16 +209,17 @@ Verify with curl (use your project ref; no auth needed for these two endpoints �
    ```sh
    cat > .env <<'EOF'
    VITE_SUPABASE_URL=https://<project-ref>.supabase.co
-   VITE_SUPABASE_ANON_KEY=<anon-public-key>
+   VITE_SUPABASE_ANON_KEY=<publishable-key>   # the sb_publishable_... key from API Keys
    EOF
    ```
-   The anon key is public-by-design (it ships in the bundle). The **service_role key NEVER goes here** or anywhere client-side.
+   The publishable key is public-by-design (it ships in the bundle) — `supabase-js` accepts it wherever an anon key is expected. The **secret key** (`sb_secret_...`) NEVER goes here or anywhere client-side.
 2. Typecheck and build:
    ```sh
    pnpm check
    pnpm build
    ```
    ✅ Verify: both pass. The env-present build is **~540 kB / ~158 kB gzip** (supabase-js + leaflet bundled). If you see a deceptively small bundle (~100 kB range), the `.env` wasn't picked up — env-less builds tree-shake supabase-js. Confirm `dist/` contains the URL by `grep -l "<project-ref>" dist/assets/*`.
+   Optionally set `VITE_BUILD_ID` to a release or commit identifier (1–64 letters, digits, dots, underscores or hyphens) for bug reports. A production build otherwise uses the hashed JavaScript asset name.
 
 ---
 
@@ -220,6 +229,7 @@ One-time setup:
 
 1. Open `https://github.com/<github-username>/christmas-quest` → **Settings** → **Pages** (left sidebar).
 2. Under **Build and deployment** → **Source**: choose **Deploy from a branch**. Branch: `gh-pages`, folder: `/ (root)`. If `gh-pages` doesn't exist yet in the dropdown, do step 3 first, then come back and select it.
+   - Custom domain: also under **Pages**, set **Custom domain** to `christmasquest.app` (apex, no `www`). The repo publishes a checked-in `public/CNAME` file containing `christmasquest.app` (Vite copies it into every `dist/`, and `gh-pages -d dist` publishes it), so a Pages deploy never deletes the domain file from the `gh-pages` branch. The domain is **not active yet**: DNS records must still be configured at the registrar per GitHub's custom-domain docs and the Pages custom-domain check must pass — both are owner steps outside this repo. Once the DNS check passes and the certificate provisions, enable **Enforce HTTPS**.
 3. Deploy:
    ```sh
    mise run deploy
@@ -227,9 +237,11 @@ One-time setup:
    What this runs (from `mise.toml` → `package.json`): a deploy-mode build (`QUEST_DEPLOY=1 vite build`) then `gh-pages -d dist`, which pushes the `dist/` folder to the `gh-pages` branch. The deploy build **fails fast (exit 1)** if `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` are missing — so `.env` from step 8 must exist first.
 4. Wait 1–2 minutes for the GitHub Pages build: repo → **Actions** tab shows a `pages build and deployment` run going green.
 
-Site URL: `https://<github-username>.github.io/christmas-quest/`
+Site URL: **`https://christmasquest.app`** (canonical production domain — apex, no `www`)
 
-✅ Verify: load the URL in your phone or browser — the app shell renders and the **join screen shows the seeded roster** (16 names). If it shows a blank page or 404, see troubleshooting below.
+The site is served by GitHub Pages from the `gh-pages` branch; `https://<github-username>.github.io/christmas-quest/` remains the Pages origin. Custom domain setup happens here in **Settings → Pages → Custom domain** (set `christmasquest.app`, then re-enable **Enforce HTTPS** once the certificate provisions); the published `public/CNAME` file keeps the domain attached across deploys. DNS records (CNAME/apex records at the registrar) are managed outside this repo — do not invent them here; follow GitHub's custom-domain instructions. Until DNS is verified by the domain owner, `christmasquest.app` will not resolve to the Pages site.
+
+✅ Verify: load `https://christmasquest.app` in your phone or browser — the app shell renders and the **join screen shows the seeded roster** (16 names). If it shows a blank page or 404, see troubleshooting below.
 
 ---
 
@@ -237,7 +249,7 @@ Site URL: `https://<github-username>.github.io/christmas-quest/`
 
 Do this on your phone (that's the design target) plus the host panel on a laptop. Ordered script:
 
-1. **Join**: open the site, enter team code `XMAS`, pick a name from the roster (e.g. `Chase K.`).
+1. **Join**: open the site, enter a team code and pick a tester name from the roster: `Chase K.`, `Liz K.`, `Naomi A.`, or `Katy O.`.
 2. **Host panel**: on the laptop, open the host panel, paste `HOST_CODE` from Pass. It should authenticate (correct code always wins, even mid-lockout).
 3. **Clock**: click **start clock** — do this before submitting anything; submissions are rejected while the clock hasn't started.
 4. **Pick a task**: open the task list, select an easy task (e.g. "Candy cane hunt").
@@ -251,13 +263,39 @@ Do this on your phone (that's the design target) plus the host panel on a laptop
 12. **Vote round**: as host, close a vote, then reopen it, then close it again — the feed/status should track each transition.
 13. **Video upload interruption**: start a video upload, reload the page mid-upload, then retry — the second upload should succeed cleanly.
 
+### Bug report rehearsal
+
+On a staging project and test issue repository, open intake and submit a report before joining. After joining, stage a photo on Task Detail, open and submit a bug report, and return to confirm the photo is still staged. In the unlocked host panel, find both reports and their issue links, resolve one and dismiss the other. Verify the new count and filters update. Report status in the app does not close or reopen the GitHub issue.
+
+For an API smoke check, set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `HOST_CODE` in your shell for that test project, then run:
+
+```sh
+fn="$SUPABASE_URL/functions/v1/host-op"
+id="$(node -p 'crypto.randomUUID()')"
+report="$(printf '{"action":"submit-bug-report","id":"%s","screen":"join","description":"Deployment smoke test"}' "$id")"
+op() { curl -si -H 'Content-Type: application/json' -H "apikey: $SUPABASE_PUBLISHABLE_KEY" "$fn" "$@"; }
+op -d "$report"
+op -d "$report"
+op -d "${report/Deployment smoke test/Different description}"
+op -H 'x-host-code: deliberately-incorrect' -d '{"action":"list-bug-reports"}'
+op -H "x-host-code: $HOST_CODE" -d '{"action":"list-bug-reports","status":"new","pageSize":20}'
+op -H "x-host-code: $HOST_CODE" -d "$(printf '{"action":"resolve-bug-report","id":"%s"}' "$id")"
+curl -si -H "apikey: $SUPABASE_PUBLISHABLE_KEY" "$SUPABASE_URL/rest/v1/bug_reports?select=id"
+```
+
+Expect two saved receipts with the same reference and creation time, one issue, `409` for changed text, `401` for wrong host code, a private host list with no request hashes, and no direct table access. The API receipt includes `githubIssueUrl` when available and `githubFailed: true` if issue delivery failed; the database report is saved either way. Test a bad token in staging: the player still gets a receipt, and the host can retry from the report after fixing the token. Published issues never contain the player's report ID or task/team references; they carry an opaque `bug-…` reference (also shown in the host queue). Before manually retrying a timeout or other uncertain failure, search GitHub for that `bug-…` reference and check recent issues; GitHub does not deduplicate issue POSTs. If a report stays in “delivery unconfirmed” after refresh, investigate by the `bug-…` reference before changing its delivery state. Reporter names stay in the host queue and are not automatically sent to GitHub.
+
+Test paused intake with a fresh UUID (`403`) and restore it afterward. On a disposable instance, verify the shared limits of 12 new reports per minute and 60 per hour (`429` with `Retry-After`); retries of already saved payloads do not consume the allowance.
+
+Implementation checks: `pnpm check`, `VITE_SUPABASE_URL=http://127.0.0.1:3151 VITE_SUPABASE_ANON_KEY=fixture-anon pnpm build`, `DENO_DIR=/tmp/opencode/deno-cache deno check supabase/functions/host-op/index.ts`, and `git diff --check` passed. The migration and report API passed on isolated local Postgres/PostgREST with GitHub responses mocked. A mobile-width Chromium run against `pnpm preview --host 127.0.0.1 --port 5152 --strictPort` verified retry, focus, staged photo preservation, and host triage. No hosted changes were made; verify live GitHub delivery during rehearsal. No generated database types were changed: there is no types script, and the client uses the Edge Function contract.
+
 Common failures:
 
 | Symptom | Cause / fix |
 | --- | --- |
 | CLI says project not found on `link` | Wrong `<project-ref>` — re-copy from the dashboard URL, not the project name |
-| `db push` password prompt keeps looping | Wrong DB password — use "Reset database password" in dashboard → Settings → Database, update Pass, retry |
-| Pages shows 404 / blank page | Missing/incorrect base path — confirm `vite.config.js` has `base: './'` (relative paths work on any Pages subpath), re-run `mise run deploy`, hard-refresh (Ctrl+Shift+R) |
+| `db push --remote` password prompt keeps looping | Wrong DB password — use "Reset database password" in dashboard → Settings → Database, update Pass, retry |
+| Pages shows 404 / blank page | Missing/incorrect base path — confirm `vite.config.js` has `base: './'` (relative paths work on any Pages subpath or on the `christmasquest.app` apex domain), re-run `mise run deploy`, hard-refresh (Ctrl+Shift+R) |
 | Function returns 401 | Missing/typo'd secret or header — re-check `secrets list`, and that the wrong-code curl was intentional (401 on bad code is correct) |
 | Join screen roster empty | Seeder didn't run against this project — redo step 5, check the URL you exported |
 
@@ -291,9 +329,10 @@ Teams, people, categories, tasks, and pairs are kept.
 
 - [ ] Secrets set and confirmed (`secrets list`: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`)
 - [ ] Functions deployed (`host-op`, `frostbyte`) and step 7 curls pass
-- [ ] Pages live: `https://<github-username>.github.io/christmas-quest/` loads with the roster
+- [ ] Bug report rehearsal passes; GitHub issue links work and `BUG_REPORTS_OPEN` is set as intended
+- [ ] Pages live: `https://christmasquest.app` loads with the roster
 - [ ] Rehearsal data cleared (step 11), scoreboard zero
 - [ ] Host phone has Proton Pass with `christmas-quest-host-code`
 - [ ] Real limits confirmed 60/90 in the host panel before the clock starts (time limits are editable **pre-game only** — they lock once the clock starts; mid-cycle changes go through RESTART, which carries new limits; point values are editable **until a task has submissions** — per-task lock)
 
-**If the host code is forgotten**: generate a new one (`openssl rand -base64 18`), save it to Pass, then `npx supabase@3.1.0 secrets set HOST_CODE='<new-code>'`. No redeploy of the function is needed — the secret is read at invocation.
+**If the host code is forgotten**: generate a new one (`openssl rand -base64 18`), save it to Proton Pass, then set `HOST_CODE` in the dashboard (**Edge Function Secrets**, same page as step 6) — paste it there rather than into a shell command, so it never enters shell history or a process argument list. No redeploy of the function is needed — the secret is read at invocation.
