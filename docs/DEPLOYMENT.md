@@ -40,9 +40,9 @@ All of these must already be true. Check each one; do not skip a check.
    ✅ Verify: prints system info, no errors.
 4. Proton Pass CLI working and unlocked.
    ```sh
-   pass-cli ls   # or however your Pass CLI lists entries
+   pass-cli vault list
    ```
-   ✅ Verify: you can see the entry containing `OPENROUTER_API_KEY`.
+   ✅ Verify: you can see the vault containing `OPENROUTER_API_KEY` (`pass-cli item list --vault-name <vault>` lists entries).
 5. A Supabase account at https://supabase.com (sign up with GitHub is easiest).
 
 ---
@@ -119,11 +119,14 @@ Verify:
 
 The seeder is `scripts/seed-game.mjs`. It needs two env vars — exact names from the script: `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. It reads game definition from `config/game.json` unless `GAME_CONFIG_JSON` overrides it (we use the checked-in file).
 
-1. In the dashboard: **Project Settings → API Keys**, click **reveal/copy** next to the **Secret key** (`sb_secret_...`). Set the two env vars the seeder needs — but never paste a secret value into a shell command, because typed/pasted commands land in your shell history. Inject it from Proton Pass instead (adapt the show/print subcommand to your Pass CLI):
+1. In the dashboard: **Project Settings → API Keys**, click **reveal/copy** next to the **Secret key** (`sb_secret_...`). Set the two env vars the seeder needs — but never paste a secret value into a shell command, because typed/pasted commands land in your shell history. Inject it from Proton Pass instead, via `pass-cli item view` with the exact vault/item/field:
+
    ```sh
    export SUPABASE_URL="https://<project-ref>.supabase.co"
-   export SUPABASE_SERVICE_ROLE_KEY="$(pass-cli show christmas-quest-service-role)"
+   export SUPABASE_SERVICE_ROLE_KEY="$(pass-cli item view --vault-name api-keys --item-title christmas-quest-secret-key --field "API Key")"
    ```
+
+   Equivalent URI form: `pass-cli item view "pass://<SHARE_ID>/<ITEM_ID>/API Key"` (get the share/item IDs with `pass-cli item list --vault-name api-keys --output json`). There is no `show` subcommand in `pass-cli`.
    If your Pass CLI cannot print a secret to stdout, use a hidden prompt instead (input is not echoed and is never recorded in history):
    ```sh
    printf 'Secret key (input hidden): '
