@@ -6,8 +6,95 @@
     { "join_code": "BELL", "color": "#e9c46a", "name": null }
   ],
   "roster": ["Chase K.", "Liz K.", "Katy O.", "Naomi A."],
+  "teamAssignments": {
+    "Chase K.": "XMAS",
+    "Liz K.": "SNOW",
+    "Naomi A.": "ELFS",
+    "Katy O.": "BELL"
+  },
   "pairs": [],
-  "categories": ["fetch", "landmark", "action"],
+  "categories": ["fetch", "landmark", "action", "test"],
   "difficultyPoints": { "easy": 10, "medium": 25, "hard": 50 },
-  "allowFreeNames": false
+  "allowFreeNames": false,
+  "tasks": [
+    {
+      "title": "Hello tree",
+      "description": "Take a photo of any Christmas tree — real, plastic, or even on a screen.",
+      "category": "test",
+      "difficulty": "easy",
+      "points": 10
+    },
+    {
+      "title": "Couch check-in",
+      "description": "Photograph any couch or chair near you and submit — this checks you in on the map.",
+      "category": "test",
+      "difficulty": "easy",
+      "points": 10
+    },
+    {
+      "title": "Selfie wave",
+      "description": "Record a 5-second selfie video of yourself waving at the camera.",
+      "category": "test",
+      "difficulty": "easy",
+      "points": 10
+    },
+    {
+      "title": "Something blue",
+      "description": "Take a photo of anything blue near you right now.",
+      "category": "test",
+      "difficulty": "easy",
+      "points": 10
+    },
+    {
+      "title": "Stand up, sit down",
+      "description": "Record a 5-second selfie video of yourself standing up and sitting back down — once is plenty.",
+      "category": "test",
+      "difficulty": "easy",
+      "points": 10
+    },
+    {
+      "title": "Best decoration",
+      "description": "Photograph the best holiday decoration you can see right now. This one gets voted on later.",
+      "category": "test",
+      "difficulty": "easy",
+      "points": 10
+    },
+    {
+      "title": "Clap clap clap",
+      "description": "Record a 5-second selfie video of yourself clapping three times.",
+      "category": "test",
+      "difficulty": "easy",
+      "points": 10
+    },
+    {
+      "title": "Thumbs up",
+      "description": "Photograph your own hand giving a thumbs up.",
+      "category": "test",
+      "difficulty": "easy",
+      "points": 10
+    },
+    {
+      "title": "Round thing",
+      "description": "Photograph anything round near you — a plate, a coin, a button.",
+      "category": "test",
+      "difficulty": "easy",
+      "points": 10
+    },
+    {
+      "title": "Merry message",
+      "description": "Record a 5-second selfie video of yourself saying \u201cMerry Christmas!\u201d to the camera.",
+      "category": "test",
+      "difficulty": "easy",
+      "points": 10
+    }
+  ],
+  "bonuses": [
+    {
+      "name": "Best decoration vote",
+      "description": "Vote for the best decoration photo. One vote per person — change it any time until voting closes.",
+      "points": 10,
+      "ruleType": "vote",
+      "config": { "taskTitle": "Best decoration" }
+    }
+  ]
 }

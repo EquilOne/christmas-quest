@@ -11,10 +11,13 @@
 //   2. config/game.json — the Dec 23 event data, checked in
 //
 // Idempotent: safe to re-run. Teams upsert by join_code, people by name,
-// categories by name, pairs by (person_a, person_b), tasks (when present in
-// the definition) by a deterministic uuidv5 of the title. Only fills gaps —
+// categories by name, pairs by (person_a, person_b), tasks and bonuses (when
+// present in the definition) by a deterministic uuidv5 of the title / of
+// `bonus:<name>`. Only fills gaps —
 // existing rows are left alone unless the definition supplies a value for a
-// nullable field the row lacks (team color/name). Tasks that already have
+// nullable field the row lacks (team color/name; person team via
+// `teamAssignments` — set on insert, filled only when the row's team_id is
+// null, never overriding a team the host already set). Tasks that already have
 // submissions are frozen (DB trigger); identical definitions are skipped, and
 // a genuine change to a frozen task fails the seed.
 //
@@ -107,7 +110,7 @@ async function rest(path, { method = 'GET', body, prefer } = {}) {
 }
 
 const def = loadDefinition()
-const created = { teams: 0, people: 0, categories: 0, pairs: 0, tasks: 0, updated: 0, skippedFrozen: 0 }
+const created = { teams: 0, people: 0, assignments: 0, categories: 0, pairs: 0, tasks: 0, bonuses: 0, updated: 0, skippedFrozen: 0 }
 
 // --- categories -------------------------------------------------------------
 const categories = def.categories ?? []
@@ -144,12 +147,45 @@ for (const t of teams) {
 
 // --- people -----------------------------------------------------------------
 const roster = def.roster ?? []
+const teamAssignments = def.teamAssignments ?? {}
+const rosterNames = new Set(roster)
+for (const name of Object.keys(teamAssignments)) {
+  if (!rosterNames.has(name)) fail(`teamAssignments references name not in roster: ${name}`)
+}
+
+// Resolve assigned join codes to team ids (teams were upserted above).
+const teamIdByCode = new Map()
+if (Object.keys(teamAssignments).length > 0) {
+  const teamRows = await rest('teams')
+  if (teamRows === null) {
+    fail('Cannot apply teamAssignments: teams fetch failed')
+  } else {
+    for (const t of teamRows) teamIdByCode.set(t.join_code, t.id)
+    for (const code of Object.values(teamAssignments)) {
+      if (!teamIdByCode.has(code)) fail(`teamAssignments references unknown join_code: ${code}`)
+    }
+  }
+}
+
 for (const name of roster) {
   const existing = await rest(`people?name=eq.${encodeURIComponent(name)}`)
   if (existing === null) continue
+  const assignedCode = teamAssignments[name]
+  const teamId = assignedCode ? teamIdByCode.get(assignedCode) : undefined
   if (existing.length === 0) {
-    await rest('people', { method: 'POST', body: { name }, prefer: 'return=representation' })
-    created.people++
+    const body = { name, ...(teamId ? { team_id: teamId } : {}) }
+    const ok = await rest('people', { method: 'POST', body, prefer: 'return=representation' })
+    if (ok !== null) {
+      created.people++
+      if (teamId) created.assignments++
+    }
+  } else if (teamId && existing[0].team_id == null) {
+    // Fill the gap only — never override a team the host already set.
+    const ok = await rest(`people?id=eq.${existing[0].id}`, {
+      method: 'PATCH',
+      body: { team_id: teamId },
+    })
+    if (ok !== null) created.assignments++
   }
 }
 
@@ -235,6 +271,72 @@ if (tasks.length > 0) {
   }
 }
 
+// --- bonuses (optional in the definition) --------------------------------------
+// A `vote` bonus may reference its task by title (`config.taskTitle`); the
+// seeder resolves it to the same deterministic task uuid used above. Rows are
+// addressed by uuidv5('bonus:' + name) so re-runs are idempotent. active and
+// vote_round stay host-owned: identical definitions are skipped, changed ones
+// are patched only while the bonus has no awards (after that it is frozen).
+const bonuses = def.bonuses ?? []
+if (bonuses.length > 0) {
+  const defTaskTitles = new Set(tasks.map((t) => t.title))
+  const canon = (v) => {
+    if (Array.isArray(v)) return v.map(canon)
+    if (v && typeof v === 'object') {
+      return Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])]))
+    }
+    return v
+  }
+  const stable = (v) => JSON.stringify(canon(v))
+  for (const b of bonuses) {
+    if (!['manual', 'vote', 'first_team', 'sweep_category'].includes(b.ruleType)) {
+      fail(`Bonus "${b.name}" has unknown ruleType "${b.ruleType}"`)
+      continue
+    }
+    let config = { ...(b.config ?? {}) }
+    if (b.ruleType === 'vote') {
+      const taskTitle = config.taskTitle
+      if (typeof taskTitle !== 'string' || !defTaskTitles.has(taskTitle)) {
+        fail(`Vote bonus "${b.name}" references unknown taskTitle: ${String(taskTitle)}`)
+        continue
+      }
+      delete config.taskTitle
+      config = { task_id: uuidv5(taskTitle), ...config }
+    }
+    const row = {
+      id: uuidv5(`bonus:${b.name}`),
+      name: b.name,
+      description: b.description ?? '',
+      points: b.points,
+      rule_type: b.ruleType,
+      config,
+    }
+    const existing = await rest(`bonuses?id=eq.${row.id}&select=name,description,points,rule_type,config`)
+    if (existing === null) continue
+    if (existing.length > 0) {
+      const e = existing[0]
+      const same =
+        e.name === row.name &&
+        e.description === row.description &&
+        e.points === row.points &&
+        e.rule_type === row.rule_type &&
+        stable(e.config) === stable(row.config)
+      if (same) continue
+      const awards = await rest(`bonus_awards?bonus_id=eq.${row.id}&select=id`)
+      if (awards === null) continue
+      if (awards.length > 0) {
+        fail(`Bonus "${b.name}" has awards and cannot change — delete its awards first`)
+        continue
+      }
+      const ok = await rest(`bonuses?id=eq.${row.id}`, { method: 'PATCH', body: row })
+      if (ok !== null) created.updated++
+      continue
+    }
+    const ok = await rest('bonuses', { method: 'POST', body: row, prefer: 'return=representation' })
+    if (ok !== null) created.bonuses++
+  }
+}
+
 // --- game_state setting -------------------------------------------------------
 if (def.allowFreeNames != null) {
   await rest(`game_state?id=eq.1`, {
@@ -250,7 +352,8 @@ if (failed) {
 
 console.log(
   `Seed complete — categories: ${created.categories}, teams: +${created.teams}, ` +
-    `people: +${created.people}, pairs: +${created.pairs}, tasks: +${created.tasks}, ` +
+    `people: +${created.people}, team assignments: +${created.assignments}, ` +
+    `pairs: +${created.pairs}, tasks: +${created.tasks}, bonuses: +${created.bonuses}, ` +
     `updated rows: ${created.updated}. ` +
     `Source: ${process.env.GAME_CONFIG_JSON ? 'GAME_CONFIG_JSON' : 'config/game.json'}`,
 )

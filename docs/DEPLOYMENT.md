@@ -141,15 +141,16 @@ The seeder is `scripts/seed-game.mjs`. It needs two env vars — exact names fro
    ```
    Expected output:
    ```
-   Seed complete — categories: 3, teams: +4, people: +16, pairs: +2, tasks: +0, updated rows: 0. Source: config/game.json.
+   Seed complete — categories: 4, teams: +4, people: +4, team assignments: +4, pairs: +0, tasks: +10, bonuses: +1, updated rows: 0. Source: config/game.json.
    ```
    Notes on the numbers:
-   - **4 teams by default** (join codes `XMAS`, `SNOW`, `ELFS`, `BELL`), **16 people**, **2 kid–mom pairs**, **3 categories** come from `config/game.json`. The team count is flexible: edit the `teams` array in `config/game.json` before seeding, or set it later in the host panel (**⚙️ Setup → Number of teams**, 1–8: growing adds teams with fresh 4-letter codes; shrinking removes the newest teams, blocked while a team still has members, submissions, or bonus awards).
-   - **tasks: +0 is correct** — the 13 tasks are seeded by migration `20261119000001_placeholder_tasks.sql`, not by the script.
-   - **Initial test roster** — the four testers are already in the roster and appear on the join screen as `Chase K.`, `Liz K.`, `Naomi A.`, `Katy O.` (join matches `people.name` exactly). Extra testers can be added from the host panel.
+   - **Test config** (commit `b254988`): **4 teams** (join codes `XMAS`, `SNOW`, `ELFS`, `BELL`), **4 people** — one tester per team via `teamAssignments` in `config/game.json` (Chase K.→XMAS, Liz K.→SNOW, Naomi A.→ELFS, Katy O.→BELL), **no pairs**, **4 categories** (`fetch`, `landmark`, `action`, `test`). The team count is flexible: edit the `teams` array in `config/game.json` before seeding, or set it later in the host panel (**⚙️ Setup → Number of teams**, 1–8: growing adds teams with fresh 4-letter codes; shrinking removes the newest teams, blocked while a team still has members, submissions, or bonus awards).
+   - **Counts vary if rows already exist** — the seeder is idempotent and only fills gaps: people already seeded report `people: +0`, and people seeded before `teamAssignments` existed (teamless) get their team filled, reporting `team assignments: +4`. A team the host already assigned is never overridden.
+   - **tasks and bonuses** — the 10 test tasks and the "Best decoration vote" bonus come from `config/game.json`, seeded by the script with deterministic uuidv5 ids. The 13 placeholder tasks from migration `20261119000001_placeholder_tasks.sql` remain as separate rows (23 total in `tasks`).
+   - **Initial test roster** — the four testers are already in the roster and appear on the join screen as `Chase K.`, `Liz K.`, `Naomi A.`, `Katy O.` (join matches `people.name` exactly). The seeder pre-assigns each to a team via `teamAssignments` (only filling null `team_id`s); extra testers can be added from the host panel.
 3. The script is **idempotent** — safe to re-run. It upserts by join_code/name and skips existing rows. It aborts non-zero with a `SEED ERROR: ...` line if any REST call fails.
 
-Verify: dashboard → **Table Editor** → row counts: `teams` = the number of entries in `config/game.json`'s `teams` array (4 by default), `people` 16, `player_pairs` 2, `categories` 3, `tasks` 13.
+Verify: dashboard → **Table Editor** → row counts: `teams` = the number of entries in `config/game.json`'s `teams` array (4 in the test config), `people` 4, `player_pairs` 0, `categories` 4, `tasks` 23. Also confirm each of the 4 people has a non-null `team_id`, one per team.
 
 ✅ Verify: all counts match, and `teams` shows join codes XMAS/SNOW/ELFS/BELL.
 
@@ -244,7 +245,7 @@ Site URL: **`https://christmasquest.app`** (canonical production domain — apex
 
 The site is served by GitHub Pages from the `gh-pages` branch; `https://<github-username>.github.io/christmas-quest/` remains the Pages origin. Custom domain setup happens here in **Settings → Pages → Custom domain** (set `christmasquest.app`, then re-enable **Enforce HTTPS** once the certificate provisions); the published `public/CNAME` file keeps the domain attached across deploys. DNS records (CNAME/apex records at the registrar) are managed outside this repo — do not invent them here; follow GitHub's custom-domain instructions. Until DNS is verified by the domain owner, `christmasquest.app` will not resolve to the Pages site.
 
-✅ Verify: load `https://christmasquest.app` in your phone or browser — the app shell renders and the **join screen shows the seeded roster** (16 names). If it shows a blank page or 404, see troubleshooting below.
+✅ Verify: load `https://christmasquest.app` in your phone or browser — the app shell renders and the **join screen shows the seeded roster** (4 names). If it shows a blank page or 404, see troubleshooting below.
 
 ---
 
