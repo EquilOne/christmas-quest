@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
+import { bugReportAction, readHostBody, REPORT_BODY_LIMIT, HOST_BODY_LIMIT } from './bug-reports.ts'
 
 // Service-role key lives ONLY here (function env), never in the static bundle.
 const HOST_CODE = Deno.env.get('HOST_CODE') ?? ''
@@ -12,12 +13,13 @@ const corsHeaders = {
   'Access-Control-Allow-Headers':
     'authorization, x-client-info, apikey, content-type, x-host-code, x-host-instance',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Expose-Headers': 'Retry-After',
 }
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, headers?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    headers: { ...corsHeaders, 'Content-Type': 'application/json', ...headers },
   })
 }
 
@@ -111,6 +113,43 @@ async function generateJoinCode(admin: SupabaseClient): Promise<string> {
     if (!data?.length) return code
   }
   throw new Error('Could not generate a unique join code')
+}
+
+// set-team-count bounds: 4-letter codes make any count technically possible,
+// but a family scavenger hunt tops out around 8 — the scoreboard/feed stay
+// readable on a phone and a 16-ish roster splits sensibly. 1 is a legal game
+// (solo run against the clock); sweep/first_team bonuses just degenerate.
+const MAX_TEAMS = 8
+
+// Colors for teams added by set-team-count: picked in order, skipping any
+// already in use. Matches the fallback names in src/lib/config.ts HEX_NAMES.
+const TEAM_PALETTE = ['#7c3aed', '#ea580c', '#db2777', '#2563eb']
+function nextTeamColor(usedColors: Set<string>): string {
+  for (const color of TEAM_PALETTE) {
+    if (!usedColors.has(color)) return color
+  }
+  return '#374151'
+}
+
+// Shared removal guard for delete-team and set-team-count: a team with
+// members, submissions, or bonus awards participates in scoring/history and
+// cannot be dropped (evidence_intents cascades, bug_reports null out).
+// Returns a message naming the first blocking team, or null when all clear.
+async function teamRemovalBlocker(
+  admin: SupabaseClient,
+  teams: { id: string; join_code: string }[],
+): Promise<string | null> {
+  for (const team of teams) {
+    const [{ data: members }, { data: subs }, { data: awards }] = await Promise.all([
+      admin.from('people').select('id').eq('team_id', team.id).limit(1).throwOnError(),
+      admin.from('submissions').select('id').eq('team_id', team.id).limit(1).throwOnError(),
+      admin.from('bonus_awards').select('id').eq('team_id', team.id).limit(1).throwOnError(),
+    ])
+    if (members?.length) return `${team.join_code} still has members — move or remove them first`
+    if (subs?.length) return `${team.join_code} has submissions — they must be preserved for scoring`
+    if (awards?.length) return `${team.join_code} has bonus awards — they must be preserved for scoring`
+  }
+  return null
 }
 
 interface HostRequest {
@@ -210,8 +249,11 @@ Deno.serve(async (req) => {
     return fail('Server misconfigured: service-role env not set', 500)
   }
 
-  const body = (await req.json().catch(() => null)) as HostRequest | null
+  const parsed = await readHostBody(req, HOST_BODY_LIMIT)
+  if (!parsed) return fail('Request is too large', 413)
+  const body = parsed.body as HostRequest | null
   if (!body || typeof body.action !== 'string') return fail('Missing action')
+  const presentedCode = req.headers.get('x-host-code') ?? ''
 
   const admin: SupabaseClient = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
     auth: { persistSession: false },
@@ -220,10 +262,10 @@ Deno.serve(async (req) => {
   try {
     // Player actions need no host code; everything else does. create-person
     // upgrades to the unrestricted host path when a valid code is presented.
-    const presentedCode = req.headers.get('x-host-code') ?? ''
     const isPlayerAction = body.action === 'flag' || body.action === 'create-person' ||
-      body.action === 'cast-vote' || body.action === 'claim-player'
-    if (!isPlayerAction || (body.action === 'create-person' && presentedCode.length > 0)) {
+      body.action === 'cast-vote' || body.action === 'claim-player' || body.action === 'submit-bug-report'
+    const requiresHostCode = !isPlayerAction || (body.action === 'create-person' && presentedCode.length > 0)
+    if (requiresHostCode) {
       if (HOST_CODE.trim().length < 12) return fail('Server misconfigured: HOST_CODE must be at least 12 characters', 500)
       // #13: the code is checked FIRST — a correct code always succeeds
       // (exempt-success) and clears its bucket, so anonymous bad attempts can
@@ -248,7 +290,26 @@ Deno.serve(async (req) => {
       await clearHostFailures(admin, lockKey)
     }
 
+    if (parsed.bytes > REPORT_BODY_LIMIT && !requiresHostCode) {
+      return body.action === 'submit-bug-report'
+        ? fail('Bug reports must be at most 32 KiB. Shorten the report and try again.', 413)
+        : fail('Request is too large', 413)
+    }
+
     switch (body.action) {
+      case 'submit-bug-report':
+      case 'list-bug-reports':
+      case 'resolve-bug-report':
+      case 'dismiss-bug-report':
+      case 'retry-bug-report-github':
+        return await bugReportAction(admin, body.action, body, {
+          json,
+          fail,
+          isUuid,
+          hostCode: HOST_CODE,
+          consumeLimit: (key, max, seconds) => consumeLimit(admin, key, max, seconds),
+        })
+
       case 'flag': {
         // M1: durable global limiter (~30/min) — the feed button is
         // player-facing, so the limit is loose but bounded.
@@ -676,16 +737,82 @@ Deno.serve(async (req) => {
       case 'delete-team': {
         const { teamId } = body as { teamId?: unknown }
         if (!isUuid(teamId)) return fail('teamId must be a uuid')
-        const [{ data: members }, { data: subs }] = await Promise.all([
-          admin.from('people').select('id').eq('team_id', teamId!).limit(1).throwOnError(),
-          admin.from('submissions').select('id').eq('team_id', teamId!).limit(1).throwOnError(),
-        ])
-        if (members?.length) return fail('Team still has members — move or remove them first', 409)
-        if (subs?.length) return fail('Team has submissions — they must be preserved for scoring', 409)
-        const { data, error } = await admin.from('teams').delete().eq('id', teamId!).select('id')
-        if (error) return fail(error.message, 400)
-        if (!data?.length) return fail('Team not found', 404)
+        const { data: team, error: fetchError } = await admin
+          .from('teams')
+          .select('id, join_code')
+          .eq('id', teamId!)
+          .maybeSingle()
+        if (fetchError) return fail(fetchError.message, 400)
+        if (!team) return fail('Team not found', 404)
+        const blocked = await teamRemovalBlocker(admin, [team])
+        if (blocked) return fail(blocked, 409)
+        const { error: deleteError } = await admin.from('teams').delete().eq('id', teamId!)
+        if (deleteError) return fail(deleteError.message, 400)
         return json({ ok: true, action: 'delete-team', teamId })
+      }
+
+      case 'set-team-count': {
+        const { count } = body as { count?: unknown }
+        if (!isInt(count, 1) || (count as number) > MAX_TEAMS) {
+          return fail(`count must be an integer between 1 and ${MAX_TEAMS}`)
+        }
+        const target = count as number
+        // Newest-first: shrinking drops the most recently added teams, so
+        // seeded/renamed teams survive auto-resizing. Seeded teams share one
+        // created_at; the join_code tie-break keeps the order deterministic.
+        const { data: rows, error: fetchError } = await admin
+          .from('teams')
+          .select('id, join_code, color')
+          .order('created_at', { ascending: false })
+          .order('join_code', { ascending: false })
+        if (fetchError) return fail(fetchError.message, 400)
+        const teams = rows ?? []
+        if (teams.length === target) {
+          return json({ ok: true, action: 'set-team-count', added: 0, removed: 0, joinCodes: [], removedCodes: [] })
+        }
+        if (teams.length < target) {
+          const usedColors = new Set(teams.map((t) => t.color.toLowerCase()))
+          const joinCodes: string[] = []
+          for (let i = teams.length; i < target; i++) {
+            const joinCode = await generateJoinCode(admin)
+            const color = nextTeamColor(usedColors)
+            usedColors.add(color)
+            const { data, error: insertError } = await admin
+              .from('teams')
+              .insert({ join_code: joinCode, color, name: null })
+              .select('join_code')
+              .single()
+            if (insertError) return fail(insertError.message, 400)
+            joinCodes.push(data!.join_code)
+          }
+          return json({
+            ok: true,
+            action: 'set-team-count',
+            added: joinCodes.length,
+            removed: 0,
+            joinCodes,
+            removedCodes: [],
+          })
+        }
+        // Shrink: all-or-nothing — one occupied team blocks the whole resize,
+        // never a partial removal that leaves the count off-target.
+        const victims = teams.slice(0, teams.length - target)
+        const blocked = await teamRemovalBlocker(admin, victims)
+        if (blocked) return fail(`Can't shrink to ${target} teams — ${blocked}`, 409)
+        const removedCodes: string[] = []
+        for (const team of victims) {
+          const { error: deleteError } = await admin.from('teams').delete().eq('id', team.id)
+          if (deleteError) return fail(deleteError.message, 400)
+          removedCodes.push(team.join_code)
+        }
+        return json({
+          ok: true,
+          action: 'set-team-count',
+          added: 0,
+          removed: removedCodes.length,
+          joinCodes: [],
+          removedCodes,
+        })
       }
 
       case 'create-person': {

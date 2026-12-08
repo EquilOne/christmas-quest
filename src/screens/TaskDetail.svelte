@@ -32,12 +32,14 @@
     task,
     personName,
     onclose,
+    onreport,
   }: {
     supabase: Supabase
     team: TeamInfo
     task: TaskRow
     personName: string
     onclose: () => void
+    onreport: (trigger: HTMLElement) => void
   } = $props()
 
   let gameStart = $state<number | null>(null)
@@ -295,7 +297,12 @@
 </script>
 
 <header class="header">
-  <button class="back" type="button" onclick={onclose}>← Back to tasks</button>
+  <div class="header-actions">
+    <button class="back" type="button" onclick={onclose}>← Back to tasks</button>
+    <button class="report-button" type="button" aria-haspopup="dialog" onclick={(event) => onreport(event.currentTarget)}>
+      Report a bug
+    </button>
+  </div>
   <p class="team-line">{colorName(team)}</p>
 </header>
 
@@ -418,6 +425,23 @@
     padding: 8px 0;
     min-height: 44px;
     font-size: 1rem;
+  }
+
+  .header-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .report-button {
+    min-height: 48px;
+    padding: 4px 0;
+    color: inherit;
+    border: 0;
+    background: transparent;
+    font-size: 0.85rem;
+    text-decoration: underline;
   }
 
   .team-line {

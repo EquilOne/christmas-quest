@@ -3,17 +3,20 @@
   import { session, setSession, clearSession } from './lib/session.svelte'
   import { clearHostCode } from './lib/host'
   import { fetchTeam } from './lib/join'
+  import type { BugReportScreen } from './lib/bugReports'
   import type { TaskRow, TeamInfo } from './lib/config'
   import Join from './screens/Join.svelte'
   import TaskList from './screens/TaskList.svelte'
   import TaskDetail from './screens/TaskDetail.svelte'
   import Feed from './screens/Feed.svelte'
   import Scoreboard from './screens/Scoreboard.svelte'
+  import BugReportDialog from './screens/BugReportDialog.svelte'
 
   let screen = $state<'list' | 'detail' | 'feed' | 'scoreboard' | 'map'>('list')
   let currentTask = $state<TaskRow | null>(null)
   let team = $state<TeamInfo | null>(null)
   let teamLoadFailed = $state(false)
+  let reportDialog = $state<ReturnType<typeof BugReportDialog>>()
 
   let hostSetup = $state(false)
 
@@ -82,7 +85,23 @@
     currentTask = null
   }
 
+  function reportBug(reportScreen: BugReportScreen, trigger: HTMLElement) {
+    const task = reportScreen === 'task_detail' ? currentTask : null
+    void reportDialog?.open({
+      screen: reportScreen,
+      taskId: task?.id ?? null,
+      taskTitle: task?.title,
+      teamId: joined ? session.teamId : null,
+      reporterName: joined ? session.personName : null,
+    }, trigger)
+  }
 </script>
+
+{#snippet reportButton(reportScreen: BugReportScreen)}
+  <button class="report-button" type="button" aria-haspopup="dialog" onclick={(event) => reportBug(reportScreen, event.currentTarget)}>
+    Report a bug
+  </button>
+{/snippet}
 
 {#if ENV_MISSING}
   <main class="screen">
@@ -103,6 +122,7 @@
     <Join supabase={supabase!} onjoined={handleJoined} />
     <button class="btn btn-secondary" type="button" onclick={() => (hostSetup = true)}>Host setup</button>
   {/if}
+  <div class="report-footer">{@render reportButton(hostSetup ? 'scoreboard' : 'join')}</div>
 {:else if !team}
   <main class="screen">
     <div class="card center">
@@ -116,6 +136,7 @@
         <h1>⏳ One moment…</h1>
         <p class="muted">Loading your team…</p>
       {/if}
+      {@render reportButton('team_load')}
     </div>
   </main>
 {:else if screen === 'detail' && currentTask}
@@ -125,6 +146,7 @@
     task={currentTask}
     personName={session.personName!}
     onclose={closeTask}
+    onreport={(trigger) => reportBug('task_detail', trigger)}
   />
 {:else if screen === 'feed'}
   <Feed supabase={supabase!} />
@@ -155,20 +177,27 @@
 {/if}
 
 {#if joined && team && screen !== 'detail'}
-  <nav class="bottom-nav" aria-label="Main">
-    <button class="nav-item" class:active={screen === 'list'} type="button" onclick={toTasks}>
-      <span class="nav-icon">🎯</span><span>Tasks</span>
-    </button>
-    <button class="nav-item" class:active={screen === 'feed'} type="button" onclick={toFeed}>
-      <span class="nav-icon">📰</span><span>Feed</span>
-    </button>
-    <button class="nav-item" class:active={screen === 'map'} type="button" onclick={toMap}>
-      <span class="nav-icon">🗺️</span><span>Map</span>
-    </button>
-    <button class="nav-item" class:active={screen === 'scoreboard'} type="button" onclick={toScoreboard}>
-      <span class="nav-icon">🏆</span><span>Scoreboard</span>
-    </button>
-  </nav>
+  <div class="bottom-nav">
+    <nav class="nav-links" aria-label="Main">
+      <button class="nav-item" class:active={screen === 'list'} type="button" onclick={toTasks}>
+        <span class="nav-icon">🎯</span><span>Tasks</span>
+      </button>
+      <button class="nav-item" class:active={screen === 'feed'} type="button" onclick={toFeed}>
+        <span class="nav-icon">📰</span><span>Feed</span>
+      </button>
+      <button class="nav-item" class:active={screen === 'map'} type="button" onclick={toMap}>
+        <span class="nav-icon">🗺️</span><span>Map</span>
+      </button>
+      <button class="nav-item" class:active={screen === 'scoreboard'} type="button" onclick={toScoreboard}>
+        <span class="nav-icon">🏆</span><span>Scoreboard</span>
+      </button>
+    </nav>
+    {@render reportButton(screen === 'list' ? 'tasks' : screen)}
+  </div>
+{/if}
+
+{#if supabase}
+  <BugReportDialog {supabase} bind:this={reportDialog} />
 {/if}
 
 <style>
@@ -194,5 +223,34 @@
     flex-direction: column;
     min-height: 0;
     padding-bottom: calc(88px + env(safe-area-inset-bottom));
+  }
+
+  .nav-links {
+    flex: 1;
+    display: flex;
+    min-width: 0;
+  }
+
+  .report-footer {
+    text-align: center;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .report-button {
+    min-height: 48px;
+    padding: 4px 12px;
+    background: transparent;
+    color: var(--green);
+    border: 0;
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-decoration: underline;
+  }
+
+  .bottom-nav .report-button {
+    width: 60px;
+    padding-inline: 4px;
+    border-left: 1px solid var(--border);
+    font-size: 0.75rem;
   }
 </style>
