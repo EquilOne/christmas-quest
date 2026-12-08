@@ -5,28 +5,8 @@
     { "join_code": "ELFS", "color": "#2a9d8f", "name": null },
     { "join_code": "BELL", "color": "#e9c46a", "name": null }
   ],
-  "roster": [
-    "Chase K.",
-    "Liz K.",
-    "Sean K.",
-    "Tamra K.",
-    "Kaleb K.",
-    "Kolter K.",
-    "Clair K.",
-    "Dallas O.",
-    "Katy O.",
-    "Alli A.",
-    "Henzley Mae",
-    "Lindsay A.",
-    "Josie Star",
-    "Angela A.",
-    "Naomi A.",
-    "Everest B."
-  ],
-  "pairs": [
-    { "a": "Henzley Mae", "b": "Alli A.", "label": "kid–mom" },
-    { "a": "Josie Star", "b": "Lindsay A.", "label": "kid–mom" }
-  ],
+  "roster": ["Chase K.", "Liz K.", "Katy O.", "Naomi A."],
+  "pairs": [],
   "categories": ["fetch", "landmark", "action"],
   "difficultyPoints": { "easy": 10, "medium": 25, "hard": 50 },
   "allowFreeNames": false
