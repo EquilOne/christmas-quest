@@ -45,10 +45,29 @@
   let team = $state<TeamInfo | null>(null)
   let teamLoadFailed = $state(false)
   let reportDialog = $state<ReturnType<typeof BugReportDialog>>()
+  let viewportHeight = $state(0)
+  let topBarHeight = $state(0)
+  let bottomNavHeight = $state(0)
 
   let hostSetup = $state(false)
 
   const joined = $derived(Boolean(session.teamId && session.personName))
+  const showShell = $derived(joined && team !== null && screen !== 'detail')
+  const pinNav = $derived(bottomNavHeight > 0 && bottomNavHeight <= viewportHeight * 0.4)
+  const pinHeader = $derived(
+    topBarHeight > 0 && topBarHeight + bottomNavHeight <= viewportHeight * 0.45,
+  )
+
+  $effect(() => {
+    if (!showShell) return
+    const root = document.documentElement.style
+    if (pinHeader) root.setProperty('--top-bar-height', `${topBarHeight}px`)
+    if (pinNav) root.setProperty('--bottom-nav-height', `${bottomNavHeight}px`)
+    return () => {
+      root.removeProperty('--top-bar-height')
+      root.removeProperty('--bottom-nav-height')
+    }
+  })
 
   $effect(() => {
     if (!session.teamId || team || teamLoadFailed) return
@@ -144,22 +163,25 @@
   }
 </script>
 
+<svelte:window bind:innerHeight={viewportHeight} />
+
 {#snippet reportButton(reportScreen: BugReportScreen)}
   <button class="report-button" type="button" aria-haspopup="dialog" onclick={(event) => reportBug(reportScreen, event.currentTarget)}>
     Report a bug
   </button>
 {/snippet}
 
-{#if joined && team && screen !== 'detail'}
-  <div class="top-bar">
+{#if showShell}
+  <header class="top-bar" class:pinned={pinHeader} bind:offsetHeight={topBarHeight}>
     <div class="brand">
-      <img class="brand-mark" src="{import.meta.env.BASE_URL}cq_logo.webp" width="30" height="30" alt="" />
-      <span class="brand-name">Christmas Quest</span>
+      <div class="brand-title">
+        <img class="brand-mark" src="{import.meta.env.BASE_URL}cq_logo.webp" width="30" height="30" alt="" />
+        <span class="brand-name">Christmas Quest</span>
+      </div>
       <span class="brand-badge">Dec 23</span>
     </div>
-    <span class="spacer"></span>
     <button class="top-action" type="button" onclick={signOut}>Switch team</button>
-  </div>
+  </header>
 {/if}
 
 {#if ENV_MISSING}
@@ -175,8 +197,12 @@
   </main>
 {:else if !joined}
   {#if hostSetup}
-    <button class="btn btn-secondary" type="button" onclick={exitHostSetup}>← Back to join</button>
-    <Scoreboard supabase={supabase!} setup />
+    <header>
+      <button class="btn btn-secondary" type="button" onclick={exitHostSetup}>← Back to join</button>
+    </header>
+    <main class="screen-body">
+      <Scoreboard supabase={supabase!} setup />
+    </main>
   {:else}
     <Join supabase={supabase!} onjoined={handleJoined} />
     <button class="btn btn-secondary" type="button" onclick={() => (hostSetup = true)}>Host setup</button>
@@ -208,13 +234,15 @@
     onreport={(trigger) => reportBug('task_detail', trigger)}
   />
 {:else if screen === 'feed'}
-  <Feed supabase={supabase!} />
+  <main class="screen-body feed-screen">
+    <Feed supabase={supabase!} />
+  </main>
 {:else if screen === 'scoreboard'}
-  <div class="screen-body">
+  <main class="screen-body">
     <Scoreboard supabase={supabase!} />
-  </div>
+  </main>
 {:else if screen === 'map'}
-  <div class="screen-body">
+  <main class="screen-body">
     {#await import('./screens/Map.svelte')}
       <p class="muted">Loading map…</p>
     {:then { default: MapScreen }}
@@ -222,9 +250,9 @@
     {:catch}
       <p class="error-box">Couldn't load the map. Reload and try again.</p>
     {/await}
-  </div>
+  </main>
 {:else}
-  <div class="screen-body">
+  <main class="screen-body">
     <TaskList
       supabase={supabase!}
       team={team!}
@@ -235,27 +263,27 @@
       onopen={openTask}
       onsignout={signOut}
     />
-  </div>
+  </main>
 {/if}
 
 {#if joined && team && screen !== 'detail'}
-  <div class="bottom-nav">
+  <footer class="bottom-nav" class:pinned={pinNav} bind:offsetHeight={bottomNavHeight}>
     <nav class="nav-links" aria-label="Main">
-      <button class="nav-item" class:active={screen === 'list'} aria-current={screen === 'list' ? 'page' : undefined} type="button" onclick={toTasks}>
+      <button class="nav-item" aria-current={screen === 'list' ? 'page' : undefined} type="button" onclick={toTasks}>
         <TasksIcon class="nav-icon" /><span>Tasks</span>
       </button>
-      <button class="nav-item" class:active={screen === 'feed'} aria-current={screen === 'feed' ? 'page' : undefined} type="button" onclick={toFeed}>
+      <button class="nav-item" aria-current={screen === 'feed' ? 'page' : undefined} type="button" onclick={toFeed}>
         <FeedIcon class="nav-icon" /><span>Feed</span>
       </button>
-      <button class="nav-item" class:active={screen === 'map'} aria-current={screen === 'map' ? 'page' : undefined} type="button" onclick={toMap}>
+      <button class="nav-item" aria-current={screen === 'map' ? 'page' : undefined} type="button" onclick={toMap}>
         <MapIcon class="nav-icon" /><span>Map</span>
       </button>
-      <button class="nav-item" class:active={screen === 'scoreboard'} aria-current={screen === 'scoreboard' ? 'page' : undefined} type="button" onclick={toScoreboard}>
+      <button class="nav-item" aria-current={screen === 'scoreboard' ? 'page' : undefined} type="button" onclick={toScoreboard}>
         <TrophyIcon class="nav-icon" /><span>Scoreboard</span>
       </button>
     </nav>
     {@render reportButton(screen === 'list' ? 'tasks' : screen)}
-  </div>
+  </footer>
 {/if}
 
 {#if supabase}
@@ -269,9 +297,10 @@
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    padding: 24px 16px;
-    padding-top: max(24px, env(safe-area-inset-top));
-    padding-bottom: max(24px, env(safe-area-inset-bottom));
+    padding: max(24px, env(safe-area-inset-top, 0px))
+      max(16px, env(safe-area-inset-right, 0px))
+      max(24px, env(safe-area-inset-bottom, 0px))
+      max(16px, env(safe-area-inset-left, 0px));
   }
 
   .center {
@@ -287,19 +316,16 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding-bottom: calc(84px + env(safe-area-inset-bottom));
   }
 
-  .nav-links {
-    flex: 1;
-    display: flex;
-    min-width: 0;
-    gap: 2px;
+  .feed-screen > :global(header .title-row) {
+    flex-wrap: wrap;
   }
 
   .report-footer {
     text-align: center;
-    padding: 8px 0 max(8px, env(safe-area-inset-bottom));
+    padding: 8px env(safe-area-inset-right, 0px) calc(8px + env(safe-area-inset-bottom, 0px))
+      env(safe-area-inset-left, 0px);
   }
 
   .report-button {
@@ -317,11 +343,11 @@
   }
 
   .bottom-nav .report-button {
-    width: auto;
+    max-inline-size: 100%;
+    margin-inline-start: auto;
     padding: 6px 8px;
     font-size: 0.72rem;
     align-self: center;
-    text-decoration: none;
     border-radius: 12px;
   }
 

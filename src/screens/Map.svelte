@@ -210,6 +210,8 @@
       zoomControl: false,
       attributionControl: true,
     })
+    const resize = new ResizeObserver(() => map?.invalidateSize())
+    resize.observe(mapEl)
     L.control.zoom({ position: 'bottomright' }).addTo(map)
     tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
@@ -229,6 +231,7 @@
     renderLayers()
     startGeolocation()
     return () => {
+      resize.disconnect()
       stopGeolocation()
       tileLayer = null
       userLayer = null
@@ -251,7 +254,9 @@
 
 <div class="map-wrap">
   <div class="map-canvas" bind:this={mapEl} aria-label="Christmas Quest map"></div>
+</div>
 
+<div class="map-status">
   <div class="map-banners">
     {#if connected === false}
       <div class="map-banner">Reconnecting to live updates…</div>
@@ -267,7 +272,7 @@
   </div>
 
   {#if loading}
-    <div class="map-overlay"><p class="muted">Loading map…</p></div>
+    <p class="map-note muted" role="status">Loading map…</p>
   {:else if loadError}
     <div class="map-overlay">
       <p><WarningIcon /> Couldn't load map data.</p>
@@ -295,7 +300,7 @@
       </ul>
     </div>
   {:else if !hasCheckIns}
-    <div class="map-note" role="status">No check-ins yet — they appear as teams submit tasks.</div>
+    <p class="map-note muted" role="status">No check-ins yet — they appear as teams submit tasks.</p>
   {/if}
 </div>
 
@@ -303,7 +308,7 @@
   .map-wrap {
     position: relative;
     flex: 1;
-    min-height: 0;
+    min-height: min(12rem, 50dvh);
     overflow: hidden;
     border-radius: 0;
   }
@@ -323,20 +328,17 @@
   }
 
   .map-banners {
-    position: absolute;
-    top: 8px;
-    left: 0;
-    right: 0;
-    z-index: 800;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 6px;
-    pointer-events: none;
+  }
+
+  .map-banners:has(.map-banner) {
+    padding: 6px 12px;
   }
 
   .map-banner {
-    max-width: calc(100% - 24px);
     background: light-dark(rgb(28 25 23 / 0.85), rgb(5 10 8 / 0.9));
     color: #fff;
     font-size: 0.8rem;
@@ -345,38 +347,22 @@
   }
 
   .map-note {
-    position: absolute;
-    bottom: 64px;
-    left: 50%;
-    transform: translateX(-50%);
-    max-width: calc(100% - 24px);
-    z-index: 800;
-    background: light-dark(rgb(28 25 23 / 0.85), rgb(5 10 8 / 0.9));
-    color: #fff;
+    margin: 0;
     font-size: 0.8rem;
     padding: 6px 12px;
-    border-radius: 999px;
-    pointer-events: none;
+    text-align: center;
   }
 
   .map-overlay {
-    position: absolute;
-    inset: 0;
-    z-index: 900;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
     gap: 8px;
-    background: var(--bg);
+    padding: 12px 16px;
   }
 
-  /* m1: tiles-failed fallback list */
-  .map-overlay.fallback {
-    justify-content: flex-start;
-    padding: 24px 16px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
+  .map-overlay p {
+    margin: 0;
   }
 
   .fallback-list {
@@ -411,7 +397,7 @@
 
   .fallback-list a {
     color: light-dark(#0e7490, #67e8f9);
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     min-height: var(--target-size);
     display: inline-flex;
     align-items: center;

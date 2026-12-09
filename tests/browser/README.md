@@ -1,0 +1,61 @@
+# Browser regression: shell touch reachability + landmark hierarchy (P-1507)
+
+Reproducible browser-level regression for the re-review findings the static
+suite (`tests/shellSizing.test.ts`) cannot cover: computed geometry at 200%
+text on tiny viewports, real touch composition (Chromium), and landmark
+structure on the rendered shell.
+
+The default run uses 320/360/393 × 350px viewports with a 32px root font
+(200% text). It checks that the `.map-wrap` floor computes to
+`min(12rem, 50dvh)`, the canvas stays within 55% of the viewport, and the
+entire empty-state message can be scrolled into view outside the map.
+Tasks and Map must each have one top-level main. The default run checks a
+banner and h1 on Tasks only.
+
+Chromium uses CDP touch swipes to pan Leaflet without scrolling the page,
+then swipes outside the map to reach the nav and return to the top bar.
+Firefox verifies Leaflet pan with mouse drags and nav reachability with
+programmatic scrolling, not TouchEvents.
+
+`--landmarks` checks Tasks, Task Detail, Feed, Map, Scoreboard, Join and
+standalone Host Setup across 10 viewport, font and theme combinations per
+engine. Each view must have one top-level main, with an h1 except on Map and
+a banner except on Join. Host Setup must have exactly one main and one banner.
+Chromium also checks native AX counts for main and banner.
+
+## Requirements
+
+- The fixture build and a Playwright module resolvable by the harness.
+  For a global install (`npm i -g playwright`), set
+  `export PLAYWRIGHT_PATH="$(npm root -g)/playwright/index.mjs"`.
+  The harness does not search global npm modules automatically.
+- Chromium: system binary at `/usr/bin/chromium` (or bundle via
+  `npx playwright install chromium` and drop the `executablePath`).
+- Firefox: Playwright's bundled browser (`npx playwright install firefox`).
+- Supabase JS client and Leaflet are repo dependencies (already installed).
+
+## Run
+
+```sh
+# 1. Fixture build — the harness intercepts this URL (and mocks the REST
+#    tables, realtime websocket, and OSM tiles):
+VITE_SUPABASE_URL=http://127.0.0.1:46150 \
+VITE_SUPABASE_PUBLISHABLE_KEY=fixture-anon-key \
+pnpm build
+
+# 2. Run the checks (default: chromium, then firefox):
+node tests/browser/shell-touch-regression.mjs
+node tests/browser/shell-touch-regression.mjs --browser chromium
+node tests/browser/shell-touch-regression.mjs --landmarks
+
+# Inject a later equal-specificity `.map-wrap { min-height: 0 }`:
+node tests/browser/shell-touch-regression.mjs --mutate --expect-fail
+
+# Unrelated failure: no map and no CSS. This invocation must exit 1:
+node tests/browser/shell-touch-regression.mjs --mutate --expect-fail --no-map-no-css
+```
+
+The mutation spot-check runs at 320 × 350px and exits 0 only if the injected
+rule changes the computed map floor from the expected 175px to 0px on every
+requested browser. Unrelated failures and browser launch failures exit
+nonzero. These checks are manual and are not part of `pnpm test`.

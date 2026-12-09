@@ -1,75 +1,62 @@
 :root {
-  /* Design tokens — light/dark via light-dark() (Modern Web Guidance: dark-mode).
-     Fallback: prefers-color-scheme media query below for browsers without
-     light-dark() support. */
-  --green: light-dark(#14532d, #22c55e);
-  --green-dark: light-dark(#0f3d22, #16a34a);
-  --green-ink: light-dark(#ffffff, #05240f);
-  --red: light-dark(#b91c1c, #ef4444);
-  --gold: light-dark(#92600a, #f59e0b);
-  --gold-soft: light-dark(#fef3c7, #422006);
-  --bg: light-dark(#f6f4ee, #0a0f0d);
-  --card: light-dark(#ffffff, #141c19);
-  --card-soft: light-dark(#f1ede5, #1a2420);
-  --text: light-dark(#1c1917, #f5f5f4);
-  --muted: light-dark(#57534e, #a8a29e);
-  --border: light-dark(#e7e5e4, #2f3b37);
-  --danger-bg: light-dark(#fef2f2, #3f1d1d);
-  --danger-text: light-dark(#991b1b, #fca5a5);
-  --success-bg: light-dark(#dcfce7, #052e16);
-  --success-text: light-dark(#166534, #86efac);
-  --warn-bg: light-dark(#fef3c7, #422006);
-  --warn-text: light-dark(#92400e, #fcd34d);
+  --green: #14532d;
+  --green-dark: #0f3d22;
+  --green-ink: #ffffff;
+  --red: #b91c1c;
+  --gold: #92600a;
+  --gold-soft: #fef3c7;
+  --bg: #f6f4ee;
+  --card: #ffffff;
+  --card-soft: #f1ede5;
+  --bar-bg: rgb(255 255 255 / 0.98);
+  --text: #1c1917;
+  --muted: #57534e;
+  --border: #e7e5e4;
+  --danger-bg: #fef2f2;
+  --danger-text: #991b1b;
+  --success-bg: #dcfce7;
+  --success-text: #166534;
+  --warn-bg: #fef3c7;
+  --warn-text: #92400e;
+  --disabled-bg: #a8b5ac;
+  --disabled-text: #ffffff;
+  --focus-ring: #b45309;
+  --shadow-sm: 0 1px 2px rgb(28 25 23 / 0.06);
+  --shadow-md: 0 4px 16px rgb(28 25 23 / 0.08);
+  --shadow-nav: 0 -2px 18px rgb(28 25 23 / 0.1);
   --radius: 16px;
   --radius-sm: 12px;
-  --shadow-sm: light-dark(0 1px 2px rgb(28 25 23 / 0.06), 0 1px 2px rgb(0 0 0 / 0.4));
-  --shadow-md: light-dark(0 4px 16px rgb(28 25 23 / 0.08), 0 4px 18px rgb(0 0 0 / 0.45));
-  --shadow-nav: light-dark(0 -2px 18px rgb(28 25 23 / 0.1), 0 -2px 18px rgb(0 0 0 / 0.5));
-  --focus-ring: light-dark(#b45309, #fbbf24);
-
-  /* MANDATORY: viewport-wide theming (color-scheme on :root, not body). */
+  --target-size: 44px;
   color-scheme: light dark;
 }
 
-/* Fallback for browsers without light-dark(): swap tokens by scheme. */
-@supports not (color: light-dark(white, black)) {
+@media (prefers-color-scheme: dark) {
   :root {
-    --green: #14532d;
-    --green-dark: #0f3d22;
-    --green-ink: #ffffff;
-    --gold: #92600a;
-    --bg: #f6f4ee;
-    --card: #ffffff;
-    --card-soft: #f1ede5;
-    --text: #1c1917;
-    --muted: #57534e;
-    --border: #e7e5e4;
-    --danger-bg: #fef2f2;
-    --danger-text: #991b1b;
-    --success-bg: #dcfce7;
-    --success-text: #166534;
-    --warn-bg: #fef3c7;
-    --warn-text: #92400e;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --green: #22c55e;
-      --green-dark: #16a34a;
-      --green-ink: #05240f;
-      --gold: #f59e0b;
-      --bg: #0a0f0d;
-      --card: #141c19;
-      --card-soft: #1a2420;
-      --text: #f5f5f4;
-      --muted: #a8a29e;
-      --border: #2f3b37;
-      --danger-bg: #3f1d1d;
-      --danger-text: #fca5a5;
-      --success-bg: #052e16;
-      --success-text: #86efac;
-      --warn-bg: #422006;
-      --warn-text: #fcd34d;
-    }
+    --green: #22c55e;
+    --green-dark: #16a34a;
+    --green-ink: #05240f;
+    --red: #ef4444;
+    --gold: #f59e0b;
+    --gold-soft: #422006;
+    --bg: #0a0f0d;
+    --card: #141c19;
+    --card-soft: #1a2420;
+    --bar-bg: rgb(20 28 25 / 0.98);
+    --text: #f5f5f4;
+    --muted: #a8a29e;
+    --border: #2f3b37;
+    --danger-bg: #3f1d1d;
+    --danger-text: #fca5a5;
+    --success-bg: #052e16;
+    --success-text: #86efac;
+    --warn-bg: #422006;
+    --warn-text: #fcd34d;
+    --disabled-bg: #374151;
+    --disabled-text: #d1d5db;
+    --focus-ring: #fbbf24;
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-md: 0 4px 18px rgb(0 0 0 / 0.45);
+    --shadow-nav: 0 -2px 18px rgb(0 0 0 / 0.5);
   }
 }
 
@@ -84,8 +71,8 @@ body {
 }
 
 html {
-  /* Keep focused content clear of the fixed bottom nav (WCAG 2.4.11). */
-  scroll-padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-top: calc(var(--top-bar-height, 0px) + 5px);
+  scroll-padding-bottom: calc(var(--bottom-nav-height, 0px) + 5px);
   /* Respect OS text scaling; rem-based layout follows the user's setting. */
   -webkit-text-size-adjust: 100%;
 }
@@ -113,6 +100,7 @@ body {
 #app {
   max-width: 36rem;
   margin: 0 auto;
+  min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -172,10 +160,19 @@ textarea {
 }
 
 /* Visible focus everywhere (Modern Web Guidance: accessibility). */
-:focus-visible {
+:focus-visible,
+dialog[aria-labelledby='report-heading'] :is(input, textarea):focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
-  border-radius: 4px;
+}
+
+@supports not selector(:focus-visible) {
+  :focus,
+  dialog[aria-labelledby='report-heading'] input:focus,
+  dialog[aria-labelledby='report-heading'] textarea:focus {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -188,23 +185,13 @@ textarea {
   }
 }
 
-/* Touch targets: >=44px on coarse pointers (Modern Web Guidance: form-factor). */
-:root {
-  --target-size: 44px;
-}
-
-@media (pointer: coarse) {
-  :root {
-    --target-size: 44px;
-  }
-}
-
 .btn {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
   width: 100%;
+  min-width: var(--target-size);
   min-height: 52px;
   padding: 0.75rem 1.25rem;
   border: none;
@@ -219,7 +206,6 @@ textarea {
     border-color 0.15s ease,
     box-shadow 0.15s ease;
   box-shadow: var(--shadow-sm);
-  min-block-size: var(--target-size);
 }
 
 .btn:hover {
@@ -244,8 +230,8 @@ textarea {
 }
 
 .btn-primary:disabled {
-  background: light-dark(#a8b5ac, #374151);
-  color: light-dark(#ffffff, #d1d5db);
+  background: var(--disabled-bg);
+  color: var(--disabled-text);
 }
 
 .btn-secondary {
@@ -265,7 +251,6 @@ textarea {
 .btn-sm {
   width: auto;
   min-height: var(--target-size);
-  min-block-size: var(--target-size);
   padding: 0 0.9rem;
   font-size: 0.92rem;
   border-radius: 10px;
@@ -332,37 +317,33 @@ textarea {
   border-color: var(--danger-text);
 }
 
-/* Bottom nav shell — thumb-reachable, persistent except on task detail.
-   Instagram-style tab bar: flat hairline top, icon + short label. */
 .bottom-nav {
-  position: fixed;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(100%, 36rem);
   display: flex;
-  background: light-dark(rgb(255 255 255 / 0.98), rgb(20 28 25 / 0.98));
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  background: var(--bar-bg);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-top: 1px solid var(--border);
   box-shadow: var(--shadow-nav);
-  padding-top: 4px;
-  padding-bottom: max(4px, env(safe-area-inset-bottom));
-  padding-inline: max(8px, env(safe-area-inset-left));
-  padding-right: max(8px, env(safe-area-inset-right));
+  padding: 6px calc(8px + env(safe-area-inset-right, 0px))
+    calc(6px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px));
   z-index: 20;
 }
 
-@media (min-width: 960px) {
-  .bottom-nav {
-    width: min(100%, 72rem);
-  }
+.nav-links {
+  flex: 1 1 18.25rem;
+  min-inline-size: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .nav-item {
-  flex: 1;
-  min-height: 56px;
-  min-block-size: var(--target-size);
+  flex: 1 1 auto;
+  min-inline-size: min(100%, max(var(--target-size), 4rem));
+  max-inline-size: 100%;
+  min-block-size: 56px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -375,6 +356,7 @@ textarea {
   color: var(--muted);
   font-size: 0.78rem;
   font-weight: 700;
+  line-height: 1.2;
   transition:
     color 0.15s ease,
     background-color 0.15s ease;
@@ -384,14 +366,18 @@ textarea {
   color: var(--text);
 }
 
-.nav-item.active,
 .nav-item[aria-current='page'] {
   color: var(--green);
 }
 
-.nav-item.active .nav-icon,
-.nav-item[aria-current='page'] .nav-icon {
-  transform: none;
+.nav-item span {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.nav-item[aria-current='page'] span {
+  text-decoration: underline 2px;
+  text-underline-offset: 0.16em;
 }
 
 .nav-icon {
@@ -399,27 +385,43 @@ textarea {
   line-height: 1;
 }
 
-/* Top app bar — flat surface with hairline, sticky under the safe area.
-   Screens keep their own headers; this is the persistent brand row. */
 .top-bar {
-  position: sticky;
-  top: 0;
   z-index: 30;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
   padding:
-    max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px
-    max(16px, env(safe-area-inset-left));
-  background: light-dark(rgb(255 255 255 / 0.98), rgb(20 28 25 / 0.98));
+    calc(8px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px))
+    8px calc(16px + env(safe-area-inset-left, 0px));
+  background: var(--bar-bg);
   border-bottom: 1px solid var(--border);
 }
 
+.top-bar.pinned {
+  position: sticky;
+  top: 0;
+}
+
+.bottom-nav.pinned {
+  position: sticky;
+  bottom: 0;
+}
+
 .brand {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.brand-title {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 0;
+  min-inline-size: 0;
 }
 
 .brand-mark {
@@ -430,26 +432,24 @@ textarea {
   font-weight: 800;
   font-size: 1.05rem;
   letter-spacing: -0.01em;
-  white-space: nowrap;
+  line-height: 1.2;
 }
 
 .brand-badge {
   font-size: 0.72rem;
   font-weight: 800;
+  line-height: 1.2;
   letter-spacing: 0.04em;
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--card-soft);
   color: var(--muted);
-  white-space: nowrap;
-}
-
-.top-bar .spacer {
-  flex: 1;
 }
 
 .top-action {
+  margin-inline-start: auto;
+  max-inline-size: 100%;
   min-width: var(--target-size);
   min-height: var(--target-size);
   border-radius: 999px;
@@ -459,6 +459,17 @@ textarea {
   font-size: 0.8rem;
   font-weight: 700;
   padding: 0 12px;
+}
+
+@media (forced-colors: active) {
+  :root {
+    --focus-ring: Highlight;
+  }
+
+  .top-bar,
+  .bottom-nav {
+    border-color: CanvasText;
+  }
 }
 
 /* Team avatar — flat circle in the team color with an initial,
