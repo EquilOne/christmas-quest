@@ -38,7 +38,7 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 ### Media pipeline
 
 - Photos are compressed client-side via canvas (JPEG output; HEIC is converted to JPEG as a side effect) — photos are never size-rejected
-- Videos can be captured in-app (`getUserMedia` + `MediaRecorder`, MP4-first mime chain, 60s wall-clock capture cap, `src/lib/capture.ts` + `src/screens/VideoCapture.svelte`) with a bounded head/tail trim before posting; takes longer than 30s are mandatory-trimmed — the post button stays locked ("Trim to 30s to post") until the clip fits the output cap; browsers without MediaRecorder (notably Firefox Android, some in-app browsers) fall back to the OS camera via `<input capture>`
+- Videos can be captured in-app (`getUserMedia` + `MediaRecorder`, MP4-first mime chain, 60s wall-clock cap from the Record tap, `src/lib/capture.ts` + `src/screens/VideoCapture.svelte`) with a bounded head/tail trim before posting; takes longer than 30s must be trimmed. The fallback video picker lets the browser offer the camera or gallery.
 - Videos are checked for ≤30s duration and a 50 MB size cap (`MAX_VIDEO_BYTES`) pre-upload; oversized uploads are rejected client-side (the capture flow only delivers ≤30s clips — longer takes are trimmed first, and a full 60s take at 2 Mbps stays ≈15 MB — so captured takes skip the duration read, whose metadata iOS can mis-report)
 - Video uploads use resumable tus uploads (`tus-js-client`, Supabase's `/storage/v1/upload/resumable` endpoint), so an interrupted upload resumes instead of restarting
 - Storage bucket size caps act as a server-side backstop
@@ -115,8 +115,8 @@ Deploy: `mise run deploy` (build + gh-pages to GitHub Pages). Typecheck with `pn
 - `src/` — screens and lib (Svelte components, client logic); `src/screens/host/` holds the host panel sections
 - `supabase/` — migrations, seed data, and Edge Functions (`host-op`, `frostbyte`)
 - `config/` — event data file (`game.json`) — roster, pairs, teams, categories, optionally tasks
-- `scripts/` — `seed-game.mjs` (seeds game data) and `run-bug-report-tests.mjs` (bug-report test runner)
-- `tests/` — test suites (e.g. `bugReports.test.ts`)
+- `scripts/`: `seed-game.mjs` seeds game data; `run-tests.mjs` runs all suites via `pnpm test`; `run-bug-report-tests.mjs` runs only the bug-report suite
+- `tests/`: `bugReports.test.ts` covers bug reporting; `capture.test.ts` covers video capture and trimming rules
 - `docs/` — `DEPLOYMENT.md` (deployment details, including Edge Function secrets)
 
 Agent-facing conventions live in `AGENTS.md`.

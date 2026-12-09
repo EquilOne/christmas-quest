@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "node scripts/run-tests.mjs",
     "preview": "vite preview",
     "deploy": "QUEST_DEPLOY=1 vite build && gh-pages -d dist --nojekyll"
   },
