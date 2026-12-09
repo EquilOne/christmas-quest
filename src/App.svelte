@@ -188,8 +188,12 @@
   </main>
 {:else if !joined}
   {#if hostSetup}
-    <button class="btn btn-secondary" type="button" onclick={exitHostSetup}>← Back to join</button>
-    <Scoreboard supabase={supabase!} setup />
+    <header>
+      <button class="btn btn-secondary" type="button" onclick={exitHostSetup}>← Back to join</button>
+    </header>
+    <main class="screen-body">
+      <Scoreboard supabase={supabase!} setup />
+    </main>
   {:else}
     <Join supabase={supabase!} onjoined={handleJoined} />
     <button class="btn btn-secondary" type="button" onclick={() => (hostSetup = true)}>Host setup</button>
@@ -229,7 +233,7 @@
     <Scoreboard supabase={supabase!} />
   </main>
 {:else if screen === 'map'}
-  <main class="screen-body screen-body-map">
+  <main class="screen-body">
     {#await import('./screens/Map.svelte')}
       <p class="muted">Loading map…</p>
     {:then { default: MapScreen }}
@@ -303,16 +307,6 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-  }
-
-  /* Map needs a real viewport: with wrapped shell bars left in flow the
-     flex body collapses to 0; the rem floor (scales with text size) keeps
-     it renderable. The dvh half-cap guarantees non-map page area always
-     exists alongside the map, so a touch pan on the map can never strand
-     the page scroll or the shell bars — a touch anywhere else scrolls.
-     (Leaflet's own touch-action keeps pinch/pan working on the map.) */
-  .screen-body-map {
-    min-height: min(12rem, 50dvh);
   }
 
   .feed-screen > :global(header .title-row) {

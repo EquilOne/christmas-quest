@@ -10,10 +10,10 @@
 //    touch pan on the map can never strand the page scroll or the bars.
 // 2. Landmark hierarchy: the shell renders one <main> per view at the shell
 //    level (the .screen-body wrappers); screens render no <main> of their
-//    own, so no main is nested inside sectioning/landmark content. Only the
-//    shell top bar may be a banner: screen-local <header>s inside the shell
-//    <main> are non-banner (ARIA in HTML: header is banner only outside
-//    article/aside/main/nav/section). Heading semantics (h1) are untouched.
+//    own, so no main is nested inside sectioning/landmark content. The
+//    app bar and the standalone Host Setup header are separate banners
+//    on mutually exclusive views. Screen-local headers inside main are
+//    non-banner. Heading semantics (h1) are untouched.
 //    The concrete role a browser assigns a non-banner header is
 //    engine-dependent (newer Chromium AX drafts report `sectionheader`) and
 //    is not asserted here.
@@ -43,28 +43,14 @@ const repoRoot = (() => {
 
 const app = await readFile(resolve(repoRoot, 'src/App.svelte'), 'utf8')
 const appCss = await readFile(resolve(repoRoot, 'src/app.css'), 'utf8')
+const map = await readFile(resolve(repoRoot, 'src/screens/Map.svelte'), 'utf8')
 
-test('map screen body has a dvh-capped rem floor (0px collapse + touch scroll-trap regression)', async () => {
-  // The map branch is the only screen body with the dedicated modifier.
-  assert.match(app, /<main class="screen-body screen-body-map">/)
-  const style = app.slice(app.indexOf('<style>'))
-  // Base rule still flex-collapses (min-height: 0) and is overridden by the
-  // later map rule; rem units survive 200% text scaling, the dvh term caps
-  // the map so non-map scroll area always exists around it.
-  const bodyRules = [...app.matchAll(/(^|\n)\s*\.screen-body \{[^}]*\}/g)]
-  assert.equal(
-    bodyRules.length,
-    1,
-    'exactly one .screen-body block allowed — a later equal-specificity repeat could re-collapse the map body',
-  )
-  assert.match(style, /\.screen-body \{[^}]*min-height: 0;/)
-  const mapRule = style.match(/\.screen-body-map \{([^}]*)\}/)
-  assert.ok(mapRule, '.screen-body-map rule missing')
-  assert.match(mapRule[1], /min-height: min\(12rem, 50dvh\);/)
-  assert.ok(
-    style.indexOf('.screen-body-map') > style.indexOf('.screen-body {'),
-    '.screen-body-map must follow .screen-body to win the cascade',
-  )
+test('map surface has a dvh-capped rem floor and the empty state is outside it', () => {
+  const mapRules = [...map.matchAll(/(^|\n)\s*\.map-wrap \{([^}]*)\}/g)]
+  assert.equal(mapRules.length, 1)
+  assert.match(mapRules[0][2], /min-height: min\(12rem, 50dvh\);/)
+  assert.match(map, /<div class="map-wrap">\s*<div class="map-canvas" [^>]*><\/div>\s*<\/div>/)
+  assert.match(map, /<p class="map-note muted" role="status">No check-ins yet/)
 })
 
 test('shell clearance variables are set and consumed for scroll padding', () => {
@@ -75,16 +61,15 @@ test('shell clearance variables are set and consumed for scroll padding', () => 
   assert.match(appCss, /scroll-padding-bottom: calc\(var\(--bottom-nav-height, 0px\)/)
 })
 
-test('exactly one shell main per view; only the top bar may be a banner', async () => {
-  // The top bar is the app shell's only direct <header>.
-  assert.equal([...app.matchAll(/<header\b/g)].length, 1)
+test('shell views and standalone host setup have one main and one banner', async () => {
+  assert.equal([...app.matchAll(/<header\b/g)].length, 2)
   assert.match(app, /<header class="top-bar"/)
-  // All four shell screen bodies (tasks, feed, map, scoreboard) are wrapped
-  // in one shell-level <main>, so no view nests a main inside sectioning
-  // content and screen-local <header>s inside it stay non-banner (their
-  // concrete role is engine-dependent; not asserted here).
+  assert.match(
+    app,
+    /\{#if hostSetup\}\s*<header>[\s\S]*?<\/header>\s*<main class="screen-body">\s*<Scoreboard [^>]* setup \/>\s*<\/main>\s*\{:else\}/,
+  )
   const wrappers = [...app.matchAll(/<(section|main|div)\s+class="screen-body/g)]
-  assert.equal(wrappers.length, 4)
+  assert.equal(wrappers.length, 5)
   assert.ok(wrappers.every(([, el]) => el === 'main'), 'every screen body must be the shell <main>')
   assert.equal([...app.matchAll(/<section\s+class="screen-body/g)].length, 0)
   // The shell main hosts the screens' own content shells, which are <div>s

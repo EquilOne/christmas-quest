@@ -1,34 +1,12 @@
-// Browser-level regression for the P-1507 re-review findings (branch
-// p-1507-mobile-shell) — see tests/browser/README.md for prerequisites.
-//
-//   node tests/browser/shell-touch-regression.mjs
-//   node tests/browser/shell-touch-regression.mjs --browser chromium
-//   node tests/browser/shell-touch-regression.mjs --mutate --expect-fail
-//
-// Serves ./dist (fixture build), mocks Supabase REST + realtime + OSM tiles,
-// and asserts per viewport (320/360/393 × 350 @ 32px root font):
-//   1. landmark hierarchy: one <main>, none nested in section/main, one
-//      banner (role selector; Chromium AX tree too), h1 per screen
-//   2. the map floor applies: .screen-body-map min-height ===
-//      min(12rem, 50dvh) and the map canvas never exceeds ~55% of the
-//      viewport, so a non-map touch surface always exists
-//   3. touch-drag from mid-map pans the Leaflet map; a follow-up drag over
-//      non-map content scrolls the page and reveals the bottom nav
-//      (Chromium: real compositor touch via CDP; Firefox: geometry +
-//      mouse-drag pan + programmatic scroll reachability — see README)
-// With --mutate, a later equal-specificity `.screen-body { min-height: 0 }`
-// (repeating Svelte's scoping class) is injected into the served CSS, and
-// --expect-fail turns the run into the mutation spot-check (exit 0 iff at
-// least one assertion fails).
 import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { existsSync, globSync } from 'node:fs'
-import { extname, join, resolve, dirname } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { extname, join, resolve, dirname, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import os from 'node:os'
 
 const repoRoot = (() => {
-  let dir = dirname(new URL(import.meta.url).pathname)
+  let dir = dirname(fileURLToPath(import.meta.url))
   while (dir !== dirname(dir) && !existsSync(join(dir, 'package.json'))) {
     dir = dirname(dir)
   }
@@ -39,11 +17,17 @@ const repoRoot = (() => {
 const args = process.argv.slice(2)
 const mutate = args.includes('--mutate')
 const expectFail = args.includes('--expect-fail')
-if (mutate && !expectFail) {
-  console.error('--mutate requires --expect-fail (the injected rule must fail the harness)')
+const landmarks = args.includes('--landmarks')
+const negativeFixture = args.includes('--no-map-no-css')
+if (mutate !== expectFail || (mutate && landmarks) || (negativeFixture && !mutate)) {
+  console.error('Use --mutate and --expect-fail together, optionally with --no-map-no-css, and without --landmarks')
   process.exit(1)
 }
 const browserFilter = args.includes('--browser') ? args[args.indexOf('--browser') + 1] : null
+if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) {
+  console.error('--browser requires chromium or firefox')
+  process.exit(1)
+}
 
 async function loadPlaywright() {
   if (process.env.PLAYWRIGHT_PATH) {
@@ -66,7 +50,7 @@ async function loadPlaywright() {
 
 const { chromium, firefox } = await loadPlaywright()
 
-const dist = resolve(repoRoot, 'dist')
+const dist = resolve(await realpath(repoRoot), negativeFixture ? 'tests/browser/fixtures/no-map-no-css' : 'dist')
 if (!existsSync(join(dist, 'index.html'))) {
   console.error('dist/index.html missing — build first (README: fixture-env pnpm build)')
   process.exit(1)
@@ -98,24 +82,24 @@ const pixel = Buffer.from(
 )
 
 function mutateCss(bytes) {
-  // Svelte scopes component styles (.screen-body.svelte-hash), so the
-  // injected rule repeats the scoping class to stay equal-specificity.
-  const scoped = [...bytes.toString().matchAll(/\.screen-body(\.[a-zA-Z][\w-]*)/g)].map((m) =>
-    m[0].replace(/\\/g, ''),
-  )
-  const selectors = scoped.length > 0 ? scoped : ['.screen-body']
-  return Buffer.concat([bytes, Buffer.from('\n' + selectors.map((s) => `${s}{min-height:0}`).join('\n') + '\n')])
+  const rule = bytes.toString().match(/(\.map-wrap\.svelte-[\w-]+)\s*\{[^}]*min-height:\s*min\(12rem,\s*50dvh\)/)
+  return rule ? Buffer.concat([bytes, Buffer.from(`\n${rule[1]}{min-height:0;--shell-floor-mutated:1}\n`)]) : bytes
 }
 
 const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname
-    const file = resolve(join(dist, path === '/' ? 'index.html' : path.slice(1)))
-    if (!file.startsWith(dist + '/')) {
+    const file = resolve(dist, path === '/' ? 'index.html' : path.slice(1))
+    if (!file.startsWith(dist + sep)) {
       res.writeHead(400).end()
       return
     }
-    const bytes = await readFile(file)
+    const canonicalFile = await realpath(file)
+    if (!canonicalFile.startsWith(dist + sep)) {
+      res.writeHead(400).end()
+      return
+    }
+    const bytes = await readFile(canonicalFile)
     const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp' }[
       extname(file)
     ]
@@ -129,13 +113,19 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const origin = `http://127.0.0.1:${server.address().port}`
 const SUPABASE_ORIGIN = 'http://127.0.0.1:46150' // baked into the fixture build
 
-const widths = mutate && expectFail ? [320] : [320, 360, 393]
+const widths = mutate ? [320] : [320, 360, 393]
 const viewportHeight = 350
+const landmarkMatrix = [
+  [320, 720, 16, 'light'], [320, 720, 32, 'dark'], [360, 720, 16, 'light'], [393, 840, 16, 'dark'],
+  [384, 800, 16, 'dark'], [412, 840, 16, 'light'], [412, 840, 32, 'light'], [1280, 800, 16, 'dark'],
+  [320, 500, 32, 'light'], [320, 350, 32, 'light'],
+]
 
 const state = (page) =>
   page.evaluate(() => {
     const rect = (el) => el.getBoundingClientRect().toJSON()
-    const body = document.querySelector('.screen-body-map')
+    const wrap = document.querySelector('.map-wrap')
+    const style = wrap ? getComputedStyle(wrap) : null
     const canvas = document.querySelector('.map-canvas')
     const pane = document.querySelector('.leaflet-map-pane')
     const footer = document.querySelector('.bottom-nav')
@@ -144,18 +134,25 @@ const state = (page) =>
       y: scrollY,
       max: document.documentElement.scrollHeight - innerHeight,
       rootFont: parseFloat(getComputedStyle(document.documentElement).fontSize),
-      mapMin: body ? parseFloat(getComputedStyle(body).minHeight) : null,
+      mapMin: style ? parseFloat(style.minHeight) : null,
+      floorMutated: style?.getPropertyValue('--shell-floor-mutated').trim() === '1',
       map: canvas ? rect(canvas) : null,
       pane: pane ? getComputedStyle(pane).transform : null,
       footer: footer ? rect(footer) : null,
       bar: bar ? rect(bar) : null,
-      mainCount: document.querySelectorAll('main').length,
-      nestedMain: document.querySelectorAll('section main, main main').length,
     }
   })
 
 function check(name, value) {
   if (!value) throw new Error(name)
+}
+
+class MapFloorMismatch extends Error {
+  constructor({ mapMin, floorMutated }, expected, width) {
+    super(`map floor min(12rem,50dvh) (${width}): ${mapMin} vs ${expected}`)
+    this.actual = mapMin
+    this.mutated = floorMutated
+  }
 }
 
 // Chromium only: real compositor touch via CDP.
@@ -183,14 +180,16 @@ async function mouseSwipe(page, x, start, end) {
   await page.mouse.up()
 }
 
-async function runViewport(browserType, browser, w) {
+async function openFixture(browserType, browser, width, height, rootFont, colorScheme) {
   const context = await browser.newContext({
-    viewport: { width: w, height: viewportHeight },
+    viewport: { width, height },
     isMobile: browserType === 'chromium',
     hasTouch: true,
+    colorScheme,
     permissions: ['geolocation'],
     geolocation: { latitude: 47.6062, longitude: -122.3321, accuracy: 12 },
   })
+  context.setDefaultTimeout(10_000)
   await context.route('**/*', async (route) => {
     const req = route.request()
     const u = new URL(req.url())
@@ -237,60 +236,107 @@ async function runViewport(browserType, browser, w) {
   })
 
   const page = await context.newPage()
-  await page.addInitScript((t) => {
+  await page.addInitScript(({ team: t, rootFont }) => {
     localStorage.setItem('csh-session', JSON.stringify({ teamId: t.id, teamCode: t.join_code, personName: 'Fixture Player' }))
     document.addEventListener('DOMContentLoaded', () => {
-      document.documentElement.style.fontSize = '32px' // 200% text
+      document.documentElement.style.fontSize = `${rootFont}px`
     })
-  }, team)
+  }, { team, rootFont })
   await page.goto(origin)
   await page.locator('.task-open').last().waitFor()
-  const h1 = await page.locator('h1').first().textContent()
-  check(`tasks h1 present (${w})`, h1 && h1.trim().length > 0)
-
   const cdp = browserType === 'chromium' ? await context.newCDPSession(page) : null
+  return { context, page, cdp }
+}
 
-  // Landmarks on the tasks screen (one shell main, screen-local header
-  // non-banner, top bar as the only banner).
-  {
-    const s = await state(page)
-    check(`one main (${w})`, s.mainCount === 1)
-    check(`no nested/section main (${w})`, s.nestedMain === 0)
-    check(`one banner (${w})`, (await page.getByRole('banner').count()) === 1)
-    if (cdp) {
-      const { nodes } = await cdp.send('Accessibility.getFullAXTree')
-      const banners = nodes.filter((n) => !n.ignored && n.role?.value === 'banner').length
-      check(`chromium AX banners (${w})`, banners === 1)
+async function auditMain(page, label) {
+  check(`${label}: one main`, (await page.getByRole('main').count()) === 1)
+  check(`${label}: one top-level main`, await page.evaluate(() =>
+    document.querySelectorAll('main').length === 1 && Boolean(document.querySelector('#app > main')),
+  ))
+}
+
+async function auditLandmarks(page, cdp, label, heading, banners = 1) {
+  await auditMain(page, label)
+  if (heading) await page.getByRole('heading', { level: 1, name: heading, exact: true }).waitFor()
+  const headings = await page.getByRole('heading', { level: 1 }).count()
+  check(`${label}: ${heading ? 'one' : 'no'} h1`, headings === (heading ? 1 : 0))
+  check(`${label}: expected ${banners} banner(s)`, (await page.getByRole('banner').count()) === banners)
+  if (cdp) {
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree')
+    const nativeCount = (role) => nodes.filter((n) => !n.ignored && n.role?.value === role).length
+    check(`${label}: Chromium AX main`, nativeCount('main') === 1)
+    check(`${label}: Chromium AX banners`, nativeCount('banner') === banners)
+  }
+}
+
+async function runLandmarks(browserType, browser, w, h, font, theme) {
+  const { context, page, cdp } = await openFixture(browserType, browser, w, h, font, theme)
+  const label = `${w}x${h} ${font}px ${theme}`
+  try {
+    const audit = (view, heading, banners) => auditLandmarks(page, cdp, `${view} (${label})`, heading, banners)
+    await audit('Tasks', 'Fixture Team')
+    await page.locator('.task-open').first().click()
+    await audit('Task Detail', 'Task 01')
+    await page.getByRole('button', { name: '← Back to tasks' }).click()
+    for (const view of ['Feed', 'Map', 'Scoreboard']) {
+      await page.getByRole('button', { name: view, exact: true }).click()
+      if (view === 'Map') await page.locator('.map-canvas.leaflet-container').waitFor()
+      await audit(view, view === 'Map' ? null : view)
     }
+    await page.getByRole('button', { name: 'Switch team', exact: true }).click()
+    await audit('Join', 'Christmas Quest', 0)
+    await page.getByRole('button', { name: 'Host setup', exact: true }).click()
+    await audit('Host Setup', 'Scoreboard')
+    return `${label} 7 views; Host Setup main=1 banner=1`
+  } finally {
+    await context.close()
   }
+}
 
+async function runViewport(browserType, browser, w) {
+  const { context, page, cdp } = await openFixture(browserType, browser, w, viewportHeight, 32, 'light')
+  await auditLandmarks(page, cdp, `Tasks (${w})`, 'Fixture Team')
   await page.getByRole('button', { name: 'Map', exact: true }).click()
-  await page.locator('.screen-body-map').waitFor({ state: 'attached' })
-  await page.waitForTimeout(100)
+  await page.locator('.map-canvas.leaflet-container').waitFor({ state: 'attached' })
+  await auditMain(page, `Map (${w})`)
 
-  // Landmarks + floor on the map screen (before the lazy map bundle, so the
-  // mutation spot-check fails on the floor, not on a load timeout).
-  {
-    const s = await state(page)
-    check(`one main on map (${w})`, s.mainCount === 1)
-    check(`no nested main on map (${w})`, s.nestedMain === 0)
-    const expected = Math.min(12 * s.rootFont, 0.5 * viewportHeight)
-    check(
-      `map floor min(12rem,50dvh) (${w}): ${s.mapMin} vs ${expected}`,
-      s.mapMin !== null && Math.abs(s.mapMin - expected) <= 1 && s.mapMin > 0,
-    )
+  const geometry = await state(page)
+  check(`root font is 32px (${w})`, geometry.rootFont === 32)
+  const expected = Math.min(12 * geometry.rootFont, 0.5 * viewportHeight)
+  if (geometry.mapMin === null || !Number.isFinite(geometry.mapMin) || Math.abs(geometry.mapMin - expected) > 1) {
+    throw new MapFloorMismatch(geometry, expected, w)
   }
-
-  await page.locator('.map-canvas.leaflet-container').waitFor()
-  await page.waitForTimeout(500)
+  if (mutate) {
+    await context.close()
+    return `w=${w} floor=${geometry.mapMin}px`
+  }
 
   // Rendered geometry: the map canvas never fills the viewport, so a
   // non-map touch surface and page scroll area always exist.
   {
     const s = await state(page)
+    check(`map canvas meets floor (${w}): ${s.map?.height}`, s.map && s.map.height >= expected - 1)
     check(`map fills viewport (${w}): ${s.map && s.map.height}`, s.map && s.map.height <= 0.55 * viewportHeight)
     check(`page scroll area exists (${w}): max=${s.max}`, s.max > 0)
   }
+
+  const note = page.getByText('No check-ins yet — they appear as teams submit tasks.', { exact: true })
+  await note.waitFor()
+  const noteVisible = await note.evaluate((el) => {
+    el.scrollIntoView({ block: 'center' })
+    const box = el.getBoundingClientRect()
+    const map = document.querySelector('.map-canvas').getBoundingClientRect()
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const lines = Array.from(range.getClientRects())
+    return getComputedStyle(el).position === 'static' && !el.closest('.map-wrap') && box.top >= map.bottom - 1
+      && lines.length > 0 && lines.every(({ left, right, top, bottom }) =>
+        left >= Math.max(box.left, 0) && right <= Math.min(box.right, innerWidth)
+        && top >= Math.max(box.top, 0) && bottom <= Math.min(box.bottom, innerHeight)
+        && el.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)),
+      )
+  })
+  check(`all empty-state text visible outside the map (${w})`, noteVisible)
 
   const x = Math.round(w / 2)
 
@@ -298,27 +344,19 @@ async function runViewport(browserType, browser, w) {
   // the map pan it and can never scroll the page. Not-stranded therefore
   // means: a non-map touch surface always exists in the viewport, and
   // dragging over it reaches the nav and, reversing, the top bar.
-  const nonMapY = (page) =>
-    page.evaluate((vh) => {
+  const nonMapY = (page, down = false) =>
+    page.evaluate((down) => {
       const x0 = Math.round(innerWidth / 2)
-      for (const y of [vh - 20, vh - 60, vh - 110, vh - 160, 30, 70, 110, 150]) {
-        if (y > vh - 5 || y < 5) continue
-        const el = document.elementFromPoint(x0, y)
-        if (el && !el.closest('.screen-body-map')) return y
+      for (let offset = 20; offset <= innerHeight - 70; offset += 5) {
+        const y = down ? offset : innerHeight - offset
+        const clear = [y - 12, y, y + 12].every((point) => {
+          const el = document.elementFromPoint(x0, point)
+          return el && !el.closest('.map-wrap')
+        })
+        if (clear) return y
       }
       return -1
-    }, viewportHeight)
-  // Same, but for a downward drag it must leave room below the start point.
-  const nonMapYDown = (page) =>
-    page.evaluate((vh) => {
-      const x0 = Math.round(innerWidth / 2)
-      for (const y of [30, 70, 110, 150, vh - 160, vh - 110]) {
-        if (y > vh - 70 || y < 5) continue
-        const el = document.elementFromPoint(x0, y)
-        if (el && !el.closest('.screen-body-map')) return y
-      }
-      return -1
-    }, viewportHeight)
+    }, down)
 
   // Drag the map: the Leaflet pane must pan (map stays usable). The drag
   // point avoids the control container (zoom buttons, attribution) so the
@@ -336,7 +374,7 @@ async function runViewport(browserType, browser, w) {
       const px = Math.round(r.left + r.width * fx)
       const py = Math.round(top + (bottom - top) * fy)
       const el = document.elementFromPoint(px, py)
-      if (el && !el.closest('.leaflet-control-container')) return { px, py }
+      if (el?.closest('.map-canvas') && !el.closest('.leaflet-control-container')) return { px, py }
     }
     return null
   }, viewportHeight)
@@ -346,6 +384,7 @@ async function runViewport(browserType, browser, w) {
   await page.waitForTimeout(300)
   const panned = await state(page)
   check(`map pan on mid-map drag (${w})`, panned.pane && panned.pane !== before.pane)
+  check(`map pan does not scroll the page (${w})`, panned.y === before.y)
 
   // …and the user must not be stranded: drags over non-map content scroll
   // the page down to the nav and, reversing, back up to the top bar.
@@ -376,7 +415,7 @@ async function runViewport(browserType, browser, w) {
         back = true
         break
       }
-      const y0 = await nonMapYDown(page)
+      const y0 = await nonMapY(page, true)
       check(`non-map touch point (${w})`, y0 > 0)
       await cdpSwipe(cdp, x, y0, Math.min(viewportHeight - 10, y0 + 220))
       await page.waitForTimeout(350)
@@ -394,7 +433,7 @@ async function runViewport(browserType, browser, w) {
   }
 
   await context.close()
-  return `w=${w} floor=${'ok'} touch=${cdp ? 'cdp' : 'mouse+programmatic'}`
+  return `w=${w} floor=${geometry.mapMin}px empty-state=visible touch=${cdp ? 'cdp' : 'mouse+programmatic'}`
 }
 
 let exitCode = 0
@@ -409,21 +448,26 @@ try {
     try {
       browser = await impl.launch(executablePath ? { executablePath } : {})
     } catch (e) {
-      if (!executablePath) throw e
-      console.log(`SKIP ${type}: ${executablePath} unavailable (${e.message.split('\n')[0]})`)
+      console.error(`FAIL ${type} launch: ${e.message.split('\n')[0]}`)
+      exitCode = 1
       continue
     }
     try {
-      for (const w of widths) {
-        const line = await runViewport(type, browser, w)
-        console.log(`PASS ${type} ${line}`)
+      if (landmarks) {
+        for (const cell of landmarkMatrix) {
+          console.log(`LANDMARK PASS ${type} ${await runLandmarks(type, browser, ...cell)}`)
+        }
+      } else {
+        for (const w of widths) {
+          console.log(`PASS ${type} ${await runViewport(type, browser, w)}`)
+        }
       }
-      if (mutate && expectFail) {
-        console.error('MUTATION NOT DETECTED: assertions passed with the injected min-height:0 rule')
+      if (mutate) {
+        console.error(`MUTATION NOT DETECTED (${type}): map floor did not fail`)
         exitCode = 1
       }
     } catch (e) {
-      if (mutate && expectFail) {
+      if (mutate && e instanceof MapFloorMismatch && e.mutated && e.actual === 0) {
         console.log(`MUTATION DETECTED (${type}): ${e.message}`)
       } else {
         console.error(`FAIL ${type}: ${e.message}`)
@@ -433,7 +477,6 @@ try {
       await browser.close()
     }
   }
-  if (launchers.length === 0) exitCode = 1
 } finally {
   server.closeAllConnections()
   server.close()

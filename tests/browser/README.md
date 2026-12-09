@@ -5,26 +5,30 @@ suite (`tests/shellSizing.test.ts`) cannot cover: computed geometry at 200%
 text on tiny viewports, real touch composition (Chromium), and landmark
 structure on the rendered shell.
 
-Covers, at 320/360/393 × 350px viewports with 32px root font (200% text):
+The default run uses 320/360/393 × 350px viewports with a 32px root font
+(200% text). It checks that the `.map-wrap` floor computes to
+`min(12rem, 50dvh)`, the canvas stays within 55% of the viewport, and the
+entire empty-state message can be scrolled into view outside the map.
+Tasks and Map must each have one top-level main. The default run checks a
+banner and h1 on Tasks only.
 
-- **Map floor applies and never fills the viewport** — `.screen-body-map`
-  computes `min(12rem, 50dvh)`; the map canvas stays ≤ ~55% of the viewport
-  so a non-map touch surface (and page scroll area) always exists.
-- **Touch-drag from mid-map must not strand the user** — the Leaflet pane
-  pans (map stays usable), and a follow-up drag over non-map content still
-  scrolls the page and brings the bottom nav fully into view.
-- **Landmark hierarchy** — exactly one `<main>`, no `<main>` nested inside a
-  `<section>` or another `<main>`, exactly one banner (role selector +
-  Chromium AX tree), h1 present on each screen.
+Chromium uses CDP touch swipes to pan Leaflet without scrolling the page,
+then swipes outside the map to reach the nav and return to the top bar.
+Firefox verifies Leaflet pan with mouse drags and nav reachability with
+programmatic scrolling, not TouchEvents.
 
-Real compositor-level touch scrolling is only observable on Chromium
-(CDP touch injection). Firefox runs the same geometry/landmark assertions
-plus a synthetic-TouchEvent Leaflet pan; see "Limitations".
+`--landmarks` checks Tasks, Task Detail, Feed, Map, Scoreboard, Join and
+standalone Host Setup across 10 viewport, font and theme combinations per
+engine. Each view must have one top-level main, with an h1 except on Map and
+a banner except on Join. Host Setup must have exactly one main and one banner.
+Chromium also checks native AX counts for main and banner.
 
 ## Requirements
 
-- The fixture build (below) and a Playwright module resolvable by the
-  harness (see "Playwright module").
+- The fixture build and a Playwright module resolvable by the harness.
+  For a global install (`npm i -g playwright`), set
+  `export PLAYWRIGHT_PATH="$(npm root -g)/playwright/index.mjs"`.
+  The harness does not search global npm modules automatically.
 - Chromium: system binary at `/usr/bin/chromium` (or bundle via
   `npx playwright install chromium` and drop the `executablePath`).
 - Firefox: Playwright's bundled browser (`npx playwright install firefox`).
@@ -39,32 +43,19 @@ VITE_SUPABASE_URL=http://127.0.0.1:46150 \
 VITE_SUPABASE_PUBLISHABLE_KEY=fixture-anon-key \
 pnpm build
 
-# 2. Playwright module — any one of:
-#    a) PLAYWRIGHT_PATH=/path/to/playwright/index.mjs
-#    b) installed globally (npm i -g playwright)
-#    c) resolvable as a bare import from this repo
-
-# 3. The regression (default: chromium, then firefox):
+# 2. Run the checks (default: chromium, then firefox):
 node tests/browser/shell-touch-regression.mjs
 node tests/browser/shell-touch-regression.mjs --browser chromium
+node tests/browser/shell-touch-regression.mjs --landmarks
 
-# Mutation spot-check — a later equal-specificity `.screen-body {
-# min-height: 0 }` (the cascade/touch failure mode) must fail the harness:
+# Inject a later equal-specificity `.map-wrap { min-height: 0 }`:
 node tests/browser/shell-touch-regression.mjs --mutate --expect-fail
+
+# Unrelated failure: no map and no CSS. This invocation must exit 1:
+node tests/browser/shell-touch-regression.mjs --mutate --expect-fail --no-map-no-css
 ```
 
-The `--mutate --expect-fail` run injects that rule into the served CSS and
-exits 0 only when at least one assertion fails; if the mutant passes, the
-harness exits non-zero. This run is NOT wired into `pnpm test` (no browser
-binary is needed by the shared runner) — run it manually.
-
-## Limitations
-
-- Touch swipes are injected via the Chrome DevTools Protocol, which
-  Playwright only supports on Chromium. On Firefox the harness verifies the
-  computed floor/cap, landmark structure, nav reachability at the default
-  and programmatic scroll positions, and Leaflet pan via synthetic
-  TouchEvents; the compositor-level "swipe pans map but page stays
-  scrollable" behavior is asserted on Chromium only.
-- The mutation spot-check fails fast on the first viewport; it is not a
-  full pass of the matrix.
+The mutation spot-check runs at 320 × 350px and exits 0 only if the injected
+rule changes the computed map floor from the expected 175px to 0px on every
+requested browser. Unrelated failures and browser launch failures exit
+nonzero. These checks are manual and are not part of `pnpm test`.
