@@ -1,30 +1,36 @@
-// Regression tests for src/lib/media.ts videoDurationSeconds (P-1504): the
-// seek-to-end fallback for picked files whose streamed-WebM metadata reports
-// a non-finite duration. Expectations are pinned to the ffprobe-verified lab
-// fixtures in /tmp/opencode/p1504-duration-lab (overlap-30s010-streamed.webm
-// → 30.001 via fallback; seekable 30.018; exact-30s.mp4 → 30; malformed files
-// → media error).
+// Regression tests for src/lib/media.ts videoDurationSeconds (P-1504): picked
+// files only get a duration that a settled metadata read reports as finite.
+// Streamed WebM (no Duration element) reports Infinity and is REJECTED — the
+// old seek-to-end fallback was removed because it is not safely bounded: the
+// seek lands on the last block/GOP start, under-reporting the true end by up
+// to one interval, unbounded at low frame rates (lab evidence: a complete
+// 30.2s@5fps and a 32s@0.5fps streamed WebM both resolved to 30s, sailing
+// under the hard ≤30s gate). Expectations are pinned to the ffprobe-verified
+// lab fixtures in /tmp/opencode/p1504-duration-lab (seekable-WebM → 30.018;
+// exact-30s.mp4 → 30; malformed files → media error; streamed variants →
+// Infinity without a seek).
 //
 // These tests exercise the helper's branching logic against a fake <video>
 // element. Real demuxer behavior — Chromium decoding the lab fixtures, the
-// ~10ms last-keyframe under-read, the ≤~100ms fallback latency on the 60s
-// fixture, truncated-mid reporting its partial length — stays a device/lab
-// gate verified with the lab's CDP harness, not here.
+// low-fps under-read cases above, UA duration revisions mid-seek — stays a
+// device/lab gate verified with the lab's CDP harness, not here.
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { MAX_VIDEO_SECONDS, videoDurationSeconds } from '../src/lib/media'
+
+const UNVERIFIED = "Video duration can't be verified — please re-record or pick a different clip"
+const UNREADABLE = 'Could not read that video — try a different file'
 
 class FakeVideo {
   preload = ''
   duration = Number.NaN
   currentTime = 0
+  seeking = false
   src = ''
   onloadedmetadata: (() => void) | null = null
-  onseeked: (() => void) | null = null
   ondurationchange: (() => void) | null = null
   onerror: (() => void) | null = null
   loadedmetadata = () => this.onloadedmetadata?.()
-  seeked = () => this.onseeked?.()
   durationchange = () => this.ondurationchange?.()
   error = () => this.onerror?.()
 }
@@ -33,12 +39,27 @@ function install(t: TestContext) {
   const created: FakeVideo[] = []
   const revoked: string[] = []
   let blobCount = 0
+  // nextVideo() pre-makes (and pre-configures) the element the next
+  // createElement call must return; without one, createElement makes a fresh
+  // fake itself — which is what back-to-back concurrent calls need.
+  let queued: FakeVideo | null = null
   const docDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document')
   const urlDescriptor = Object.getOwnPropertyDescriptor(URL, 'createObjectURL')
   const revokeDescriptor = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL')
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
-    value: { createElement: (tag: string) => (tag === 'video' ? created.at(-1) : undefined) },
+    value: {
+      createElement: (tag: string) => {
+        if (tag !== 'video') return undefined
+        if (!queued) {
+          queued = new FakeVideo()
+          created.push(queued)
+        }
+        const v = queued
+        queued = null
+        return v
+      },
+    },
   })
   Object.defineProperty(URL, 'createObjectURL', {
     configurable: true,
@@ -63,8 +84,10 @@ function install(t: TestContext) {
     nextVideo() {
       const v = new FakeVideo()
       created.push(v)
+      queued = v
       return v
     },
+    created,
     revoked,
   }
 }
@@ -76,7 +99,7 @@ test('finite duration fast path — seekable WebM reading (lab: 30.018)', async 
   const p = videoDurationSeconds(new Blob(['x']))
   v.loadedmetadata()
   assert.equal(await p, 30.018)
-  assert.equal(v.currentTime, 0) // no seek for finite metadata
+  assert.equal(v.currentTime, 0) // never seeks
   assert.equal(revoked.length, 1)
 })
 
@@ -90,44 +113,76 @@ test('exact MP4 fast path (lab: exact-30s.mp4 → 30, equal to the cap)', async 
   assert.equal(await p, MAX_VIDEO_SECONDS) // passes the strict > cap gate
 })
 
-test('streamed WebM Infinity → seek-to-end fallback (lab: 30.001, was an error before)', async (t) => {
+test('streamed WebM Infinity at loadedmetadata → reject, no seek (lab fixtures)', async (t) => {
   const { nextVideo, revoked } = install(t)
   const v = nextVideo()
   v.duration = Number.POSITIVE_INFINITY
   const p = videoDurationSeconds(new Blob(['x']))
   v.loadedmetadata()
-  assert.equal(v.currentTime, 1e101) // classic seek past the end
-  v.duration = 30.001 // demuxer discovered the real length
-  v.seeked()
-  assert.equal(await p, 30.001)
+  await assert.rejects(p, { message: UNVERIFIED })
+  assert.equal(v.currentTime, 0) // deterministic rejection, no seek attempted
   assert.equal(revoked.length, 1)
 })
 
-test('durationchange path resolves when seeked never fires', async (t) => {
+test('Infinity surfacing via durationchange rejects too', async (t) => {
   const { nextVideo } = install(t)
   const v = nextVideo()
-  v.duration = Number.POSITIVE_INFINITY
   const p = videoDurationSeconds(new Blob(['x']))
-  v.loadedmetadata()
-  // durationchange before the seek processed (currentTime still 0) must not
-  // resolve — mirrors the lab's proven guard.
   v.duration = Number.POSITIVE_INFINITY
-  v.durationchange()
-  v.currentTime = 30.001
-  v.duration = 30.001
-  v.durationchange()
-  assert.equal(await p, 30.001)
+  v.durationchange() // durationchange fires before loadedmetadata in browsers
+  await assert.rejects(p, { message: UNVERIFIED })
 })
 
-test('fallback hang rejects on the bounded timeout', async (t) => {
+test('NaN duration rejects — finite check, not the old currentTime guard', async (t) => {
+  const { nextVideo } = install(t)
+  const viaDurationchange = nextVideo()
+  const p1 = videoDurationSeconds(new Blob(['x']))
+  viaDurationchange.duration = Number.NaN
+  viaDurationchange.durationchange() // old guard `currentTime <= 0` missed NaN
+  await assert.rejects(p1, { message: UNVERIFIED })
+
+  const viaLoadedmetadata = nextVideo()
+  const p2 = videoDurationSeconds(new Blob(['x']))
+  viaLoadedmetadata.duration = Number.NaN
+  viaLoadedmetadata.loadedmetadata()
+  await assert.rejects(p2, { message: UNVERIFIED })
+})
+
+test('finite zero and negative durations reject', async (t) => {
+  const { nextVideo } = install(t)
+  for (const d of [0, -0.5]) {
+    const v = nextVideo()
+    v.duration = d
+    const p = videoDurationSeconds(new Blob(['x']))
+    v.loadedmetadata()
+    await assert.rejects(p, { message: UNVERIFIED })
+  }
+})
+
+test('interim durationchange during a UA seek is skipped, settled one accepted', async (t) => {
+  const { nextVideo, revoked } = install(t)
+  const v = nextVideo()
+  v.duration = Number.NaN
+  v.seeking = true // UA-initiated seek in flight (the helper never seeks)
+  const p = videoDurationSeconds(new Blob(['x']))
+  v.loadedmetadata()
+  v.duration = 12 // interim estimate — HTML allows revisions at any time
+  v.durationchange() // must be ignored while seeking
+  v.duration = 30.008
+  v.seeking = false
+  v.durationchange()
+  assert.equal(await p, 30.008)
+  assert.equal(revoked.length, 1)
+})
+
+test('no metadata read at all hangs → bounded timeout rejects', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
   const { nextVideo } = install(t)
   const v = nextVideo()
-  v.duration = Number.POSITIVE_INFINITY
   const p = videoDurationSeconds(new Blob(['x']))
-  v.loadedmetadata()
   t.mock.timers.tick(10000)
-  await assert.rejects(p, { message: 'Could not read that video — try a different file' })
+  await assert.rejects(p, { message: UNREADABLE })
+  assert.equal(v.currentTime, 0)
 })
 
 test('malformed file keeps the media-error path (lab: magic-only/trunc-head/garbage)', async (t) => {
@@ -135,14 +190,33 @@ test('malformed file keeps the media-error path (lab: magic-only/trunc-head/garb
   const v = nextVideo()
   const p = videoDurationSeconds(new Blob(['x']))
   v.error()
-  await assert.rejects(p, { message: 'Could not read that video — try a different file' })
+  await assert.rejects(p, { message: UNREADABLE })
 })
 
-test('finite non-positive duration still errors', async (t) => {
-  const { nextVideo } = install(t)
+test('late duplicate callbacks after settle are inert; URL revoked once', async (t) => {
+  const { nextVideo, revoked } = install(t)
   const v = nextVideo()
-  v.duration = 0
+  v.duration = 30
   const p = videoDurationSeconds(new Blob(['x']))
   v.loadedmetadata()
-  await assert.rejects(p, { message: 'Could not read that video — try a different file' })
+  assert.equal(await p, 30)
+  v.durationchange() // late duplicate
+  v.loadedmetadata()
+  v.error()
+  await p // still resolved 30; no unhandled rejection
+  assert.equal(revoked.length, 1)
+})
+
+test('concurrent calls get independent elements, handlers, and single revokes', async (t) => {
+  const { created, revoked } = install(t)
+  const pa = videoDurationSeconds(new Blob(['x']))
+  const pb = videoDurationSeconds(new Blob(['x']))
+  const [a, b] = created
+  a.duration = 29
+  b.duration = Number.POSITIVE_INFINITY
+  a.loadedmetadata()
+  b.loadedmetadata()
+  assert.equal(await pa, 29)
+  await assert.rejects(pb, { message: UNVERIFIED })
+  assert.deepEqual(revoked, ['blob:mock-1', 'blob:mock-2'])
 })

@@ -58,7 +58,6 @@ export function videoDurationSeconds(file: Blob, timeoutMs = 10000): Promise<num
     const cleanup = () => {
       URL.revokeObjectURL(url)
       v.onloadedmetadata = null
-      v.onseeked = null
       v.ondurationchange = null
       v.onerror = null
       clearTimeout(timer)
@@ -76,38 +75,30 @@ export function videoDurationSeconds(file: Blob, timeoutMs = 10000): Promise<num
       resolve(duration)
     }
     // Detached <video preload="metadata"> can hang forever on iOS Safari —
-    // give up cleanly instead of leaving a stuck busy state. This timer also
-    // bounds the seek fallback below, so a hung fallback rejects as an error.
+    // give up cleanly instead of leaving a stuck busy state.
     const timer = setTimeout(
       () => fail('Could not read that video — try a different file'),
       timeoutMs,
     )
-    v.onloadedmetadata = () => {
-      if (settled) return
-      const duration = v.duration
-      if (Number.isFinite(duration)) {
-        if (duration > 0) finish(duration)
-        else fail('Could not read that video — try a different file')
-        return
-      }
-      // Streamed WebM (header written without a duration hint, e.g. picked
-      // straight off some recorders) reports Infinity here even though the
-      // file is fine. Seeking far past the end makes the demuxer discover the
-      // real length; read it off seeked or durationchange, whichever fires.
-      // The seek lands on the last keyframe, reading ≤ ~1 block (~10 ms)
-      // under — well inside the accepted muxer-tail budget, so no container
-      // parsing is worth it.
-      const readFinite = () => {
-        const probed = v.duration
-        if (Number.isFinite(probed) && probed > 0) finish(probed)
-      }
-      v.onseeked = readFinite
-      v.ondurationchange = () => {
-        if (settled || v.currentTime <= 0) return
-        readFinite()
-      }
-      v.currentTime = 1e101
+    // Accept only a finite duration from a settled metadata read. Streamed
+    // WebM (header written without a Duration element, e.g. picked straight
+    // off some recorders) reports Infinity; discovering its true end requires
+    // seeking, and the seek lands on the last block/GOP start — under the real
+    // end by up to one interval, unbounded at low frame rates (lab: a complete
+    // 30.2s@5fps and a 32s@0.5fps file both read back as 30s). Any such
+    // fallback is untrustworthy against the hard ≤30s gate, so non-finite
+    // durations are rejected outright. HTML also lets the UA revise its
+    // duration estimate at any time (mid-seek it reports interim estimates
+    // with currentTime=Infinity), so a read only settles when no seek is in
+    // flight.
+    const read = () => {
+      if (settled || v.seeking) return
+      const d = v.duration
+      if (Number.isFinite(d) && d > 0) finish(d)
+      else fail("Video duration can't be verified — please re-record or pick a different clip")
     }
+    v.onloadedmetadata = read
+    v.ondurationchange = read
     v.onerror = () => fail('Could not read that video — try a different file')
     v.src = url
   })
