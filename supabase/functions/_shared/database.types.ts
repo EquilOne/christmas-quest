@@ -252,19 +252,25 @@ export type Database = {
       };
       people: {
         Row: {
+          enrollment_status: string;
           id: string;
           name: string;
+          small_team: boolean;
           team_id: string | null;
         };
         ComputedFields: never;
         Insert: {
+          enrollment_status?: string;
           id?: string;
           name: string;
+          small_team?: boolean;
           team_id?: string | null;
         };
         Update: {
+          enrollment_status?: string;
           id?: string;
           name?: string;
+          small_team?: boolean;
           team_id?: string | null;
         };
         Relationships: [
