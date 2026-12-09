@@ -3,6 +3,7 @@
   import {
     compressImage,
     videoDurationSeconds,
+    VideoDurationUnverifiedError,
     fmtSeconds,
     submitEvidence,
     discardPendingVideo,
@@ -254,8 +255,12 @@
         previewUrl = URL.createObjectURL(f)
         kind = 'video'
       }
-    } catch {
-      if (alive) error = "Couldn't read that video. Try a different one."
+    } catch (e) {
+      if (alive) {
+        error = e instanceof VideoDurationUnverifiedError
+          ? e.message
+          : "Couldn't read that video. Try a different one."
+      }
     }
     if (!alive) return
     busy = false

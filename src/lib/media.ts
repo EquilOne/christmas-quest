@@ -49,24 +49,37 @@ export async function compressImage(file: Blob, longEdge = 2048): Promise<Blob> 
   return last
 }
 
+export class VideoDurationUnverifiedError extends Error {
+  constructor() {
+    super("Video duration can't be verified — please re-record or pick a different clip")
+  }
+}
+
+// How long a finite duration must sit un-revised before it is trusted.
+const DURATION_SETTLE_MS = 250
+
 export function videoDurationSeconds(file: Blob, timeoutMs = 10000): Promise<number> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file)
     const v = document.createElement('video')
     v.preload = 'metadata'
     let settled = false
+    let candidate: number | null = null
+    let settleTimer: ReturnType<typeof setTimeout> | undefined
     const cleanup = () => {
       URL.revokeObjectURL(url)
       v.onloadedmetadata = null
+      v.onseeked = null
       v.ondurationchange = null
       v.onerror = null
       clearTimeout(timer)
+      clearTimeout(settleTimer)
     }
-    const fail = (msg: string) => {
+    const fail = (error: Error) => {
       if (settled) return
       settled = true
       cleanup()
-      reject(new Error(msg))
+      reject(error)
     }
     const finish = (duration: number) => {
       if (settled) return
@@ -77,29 +90,45 @@ export function videoDurationSeconds(file: Blob, timeoutMs = 10000): Promise<num
     // Detached <video preload="metadata"> can hang forever on iOS Safari —
     // give up cleanly instead of leaving a stuck busy state.
     const timer = setTimeout(
-      () => fail('Could not read that video — try a different file'),
+      () => fail(new Error('Could not read that video — try a different file')),
       timeoutMs,
     )
-    // Accept only a finite duration from a settled metadata read. Streamed
-    // WebM (header written without a Duration element, e.g. picked straight
-    // off some recorders) reports Infinity; discovering its true end requires
-    // seeking, and the seek lands on the last block/GOP start — under the real
-    // end by up to one interval, unbounded at low frame rates (lab: a complete
-    // 30.2s@5fps and a 32s@0.5fps file both read back as 30s). Any such
-    // fallback is untrustworthy against the hard ≤30s gate, so non-finite
-    // durations are rejected outright. HTML also lets the UA revise its
-    // duration estimate at any time (mid-seek it reports interim estimates
-    // with currentTime=Infinity), so a read only settles when no seek is in
-    // flight.
+    // Only trust a finite duration read with no seek in flight, and only
+    // after it survives a short quiescence window: HTML lets the UA revise
+    // its duration estimate at any time, so a first finite read can still be
+    // interim (lab: a simulated 29s estimate revised to 32s — settling early
+    // reported 29). Streamed WebM (header written without a Duration element,
+    // e.g. picked straight off some recorders) never yields a finite duration
+    // without seeking, and a seek lands on the last block/GOP start — under
+    // the real end by up to one interval, unbounded at low frame rates (lab:
+    // complete 30.2s@5fps and 32s@0.5fps files both read back as 30s) — so a
+    // non-finite read with no finite candidate rejects outright. Residual
+    // gap: a revision landing after the window still slips through; captured
+    // takes stay bounded by the 60s hard stop plus mandatory trim, and for
+    // picked files this gate is best-effort.
     const read = () => {
       if (settled || v.seeking) return
       const d = v.duration
-      if (Number.isFinite(d) && d > 0) finish(d)
-      else fail("Video duration can't be verified — please re-record or pick a different clip")
+      if (Number.isFinite(d) && d > 0) {
+        candidate = d
+        clearTimeout(settleTimer)
+        settleTimer = setTimeout(() => finish(candidate!), DURATION_SETTLE_MS)
+      } else if (candidate === null) {
+        fail(new VideoDurationUnverifiedError())
+      }
+    }
+    // One re-arm: metadata events skipped during a UA-initiated seek (this
+    // code never seeks) could otherwise leave no path to a settled read
+    // before the timeout.
+    let seekRetryUsed = false
+    v.onseeked = () => {
+      if (seekRetryUsed) return
+      seekRetryUsed = true
+      read()
     }
     v.onloadedmetadata = read
     v.ondurationchange = read
-    v.onerror = () => fail('Could not read that video — try a different file')
+    v.onerror = () => fail(new Error('Could not read that video — try a different file'))
     v.src = url
   })
 }

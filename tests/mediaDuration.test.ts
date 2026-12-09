@@ -1,25 +1,28 @@
 // Regression tests for src/lib/media.ts videoDurationSeconds (P-1504): picked
-// files only get a duration that a settled metadata read reports as finite.
-// Streamed WebM (no Duration element) reports Infinity and is REJECTED — the
-// old seek-to-end fallback was removed because it is not safely bounded: the
-// seek lands on the last block/GOP start, under-reporting the true end by up
-// to one interval, unbounded at low frame rates (lab evidence: a complete
-// 30.2s@5fps and a 32s@0.5fps streamed WebM both resolved to 30s, sailing
-// under the hard ≤30s gate). Expectations are pinned to the ffprobe-verified
-// lab fixtures in /tmp/opencode/p1504-duration-lab (seekable-WebM → 30.018;
-// exact-30s.mp4 → 30; malformed files → media error; streamed variants →
-// Infinity without a seek).
+// files only get a duration that a settled metadata read reports as finite
+// AND un-revised for a 250ms quiescence window. Streamed WebM (no Duration
+// element) reports Infinity and is REJECTED — the old seek-to-end fallback
+// was removed because it is not safely bounded: the seek lands on the last
+// block/GOP start, under-reporting the true end by up to one interval,
+// unbounded at low frame rates (lab evidence: a complete 30.2s@5fps and a
+// 32s@0.5fps streamed WebM both resolved to 30s, sailing under the hard ≤30s
+// gate). Expectations are pinned to the ffprobe-verified lab fixtures in
+// /tmp/opencode/p1504-duration-lab (seekable-WebM → 30.018; exact-30s.mp4 →
+// 30; malformed files → media error; streamed variants → Infinity without a
+// seek).
 //
 // These tests exercise the helper's branching logic against a fake <video>
-// element. Real demuxer behavior — Chromium decoding the lab fixtures, the
-// low-fps under-read cases above, UA duration revisions mid-seek — stays a
-// device/lab gate verified with the lab's CDP harness, not here.
+// element. Real demuxer behavior — Chromium decoding lab fixtures, the
+// low-fps under-read cases above, UA duration revisions mid-seek — is gated
+// by tests/browser/mediaDuration.browser.mjs (run manually; needs a browser
+// binary, so it is not part of `pnpm test`).
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { MAX_VIDEO_SECONDS, videoDurationSeconds } from '../src/lib/media'
+import { MAX_VIDEO_SECONDS, VideoDurationUnverifiedError, videoDurationSeconds } from '../src/lib/media'
 
 const UNVERIFIED = "Video duration can't be verified — please re-record or pick a different clip"
 const UNREADABLE = 'Could not read that video — try a different file'
+const SETTLE_MS = 250
 
 class FakeVideo {
   preload = ''
@@ -28,9 +31,11 @@ class FakeVideo {
   seeking = false
   src = ''
   onloadedmetadata: (() => void) | null = null
+  onseeked: (() => void) | null = null
   ondurationchange: (() => void) | null = null
   onerror: (() => void) | null = null
   loadedmetadata = () => this.onloadedmetadata?.()
+  seeked = () => this.onseeked?.()
   durationchange = () => this.ondurationchange?.()
   error = () => this.onerror?.()
 }
@@ -92,25 +97,70 @@ function install(t: TestContext) {
   }
 }
 
-test('finite duration fast path — seekable WebM reading (lab: 30.018)', async (t) => {
+test('finite duration resolves after the quiescence window (lab: 30.018)', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { nextVideo, revoked } = install(t)
   const v = nextVideo()
   v.duration = 30.018
   const p = videoDurationSeconds(new Blob(['x']))
   v.loadedmetadata()
+  t.mock.timers.tick(SETTLE_MS)
   assert.equal(await p, 30.018)
   assert.equal(v.currentTime, 0) // never seeks
   assert.equal(revoked.length, 1)
 })
 
 test('exact MP4 fast path (lab: exact-30s.mp4 → 30, equal to the cap)', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { nextVideo } = install(t)
   const v = nextVideo()
   v.duration = 30
   const p = videoDurationSeconds(new Blob(['x']))
   v.loadedmetadata()
+  t.mock.timers.tick(SETTLE_MS)
   assert.equal(await p, 30)
   assert.equal(await p, MAX_VIDEO_SECONDS) // passes the strict > cap gate
+})
+
+test('a revision inside the window wins over the first estimate (simulated 29→32)', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { nextVideo } = install(t)
+  const v = nextVideo()
+  v.duration = 29 // first finite read — interim, per the reviewer's simulation
+  const p = videoDurationSeconds(new Blob(['x']))
+  v.loadedmetadata()
+  t.mock.timers.tick(100)
+  v.duration = 32 // revised estimate lands before quiescence
+  v.durationchange()
+  t.mock.timers.tick(SETTLE_MS)
+  assert.equal(await p, 32)
+})
+
+test('a revision landing after the window slips through (documented residual)', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { nextVideo } = install(t)
+  const v = nextVideo()
+  v.duration = 29
+  const p = videoDurationSeconds(new Blob(['x']))
+  v.loadedmetadata()
+  t.mock.timers.tick(SETTLE_MS)
+  assert.equal(await p, 29) // best-effort gate: late revision not observed
+  v.duration = 32
+  v.durationchange() // late revision must not re-resolve or reject
+  assert.equal(await p, 29)
+})
+
+test('transient non-finite read during the window does not kill a held candidate', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { nextVideo } = install(t)
+  const v = nextVideo()
+  v.duration = 30.008
+  const p = videoDurationSeconds(new Blob(['x']))
+  v.loadedmetadata()
+  v.duration = Number.POSITIVE_INFINITY
+  v.durationchange()
+  t.mock.timers.tick(SETTLE_MS)
+  assert.equal(await p, 30.008)
 })
 
 test('streamed WebM Infinity at loadedmetadata → reject, no seek (lab fixtures)', async (t) => {
@@ -130,7 +180,7 @@ test('Infinity surfacing via durationchange rejects too', async (t) => {
   const p = videoDurationSeconds(new Blob(['x']))
   v.duration = Number.POSITIVE_INFINITY
   v.durationchange() // durationchange fires before loadedmetadata in browsers
-  await assert.rejects(p, { message: UNVERIFIED })
+  await assert.rejects(p, VideoDurationUnverifiedError)
 })
 
 test('NaN duration rejects — finite check, not the old currentTime guard', async (t) => {
@@ -159,20 +209,41 @@ test('finite zero and negative durations reject', async (t) => {
   }
 })
 
-test('interim durationchange during a UA seek is skipped, settled one accepted', async (t) => {
+test('interim durationchange during a UA seek is skipped; seeked re-arm settles it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { nextVideo, revoked } = install(t)
   const v = nextVideo()
   v.duration = Number.NaN
   v.seeking = true // UA-initiated seek in flight (the helper never seeks)
   const p = videoDurationSeconds(new Blob(['x']))
-  v.loadedmetadata()
-  v.duration = 12 // interim estimate — HTML allows revisions at any time
-  v.durationchange() // must be ignored while seeking
+  v.loadedmetadata() // skipped while seeking — no reject, no candidate
   v.duration = 30.008
   v.seeking = false
-  v.durationchange()
+  v.seeked() // single re-arm recovers the skipped read
+  t.mock.timers.tick(SETTLE_MS)
   assert.equal(await p, 30.008)
   assert.equal(revoked.length, 1)
+})
+
+test('the seeked re-arm is spent once — later skipped events stay skipped', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { nextVideo } = install(t)
+  const v = nextVideo()
+  v.duration = Number.NaN
+  v.seeking = true
+  const p = videoDurationSeconds(new Blob(['x']))
+  v.loadedmetadata()
+  v.duration = 20
+  v.seeking = false
+  v.seeked() // re-arm spent: candidate 20, window starts
+  t.mock.timers.tick(100)
+  v.duration = 99 // another UA seek skips this revision…
+  v.seeking = true
+  v.durationchange()
+  v.seeking = false
+  v.seeked() // …and the one-shot re-arm is already spent
+  t.mock.timers.tick(SETTLE_MS)
+  assert.equal(await p, 20)
 })
 
 test('no metadata read at all hangs → bounded timeout rejects', async (t) => {
@@ -194,20 +265,24 @@ test('malformed file keeps the media-error path (lab: magic-only/trunc-head/garb
 })
 
 test('late duplicate callbacks after settle are inert; URL revoked once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { nextVideo, revoked } = install(t)
   const v = nextVideo()
   v.duration = 30
   const p = videoDurationSeconds(new Blob(['x']))
   v.loadedmetadata()
+  t.mock.timers.tick(SETTLE_MS)
   assert.equal(await p, 30)
   v.durationchange() // late duplicate
   v.loadedmetadata()
+  v.seeked()
   v.error()
   await p // still resolved 30; no unhandled rejection
   assert.equal(revoked.length, 1)
 })
 
 test('concurrent calls get independent elements, handlers, and single revokes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { created, revoked } = install(t)
   const pa = videoDurationSeconds(new Blob(['x']))
   const pb = videoDurationSeconds(new Blob(['x']))
@@ -216,7 +291,8 @@ test('concurrent calls get independent elements, handlers, and single revokes', 
   b.duration = Number.POSITIVE_INFINITY
   a.loadedmetadata()
   b.loadedmetadata()
+  t.mock.timers.tick(SETTLE_MS)
   assert.equal(await pa, 29)
   await assert.rejects(pb, { message: UNVERIFIED })
-  assert.deepEqual(revoked, ['blob:mock-1', 'blob:mock-2'])
+  assert.deepEqual([...revoked].sort(), ['blob:mock-1', 'blob:mock-2'])
 })

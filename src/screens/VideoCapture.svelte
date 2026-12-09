@@ -13,7 +13,7 @@
     type CameraPreview,
     type CameraRecorder,
   } from '../lib/capture'
-  import { MAX_VIDEO_BYTES, videoDurationSeconds, fmtSeconds } from '../lib/media'
+  import { MAX_VIDEO_BYTES, videoDurationSeconds, VideoDurationUnverifiedError, fmtSeconds } from '../lib/media'
 
   let {
     ondone,
@@ -227,23 +227,26 @@
     try {
       const d = await videoDurationSeconds(raw)
       if (!alive) return
-      // Captured takes are hard-stopped at the 60s capture cap; quirked
-      // metadata can only over-report, never under-report the real bound.
+      // Captured takes are hard-stopped at the 60s capture cap on a
+      // monotonic clock; quirked metadata can only over-report, never
+      // under-report the real bound.
       duration = source === 'captured' ? Math.min(d, MAX_CAPTURE_SECONDS) : d
-    } catch {
+    } catch (e) {
       if (!alive) return
       if (source === 'picked') {
         // No duration means no trustworthy scrubber bounds.
         teardown()
-        error = "Couldn't read that video — try a different one."
+        error = e instanceof VideoDurationUnverifiedError
+          ? e.message
+          : "Couldn't read that video — try a different one."
         phase = 'fallback'
         reading = false
         return
       }
       // iOS recorder metadata can defeat duration parsing on valid files
-      // (moov atom placement). Fall back to the recorder's wall-clock elapsed
-      // time, bounded by the capture cap — real-time capture matches the
-      // encoded length, so the scrubber bounds stay trustworthy.
+      // (moov atom placement). Fall back to the recorder's elapsed time
+      // (monotonic, bounded by the capture cap) — real-time capture matches
+      // the encoded length, so the scrubber bounds stay trustworthy.
       duration = Math.min(capturedElapsed ?? MAX_CAPTURE_SECONDS, MAX_CAPTURE_SECONDS)
     }
     reading = false
@@ -266,11 +269,13 @@
       duration = d
       reading = false
       trim = clampTrim(0, d, d) ?? { start: 0, end: Math.min(d, MAX_TRIM_SECONDS) }
-    } catch {
+    } catch (e) {
       if (!alive) return
       teardown()
       reading = false
-      error = "Couldn't read that video — try a different one."
+      error = e instanceof VideoDurationUnverifiedError
+        ? e.message
+        : "Couldn't read that video — try a different one."
       phase = 'fallback'
     }
   }
