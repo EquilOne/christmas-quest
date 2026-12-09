@@ -124,7 +124,7 @@
 <main class="screen">
   {#if step === 'code'}
     <form class="card hero" onsubmit={submitCode}>
-      <p class="hero-emoji" aria-hidden="true">🎄</p>
+      <img class="hero-logo" src="{import.meta.env.BASE_URL}cq_logo.webp" width="96" height="96" alt="" />
       <h1>Christmas Quest</h1>
       <p class="muted">Enter your team's 4-letter code to join.</p>
       <label class="code-label" for="team-code">Team code</label>
@@ -239,10 +239,8 @@
     box-shadow: var(--shadow-md);
   }
 
-  .hero-emoji {
-    margin: 0;
-    font-size: clamp(2.5rem, 2rem + 4vw, 3.5rem);
-    line-height: 1;
+  .hero-logo {
+    align-self: center;
   }
 
   .card {

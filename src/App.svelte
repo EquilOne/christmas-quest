@@ -141,20 +141,10 @@
   </button>
 {/snippet}
 
-<!-- Placeholder logo mark — swap for the real logo/icons from TickTick
-     list `christmas-quest` when they're ready. -->
-{#snippet brandMark()}
-  <span class="brand-mark" aria-hidden="true">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M12 2 L7 9 H10.5 L6 15 H10 V21 H14 V15 H18 L13.5 9 H17 L12 2 Z" fill="currentColor" />
-    </svg>
-  </span>
-{/snippet}
-
 {#if joined && team && screen !== 'detail'}
   <div class="top-bar">
     <div class="brand">
-      {@render brandMark()}
+      <img class="brand-mark" src="{import.meta.env.BASE_URL}cq_logo.webp" width="30" height="30" alt="" />
       <span class="brand-name">Christmas Quest</span>
       <span class="brand-badge">Dec 23</span>
     </div>
