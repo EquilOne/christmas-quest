@@ -4,7 +4,7 @@ A mobile-first web app for a live, team-vs-team Christmas Quest: real-time feed,
 
 ## What It Does
 
-Teams join with 4-letter codes (no accounts) and pick player names from a configurable roster. They complete tasks in three categories with default point values of 10/25/50 by difficulty, submitting photo or video evidence. During the timed game — a configurable soft window with linear point decay to a configurable hard stop (defaults 60/90 minutes) — everyone watches a live submission feed, a map of team check-ins, and a scoreboard that updates in real time. A host approves submissions, awards bonuses, and controls the game clock.
+Teams join with 4-letter codes (no accounts) and pick player names from a configurable roster. They complete tasks across configurable categories (the checked-in `config/game.json` currently carries a test seed with four categories; event categories are runtime-editable via the host panel) with default point values of 10/25/50 by difficulty, submitting photo or video evidence. During the timed game — a configurable soft window with linear point decay to a configurable hard stop (defaults 60/90 minutes) — everyone watches a live submission feed, a map of team check-ins, and a scoreboard that updates in real time. A host approves, flags, and rejects submissions, awards bonuses, and controls the game clock. Players can flag questionable submissions for host review from the feed.
 
 ## How It Works
 
@@ -38,7 +38,8 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 ### Media pipeline
 
 - Photos are compressed client-side via canvas (JPEG output; HEIC is converted to JPEG as a side effect) — photos are never size-rejected
-- Videos are checked for ≤30s duration pre-upload; oversized uploads are rejected client-side
+- Videos are checked for ≤30s duration and a 50 MB size cap (`MAX_VIDEO_BYTES`) pre-upload; oversized uploads are rejected client-side
+- Video uploads use resumable tus uploads (`tus-js-client`, Supabase's `/storage/v1/upload/resumable` endpoint), so an interrupted upload resumes instead of restarting
 - Storage bucket size caps act as a server-side backstop
 
 ### Trust model
@@ -47,6 +48,28 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 - Host-only operations — rejecting submissions, awarding bonuses, controlling the game clock, designating captains — go through the Edge Function, which holds the service-role key and checks a host code
 - Host-code failures lock out per browser instance with exponential backoff; a correct code always succeeds (exempt-success). The bucket key is client-supplied, so a determined flood can still delay host actions for up to a minute at a time (global request cap) — accepted for a family game day, details in `supabase/functions/host-op/README.md`
 - GPS is captured for map check-in markers only — never used to validate or reject submissions (no geo-fence)
+
+### Flagging
+
+- Players can flag a submission from the feed; flagged entries show a ⚑ badge in the feed with status `flagged`
+- The host panel has a dedicated Flagged section (`src/screens/host/FlaggedSection.svelte`) to review flagged submissions and approve or reject them
+
+### Bug reports
+
+- Players can file bug reports from any screen (screen + task/team context captured automatically), stored in a `bug_reports` table
+- Reports are delivered as GitHub issues through the `host-op` Edge Function (opaque to players; delivery status is tracked per report)
+- Hosts triage reports as new / resolved / dismissed; tests in `tests/bugReports.test.ts` run via `scripts/run-bug-report-tests.mjs`
+
+### Narrator bot (frostbyte)
+
+- A second Edge Function, `frostbyte`, is an LLM narrator bot that posts game-status updates to a `narrator_posts` table at clock ticks (15/30/45/60/75 min) and a game-over wrap-up; the feed renders them via realtime
+- Standings are computed server-side (vendored copies of the client scoring modules) — client payloads are never trusted
+- A host panel heartbeat invokes the watcher every 30s (`{ tick: 'watch' }`); idempotent tick claims via a unique index make overlapping drivers safe
+- Uses `OPENROUTER_API_KEY` (Supabase secret); missing key degrades gracefully — the app skips silently. Details in `supabase/functions/frostbyte/README.md`
+
+### Design system
+
+- Mobile-first design system with automatic dark mode: CSS `light-dark()` design tokens (with `prefers-color-scheme` fallback), light/dark focus rings, and container queries throughout (`src/app.css`)
 
 ### Config
 
@@ -61,6 +84,7 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 - **Vite 6 + Svelte 5** (TypeScript, strict svelte-check)
 - **Supabase** (Postgres + Storage + Realtime) and a Deno Edge Function
 - **GitHub Pages** hosting (production domain: `https://christmasquest.app`); **Leaflet + OSM** for the map
+- **tus-js-client** for resumable video uploads
 - **pnpm + mise** (node 24)
 
 ## Setup
@@ -83,12 +107,15 @@ npx supabase db reset   # applies supabase/migrations/ in order; requires Docker
 
 The Supabase CLI is pinned as a devDependency (`supabase@3.5.0` in `package.json`), so plain `npx supabase` resolves the pinned version.
 
-Deploy: `mise run deploy` (build + gh-pages to GitHub Pages). Typecheck with `pnpm check`.
+Deploy: `mise run deploy` (build + gh-pages to GitHub Pages). Typecheck with `pnpm check`. Deploys are guarded: when `QUEST_DEPLOY=1` is set, the Vite build fails fast if `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY` are not set in the environment.
 
 ## Repo Layout
 
-- `src/` — screens and lib (Svelte components, client logic)
+- `src/` — screens and lib (Svelte components, client logic); `src/screens/host/` holds the host panel sections
 - `supabase/` — migrations, seed data, and Edge Functions (`host-op`, `frostbyte`)
 - `config/` — event data file (`game.json`) — roster, pairs, teams, categories, optionally tasks
+- `scripts/` — `seed-game.mjs` (seeds game data) and `run-bug-report-tests.mjs` (bug-report test runner)
+- `tests/` — test suites (e.g. `bugReports.test.ts`)
+- `docs/` — `DEPLOYMENT.md` (deployment details, including Edge Function secrets)
 
 Agent-facing conventions live in `AGENTS.md`.
