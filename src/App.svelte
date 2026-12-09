@@ -109,7 +109,7 @@
       <h1>⚙️ Setup needed</h1>
       <p class="muted">
         The app isn't configured yet. Add <code>VITE_SUPABASE_URL</code> and
-        <code>VITE_SUPABASE_ANON_KEY</code> to a <code>.env</code> file (see
+        <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> to a <code>.env</code> file (see
         <code>.env.example</code>), then reload.
       </p>
     </div>

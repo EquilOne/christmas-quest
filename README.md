@@ -68,7 +68,7 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 ```sh
 mise install          # node 24 via mise.toml
 pnpm install
-cp .env.example .env  # fill VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY
+cp .env.example .env  # fill VITE_SUPABASE_URL + VITE_SUPABASE_PUBLISHABLE_KEY
 pnpm dev
 ```
 

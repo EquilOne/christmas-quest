@@ -213,7 +213,7 @@ Verify with curl (use your project ref; no auth needed for these two endpoints �
    ```sh
    cat > .env <<'EOF'
    VITE_SUPABASE_URL=https://<project-ref>.supabase.co
-   VITE_SUPABASE_ANON_KEY=<publishable-key>   # the sb_publishable_... key from API Keys
+   VITE_SUPABASE_PUBLISHABLE_KEY=<publishable-key>   # the sb_publishable_... key from API Keys
    EOF
    ```
    The publishable key is public-by-design (it ships in the bundle) — `supabase-js` accepts it wherever an anon key is expected. The **secret key** (`sb_secret_...`) NEVER goes here or anywhere client-side.
@@ -238,7 +238,7 @@ One-time setup:
    ```sh
    mise run deploy
    ```
-   What this runs (from `mise.toml` → `package.json`): a deploy-mode build (`QUEST_DEPLOY=1 vite build`) then `gh-pages -d dist`, which pushes the `dist/` folder to the `gh-pages` branch. The deploy build **fails fast (exit 1)** if `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` are missing — so `.env` from step 8 must exist first.
+   What this runs (from `mise.toml` → `package.json`): a deploy-mode build (`QUEST_DEPLOY=1 vite build`) then `gh-pages -d dist`, which pushes the `dist/` folder to the `gh-pages` branch. The deploy build **fails fast (exit 1)** if `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY` are missing — so `.env` from step 8 must exist first.
 4. Wait 1–2 minutes for the GitHub Pages build: repo → **Actions** tab shows a `pages build and deployment` run going green.
 
 Site URL: **`https://christmasquest.app`** (canonical production domain — apex, no `www`)
@@ -291,7 +291,7 @@ Expect two saved receipts with the same reference and creation time, one issue, 
 
 Test paused intake with a fresh UUID (`403`) and restore it afterward. On a disposable instance, verify the shared limits of 12 new reports per minute and 60 per hour (`429` with `Retry-After`); retries of already saved payloads do not consume the allowance.
 
-Implementation checks: `pnpm check`, `VITE_SUPABASE_URL=http://127.0.0.1:3151 VITE_SUPABASE_ANON_KEY=fixture-anon pnpm build`, `DENO_DIR=/tmp/opencode/deno-cache deno check supabase/functions/host-op/index.ts`, and `git diff --check` passed. The migration and report API passed on isolated local Postgres/PostgREST with GitHub responses mocked. A mobile-width Chromium run against `pnpm preview --host 127.0.0.1 --port 5152 --strictPort` verified retry, focus, staged photo preservation, and host triage. No hosted changes were made; verify live GitHub delivery during rehearsal. No generated database types were changed: there is no types script, and the client uses the Edge Function contract.
+Implementation checks: `pnpm check`, `VITE_SUPABASE_URL=http://127.0.0.1:3151 VITE_SUPABASE_PUBLISHABLE_KEY=fixture-publishable pnpm build`, `DENO_DIR=/tmp/opencode/deno-cache deno check supabase/functions/host-op/index.ts`, and `git diff --check` passed. The migration and report API passed on isolated local Postgres/PostgREST with GitHub responses mocked. A mobile-width Chromium run against `pnpm preview --host 127.0.0.1 --port 5152 --strictPort` verified retry, focus, staged photo preservation, and host triage. No hosted changes were made; verify live GitHub delivery during rehearsal. No generated database types were changed: there is no types script, and the client uses the Edge Function contract.
 
 Common failures:
 

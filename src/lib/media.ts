@@ -174,7 +174,7 @@ async function uploadVideo(bucket: string, path: string, draft: VideoDraft): Pro
   if (/^[a-z0-9]+\.supabase\.co$/.test(endpoint.hostname)) {
     endpoint.hostname = endpoint.hostname.replace('.supabase.co', '.storage.supabase.co')
   }
-  const key = import.meta.env.VITE_SUPABASE_ANON_KEY
+  const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
   if (!key) throw new Error('Storage is not configured.')
   await new Promise<void>((resolve, reject) => {
     const upload = new Upload(draft.file, {
