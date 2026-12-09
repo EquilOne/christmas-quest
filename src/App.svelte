@@ -229,7 +229,7 @@
     <Scoreboard supabase={supabase!} />
   </div>
 {:else if screen === 'map'}
-  <div class="screen-body">
+  <div class="screen-body screen-body-map">
     {#await import('./screens/Map.svelte')}
       <p class="muted">Loading map…</p>
     {:then { default: MapScreen }}
@@ -303,6 +303,13 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
+  }
+
+  /* Map needs a real viewport: with wrapped shell bars left in flow the
+     flex body collapses to 0; this rem floor (scales with text size) keeps
+     the map renderable, reachable by page scroll. */
+  .screen-body-map {
+    min-height: 12rem;
   }
 
   .feed-screen > :global(header .title-row) {
