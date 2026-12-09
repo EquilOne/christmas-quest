@@ -1,21 +1,9 @@
-// Regression tests for src/lib/media.ts videoDurationSeconds (P-1504): picked
-// files only get a duration that a settled metadata read reports as finite
-// AND un-revised for a 250ms quiescence window. Streamed WebM (no Duration
-// element) reports Infinity and is REJECTED — the old seek-to-end fallback
-// was removed because it is not safely bounded: the seek lands on the last
-// block/GOP start, under-reporting the true end by up to one interval,
-// unbounded at low frame rates (lab evidence: a complete 30.2s@5fps and a
-// 32s@0.5fps streamed WebM both resolved to 30s, sailing under the hard ≤30s
-// gate). Expectations are pinned to the ffprobe-verified lab fixtures in
-// /tmp/opencode/p1504-duration-lab (seekable-WebM → 30.018; exact-30s.mp4 →
-// 30; malformed files → media error; streamed variants → Infinity without a
-// seek).
-//
-// These tests exercise the helper's branching logic against a fake <video>
-// element. Real demuxer behavior — Chromium decoding lab fixtures, the
-// low-fps under-read cases above, UA duration revisions mid-seek — is gated
-// by tests/browser/mediaDuration.browser.mjs (run manually; needs a browser
-// binary, so it is not part of `pnpm test`).
+// P-1504: picked-file validation is best-effort. HTML can report a 29s WebM
+// header for 32s of packets, or revise duration after the 250ms window.
+// Container parsers were evaluated but not bundled due to size. In-app
+// captures gate raw delivery on elapsed time as well as verified metadata.
+// Real files (including the 29s header and the 30.2s@5fps streamed WebM) are
+// covered by tests/browser/mediaDuration.browser.mjs; these tests use fakes.
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { MAX_VIDEO_SECONDS, VideoDurationUnverifiedError, videoDurationSeconds } from '../src/lib/media'
@@ -31,6 +19,7 @@ class FakeVideo {
   seeking = false
   src = ''
   onloadedmetadata: (() => void) | null = null
+  onseeking: (() => void) | null = null
   onseeked: (() => void) | null = null
   ondurationchange: (() => void) | null = null
   onerror: (() => void) | null = null
@@ -150,17 +139,51 @@ test('a revision landing after the window slips through (documented residual)', 
   assert.equal(await p, 29)
 })
 
-test('transient non-finite read during the window does not kill a held candidate', async (t) => {
+test('29→Infinity invalidates the candidate and rejects if it stays non-finite', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { nextVideo } = install(t)
   const v = nextVideo()
-  v.duration = 30.008
+  v.duration = 29
   const p = videoDurationSeconds(new Blob(['x']))
   v.loadedmetadata()
+  t.mock.timers.tick(100)
   v.duration = Number.POSITIVE_INFINITY
   v.durationchange()
+  t.mock.timers.tick(SETTLE_MS - 1)
+  assert.ok(v.onloadedmetadata)
+  t.mock.timers.tick(1)
+  await assert.rejects(p, VideoDurationUnverifiedError)
+})
+
+test('a finite read after a transient Infinity must settle from scratch', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const v = install(t).nextVideo()
+  const p = videoDurationSeconds(new Blob(['x']))
+  v.duration = 29
+  v.loadedmetadata()
+  t.mock.timers.tick(100)
+  v.duration = Infinity
+  v.durationchange()
+  t.mock.timers.tick(100)
+  v.duration = 32
+  v.durationchange()
+  t.mock.timers.tick(SETTLE_MS - 1)
+  assert.ok(v.onloadedmetadata)
+  t.mock.timers.tick(1)
+  assert.equal(await p, 32)
+})
+
+test('settling rechecks duration even when the revision event has not arrived', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const v = install(t).nextVideo()
+  const p = videoDurationSeconds(new Blob(['x']))
+  v.duration = 20
+  v.loadedmetadata()
+  v.duration = 99
   t.mock.timers.tick(SETTLE_MS)
-  assert.equal(await p, 30.008)
+  assert.ok(v.onloadedmetadata)
+  t.mock.timers.tick(SETTLE_MS)
+  assert.equal(await p, 99)
 })
 
 test('streamed WebM Infinity at loadedmetadata → reject, no seek (lab fixtures)', async (t) => {
@@ -225,7 +248,7 @@ test('interim durationchange during a UA seek is skipped; seeked re-arm settles 
   assert.equal(revoked.length, 1)
 })
 
-test('the seeked re-arm is spent once — later skipped events stay skipped', async (t) => {
+test('another seek during settling cancels the old window and re-arms with the revised duration', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { nextVideo } = install(t)
   const v = nextVideo()
@@ -235,15 +258,20 @@ test('the seeked re-arm is spent once — later skipped events stay skipped', as
   v.loadedmetadata()
   v.duration = 20
   v.seeking = false
-  v.seeked() // re-arm spent: candidate 20, window starts
+  v.seeked()
   t.mock.timers.tick(100)
-  v.duration = 99 // another UA seek skips this revision…
   v.seeking = true
+  v.onseeking?.()
+  v.duration = 99
   v.durationchange()
-  v.seeking = false
-  v.seeked() // …and the one-shot re-arm is already spent
   t.mock.timers.tick(SETTLE_MS)
-  assert.equal(await p, 20)
+  assert.ok(v.onloadedmetadata)
+  v.seeking = false
+  v.seeked()
+  t.mock.timers.tick(SETTLE_MS - 1)
+  assert.ok(v.onloadedmetadata)
+  t.mock.timers.tick(1)
+  assert.equal(await p, 99)
 })
 
 test('no metadata read at all hangs → bounded timeout rejects', async (t) => {
@@ -254,6 +282,22 @@ test('no metadata read at all hangs → bounded timeout rejects', async (t) => {
   t.mock.timers.tick(10000)
   await assert.rejects(p, { message: UNREADABLE })
   assert.equal(v.currentTime, 0)
+})
+
+test('duration revisions cannot extend the overall deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { nextVideo, revoked } = install(t)
+  const v = nextVideo()
+  const p = videoDurationSeconds(new Blob(['x']), 400)
+  v.duration = 29
+  v.loadedmetadata()
+  t.mock.timers.tick(200)
+  v.duration = 32
+  v.durationchange()
+  t.mock.timers.tick(200)
+  await assert.rejects(p, { message: UNREADABLE })
+  t.mock.timers.tick(SETTLE_MS)
+  assert.deepEqual(revoked, ['blob:mock-1'])
 })
 
 test('malformed file keeps the media-error path (lab: magic-only/trunc-head/garbage)', async (t) => {
