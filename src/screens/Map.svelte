@@ -391,7 +391,7 @@
 
   .fallback-list a {
     color: light-dark(#0e7490, #67e8f9);
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     min-height: var(--target-size);
     display: inline-flex;
     align-items: center;

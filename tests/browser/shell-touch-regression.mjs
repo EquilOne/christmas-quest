@@ -76,6 +76,15 @@ const tables = {
   categories: [{ name: 'sightings', display_order: 1 }],
   game_state: [{ game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90 }],
 }
+const checkIn = {
+  id: '22222222-2222-4222-8222-222222222222',
+  team_id: team.id,
+  task_id: tasks[0].id,
+  status: 'approved',
+  created_at: '2026-12-23T12:00:00Z',
+  lat: 47.6062,
+  lng: -122.3321,
+}
 const pixel = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2oAAAAASUVORK5CYII=',
   'base64',
@@ -180,7 +189,7 @@ async function mouseSwipe(page, x, start, end) {
   await page.mouse.up()
 }
 
-async function openFixture(browserType, browser, width, height, rootFont, colorScheme) {
+async function openFixture(browserType, browser, width, height, rootFont, colorScheme, failTiles = false) {
   const context = await browser.newContext({
     viewport: { width, height },
     isMobile: browserType === 'chromium',
@@ -189,6 +198,7 @@ async function openFixture(browserType, browser, width, height, rootFont, colorS
     permissions: ['geolocation'],
     geolocation: { latitude: 47.6062, longitude: -122.3321, accuracy: 12 },
   })
+  const fixtureTables = failTiles ? { ...tables, submissions: [checkIn] } : tables
   context.setDefaultTimeout(10_000)
   await context.route('**/*', async (route) => {
     const req = route.request()
@@ -201,7 +211,7 @@ async function openFixture(browserType, browser, width, height, rootFont, colorS
         'access-control-allow-methods': 'GET,POST,OPTIONS',
       }
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: h })
-      const list = u.searchParams.has('or') ? [] : (tables[u.pathname.split('/').pop()] ?? [])
+      const list = u.searchParams.has('or') ? [] : (fixtureTables[u.pathname.split('/').pop()] ?? [])
       const single = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
       return route.fulfill({
         status: 200,
@@ -211,6 +221,7 @@ async function openFixture(browserType, browser, width, height, rootFont, colorS
       })
     }
     if (u.hostname === 'tile.openstreetmap.org') {
+      if (failTiles) return route.abort()
       return route.fulfill({ status: 200, contentType: 'image/png', body: pixel })
     }
     return route.abort()
@@ -288,6 +299,19 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
     await page.getByRole('button', { name: 'Host setup', exact: true }).click()
     await audit('Host Setup', 'Scoreboard')
     return `${label} 7 views; Host Setup main=1 banner=1`
+  } finally {
+    await context.close()
+  }
+}
+
+async function checkTileFailureOverflow(browserType, browser, w) {
+  const { context, page } = await openFixture(browserType, browser, w, viewportHeight, 32, 'light', true)
+  try {
+    await page.getByRole('button', { name: 'Map', exact: true }).click()
+    await page.locator('.fallback-list').getByRole('link', { name: '47.60620, -122.33210', exact: true }).waitFor()
+    const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
+    check(`tile-failure document width (${w}): ${scrollWidth} > ${w}`, scrollWidth <= w)
+    return scrollWidth
   } finally {
     await context.close()
   }
@@ -433,7 +457,8 @@ async function runViewport(browserType, browser, w) {
   }
 
   await context.close()
-  return `w=${w} floor=${geometry.mapMin}px empty-state=visible touch=${cdp ? 'cdp' : 'mouse+programmatic'}`
+  const fallbackWidth = await checkTileFailureOverflow(browserType, browser, w)
+  return `w=${w} floor=${geometry.mapMin}px empty-state=visible touch=${cdp ? 'cdp' : 'mouse+programmatic'} fallback-width=${fallbackWidth}px`
 }
 
 let exitCode = 0
