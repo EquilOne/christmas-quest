@@ -49,42 +49,78 @@ export async function compressImage(file: Blob, longEdge = 2048): Promise<Blob> 
   return last
 }
 
+export class VideoDurationUnverifiedError extends Error {
+  constructor() {
+    super("Video duration can't be verified — please re-record or pick a different clip")
+  }
+}
+
+const DURATION_SETTLE_MS = 250
+
+// Picked files are best-effort: a 29s WebM header can hide 32s of packets, and
+// HTML media APIs cannot verify the packet length or rule out later revisions.
+// Container parsers were evaluated but not bundled due to their size cost.
+// In-app captures also require independent recorder elapsed time for raw output.
 export function videoDurationSeconds(file: Blob, timeoutMs = 10000): Promise<number> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file)
     const v = document.createElement('video')
     v.preload = 'metadata'
     let settled = false
+    let sawFinite = false
+    let settleTimer: ReturnType<typeof setTimeout> | undefined
     const cleanup = () => {
       URL.revokeObjectURL(url)
       v.onloadedmetadata = null
+      v.onseeking = null
+      v.onseeked = null
+      v.ondurationchange = null
       v.onerror = null
       clearTimeout(timer)
+      clearTimeout(settleTimer)
     }
-    const fail = (msg: string) => {
+    const fail = (error: Error) => {
       if (settled) return
       settled = true
       cleanup()
-      reject(new Error(msg))
+      reject(error)
     }
-    // Detached <video preload="metadata"> can hang forever on iOS Safari —
-    // give up cleanly instead of leaving a stuck busy state.
-    const timer = setTimeout(
-      () => fail('Could not read that video — try a different file'),
-      timeoutMs,
-    )
-    v.onloadedmetadata = () => {
+    const finish = (duration: number) => {
       if (settled) return
-      const duration = v.duration
-      if (!Number.isFinite(duration) || duration <= 0) {
-        fail('Could not read that video — try a different file')
-        return
-      }
       settled = true
       cleanup()
       resolve(duration)
     }
-    v.onerror = () => fail('Could not read that video — try a different file')
+    // Detached <video preload="metadata"> can hang forever on iOS Safari —
+    // give up cleanly instead of leaving a stuck busy state.
+    const timer = setTimeout(
+      () => fail(new Error('Could not read that video — try a different file')),
+      timeoutMs,
+    )
+    // Streamed WebM can omit Duration. Seeking to the end can miss the last
+    // packet's duration (2s in the 0.5fps lab case), so never probe by seeking.
+    const read = () => {
+      if (settled) return
+      clearTimeout(settleTimer)
+      if (v.seeking) return
+      const d = v.duration
+      const valid = Number.isFinite(d) && d > 0
+      if (!valid && !sawFinite) {
+        fail(new VideoDurationUnverifiedError())
+        return
+      }
+      sawFinite ||= valid
+      settleTimer = setTimeout(() => {
+        if (v.seeking || !Object.is(v.duration, d)) read()
+        else if (valid) finish(d)
+        else fail(new VideoDurationUnverifiedError())
+      }, DURATION_SETTLE_MS)
+    }
+    v.onloadedmetadata = read
+    v.ondurationchange = read
+    v.onseeking = () => clearTimeout(settleTimer)
+    v.onseeked = read
+    v.onerror = () => fail(new Error('Could not read that video — try a different file'))
     v.src = url
   })
 }

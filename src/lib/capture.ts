@@ -80,6 +80,13 @@ export function needsTrim(duration: number): boolean {
   return Number.isFinite(duration) && duration > MAX_TRIM_SECONDS
 }
 
+export function captureReviewBounds(elapsed: number, metadata: number | null) {
+  return {
+    duration: Math.min(MAX_CAPTURE_SECONDS, Math.max(elapsed, metadata ?? 0)),
+    mustTrim: metadata === null || needsTrim(elapsed) || needsTrim(metadata),
+  }
+}
+
 export type StopReason = 'manual' | 'limit' | 'background' | 'cancel'
 
 export class CaptureUnsupportedError extends Error {
@@ -130,7 +137,10 @@ export async function openCameraPreview(): Promise<CameraPreview> {
 
 export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
   const { stream, mime } = camera
-  const startedAt = Date.now()
+  // Monotonic clock only: Date.now() steps backward on NTP corrections, which
+  // under-counted elapsed time (a 31.54s take displayed as 27s and passed the
+  // trim gates). performance.now() is immune.
+  const startedAt = performance.now()
   let recorder: MediaRecorder
   try {
     recorder = new MediaRecorder(stream, {
@@ -150,7 +160,7 @@ export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
 
   const hardStop = setTimeout(
     () => stop('limit'),
-    Math.max(0, MAX_CAPTURE_SECONDS * 1000 - (Date.now() - startedAt)),
+    Math.max(0, MAX_CAPTURE_SECONDS * 1000 - (performance.now() - startedAt)),
   )
   const onBackground = () => {
     if (document.visibilityState === 'hidden') stop('background')
@@ -167,7 +177,7 @@ export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
   const done = new Promise<Blob | null>((resolve, reject) => {
     settle = (result) => {
       finished = true
-      stoppedAt ??= Date.now()
+      stoppedAt ??= performance.now()
       clearStopTriggers()
       recorder.ondataavailable = null
       recorder.onstop = null
@@ -189,7 +199,7 @@ export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
     if (finished) return
     if (!stoppedFor) {
       stoppedFor = reason
-      stoppedAt = Date.now()
+      stoppedAt = performance.now()
       clearStopTriggers()
       try {
         if (recorder.state !== 'inactive') recorder.stop()
@@ -208,7 +218,7 @@ export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
       return stoppedFor
     },
     get elapsedSeconds() {
-      return Math.min(MAX_CAPTURE_SECONDS, Math.max(0, ((stoppedAt ?? Date.now()) - startedAt) / 1000))
+      return Math.min(MAX_CAPTURE_SECONDS, Math.max(0, ((stoppedAt ?? performance.now()) - startedAt) / 1000))
     },
     done,
   }
@@ -297,24 +307,26 @@ export async function trimVideo(file: Blob, start: number, end: number): Promise
     })
 
     await seek(video, start)
+    const budgetMs = Math.min(end - start, MAX_TRIM_SECONDS) * 1000
+    const startedAt = performance.now()
     recorder.start(1000)
-    await video.play().catch(() => undefined)
 
-    // Duration-bounded two ways: playback position (frame loop) and wall
-    // clock (safety net), plus a stall detector — a play() rejected under an
-    // expired user gesture would otherwise freeze the loop until the safety
-    // timer and emit a still-frame video.
     let raf = 0
-    const safety = setTimeout(finish, (end - start) * 1000 + 2000)
+    let finished = false
+    const safety = setTimeout(finish, Math.max(0, budgetMs - 30 - (performance.now() - startedAt)))
     function finish() {
-      cancelAnimationFrame(raf)
-      clearTimeout(safety)
+      if (finished) return
+      if (performance.now() - startedAt > budgetMs) {
+        abort(new Error("Couldn't finish trimming in time — try a shorter clip."))
+        return
+      }
+      finished = true
       video.pause()
       if (recorder.state !== 'inactive') recorder.stop()
     }
     function abort(e: Error) {
-      cancelAnimationFrame(raf)
-      clearTimeout(safety)
+      if (finished) return
+      finished = true
       video.pause()
       recorder.onstop = null
       if (recorder.state !== 'inactive') recorder.stop()
@@ -323,6 +335,7 @@ export async function trimVideo(file: Blob, start: number, end: number): Promise
     let lastT = video.currentTime
     let lastChange = performance.now()
     function frame() {
+      if (finished) return
       ctx.drawImage(video, 0, 0, w, h)
       const t = video.currentTime
       if (video.ended || t >= end - 0.03) {
@@ -339,10 +352,16 @@ export async function trimVideo(file: Blob, start: number, end: number): Promise
       }
       raf = requestAnimationFrame(frame)
     }
+    void video.play().catch(() => abort(new Error("Couldn't play that video for trimming — try re-recording.")))
     raf = requestAnimationFrame(frame)
-
-    const blob = await stopped
-    return { blob, hasAudio }
+    try {
+      const blob = await stopped
+      return { blob, hasAudio }
+    } finally {
+      finished = true
+      cancelAnimationFrame(raf)
+      clearTimeout(safety)
+    }
   } finally {
     URL.revokeObjectURL(url)
     audioCtx?.close().catch(() => undefined)

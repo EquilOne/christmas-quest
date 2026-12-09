@@ -4,6 +4,7 @@
   import {
     compressImage,
     videoDurationSeconds,
+    VideoDurationUnverifiedError,
     fmtSeconds,
     submitEvidence,
     discardPendingVideo,
@@ -271,7 +272,7 @@
     try {
       const duration = await videoDurationSeconds(f)
       if (!alive) return
-      // m3: the cap is exactly 30.0s — no grace fudge.
+      // Picked files use the browser's best-effort duration estimate.
       if (duration > MAX_VIDEO_SECONDS) {
         error = `That video is ${fmtSeconds(duration)} — please trim it to ${MAX_VIDEO_SECONDS}s or less and retry.`
       } else if (f.size > MAX_VIDEO_BYTES) {
@@ -281,18 +282,21 @@
         previewUrl = URL.createObjectURL(f)
         kind = 'video'
       }
-    } catch {
-      if (alive) error = "Couldn't read that video. Try a different one."
+    } catch (e) {
+      if (alive) {
+        error = e instanceof VideoDurationUnverifiedError
+          ? e.message
+          : "Couldn't read that video. Try a different one."
+      }
     }
     if (!alive) return
     busy = false
     stage = ''
   }
 
-  // P-1504: the capture flow only delivers clips bounded to ≤30s (takes longer
-  // than 30s are mandatory-trimmed inside the capture screen before ondone;
-  // iOS recorder metadata can defeat duration parsing — skip that gate for
-  // takes we produced ourselves); the size gate still applies.
+  // P-1504: in-app takes with elapsed or reported duration over 30s, or with
+  // unverified metadata, are re-encoded before delivery. Camera-app picks
+  // rely on the browser estimate; the size gate applies to both.
   function onCaptureDone(blob: Blob) {
     capturing = false
     reset()

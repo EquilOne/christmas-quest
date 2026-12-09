@@ -5,6 +5,7 @@
     MAX_CAPTURE_SECONDS,
     MAX_TRIM_SECONDS,
     MIN_TRIM_SECONDS,
+    captureReviewBounds,
     captureSupported,
     clampTrim,
     needsTrim,
@@ -14,7 +15,7 @@
     type CameraPreview,
     type CameraRecorder,
   } from '../lib/capture'
-  import { MAX_VIDEO_BYTES, videoDurationSeconds, fmtSeconds } from '../lib/media'
+  import { MAX_VIDEO_BYTES, videoDurationSeconds, VideoDurationUnverifiedError, fmtSeconds } from '../lib/media'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
   import LocationPinDarkIcon from '../lib/icons/LocationPinDarkIcon.svelte'
   import LocationPinLightIcon from '../lib/icons/LocationPinLightIcon.svelte'
@@ -55,15 +56,16 @@
   let blob = $state<Blob | null>(null)
   let blobUrl = $state<string | null>(null)
   let duration = $state(0)
+  let captureRequiresTrim = $state(false)
   let trim = $state({ start: 0, end: 0 })
   let reading = $state(false)
   let camEl = $state<HTMLVideoElement | null>(null)
   let pickInput = $state<HTMLInputElement | null>(null)
 
-  const trimmed = $derived(trim.start > 0.05 || trim.end < duration - 0.05)
+  const trimmed = $derived(captureRequiresTrim || trim.start > 0.05 || trim.end < duration - 0.05)
   // Output cap: a take longer than 30s (in-app 60s max, or a camera-app
   // fallback file) cannot post untrimmed.
-  const mustTrim = $derived(needsTrim(duration))
+  const mustTrim = $derived(captureRequiresTrim || needsTrim(duration))
   const blocked = $derived(mustTrim && !trimmed)
   const ringPct = $derived(((MAX_CAPTURE_SECONDS - remaining) / MAX_CAPTURE_SECONDS) * 100)
   const ringColor = $derived(remaining < 5 ? 'var(--red)' : 'var(--green)')
@@ -228,7 +230,7 @@
     }
     rec = null
     camera = null
-    await openReview(result, 'captured', current.elapsedSeconds)
+    await openReview(result, current.elapsedSeconds)
   }
 
   function fail(msg: string) {
@@ -237,34 +239,17 @@
     phase = 'error'
   }
 
-  async function openReview(raw: Blob, source: 'captured' | 'picked', capturedElapsed?: number) {
+  async function openReview(raw: Blob, capturedElapsed: number) {
     error = null
     blob = raw
     blobUrl = URL.createObjectURL(raw)
     phase = 'review'
     reading = true
-    try {
-      const d = await videoDurationSeconds(raw)
-      if (!alive) return
-      // Captured takes are hard-stopped at the 60s capture cap; quirked
-      // metadata can only over-report, never under-report the real bound.
-      duration = source === 'captured' ? Math.min(d, MAX_CAPTURE_SECONDS) : d
-    } catch {
-      if (!alive) return
-      if (source === 'picked') {
-        // No duration means no trustworthy scrubber bounds.
-        teardown()
-        error = "Couldn't read that video — try a different one."
-        phase = 'fallback'
-        reading = false
-        return
-      }
-      // iOS recorder metadata can defeat duration parsing on valid files
-      // (moov atom placement). Fall back to the recorder's wall-clock elapsed
-      // time, bounded by the capture cap — real-time capture matches the
-      // encoded length, so the scrubber bounds stay trustworthy.
-      duration = Math.min(capturedElapsed ?? MAX_CAPTURE_SECONDS, MAX_CAPTURE_SECONDS)
-    }
+    const metadata = await videoDurationSeconds(raw).catch(() => null)
+    if (!alive) return
+    const bounds = captureReviewBounds(capturedElapsed, metadata)
+    duration = bounds.duration
+    captureRequiresTrim = bounds.mustTrim
     reading = false
     trim = clampTrim(0, duration, duration) ?? { start: 0, end: Math.min(duration, MAX_TRIM_SECONDS) }
   }
@@ -275,6 +260,7 @@
     input.value = ''
     if (!f) return
     error = null
+    captureRequiresTrim = false
     reading = true
     phase = 'review'
     blob = f
@@ -285,11 +271,13 @@
       duration = d
       reading = false
       trim = clampTrim(0, d, d) ?? { start: 0, end: Math.min(d, MAX_TRIM_SECONDS) }
-    } catch {
+    } catch (e) {
       if (!alive) return
       teardown()
       reading = false
-      error = "Couldn't read that video — try a different one."
+      error = e instanceof VideoDurationUnverifiedError
+        ? e.message
+        : "Couldn't read that video — try a different one."
       phase = 'fallback'
     }
   }
@@ -300,7 +288,7 @@
   }
 
   async function useClip() {
-    if (!blob) return
+    if (!blob || reading || phase !== 'review') return
     // Mandatory trim: a take over 30s can only leave through the trim path.
     if (blocked) {
       error = `Trim to ${MAX_TRIM_SECONDS}s to post`
@@ -418,7 +406,7 @@
         Clip: {fmtSeconds(trim.start)} → {fmtSeconds(trim.end)} ({fmtSeconds(trim.end - trim.start)} of {fmtSeconds(duration)})
       </p>
       {#if mustTrim}
-        <p class="muted tiny">This video is {fmtSeconds(duration)} long — trim it to {MAX_TRIM_SECONDS}s or less to post. Drag the sliders to pick the part you want.</p>
+        <p class="muted tiny">This take needs a clip of {MAX_TRIM_SECONDS}s or less to post. Drag the sliders to pick the part you want.</p>
       {/if}
       {#if blob && blob.size > MAX_VIDEO_BYTES && !trimmed && !blocked}
         <p class="error-box">That video is over 50 MB — trim it shorter and retry.</p>
