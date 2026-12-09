@@ -5,14 +5,15 @@
 import assert from 'node:assert/strict'
 import { spawn, execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { globSync } from 'node:fs'
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
+import { constants, globSync } from 'node:fs'
+import { lstat, mkdtemp, open, rm, readFile, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { compile } from 'svelte/compiler'
 
 const repo = fileURLToPath(new URL('../../', import.meta.url))
 const chromeBin = process.env.CHROME_BIN ?? 'chromium'
@@ -54,6 +55,7 @@ async function generateFixtures() {
 }
 
 async function addLabFixtures(root) {
+  assert.ok((await lstat(root)).isDirectory(), `${root}: expected a fixture directory, not a symlink`)
   for (const [name, result] of Object.entries({
     'lowfps-30p2-5fps.webm': unverified,
     'lowfps-32s-0p5fps.webm': unverified,
@@ -70,7 +72,15 @@ async function addLabFixtures(root) {
     'malformed-trunc-head.webm': unreadable,
     'garbage.mp4': unreadable,
   })) {
-    fixture(name, await readFile(join(root, name)), result)
+    const path = join(root, name)
+    assert.ok((await lstat(path)).isFile(), `${name}: expected a regular fixture file, not a symlink`)
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      assert.ok((await file.stat()).isFile(), `${name}: fixture is no longer a regular file`)
+      fixture(name, await file.readFile(), result)
+    } finally {
+      await file.close()
+    }
   }
 }
 
@@ -80,7 +90,8 @@ function openBrowser() {
     ...(process.env.CHROME_NO_SANDBOX === '1' ? ['--no-sandbox'] : []),
     `--user-data-dir=${join(dir, 'profile')}`, '--remote-debugging-pipe', 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'] })
-  const closed = new Promise((resolve) => chrome.once('close', resolve))
+  const closed = new Promise((resolve) => chrome.once('close', () => resolve(true)))
+  const waitForClose = () => Promise.race([closed, delay(5000, false, { ref: false })])
   const pending = new Map()
   let lastId = 0
   let buffer = Buffer.alloc(0)
@@ -120,8 +131,14 @@ function openBrowser() {
       }
     },
     async close() {
-      await this.send('Browser.close').catch(() => chrome.kill())
-      await closed
+      void this.send('Browser.close').catch(() => chrome.kill())
+      if (await waitForClose()) return
+      chrome.kill('SIGKILL')
+      if (await waitForClose()) return
+      chrome.stdio[3].destroy()
+      chrome.stdio[4].destroy()
+      chrome.unref()
+      throw new Error('Chromium did not close after SIGKILL')
     },
   }
 }
@@ -142,8 +159,35 @@ try {
     platform: 'browser', write: false,
   })
   routes.set('/helper.mjs', [bundle.outputFiles[0].contents, 'text/javascript'])
+  const captureBundle = await esbuild.build({
+    entryPoints: [join(repo, 'tests/browser/capture.browser.mjs')],
+    bundle: true, format: 'esm', platform: 'browser', write: false,
+    plugins: [{
+      name: 'capture-component-fixtures',
+      setup(build) {
+        build.onLoad({ filter: /\.svelte$/ }, async ({ path }) => ({
+          contents: compile(await readFile(path, 'utf8'), { filename: path, generate: 'client' }).js.code,
+        }))
+        build.onResolve({ filter: /^\.\.\/lib\/(?:capture|media)$/ }, ({ path, importer }) => {
+          if (importer === join(repo, 'src/screens/VideoCapture.svelte')) {
+            return { path: path.split('/').at(-1), namespace: 'capture-fixture' }
+          }
+        })
+        build.onLoad({ filter: /.*/, namespace: 'capture-fixture' }, ({ path }) => ({
+          contents: `export * from './src/lib/${path}'
+            export { ${path === 'capture'
+              ? 'captureSupported, openCameraPreview, startCameraRecorder, trimVideo'
+              : 'videoDurationSeconds'} } from './tests/browser/capture.browser.mjs'`,
+          resolveDir: repo,
+        }))
+      },
+    }],
+  })
+  routes.set('/capture.mjs', [captureBundle.outputFiles[0].contents, 'text/javascript'])
   routes.set('/', [`<!doctype html><meta charset="utf-8"><script type="module">
     import { MAX_VIDEO_SECONDS, VideoDurationUnverifiedError, videoDurationSeconds } from '/helper.mjs'
+    import { probeCapture } from '/capture.mjs'
+    window.probeCapture = probeCapture
     window.probe = async (name) => {
       const response = await fetch('/fixtures/' + name)
       if (!response.ok) throw new Error('Fixture fetch failed')
@@ -198,8 +242,19 @@ try {
         assert.equal(result.unverified, wanted === unverified, name)
       }
       const residual = name === 'header29-actual32.webm'
-      if (residual) assert.equal(result.passesPickedGate, true)
-      console.log(`${name}: ${result.error ? `REJECT ${result.error}` : `RESOLVE ${result.duration}`} (${result.ms}ms)${residual ? ' [passes picked gate: documented 29s header / 32s packets residual]' : ''}`)
+      const passesGate = residual || name === 'finite-30s.mp4' || name === 'exact-30s.mp4'
+      if (passesGate) assert.equal(result.passesPickedGate, true, name)
+      console.log(`${name}: ${result.error ? `REJECT ${result.error}` : `RESOLVE ${result.duration}`} (${result.ms}ms)${passesGate ? ' [passesPickedGate=true]' : ''}${residual ? ' [documented 29s header / 32s packets residual]' : ''}`)
+    }
+    for (const [elapsed, metadata, want, trimRange] of [
+      [32, 29, 'trimmed', [0, 30]],
+      [8, null, 'trimmed', [0, 8]],
+      [8, 8, 'raw', null],
+    ]) {
+      const label = `capture elapsed=${elapsed}s metadata=${metadata ?? 'unverified'}`
+      const result = await evaluate(`window.probeCapture(${elapsed}, ${metadata})`)
+      assert.deepEqual(result, { delivered: [want], trimRange, error: null }, label)
+      console.log(`${label}: ondone delivered ${want}${trimRange ? ` (${trimRange.join('–')}s)` : ''}`)
     }
   } finally {
     await chrome.close()
