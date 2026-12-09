@@ -10,6 +10,9 @@
     setTeamCount,
   } from '../../lib/host'
   import type { HostCtx, HostOps } from './context'
+  import { MediaQuery } from 'svelte/reactivity'
+  import CaptainBadgeDarkIcon from '../../lib/icons/CaptainBadgeDarkIcon.svelte'
+  import CaptainBadgeLightIcon from '../../lib/icons/CaptainBadgeLightIcon.svelte'
   import SectionShell from './SectionShell.svelte'
 
   let {
@@ -35,6 +38,9 @@
     backLabel: string
     onback: () => void
   } = $props()
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
 
   function wrapOp(fn: () => Promise<void>): () => void {
     // Read the wrap prop at call time, not at component init.
@@ -150,7 +156,10 @@
   })
 </script>
 
-<SectionShell title="🎖 Teams & captains" {backLabel} {onback}>
+<SectionShell title="Teams & captains" {backLabel} {onback}>
+  {#snippet icon()}
+    <CaptainBadgeIcon />
+  {/snippet}
   <div class="card">
     <h3 class="sub">Number of teams</h3>
     <div class="setup-row">

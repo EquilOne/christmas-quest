@@ -17,6 +17,8 @@
   import { DEFAULT_LIMITS, elapsedMinutes } from '../lib/game'
   import type { BonusRow, ScoreboardData, SubmissionRow } from '../lib/scoring'
   import { startNarratorWatcher } from '../lib/narrator'
+  import CaptainBadgeDarkIcon from '../lib/icons/CaptainBadgeDarkIcon.svelte'
+  import CaptainBadgeLightIcon from '../lib/icons/CaptainBadgeLightIcon.svelte'
   import FlaggedIcon from '../lib/icons/FlaggedIcon.svelte'
   import TasksDarkIcon from '../lib/icons/TasksDarkIcon.svelte'
   import TasksLightIcon from '../lib/icons/TasksLightIcon.svelte'
@@ -218,6 +220,7 @@
   }
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
 
   const clockChip = $derived(
     clockError ? 'Clock error' : ended ? 'Ended' : gameStart == null ? 'Not started' : 'Running',
@@ -236,7 +239,7 @@
     if (captainTeam) {
       entries.push({
         id: 'captain',
-        icon: '🧑‍✈️',
+        icon: CaptainBadgeIcon,
         title: 'Captain tools',
         blurb: 'Rename team, assign, submit for teammates',
         chip: captainTeam.name || teamLabel(captainTeam.id),
@@ -312,7 +315,7 @@
         <ul class="menu">
           <li>
             <button class="menu-row" type="button" onclick={() => void openSection('captain')}>
-              <span class="menu-icon">🧑‍✈️</span>
+              <CaptainBadgeIcon class="menu-icon" />
               <span class="menu-text">
                 <span class="menu-title">Captain tools</span>
                 <span class="menu-blurb">Rename team, assign, submit for teammates</span>

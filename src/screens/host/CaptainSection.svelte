@@ -15,6 +15,9 @@
   } from '../../lib/media'
   import type { Database } from '../../lib/database.types'
   import type { HostCtx, HostOps } from './context'
+  import { MediaQuery } from 'svelte/reactivity'
+  import CaptainBadgeDarkIcon from '../../lib/icons/CaptainBadgeDarkIcon.svelte'
+  import CaptainBadgeLightIcon from '../../lib/icons/CaptainBadgeLightIcon.svelte'
   import SectionShell from './SectionShell.svelte'
 
   let {
@@ -50,6 +53,9 @@
     backLabel: string
     onback: () => void
   } = $props()
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
 
   function wrapOp(fn: () => Promise<void>): () => void {
     // Read the wrap prop at call time, not at component init.
@@ -238,7 +244,10 @@
   })
 </script>
 
-<SectionShell title="🧑‍✈️ Captain — {captainTeam ? colorName(captainTeam) : ''}" {backLabel} {onback}>
+<SectionShell title="Captain — {captainTeam ? colorName(captainTeam) : ''}" {backLabel} {onback}>
+  {#snippet icon()}
+    <CaptainBadgeIcon />
+  {/snippet}
   <div class="card">
     <!-- M10: rename (and any captain op) failures were only rendered inside
          the host-gated section — locked captains saw a silent no-op. The
