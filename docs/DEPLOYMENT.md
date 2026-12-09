@@ -97,7 +97,15 @@ npx supabase db push --remote
 
 - With the pinned CLI, `db push` and `db dump` target the **local** database by default; `--remote` targets the linked hosted project. Local-stack tools (`db start`, `db reset`) stay local-only: the hosted database is only ever touched by explicit `--remote` commands.
 - It prompts for the database password — paste the one from Proton Pass.
-- On a fresh project expect **18 migrations** (through `20261224000003_bug_reports.sql`), ending with a confirmation like `Finished supabase db push.`
+- `db push` reports each applied migration and ends with a confirmation like `Finished supabase db push.` Do **not** rely on a remembered migration count — the migration directory grows over time. Instead, compare against the checked-in directory before pushing:
+  ```sh
+  ls supabase/migrations/*.sql | wc -l
+  ```
+  and after pushing, confirm nothing is pending:
+  ```sh
+  npx supabase migration list
+  ```
+  ✅ Expect `migration list` to show no unapplied (local-only) entries against the remote.
 
 > ⚠️ **NEVER run `npx supabase db reset` against this hosted project.** `db reset` is for the local stack only; against hosted it drops all data.
 
@@ -315,12 +323,39 @@ Do this on your phone (that's the design target) plus the host panel on a laptop
 5. **Submit**: take/choose a test **photo**, submit → then a short **video** on another task.
 6. **Feed**: the feed card appears (realtime) within a second or two — no refresh needed.
 7. **Scoreboard**: your team shows points (photo easy = 10).
-8. **Map check-in**: open the map, check in at your location — your marker appears (GPS is marker-only, never used to validate).
+8. **Map check-in**: check-ins are not a separate action — GPS is captured **on submit** (the task and video screens note "Your location is captured on submit to pin your check-in on the map"). After your submissions, open the **Map** screen: your team's check-in markers appear (GPS is marker-only, never used to validate).
 9. **Host flows**: **flag/reject** the test submission (feed shows the state change; scoreboard drops the points), and **award a manual bonus** to a team.
 10. **Scoreboard updates** live for each of those.
-11. **Frostbyte tick**: the narrator posts at elapsed minutes 15/30/45/60/75. To test fast: set **soft/hard limits to 1/2 minutes in the host panel *before* the first clock start** (limits lock once the clock starts), then start the clock and wait ~2 minutes for a narrator post in the feed. After the check, open the host panel's **RESTART** control on the ended-state card: it shows optional **Soft/Hard limit fields prefilled with the current values** — set them back to 60/90 (empty/unchanged fields carry the existing limits) and restart. No dashboard SQL and no step-11 reset are needed mid-rehearsal. The host panel invokes frostbyte every 30s while running; verify via dashboard → **Table Editor → narrator_posts** if you miss the feed card.
+11. **Frostbyte narrator**: periodic ticks post at elapsed minutes **15/30/45/60/75** — the shortest tick is 15 minutes, and a tick only fires while it is **past due and strictly below the hard limit** (a hard limit of 15 or less suppresses tick 15 entirely; the old "set limits to 1/2 minutes" trick does not work — with a 2-minute hard limit no periodic tick ever becomes due). The host panel invokes `frostbyte { tick: 'watch' }` every 30s while running.
+    - **Fast check (no waiting)**: after **End game** (host panel → Game clock), the wrap-up tick (`tick: 'over'`, tick 0) fires on the next watcher invocation once `ended_at` is set — expect a game-over narrator post in the feed within ~30s. Verify via dashboard → **Table Editor → narrator_posts** if you miss the feed card.
+    - **Full periodic-tick check (needs patience)**: keep the real hard limit (e.g. 90) or set any hard limit **greater than 15** *before* starting the clock, then leave the game running past 15 elapsed minutes and look for the tick-15 post. Don't schedule this unless the rehearsal window allows ~20 idle minutes.
 12. **Vote round**: as host, close a vote, then reopen it, then close it again — the feed/status should track each transition.
 13. **Video upload interruption**: start a video upload, reload the page mid-upload, then retry — the second upload should succeed cleanly.
+
+### Wrap-up ordering: expiry → End game → wrap-up → Restart
+
+Hitting the hard limit closes submissions ("Time's up — submissions closed"), but it does **not** put the game in the ended state: `ended_at` is only set when the host explicitly presses **End game**. After ending, the narrator's wrap-up post fires (see step 11), and only then does the host panel show the **Restart** control with its optional limit fields. So the correct order after a time-out or a completed rehearsal is:
+
+1. **End game** (explicit host action — stops the clock for everyone).
+2. Wait for the wrap-up narrator post (~30s with the watcher running).
+3. **Restart** from the ended-state card — empty limit fields keep the current limits; filled fields apply new limits atomically with the fresh clock start.
+
+### Staging preflight checklist (before any rehearsal)
+
+Run through this before touching the hosted stack, and confirm each item with the operator:
+
+- [ ] **Operator approval recorded** for the staging environment and every destructive action below (restart with wipe, data resets).
+- [ ] The rehearsal runs against a **disposable, isolated staging project** (its own Supabase project ref) — never against the game-day production project. Destructive drills belong here, not in production.
+- [ ] Migrations applied and current (`npx supabase migration list` shows nothing pending).
+- [ ] Game data seeded (`scripts/seed-game.mjs` run against the staging ref; join screen shows the roster).
+- [ ] Secrets set (`npx supabase secrets list`: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, plus bug-report secrets if rehearsing reports) and step 7 curls pass.
+- [ ] `.env` points at the **staging** project URL and publishable key, and the deployed build was produced from that `.env`.
+- [ ] Clock state is known before starting: fresh (not started), running, or ended — because restart and reset behave differently in each state.
+- [ ] Expectations are about **flow, not outcomes**: this runbook verifies that each flow works end-to-end on the current deployed build; it does not promise a specific deployed version, and device-specific success (camera, GPS, upload speeds on a given phone) is only ever confirmed live, never assumed.
+
+### Scope note: current-flow tests vs future onboarding rehearsal
+
+What precedes is the **current-flow** rehearsal: verifying that the deployed flows (join, submit, feed, scoreboard, host controls, narrator, bug reports) work on the hosted stack as built today. A separate **onboarding rehearsal** — practicing game-day onboarding with real players and the real roster — comes later, after the production project is seeded and cleared. Don't mix them: onboarding rehearsal assumes the current-flow tests have already passed on staging, and it uses the production-safe procedures (no destructive resets) described in step 11's game-day notes.
 
 ### Bug report rehearsal
 
@@ -360,27 +395,26 @@ Common failures:
 
 ---
 
-## 11. Reset test data before game day
+## 11. Reset vs wipe vs Storage (read before game day — no runnable SQL here)
 
-Run in dashboard → **SQL Editor** (this uses service role, so no RLS interference). **Order matters** (foreign keys):
+Earlier revisions of this guide included a copy-paste SQL block that deleted per-game data and blanked the roster. That block was **removed deliberately**: as written it was unsafe — it reassigned every person off their team (`update people set team_id = null`), which silently unassigns the game roster, it ran as independent autocommitting statements in the SQL editor (a mid-way failure leaves half-deleted state), and it never touched Supabase Storage, so deleted submissions left orphaned uploaded blobs. Do not resurrect it. The same applies to any reset SQL copied from the tracking issue: it predates the `vote_decisions` table (whose rows reference `bonus_awards`), so a block that deletes awards without decisions first can fail on a foreign key.
 
-```sql
-delete from bonus_votes;
-delete from vote_decisions;
-delete from bonus_awards;
-delete from media;
-delete from submissions;
-delete from narrator_posts;
--- optionally clear the roster so join screen is clean:
-update people set team_id = null;
--- reset the clock and limits:
-update game_state set game_start = null, ended_at = null,
-  soft_limit_minutes = 60, hard_limit_minutes = 90;
-```
+### The supported paths (host panel, not SQL)
 
-Teams, people, categories, tasks, and pairs are kept.
+**Reset ("New game", clock reset)** — clears the clock to "not started" (`game_start` and `ended_at` null) so the next start begins a fresh timed game and time limits unlock. Setup data (teams, roster, categories, tasks, bonuses, pairs) is never touched. Requires a started or ended game; it fails with a 409 if the clock is already cleared. Old scores stay on the board.
 
-✅ Verify: open the app — scoreboard reads zero for every team, feed is empty, join screen works again.
+**Reset with "Also wipe all scores"** — the reset above **plus** deletion of per-game scoring data: `vote_decisions`, `bonus_awards`, `bonus_votes`, `submissions`, and `narrator_posts` (media rows cascade with submissions). This is the pre-game-day cleanup the checklist refers to, and it is done through the host panel's confirmed dialog — the correct code path and FK order are already implemented there. Two caveats:
+
+- It is not a single transaction; if a delete fails mid-way, the function stops and reports the error — re-run the reset with wipe after fixing the cause, and verify the scoreboard reads zero.
+- **Storage is not wiped.** Uploaded photo/video blobs in Supabase Storage are orphaned by the wipe and remain until manually removed. They cost nothing on the free tier for this event's volume and are harmless — if you want them gone anyway, delete them from dashboard → **Storage** in the **disposable staging project only**, with the operator's explicit approval. This guide intentionally does not provide a production cleanup command; there is no supported automated Storage purge.
+
+### Where destructive drills happen
+
+Any drill involving the wipe, data deletion, or Storage removal happens in the **disposable isolated staging project**, with the operator's explicit approval recorded beforehand. The production (game-day) project's only sanctioned cleanup is the host panel wipe, run by the host, after the final rehearsal and before the game — and only because the operator has approved exactly that action in advance.
+
+### Manual verification after a reset-with-wipe
+
+Open the app and confirm: scoreboard reads zero for every team, feed is empty, join screen still shows the roster (people keep their team assignments — that's the point of using the panel path), and starting the clock works with limits editable again.
 
 ---
 
@@ -390,7 +424,7 @@ Teams, people, categories, tasks, and pairs are kept.
 - [ ] Functions deployed (`host-op`, `frostbyte`) and step 7 curls pass
 - [ ] Bug report rehearsal passes; GitHub issue links work and `BUG_REPORTS_OPEN` is set as intended
 - [ ] Pages live: `https://christmasquest.app` loads with the roster
-- [ ] Rehearsal data cleared (step 11), scoreboard zero
+- [ ] Rehearsal data cleared (step 11: host panel reset with wipe) — scoreboard zero, roster intact
 - [ ] Host phone has Proton Pass with `christmas-quest-host-code`
 - [ ] Real limits confirmed 60/90 in the host panel before the clock starts (time limits are editable **pre-game only** — they lock once the clock starts; mid-cycle changes go through RESTART, which carries new limits; point values are editable **until a task has submissions** — per-task lock)
 
