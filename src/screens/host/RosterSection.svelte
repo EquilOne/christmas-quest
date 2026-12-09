@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
   import type { Database } from '../../lib/database.types'
   import {
@@ -10,6 +11,10 @@
     deletePair,
     setFreeNames,
   } from '../../lib/host'
+  import CloseDarkIcon from '../../lib/icons/CloseDarkIcon.svelte'
+  import CloseLightIcon from '../../lib/icons/CloseLightIcon.svelte'
+  import RosterDarkIcon from '../../lib/icons/RosterDarkIcon.svelte'
+  import RosterLightIcon from '../../lib/icons/RosterLightIcon.svelte'
   import type { HostCtx, HostOps } from './context'
   import SectionShell from './SectionShell.svelte'
 
@@ -40,6 +45,10 @@
     backLabel: string
     onback: () => void
   } = $props()
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const CloseIcon = $derived(darkScheme.current ? CloseDarkIcon : CloseLightIcon)
+  const RosterIcon = $derived(darkScheme.current ? RosterDarkIcon : RosterLightIcon)
 
   function wrapOp(fn: () => Promise<void>): () => void {
     // Read the wrap prop at call time, not at component init.
@@ -138,7 +147,10 @@
   })
 </script>
 
-<SectionShell title="🙋 Roster & pairs" {backLabel} {onback}>
+<SectionShell title="Roster & pairs" {backLabel} {onback}>
+  {#snippet icon()}
+    <RosterIcon />
+  {/snippet}
   <div class="card">
     <h3 class="sub">Join names</h3>
     <p class="muted tiny">Players pick their name from this list when joining a team.</p>
@@ -147,7 +159,7 @@
         <input type="text" maxlength="60" bind:value={personEdits[p.id]} aria-label="Person name" />
         <span class="muted tiny">{p.team_id ? ctx.teamLabel(p.team_id) : 'unassigned'}</span>
         <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doSavePerson(p.id)}>Save</button>
-        <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} aria-label={`Delete ${p.name}`} onclick={doDeletePerson(p.id)}>✕</button>
+        <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} aria-label={`Delete ${p.name}`} onclick={doDeletePerson(p.id)}><CloseIcon /></button>
       </div>
     {/each}
     <div class="setup-row">

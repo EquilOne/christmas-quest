@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import {
     compressImage,
     videoDurationSeconds,
@@ -28,6 +29,24 @@
   import { serializeRefresh } from '../lib/refresh'
   import type { BonusRow } from '../lib/bonuses'
   import type { Supabase } from '../lib/supabase'
+  import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
+  import BallotDarkIcon from '../lib/icons/BallotDarkIcon.svelte'
+  import BallotLightIcon from '../lib/icons/BallotLightIcon.svelte'
+  import ClockDarkIcon from '../lib/icons/ClockDarkIcon.svelte'
+  import ClockLightIcon from '../lib/icons/ClockLightIcon.svelte'
+  import FinishFlagDarkIcon from '../lib/icons/FinishFlagDarkIcon.svelte'
+  import FinishFlagLightIcon from '../lib/icons/FinishFlagLightIcon.svelte'
+  import LocationPinDarkIcon from '../lib/icons/LocationPinDarkIcon.svelte'
+  import LocationPinLightIcon from '../lib/icons/LocationPinLightIcon.svelte'
+  import MovieCameraDarkIcon from '../lib/icons/MovieCameraDarkIcon.svelte'
+  import MovieCameraLightIcon from '../lib/icons/MovieCameraLightIcon.svelte'
+  import PartyPopperDarkIcon from '../lib/icons/PartyPopperDarkIcon.svelte'
+  import PartyPopperLightIcon from '../lib/icons/PartyPopperLightIcon.svelte'
+  import RecordDarkIcon from '../lib/icons/RecordDarkIcon.svelte'
+  import RecordLightIcon from '../lib/icons/RecordLightIcon.svelte'
+  import SightingsIcon from '../lib/icons/SightingsIcon.svelte'
+  import WarningDarkIcon from '../lib/icons/WarningDarkIcon.svelte'
+  import WarningLightIcon from '../lib/icons/WarningLightIcon.svelte'
 
   let {
     supabase,
@@ -44,6 +63,16 @@
     onclose: () => void
     onreport: (trigger: HTMLElement) => void
   } = $props()
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const BallotIcon = $derived(darkScheme.current ? BallotDarkIcon : BallotLightIcon)
+  const ClockIcon = $derived(darkScheme.current ? ClockDarkIcon : ClockLightIcon)
+  const FinishFlagIcon = $derived(darkScheme.current ? FinishFlagDarkIcon : FinishFlagLightIcon)
+  const LocationPinIcon = $derived(darkScheme.current ? LocationPinDarkIcon : LocationPinLightIcon)
+  const MovieCameraIcon = $derived(darkScheme.current ? MovieCameraDarkIcon : MovieCameraLightIcon)
+  const PartyPopperIcon = $derived(darkScheme.current ? PartyPopperDarkIcon : PartyPopperLightIcon)
+  const RecordIcon = $derived(darkScheme.current ? RecordDarkIcon : RecordLightIcon)
+  const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
 
   let gameStart = $state<number | null>(null)
   let endedAt = $state<number | null>(null)
@@ -339,15 +368,15 @@
     </div>
     {#if task.description}<p class="desc">{task.description}</p>{/if}
     {#if gameStart && minutes >= limits.soft && !hardStopped}
-      <p class="decay-note">⏱ Live: this task is worth {currentPoints} pts right now (ends at 0:00)</p>
+      <p class="decay-note"><ClockIcon /> Live: this task is worth {currentPoints} pts right now (ends at 0:00)</p>
     {/if}
     {#if clockError}
-      <p class="error-box">⚠️ Clock unavailable — submissions are paused until the connection returns.</p>
+      <p class="error-box"><WarningIcon /> Clock unavailable — submissions are paused until the connection returns.</p>
     {/if}
     {#if gameEnded}
-      <p class="error-box">🏁 Game over.</p>
+      <p class="error-box"><FinishFlagIcon /> Game over.</p>
     {:else if hardStopped}
-      <p class="error-box">⏱ Time's up — submissions closed.</p>
+      <p class="error-box"><ClockIcon /> Time's up — submissions closed.</p>
     {:else if clockLoaded && !clockError && notStarted}
       <p class="muted">You can submit evidence once the host starts the game.</p>
     {/if}
@@ -359,7 +388,7 @@
   {/if}
   {#each voteBonuses as voteBonus (voteBonus.id)}
     <div class="card">
-      <h2 class="vote-title">🗳 {voteBonus.name}</h2>
+      <h2 class="vote-title"><BallotIcon /> {voteBonus.name}</h2>
       <p class="muted tiny">Vote for your favorite — change it any time until voting closes.</p>
       {#each candidates as s (s.id)}
         <div class="vote-row">
@@ -371,7 +400,13 @@
             aria-pressed={myVotes[voteBonus.id] === s.id}
             onclick={() => vote(voteBonus.id, s)}
           >
-            {isOwnTeam(s) ? 'Your team' : myVotes[voteBonus.id] === s.id ? '✓ Voted' : 'Vote'}
+            {#if isOwnTeam(s)}
+              Your team
+            {:else if myVotes[voteBonus.id] === s.id}
+              <ApprovedIcon /> Voted
+            {:else}
+              Vote
+            {/if}
           </button>
         </div>
       {:else}
@@ -382,7 +417,7 @@
 
   {#if done}
     <div class="card center">
-      <h2>🎉 Submitted!</h2>
+      <h2><PartyPopperIcon /> Submitted!</h2>
       <p class="muted">Nice work. Back to the list for the next one.</p>
       <button class="btn btn-primary" type="button" onclick={onclose}>Done</button>
     </div>
@@ -393,16 +428,16 @@
           <VideoCapture ondone={onCaptureDone} onclose={() => (capturing = false)} />
         {:else}
           <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => photoInput!.click()}>
-            📷 Take / pick a photo
+            <SightingsIcon /> Take / pick a photo
           </button>
           {#if canCapture}
             <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => (capturing = true)}>
-              ⏺ Record video (up to {MAX_CAPTURE_SECONDS}s)
+              <RecordIcon /> Record video (up to {MAX_CAPTURE_SECONDS}s)
             </button>
             <p class="muted tiny">Trim clips longer than {MAX_VIDEO_SECONDS}s before posting.</p>
           {/if}
           <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => videoInput!.click()}>
-            🎥 Pick a video (≤{MAX_VIDEO_SECONDS}s)
+            <MovieCameraIcon /> Pick a video (≤{MAX_VIDEO_SECONDS}s)
           </button>
           <input
             bind:this={photoInput}
@@ -429,7 +464,13 @@
           {/if}
         </div>
         <button class="btn btn-primary" type="button" disabled={busy} onclick={submit}>
-          {busy ? stage : restoredVideo ? 'Resume video upload' : 'Submit ✅'}
+          {#if busy}
+            {stage}
+          {:else if restoredVideo}
+            Resume video upload
+          {:else}
+            Submit <ApprovedIcon />
+          {/if}
         </button>
         <button class="btn btn-danger" type="button" disabled={busy} onclick={reset}>
           Choose different file
@@ -439,7 +480,7 @@
         <p class="muted" style="text-align:center">{stage}</p>
       {/if}
       {#if error}<p class="error-box">{error}</p>{/if}
-      <p class="muted tiny">📍 Your location is captured on submit to pin your check-in on the map.</p>
+      <p class="muted tiny"><LocationPinIcon /> Your location is captured on submit to pin your check-in on the map.</p>
     </div>
   {/if}
 </main>

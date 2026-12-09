@@ -2,8 +2,14 @@
   import { onDestroy } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { colorName, colorHex, type TeamRow } from '../lib/config'
+  import ClockDarkIcon from '../lib/icons/ClockDarkIcon.svelte'
+  import ClockLightIcon from '../lib/icons/ClockLightIcon.svelte'
+  import FinishFlagDarkIcon from '../lib/icons/FinishFlagDarkIcon.svelte'
+  import FinishFlagLightIcon from '../lib/icons/FinishFlagLightIcon.svelte'
   import TrophyDarkIcon from '../lib/icons/TrophyDarkIcon.svelte'
   import TrophyLightIcon from '../lib/icons/TrophyLightIcon.svelte'
+  import WarningDarkIcon from '../lib/icons/WarningDarkIcon.svelte'
+  import WarningLightIcon from '../lib/icons/WarningLightIcon.svelte'
   import {
     computeScoreboard,
     rankScores,
@@ -33,6 +39,9 @@
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const TrophyIcon = $derived(darkScheme.current ? TrophyDarkIcon : TrophyLightIcon)
+  const ClockIcon = $derived(darkScheme.current ? ClockDarkIcon : ClockLightIcon)
+  const FinishFlagIcon = $derived(darkScheme.current ? FinishFlagDarkIcon : FinishFlagLightIcon)
+  const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
 
   let teams = $state<TeamRow[]>([])
   let tasks = $state<TaskRow[]>([])
@@ -170,17 +179,17 @@
 <header class="header">
   <h1><TrophyIcon /> Scoreboard</h1>
   {#if clockError}
-    <p class="status muted">⚠️ Clock unavailable{lastBoard ? ' — showing last verified scores' : ''}</p>
+    <p class="status muted"><WarningIcon /> Clock unavailable{lastBoard ? ' — showing last verified scores' : ''}</p>
   {:else if ended}
-    <p class="status muted">🏁 Game over — final standings</p>
+    <p class="status muted"><FinishFlagIcon /> Game over — final standings</p>
   {:else if gameStart == null}
     <p class="status muted">Game hasn't started yet — points shown at full value</p>
   {:else if limits && minutes >= limits.hard}
-    <p class="status muted">⏱ Time's up — submissions closed</p>
+    <p class="status muted"><ClockIcon /> Time's up — submissions closed</p>
   {:else if limits && minutes >= limits.soft}
-    <p class="status muted" class:decay={true}>⏱ {fmtCountdown(minutes, limits.hard)} left · points decaying</p>
+    <p class="status muted" class:decay={true}><ClockIcon /> {fmtCountdown(minutes, limits.hard)} left · points decaying</p>
   {:else}
-    <p class="status muted">⏱ {fmtCountdown(minutes, limits?.hard ?? 90)} left</p>
+    <p class="status muted"><ClockIcon /> {fmtCountdown(minutes, limits?.hard ?? 90)} left</p>
   {/if}
 </header>
 

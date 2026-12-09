@@ -1,7 +1,18 @@
 <script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
   import { startGameClock, stopGameClock, setLimits, resetGame } from '../../lib/host'
   import { DEFAULT_LIMITS } from '../../lib/game'
+  import ClockDarkIcon from '../../lib/icons/ClockDarkIcon.svelte'
+  import ClockLightIcon from '../../lib/icons/ClockLightIcon.svelte'
+  import FinishFlagDarkIcon from '../../lib/icons/FinishFlagDarkIcon.svelte'
+  import FinishFlagLightIcon from '../../lib/icons/FinishFlagLightIcon.svelte'
+  import LockDarkIcon from '../../lib/icons/LockDarkIcon.svelte'
+  import LockLightIcon from '../../lib/icons/LockLightIcon.svelte'
+  import ResetDarkIcon from '../../lib/icons/ResetDarkIcon.svelte'
+  import ResetLightIcon from '../../lib/icons/ResetLightIcon.svelte'
+  import StopDarkIcon from '../../lib/icons/StopDarkIcon.svelte'
+  import StopLightIcon from '../../lib/icons/StopLightIcon.svelte'
   import type { HostCtx, HostOps } from './context'
   import SectionShell from './SectionShell.svelte'
 
@@ -32,6 +43,13 @@
     backLabel: string
     onback: () => void
   } = $props()
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const ClockIcon = $derived(darkScheme.current ? ClockDarkIcon : ClockLightIcon)
+  const FinishFlagIcon = $derived(darkScheme.current ? FinishFlagDarkIcon : FinishFlagLightIcon)
+  const LockIcon = $derived(darkScheme.current ? LockDarkIcon : LockLightIcon)
+  const ResetIcon = $derived(darkScheme.current ? ResetDarkIcon : ResetLightIcon)
+  const StopIcon = $derived(darkScheme.current ? StopDarkIcon : StopLightIcon)
 
   function wrapOp(fn: () => Promise<void>): () => void {
     // Read the wrap prop at call time, not at component init.
@@ -218,12 +236,15 @@
   }
 </script>
 
-<SectionShell title="⏱ Game clock" {backLabel} {onback}>
+<SectionShell title="Game clock" {backLabel} {onback}>
+  {#snippet icon()}
+    <ClockIcon />
+  {/snippet}
   <div class="card">
     {#if clockError}
       <p class="error-box">Clock unavailable — clock controls and evidence uploads are paused.</p>
     {:else if ended}
-      <p class="muted">🏁 Ended.</p>
+      <p class="muted"><FinishFlagIcon /> Ended.</p>
       <!-- Restart-carries-limits (P-1503): optional new limits applied
            atomically with the fresh game_start; as-is keeps current. -->
       <p class="muted tiny">
@@ -249,7 +270,7 @@
         ▶ Start game
       </button>
     {:else if minutes >= activeLimits.hard}
-      <p class="muted">⏱ Time's up — submissions closed.</p>
+      <p class="muted"><ClockIcon /> Time's up — submissions closed.</p>
       <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doStopClock}>
         End game
       </button>
@@ -259,7 +280,7 @@
         stop at {activeLimits.hard}.
       </p>
       <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={doStopClock}>
-        ⏹ End game
+        <StopIcon /> End game
       </button>
     {/if}
 
@@ -267,7 +288,7 @@
          the rest of the game (P-1503). -->
     <h3 class="sub">Time limits (minutes)</h3>
     {#if limitsLocked}
-      <p class="muted tiny">🔒 Locked — time limits can't change once the game starts.</p>
+      <p class="muted tiny"><LockIcon /> Locked — time limits can't change once the game starts.</p>
     {/if}
     <div class="two-col">
       <label class="limit-field">
@@ -296,7 +317,7 @@
         Starting over? Reset the clock to “not started” — time limits unlock for the fresh game.
       </p>
       <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={openReset}>
-        ♻️ Reset for a new game…
+        <ResetIcon /> Reset for a new game…
       </button>
     </div>
   {/if}

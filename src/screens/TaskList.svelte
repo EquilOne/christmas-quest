@@ -1,12 +1,22 @@
 <script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity'
   import { colorName, colorHex, type SubmissionRow, type TaskRow, type TeamInfo } from '../lib/config'
   import { categoryLabel, earliestApproved } from '../lib/bonuses'
   import { flagSubmission, type FlagResult } from '../lib/feed'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
+  import BullseyeDarkIcon from '../lib/icons/BullseyeDarkIcon.svelte'
+  import BullseyeLightIcon from '../lib/icons/BullseyeLightIcon.svelte'
   import ChallengesIcon from '../lib/icons/ChallengesIcon.svelte'
-  import FetchQuestIcon from '../lib/icons/FetchQuestIcon.svelte'
+  import ClockDarkIcon from '../lib/icons/ClockDarkIcon.svelte'
+  import ClockLightIcon from '../lib/icons/ClockLightIcon.svelte'
+  import FinishFlagDarkIcon from '../lib/icons/FinishFlagDarkIcon.svelte'
+  import FinishFlagLightIcon from '../lib/icons/FinishFlagLightIcon.svelte'
   import FlaggedIcon from '../lib/icons/FlaggedIcon.svelte'
+  import PushpinDarkIcon from '../lib/icons/PushpinDarkIcon.svelte'
+  import PushpinLightIcon from '../lib/icons/PushpinLightIcon.svelte'
   import SightingsIcon from '../lib/icons/SightingsIcon.svelte'
+  import WarningDarkIcon from '../lib/icons/WarningDarkIcon.svelte'
+  import WarningLightIcon from '../lib/icons/WarningLightIcon.svelte'
   import {
     getGameState,
     subscribeGameState,
@@ -42,11 +52,18 @@
 
   type Category = string
 
-  const CATEGORY_ICONS = new Map([
-    ['fetch', FetchQuestIcon],
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const BullseyeIcon = $derived(darkScheme.current ? BullseyeDarkIcon : BullseyeLightIcon)
+  const ClockIcon = $derived(darkScheme.current ? ClockDarkIcon : ClockLightIcon)
+  const FinishFlagIcon = $derived(darkScheme.current ? FinishFlagDarkIcon : FinishFlagLightIcon)
+  const PushpinIcon = $derived(darkScheme.current ? PushpinDarkIcon : PushpinLightIcon)
+  const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
+
+  const categoryIcons = $derived(new Map([
+    ['fetch', BullseyeIcon],
     ['sightings', SightingsIcon],
     ['challenges', ChallengesIcon],
-  ])
+  ]))
   const FALLBACK_ORDER: Category[] = ['fetch', 'sightings', 'challenges']
 
   let tasks = $state<TaskRow[]>([])
@@ -222,19 +239,19 @@
   </div>
   <p class="muted">Hi {personName} · <button class="link" type="button" onclick={onsignout}>switch</button></p>
   {#if clockError}
-    <div class="clock stopped">⚠️ Clock unavailable — submissions paused</div>
+    <div class="clock stopped"><WarningIcon /> Clock unavailable — submissions paused</div>
   {:else if gameStart}
     <div class="clock" class:decay={inDecay} class:stopped={hardStopped}>
       {#if notStarted}
-        ⏱ Starting soon
+        <ClockIcon /> Starting soon
       {:else if gameEnded}
-        ⏱ Game over — thanks for playing!
+        <FinishFlagIcon /> Game over — thanks for playing!
       {:else if hardStopped}
-        ⏱ Time's up — submissions closed
+        <ClockIcon /> Time's up — submissions closed
       {:else if inDecay}
-        ⏱ {fmtCountdown(minutes, limits.hard)} left · points are decaying!
+        <ClockIcon /> {fmtCountdown(minutes, limits.hard)} left · points are decaying!
       {:else}
-        ⏱ {fmtCountdown(minutes, limits.hard)} left
+        <ClockIcon /> {fmtCountdown(minutes, limits.hard)} left
       {/if}
     </div>
   {/if}
@@ -248,10 +265,8 @@
     <button class="btn btn-secondary" type="button" onclick={load}>Retry</button>
   {:else}
     {#each grouped as group (group.category)}
-      {@const Icon = CATEGORY_ICONS.get(group.category)}
-      <h2 class="cat-label">
-        {#if Icon}<Icon />{:else}📌{/if}{' '}{group.label}
-      </h2>
+      {@const Icon = categoryIcons.get(group.category) ?? PushpinIcon}
+      <h2 class="cat-label"><Icon /> {group.label}</h2>
       {#each group.tasks as task (task.id)}
         {@const claim = claimSubmission(task.id)}
         <article class="card task" data-task-id={task.id}>
@@ -259,7 +274,7 @@
             <span class="task-top">
               <span class="title">{task.title}</span>
               {#if taskDone(task)}
-                <span class="check" aria-label="done">✓</span>
+                <span class="check" role="img" aria-label="done"><ApprovedIcon /></span>
               {/if}
             </span>
             <span class="task-bottom">

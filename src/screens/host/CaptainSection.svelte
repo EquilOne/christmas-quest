@@ -15,6 +15,13 @@
   } from '../../lib/media'
   import type { Database } from '../../lib/database.types'
   import type { HostCtx, HostOps } from './context'
+  import { MediaQuery } from 'svelte/reactivity'
+  import ApprovedIcon from '../../lib/icons/ApprovedIcon.svelte'
+  import CaptainBadgeDarkIcon from '../../lib/icons/CaptainBadgeDarkIcon.svelte'
+  import CaptainBadgeLightIcon from '../../lib/icons/CaptainBadgeLightIcon.svelte'
+  import MovieCameraDarkIcon from '../../lib/icons/MovieCameraDarkIcon.svelte'
+  import MovieCameraLightIcon from '../../lib/icons/MovieCameraLightIcon.svelte'
+  import SightingsIcon from '../../lib/icons/SightingsIcon.svelte'
   import SectionShell from './SectionShell.svelte'
 
   let {
@@ -50,6 +57,10 @@
     backLabel: string
     onback: () => void
   } = $props()
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
+  const MovieCameraIcon = $derived(darkScheme.current ? MovieCameraDarkIcon : MovieCameraLightIcon)
 
   function wrapOp(fn: () => Promise<void>): () => void {
     // Read the wrap prop at call time, not at component init.
@@ -238,7 +249,10 @@
   })
 </script>
 
-<SectionShell title="🧑‍✈️ Captain — {captainTeam ? colorName(captainTeam) : ''}" {backLabel} {onback}>
+<SectionShell title="Captain — {captainTeam ? colorName(captainTeam) : ''}" {backLabel} {onback}>
+  {#snippet icon()}
+    <CaptainBadgeIcon />
+  {/snippet}
   <div class="card">
     <!-- M10: rename (and any captain op) failures were only rendered inside
          the host-gated section — locked captains saw a silent no-op. The
@@ -308,10 +322,10 @@
     {#if !subFile}
       <div class="two-col">
         <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={() => photoInput!.click()}>
-          📷 Photo
+          <SightingsIcon /> Photo
         </button>
         <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={() => videoInput!.click()}>
-          🎥 Video ≤{MAX_VIDEO_SECONDS}s
+          <MovieCameraIcon /> Video ≤{MAX_VIDEO_SECONDS}s
         </button>
       </div>
     {:else}
@@ -322,7 +336,13 @@
           disabled={ctx.busy || clockError || !gameStart || ended || ctx.minutes >= ctx.activeLimits.hard}
           onclick={doProxySubmit}
         >
-          {ctx.busy ? subStage || 'Submitting…' : restoredProxy ? 'Resume video upload' : 'Submit ✅'}
+          {#if ctx.busy}
+            {subStage || 'Submitting…'}
+          {:else if restoredProxy}
+            Resume video upload
+          {:else}
+            Submit <ApprovedIcon />
+          {/if}
         </button>
         <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={resetProxyFile}>
           Different file

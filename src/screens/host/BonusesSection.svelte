@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
   import { colorName, type TeamRow, type TaskRow } from '../../lib/config'
   import type { BonusRow, ScoreboardData, SubmissionRow } from '../../lib/scoring'
@@ -10,6 +11,10 @@
     closeVote,
     reopenVote,
   } from '../../lib/host'
+  import StarDarkIcon from '../../lib/icons/StarDarkIcon.svelte'
+  import StarLightIcon from '../../lib/icons/StarLightIcon.svelte'
+  import WarningDarkIcon from '../../lib/icons/WarningDarkIcon.svelte'
+  import WarningLightIcon from '../../lib/icons/WarningLightIcon.svelte'
   import type { HostCtx, HostOps } from './context'
   import SectionShell from './SectionShell.svelte'
 
@@ -46,6 +51,10 @@
     backLabel: string
     onback: () => void
   } = $props()
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const StarIcon = $derived(darkScheme.current ? StarDarkIcon : StarLightIcon)
+  const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
 
   function wrapOp(fn: () => Promise<void>): () => void {
     // Read the wrap prop at call time, not at component init.
@@ -247,13 +256,16 @@
   }
 </script>
 
-<SectionShell title="⭐ Bonuses & awards" {backLabel} {onback}>
+<SectionShell title="Bonuses & awards" {backLabel} {onback}>
+  {#snippet icon()}
+    <StarIcon />
+  {/snippet}
   {#if sweepConfigWarnings.length > 0}
     <div class="card">
       <!-- m9: category renames can orphan sweep configs -->
       {#each sweepConfigWarnings as w (w.bonus.id)}
         <p class="error-box">
-          ⚠️ Sweep “{w.bonus.name}” references category “{w.missing}”, which no task uses
+          <WarningIcon /> Sweep “{w.bonus.name}” references category “{w.missing}”, which no task uses
           (renamed or removed?) — it will never complete.
         </p>
       {/each}
