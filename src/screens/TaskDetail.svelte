@@ -411,20 +411,26 @@
 
 <style>
   .header {
-    background: var(--green);
-    color: #fff;
-    padding: calc(12px + env(safe-area-inset-top)) 16px 16px;
-    border-radius: 0 0 20px 20px;
+    background: linear-gradient(135deg, var(--green-dark), var(--green));
+    color: var(--green-ink);
+    padding: max(12px, env(safe-area-inset-top)) 16px 16px;
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+    border-radius: 0 0 24px 24px;
+    box-shadow: var(--shadow-md);
+    position: relative;
+    z-index: 1;
   }
 
   .back {
     background: none;
     border: none;
-    color: #fff;
+    color: inherit;
     font-weight: 700;
-    padding: 8px 0;
-    min-height: 44px;
+    padding: 8px 4px;
+    min-height: var(--target-size);
     font-size: 1rem;
+    border-radius: 8px;
   }
 
   .header-actions {
@@ -432,27 +438,32 @@
     justify-content: space-between;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
   }
 
   .report-button {
     min-height: 48px;
-    padding: 4px 0;
+    padding: 4px 8px;
     color: inherit;
     border: 0;
     background: transparent;
     font-size: 0.85rem;
+    font-weight: 600;
     text-decoration: underline;
+    text-underline-offset: 2px;
+    border-radius: 8px;
   }
 
   .team-line {
-    margin: 0;
+    margin: 2px 0 0;
     font-size: 0.9rem;
-    color: rgba(255, 255, 255, 0.75);
+    color: light-dark(rgb(255 255 255 / 0.9), rgb(5 36 15 / 0.85));
   }
 
   .detail {
     flex: 1;
     padding: 16px;
+    padding-bottom: max(24px, env(safe-area-inset-bottom));
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -471,13 +482,10 @@
     gap: 12px;
   }
 
-  .task-top h1 {
-    font-size: 1.25rem;
-  }
-
   .desc {
     margin: 0;
     color: var(--muted);
+    text-wrap: pretty;
   }
 
   .decay-note {
@@ -498,6 +506,13 @@
     object-fit: contain;
     border-radius: 12px;
     background: #000;
+    aspect-ratio: 4 / 3;
+    max-inline-size: 100%;
+    block-size: auto;
+  }
+
+  .preview img {
+    background: var(--card-soft);
   }
 
   .tiny {
@@ -513,8 +528,9 @@
 
   .vote-note {
     margin: 0;
-    background: #dcfce7;
-    color: #166534;
+    background: var(--success-bg);
+    color: var(--success-text);
+    border: 1px solid var(--success-text);
     border-radius: 10px;
     padding: 8px 12px;
     font-size: 0.85rem;
@@ -526,8 +542,9 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 8px 0;
+    padding: 10px 0;
     border-bottom: 1px dashed var(--border);
+    flex-wrap: wrap;
   }
 
   .vote-row:last-child {
@@ -536,11 +553,13 @@
 
   .vote-who {
     font-weight: 600;
+    min-width: 0;
+    overflow-wrap: break-word;
   }
 
   .vote-row .btn {
     width: auto;
-    min-height: 44px;
+    min-height: var(--target-size);
     padding: 0 16px;
   }
 </style>

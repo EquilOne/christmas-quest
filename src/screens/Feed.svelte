@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import type { Supabase } from '../lib/supabase'
   import type { SubmissionRow } from '../lib/config'
@@ -26,6 +27,22 @@
   let loadError = $state(false)
   let connected = $state(false)
   let now = $state(Date.now())
+
+  // Issue #5: one shared native <dialog> opened with showModal() for
+  // fullscreen photo viewing; the page behind stays modal-inert.
+  let viewerEl = $state<HTMLDialogElement | null>(null)
+  let viewer = $state<{ src: string; alt: string } | null>(null)
+
+  async function openViewer(src: string, alt: string): Promise<void> {
+    if (viewerEl?.open) return
+    viewer = { src, alt }
+    await tick()
+    viewerEl?.showModal()
+  }
+
+  function closeViewer(): void {
+    viewerEl?.close()
+  }
 
   // C17: realtime events can arrive before the snapshot resolves (and during a
   // resync refetch). They are buffered as replay closures and applied after the
@@ -329,12 +346,18 @@
                     src={mediaPublicUrl(supabase, m)}
                   ></video>
                 {:else}
-                  <img
-                    class="photo"
-                    loading="lazy"
-                    alt="Evidence from {sub.person_name}"
-                    src={mediaPublicUrl(supabase, m)}
-                  />
+                  <button
+                    class="photo-btn"
+                    type="button"
+                    onclick={() => openViewer(mediaPublicUrl(supabase, m), `Evidence from ${sub.person_name}`)}
+                  >
+                    <img
+                      class="photo"
+                      loading="lazy"
+                      alt="Evidence from {sub.person_name}"
+                      src={mediaPublicUrl(supabase, m)}
+                    />
+                  </button>
                 {/if}
               {/each}
             </div>
@@ -377,12 +400,31 @@
   {/if}
 </main>
 
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<dialog
+  bind:this={viewerEl}
+  class="viewer"
+  aria-label="Fullscreen photo"
+  onclick={closeViewer}
+  onclose={() => (viewer = null)}
+>
+  {#if viewer}
+    <img class="viewer-img" src={viewer.src} alt={viewer.alt} />
+  {/if}
+  <button class="viewer-close" type="button" onclick={closeViewer} aria-label="Close">✕</button>
+</dialog>
+
 <style>
   .header {
-    background: var(--green);
-    color: #fff;
-    padding: calc(20px + env(safe-area-inset-top)) 16px 16px;
-    border-radius: 0 0 20px 20px;
+    background: linear-gradient(135deg, var(--green-dark), var(--green));
+    color: var(--green-ink);
+    padding: max(20px, env(safe-area-inset-top)) 16px 18px;
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+    border-radius: 0 0 24px 24px;
+    box-shadow: var(--shadow-md);
+    position: relative;
+    z-index: 1;
   }
 
   .title-row {
@@ -392,14 +434,11 @@
     gap: 10px;
   }
 
-  .title-row h1 {
-    font-size: 1.35rem;
-  }
-
   .sub {
-    color: rgba(255, 255, 255, 0.75);
+    color: light-dark(rgb(255 255 255 / 0.9), rgb(5 36 15 / 0.85));
     margin: 4px 0 0;
     font-size: 0.9rem;
+    text-wrap: pretty;
   }
 
   .conn {
@@ -408,23 +447,35 @@
     padding: 4px 10px;
     border-radius: 999px;
     white-space: nowrap;
+    border: 1px solid light-dark(rgb(255 255 255 / 0.3), rgb(5 36 15 / 0.3));
   }
 
   .conn-on {
-    background: rgba(255, 255, 255, 0.16);
+    background: light-dark(rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.2));
   }
 
   .conn-off {
-    background: #b45309;
+    background: light-dark(#b45309, #92400e);
+    color: #fff;
   }
 
   .feed {
     flex: 1;
     padding: 16px;
-    padding-bottom: calc(88px + env(safe-area-inset-bottom));
+    padding-bottom: calc(84px + env(safe-area-inset-bottom));
     display: flex;
     flex-direction: column;
     gap: 12px;
+    container: feed / inline-size;
+  }
+
+  /* Wide container: feed threads flow into 2 columns. */
+  @container feed (min-width: 44rem) {
+    .feed {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      align-content: start;
+    }
   }
 
   .center-note {
@@ -440,16 +491,19 @@
     display: inline-block;
   }
 
+  /* Skip off-screen thread rendering; intrinsic size avoids layout shift. */
   .thread {
     position: relative;
     display: flex;
     flex-direction: column;
     gap: 10px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 420px;
   }
 
   .thread.is-new {
     border-color: var(--gold);
-    box-shadow: 0 0 0 2px rgba(184, 134, 11, 0.25);
+    box-shadow: 0 0 0 2px light-dark(rgb(146 96 10 / 0.25), rgb(245 158 11 / 0.35));
   }
 
   .thread-head {
@@ -471,7 +525,7 @@
   .new-marker {
     margin-left: auto;
     background: var(--gold);
-    color: #fff;
+    color: light-dark(#ffffff, #1c0a00);
     font-size: 0.72rem;
     font-weight: 800;
     letter-spacing: 0.06em;
@@ -490,7 +544,62 @@
     aspect-ratio: 1;
     object-fit: cover;
     border-radius: 12px;
-    background: var(--bg);
+    background: var(--card-soft);
+    max-inline-size: 100%;
+    block-size: auto;
+  }
+
+  .photo-btn {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: zoom-in;
+  }
+
+  /* Fullscreen viewer: native <dialog> in the top layer. Tap anywhere, the
+     ✕ button, or Esc closes; pinch gestures zoom (iOS natively, Android via
+     the pinch-zoom touch-action opt-in). */
+  .viewer {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: rgb(0 0 0 / 0.94);
+    overscroll-behavior: contain;
+  }
+
+  .viewer::backdrop {
+    background: rgb(0 0 0 / 0.94);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  .viewer-img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    touch-action: pinch-zoom;
+  }
+
+  .viewer-close {
+    position: absolute;
+    top: max(10px, env(safe-area-inset-top));
+    right: max(10px, env(safe-area-inset-right));
+    min-width: var(--target-size);
+    min-height: var(--target-size);
+    color: #fff;
+    font-size: 1.1rem;
+    background: rgb(0 0 0 / 0.5);
+    border: 1px solid rgb(255 255 255 / 0.4);
+    border-radius: 999px;
   }
 
   .video {
@@ -499,6 +608,8 @@
     border-radius: 12px;
     background: #000;
     aspect-ratio: 16 / 9;
+    max-inline-size: 100%;
+    block-size: auto;
   }
 
   .rows {
@@ -532,6 +643,7 @@
 
   .person {
     font-weight: 600;
+    overflow-wrap: break-word;
   }
 
   .time {
@@ -555,21 +667,27 @@
     font-weight: 700;
     border-radius: 999px;
     padding: 8px 16px;
-    min-height: 44px;
+    min-height: var(--target-size);
     font-size: 0.9rem;
+    transition: background-color 0.15s ease;
+  }
+
+  .flag-btn:hover {
+    background: var(--warn-bg);
   }
 
   .flag-note {
     color: var(--muted);
     font-size: 0.82rem;
     font-weight: 600;
+    text-wrap: pretty;
   }
 
   .bonus-card {
     display: flex;
     align-items: center;
     gap: 12px;
-    background: #fdf6e3;
+    background: light-dark(#fdf6e3, #422006);
     border-color: var(--gold);
   }
 
@@ -597,14 +715,15 @@
   }
 
   .narrator-card {
-    background: linear-gradient(135deg, #eff6ff, #e0f2fe);
-    border: 2px solid #bae6fd;
+    background: light-dark(linear-gradient(135deg, #eff6ff, #e0f2fe), linear-gradient(135deg, #0c2a3a, #082f49));
+    border: 2px solid light-dark(#bae6fd, #155e75);
   }
 
   .narrator-head {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
   }
 
   .narrator-emoji {
@@ -613,20 +732,21 @@
 
   .narrator-name {
     font-weight: 800;
-    color: #0c4a6e;
+    color: light-dark(#0c4a6e, #7dd3fc);
     letter-spacing: 0.02em;
   }
 
   .narrator-time {
     margin-left: auto;
-    color: #64748b;
+    color: var(--muted);
     font-size: 0.82rem;
     white-space: nowrap;
   }
 
   .narrator-body {
     margin: 0;
-    color: #1e293b;
+    color: var(--text);
     line-height: 1.5;
+    text-wrap: pretty;
   }
 </style>

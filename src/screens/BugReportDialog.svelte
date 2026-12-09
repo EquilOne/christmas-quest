@@ -137,36 +137,43 @@
     color: var(--text);
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 16px;
+    border-radius: 20px;
     width: min(calc(100% - 24px), 440px);
     max-height: calc(var(--report-height) - 24px);
     margin: 12px auto auto;
-    padding: 16px;
+    padding: 20px;
     overflow: auto;
     overscroll-behavior: contain;
+    box-shadow: var(--shadow-md);
   }
 
   dialog::backdrop { background: rgb(0 0 0 / 55%); }
-  h2 { font-size: 1.25rem; }
+  h2 { font-size: 1.25rem; text-wrap: balance; }
   form { display: grid; gap: 8px; }
   label { font-weight: 700; }
-  p { margin: 0; }
+  p { margin: 0; text-wrap: pretty; }
   dialog > p:not(.announcement) { margin: 8px 0 12px; }
   dialog > .btn { margin-top: 8px; }
-  #report-prompt, #report-privacy, .context { font-size: 0.9rem; color: #57534e; }
+  #report-prompt, #report-privacy, .context { font-size: 0.9rem; color: var(--muted); }
 
   textarea, input {
     display: block;
     width: 100%;
     font: inherit;
-    color: inherit;
+    color: var(--text);
     background: var(--bg);
-    border: 1px solid #a8a29e;
-    border-radius: 8px;
-    padding: 10px;
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
   }
 
-  textarea { resize: vertical; }
+  textarea:focus, input:focus {
+    border-color: var(--green);
+    outline: none;
+    box-shadow: 0 0 0 3px light-dark(rgb(20 83 45 / 0.15), rgb(34 197 94 / 0.25));
+  }
+
+  textarea { resize: vertical; min-height: 96px; }
   .btn, input { min-height: 48px; }
   .announcement {
     position: absolute;

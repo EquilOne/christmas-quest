@@ -233,7 +233,7 @@ One-time setup:
 
 1. Open `https://github.com/<github-username>/christmas-quest` → **Settings** → **Pages** (left sidebar).
 2. Under **Build and deployment** → **Source**: choose **Deploy from a branch**. Branch: `gh-pages`, folder: `/ (root)`. If `gh-pages` doesn't exist yet in the dropdown, do step 3 first, then come back and select it.
-   - Custom domain: also under **Pages**, set **Custom domain** to `christmasquest.app` (apex, no `www`). The repo publishes a checked-in `public/CNAME` file containing `christmasquest.app` (Vite copies it into every `dist/`, and `gh-pages -d dist` publishes it), so a Pages deploy never deletes the domain file from the `gh-pages` branch. The domain is **not active yet**: DNS records must still be configured at the registrar per GitHub's custom-domain docs and the Pages custom-domain check must pass — both are owner steps outside this repo. Once the DNS check passes and the certificate provisions, enable **Enforce HTTPS**.
+   - Custom domain: also under **Pages**, set **Custom domain** to `christmasquest.app` (apex, no `www`). The repo publishes a checked-in `public/CNAME` file containing `christmasquest.app` (Vite copies it into every `dist/`, and `gh-pages -d dist` publishes it), so a Pages deploy never deletes the domain file from the `gh-pages` branch. The domain is **not active yet**: DNS records must still be configured per **§9.1 Custom domain DNS setup** below and the Pages custom-domain check must pass — both are owner steps outside this repo. Once the DNS check passes and the certificate provisions, enable **Enforce HTTPS**.
 3. Deploy:
    ```sh
    mise run deploy
@@ -243,9 +243,64 @@ One-time setup:
 
 Site URL: **`https://christmasquest.app`** (canonical production domain — apex, no `www`)
 
-The site is served by GitHub Pages from the `gh-pages` branch; `https://<github-username>.github.io/christmas-quest/` remains the Pages origin. Custom domain setup happens here in **Settings → Pages → Custom domain** (set `christmasquest.app`, then re-enable **Enforce HTTPS** once the certificate provisions); the published `public/CNAME` file keeps the domain attached across deploys. DNS records (CNAME/apex records at the registrar) are managed outside this repo — do not invent them here; follow GitHub's custom-domain instructions. Until DNS is verified by the domain owner, `christmasquest.app` will not resolve to the Pages site.
+The site is served by GitHub Pages from the `gh-pages` branch; `https://<github-username>.github.io/christmas-quest/` remains the Pages origin. Custom domain setup happens here in **Settings → Pages → Custom domain** (set `christmasquest.app`, then re-enable **Enforce HTTPS** once the certificate provisions); the published `public/CNAME` file keeps the domain attached across deploys. DNS records (CNAME/apex records at the registrar) are managed outside this repo — do not invent them here; the exact records are in §9.1. Until DNS is verified by the domain owner, `christmasquest.app` will not resolve to the Pages site.
 
 ✅ Verify: load `https://christmasquest.app` in your phone or browser — the app shell renders and the **join screen shows the seeded roster** (4 names). If it shows a blank page or 404, see troubleshooting below.
+
+### 9.1 Custom domain DNS setup (Cloudflare → GitHub Pages)
+
+One-time, owner-only steps to make `christmasquest.app` actually resolve to the Pages site. Prerequisites:
+
+- You can log in to the domain's registrar and its DNS zone (Cloudflare, nameservers `kehlani.ns.cloudflare.com` / `lex.ns.cloudflare.com`, zone status **Active**).
+- You have **Settings → Pages** access on the `christmas-quest` GitHub repo (the Pages domain is already set to `christmasquest.app`; DNS is what's missing).
+
+**Step 1 — Add DNS records in Cloudflare.**
+
+Log in at dash.cloudflare.com → select the `christmasquest.app` zone → **DNS** → **Records** → **Add record**. Add these five records:
+
+| Type | Name | Content | TTL | Proxy status |
+| --- | --- | --- | --- | --- |
+| A | `@` | `185.199.108.153` | Auto | **DNS only** (grey cloud) |
+| A | `@` | `185.199.109.153` | Auto | **DNS only** |
+| A | `@` | `185.199.110.153` | Auto | **DNS only** |
+| A | `@` | `185.199.111.153` | Auto | **DNS only** |
+| CNAME | `www` | `EquilOne.github.io` | Auto | **DNS only** |
+
+Critical: every record must be **DNS only** — click the orange cloud icon to turn it grey. GitHub Pages certificates fail through the Cloudflare proxy, and GitHub's domain check rejects proxied records. Don't touch any existing unrelated records.
+
+**Step 2 — Confirm the domain in GitHub Settings → Pages.**
+
+Open repo → **Settings** → **Pages** → **Custom domain**: it should already read `christmasquest.app` (backed by the checked-in `public/CNAME`). Wait for the domain check to pass — typically a few minutes, up to an hour after the DNS records propagate. Once it passes, the **Enforce HTTPS** checkbox unlocks; enable it (the certificate provisions automatically; if it's briefly unavailable, wait a few minutes and reload).
+
+**Step 3 — Verify DNS resolution.**
+
+```sh
+dig +short christmasquest.app A        # expect the four 185.199.10x.153 addresses
+dig +short www.christmasquest.app CNAME  # expect EquilOne.github.io.
+```
+
+If `dig` isn't installed (Fedora: `sudo dnf install bind9-dnsutils`), use the web fallback:
+
+```sh
+curl -s "https://dns.google/resolve?name=christmasquest.app&type=A"
+```
+
+Expect `"data": "185.199.108.153"` (and siblings) in the answer array.
+
+**Step 4 — Verify the site.**
+
+Open `https://christmasquest.app` — the app shell should render with the roster. Note: `VITE_SUPABASE_*` vars are baked in at build time (step 8), so a working site proves the deploy build included them; DNS only changes *where* the site is served from, not its contents.
+
+Troubleshooting:
+
+| Symptom | Cause / fix |
+| --- | --- |
+| "Domain does not resolve" / DNS check fails | A record missing, wrong IP, or record still proxied (orange cloud). Re-check the table above. |
+| GitHub warning "NotServedByPagesError" or certificate won't provision | Records are proxied through Cloudflare, or stale DNS. Set all five records to DNS only, then re-save **Custom domain** in Settings → Pages (remove and re-enter `christmasquest.app`) to re-trigger the check. |
+| Records correct but still not resolving locally | Negative caching: previous NXDOMAIN answers are cached up to ~1800 s (30 min). Wait it out, or test against `dig @1.1.1.1 …`. |
+| Certificate error / HTTPS off after check passes | Enforce HTTPS wasn't enabled, or was toggled off while DNS changed. Wait for provisioning, then re-enable. |
+
+DNS records are managed in Cloudflare, never in this repo — the only repo artifact is `public/CNAME` (`christmasquest.app`), which must stay checked in.
 
 ---
 

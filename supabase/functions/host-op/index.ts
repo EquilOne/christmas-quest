@@ -534,6 +534,43 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: 'clock-stop', ended_at: now })
       }
 
+      case 'clock-reset': {
+        // New game: clear the clock back to the pre-game row (game_start and
+        // ended_at null). The lock-time-limits trigger permits limit edits
+        // from here on because game_start itself changes, so the next
+        // clock-start or set-limits configures the fresh game. Setup data
+        // (teams, roster, tasks, bonuses) is never touched. wipe=true also
+        // deletes per-game scoring data: vote decisions, awards, votes,
+        // submissions (media rows cascade; uploaded storage blobs stay but
+        // orphan), and narrator posts.
+        const wipe = (body as { wipe?: unknown }).wipe === true
+        const { data, error } = await admin
+          .from('game_state')
+          .update({ game_start: null, ended_at: null })
+          .eq('id', 1)
+          .not('game_start', 'is', null)
+          .select('id')
+        if (error) return fail(error.message, 400)
+        if (!data.length) return fail('No game to reset — the clock is already cleared', 409)
+        if (wipe) {
+          // FK order: vote_decisions → bonus_awards, and both bonus_awards
+          // and bonus_votes reference submissions without a cascade, so all
+          // of them go before submissions. Each table's filter column is NOT
+          // NULL, so the is-not-null predicate matches every row.
+          for (const [table, column] of [
+            ['vote_decisions', 'round'],
+            ['bonus_awards', 'awarded_at'],
+            ['bonus_votes', 'created_at'],
+            ['submissions', 'id'],
+            ['narrator_posts', 'tick'],
+          ] as const) {
+            const { error } = await admin.from(table).delete().not(column, 'is', null)
+            if (error) return fail(error.message, 400)
+          }
+        }
+        return json({ ok: true, action: 'clock-reset', wiped: wipe })
+      }
+
       case 'set-limits': {
         const { softLimitMinutes, hardLimitMinutes } = body as {
           softLimitMinutes?: unknown

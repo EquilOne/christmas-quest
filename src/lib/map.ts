@@ -1,23 +1,22 @@
 import type { Supabase } from './supabase'
-import type { TaskRow, TeamRow, SubmissionRow } from './config'
+import type { TeamRow, SubmissionRow } from './config'
 import { colorHex, colorName } from './config'
 import { pagedTable } from './paged'
 
+// Map shows only where teams checked in (submission GPS). Tasks have no
+// predetermined locations on the map.
 export interface MapSnapshot {
-  tasks: TaskRow[]
   teams: TeamRow[]
   submissions: SubmissionRow[]
 }
 
 export async function fetchMapSnapshot(sb: Supabase): Promise<MapSnapshot | null> {
-  const [tasks, teams, subs] = await Promise.all([
-    pagedTable<TaskRow>(sb, 'tasks'),
+  const [teams, subs] = await Promise.all([
     pagedTable<TeamRow>(sb, 'teams'),
     pagedTable<SubmissionRow>(sb, 'submissions'),
   ])
-  if (tasks.error || teams.error || subs.error) return null
+  if (teams.error || subs.error) return null
   return {
-    tasks: tasks.data ?? [],
     teams: teams.data ?? [],
     submissions: subs.data ?? [],
   }
@@ -28,41 +27,6 @@ export function asCoord(v: string | number | null | undefined): number | null {
   if (v === null || v === undefined) return null
   const n = Number(v)
   return Number.isFinite(n) ? n : null
-}
-
-export interface CategoryStyle {
-  icon: string
-  color: string
-  label: string
-}
-
-export const CATEGORY_STYLE: Record<string, CategoryStyle> = {
-  fetch: { icon: '🎁', color: '#b45309', label: 'Fetch' },
-  landmark: { icon: '📍', color: '#0e7490', label: 'Landmark' },
-  action: { icon: '🎬', color: '#7c3aed', label: 'Action' },
-}
-
-export function categoryStyle(category: string): CategoryStyle {
-  return Object.hasOwn(CATEGORY_STYLE, category)
-    ? CATEGORY_STYLE[category]
-    : { icon: '📌', color: '#374151', label: category }
-}
-
-// Tasks with pins only (lat/lng nullable per data model).
-export interface TaskPin {
-  task: TaskRow
-  lat: number
-  lng: number
-}
-
-export function buildPins(tasks: TaskRow[]): TaskPin[] {
-  const pins: TaskPin[] = []
-  for (const task of tasks) {
-    const lat = asCoord(task.lat)
-    const lng = asCoord(task.lng)
-    if (lat !== null && lng !== null) pins.push({ task, lat, lng })
-  }
-  return pins
 }
 
 // Check-ins = submissions with GPS, in created_at order. Rejected submissions

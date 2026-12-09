@@ -14,6 +14,10 @@
 
   let screen = $state<'list' | 'detail' | 'feed' | 'scoreboard' | 'map'>('list')
   let currentTask = $state<TaskRow | null>(null)
+  // Issue #4: where the task list was scrolled (and which card was tapped)
+  // when a task was opened, restored on back; null when entering from the map.
+  let savedListScroll = $state<number | null>(null)
+  let savedListTaskId = $state<string | null>(null)
   let team = $state<TeamInfo | null>(null)
   let teamLoadFailed = $state(false)
   let reportDialog = $state<ReturnType<typeof BugReportDialog>>()
@@ -56,11 +60,24 @@
   }
 
   function openTask(task: TaskRow) {
+    if (screen === 'list') {
+      savedListScroll = window.scrollY
+      savedListTaskId = task.id
+    } else {
+      // Opened from the map: there is no list position to come back to.
+      savedListScroll = null
+      savedListTaskId = null
+    }
     currentTask = task
     screen = 'detail'
+    // A pushed screen starts at the top, like a native drill-down.
+    window.scrollTo(0, 0)
   }
 
   function closeTask() {
+    // The list remounts while loading; start at the top, then TaskList's
+    // restore effect jumps to the saved position once content lands.
+    window.scrollTo(0, 0)
     screen = 'list'
     currentTask = null
   }
@@ -80,7 +97,13 @@
     currentTask = null
   }
 
+  function restoreDone() {
+    savedListScroll = null
+    savedListTaskId = null
+  }
+
   function toTasks() {
+    restoreDone()
     screen = 'list'
     currentTask = null
   }
@@ -159,7 +182,7 @@
     {#await import('./screens/Map.svelte')}
       <p class="muted">Loading map…</p>
     {:then { default: MapScreen }}
-      <MapScreen supabase={supabase!} onOpenTask={openTask} />
+      <MapScreen supabase={supabase!} />
     {:catch}
       <p class="error-box">Couldn't load the map. Reload and try again.</p>
     {/await}
@@ -170,6 +193,9 @@
       supabase={supabase!}
       team={team!}
       personName={session.personName!}
+      savedScroll={savedListScroll}
+      savedTaskId={savedListTaskId}
+      onrestored={restoreDone}
       onopen={openTask}
       onsignout={signOut}
     />
@@ -179,17 +205,17 @@
 {#if joined && team && screen !== 'detail'}
   <div class="bottom-nav">
     <nav class="nav-links" aria-label="Main">
-      <button class="nav-item" class:active={screen === 'list'} type="button" onclick={toTasks}>
-        <span class="nav-icon">🎯</span><span>Tasks</span>
+      <button class="nav-item" class:active={screen === 'list'} aria-current={screen === 'list' ? 'page' : undefined} type="button" onclick={toTasks}>
+        <span class="nav-icon" aria-hidden="true">🎯</span><span>Tasks</span>
       </button>
-      <button class="nav-item" class:active={screen === 'feed'} type="button" onclick={toFeed}>
-        <span class="nav-icon">📰</span><span>Feed</span>
+      <button class="nav-item" class:active={screen === 'feed'} aria-current={screen === 'feed' ? 'page' : undefined} type="button" onclick={toFeed}>
+        <span class="nav-icon" aria-hidden="true">📰</span><span>Feed</span>
       </button>
-      <button class="nav-item" class:active={screen === 'map'} type="button" onclick={toMap}>
-        <span class="nav-icon">🗺️</span><span>Map</span>
+      <button class="nav-item" class:active={screen === 'map'} aria-current={screen === 'map' ? 'page' : undefined} type="button" onclick={toMap}>
+        <span class="nav-icon" aria-hidden="true">🗺️</span><span>Map</span>
       </button>
-      <button class="nav-item" class:active={screen === 'scoreboard'} type="button" onclick={toScoreboard}>
-        <span class="nav-icon">🏆</span><span>Scoreboard</span>
+      <button class="nav-item" class:active={screen === 'scoreboard'} aria-current={screen === 'scoreboard' ? 'page' : undefined} type="button" onclick={toScoreboard}>
+        <span class="nav-icon" aria-hidden="true">🏆</span><span>Scoreboard</span>
       </button>
     </nav>
     {@render reportButton(screen === 'list' ? 'tasks' : screen)}
@@ -206,7 +232,10 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
-    padding: 24px;
+    align-items: center;
+    padding: 24px 16px;
+    padding-top: max(24px, env(safe-area-inset-top));
+    padding-bottom: max(24px, env(safe-area-inset-bottom));
   }
 
   .center {
@@ -222,35 +251,43 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding-bottom: calc(88px + env(safe-area-inset-bottom));
+    padding-bottom: calc(84px + env(safe-area-inset-bottom));
   }
 
   .nav-links {
     flex: 1;
     display: flex;
     min-width: 0;
+    gap: 2px;
   }
 
   .report-footer {
     text-align: center;
-    padding-bottom: env(safe-area-inset-bottom);
+    padding: 8px 0 max(8px, env(safe-area-inset-bottom));
   }
 
   .report-button {
     min-height: 48px;
+    min-width: var(--target-size);
     padding: 4px 12px;
     background: transparent;
     color: var(--green);
     border: 0;
+    border-radius: 10px;
     font-size: 0.85rem;
     font-weight: 600;
     text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   .bottom-nav .report-button {
-    width: 60px;
-    padding-inline: 4px;
-    border-left: 1px solid var(--border);
+    width: 68px;
+    padding-inline: 6px;
     font-size: 0.75rem;
+    align-self: center;
+    border: 1px solid var(--border);
+    background: var(--card-soft);
+    text-decoration: none;
+    border-radius: 12px;
   }
 </style>
