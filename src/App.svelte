@@ -126,6 +126,28 @@
   </button>
 {/snippet}
 
+<!-- Placeholder logo mark — swap for the real logo/icons from TickTick
+     list `christmas-quest` when they're ready. -->
+{#snippet brandMark()}
+  <span class="brand-mark" aria-hidden="true">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 2 L7 9 H10.5 L6 15 H10 V21 H14 V15 H18 L13.5 9 H17 L12 2 Z" fill="currentColor" />
+    </svg>
+  </span>
+{/snippet}
+
+{#if joined && team && screen !== 'detail'}
+  <div class="top-bar">
+    <div class="brand">
+      {@render brandMark()}
+      <span class="brand-name">Christmas Quest</span>
+      <span class="brand-badge">Dec 23</span>
+    </div>
+    <span class="spacer"></span>
+    <button class="top-action" type="button" onclick={signOut}>Switch team</button>
+  </div>
+{/if}
+
 {#if ENV_MISSING}
   <main class="screen">
     <div class="card center">
@@ -271,23 +293,25 @@
     min-width: var(--target-size);
     padding: 4px 12px;
     background: transparent;
-    color: var(--green);
+    color: var(--muted);
     border: 0;
     border-radius: 10px;
-    font-size: 0.85rem;
+    font-size: 0.8rem;
     font-weight: 600;
     text-decoration: underline;
     text-underline-offset: 2px;
   }
 
   .bottom-nav .report-button {
-    width: 68px;
-    padding-inline: 6px;
-    font-size: 0.75rem;
+    width: auto;
+    padding: 6px 8px;
+    font-size: 0.72rem;
     align-self: center;
-    border: 1px solid var(--border);
-    background: var(--card-soft);
     text-decoration: none;
     border-radius: 12px;
+  }
+
+  .bottom-nav .report-button:hover {
+    color: var(--text);
   }
 </style>

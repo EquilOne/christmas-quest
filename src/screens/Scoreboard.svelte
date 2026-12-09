@@ -162,7 +162,7 @@
 </script>
 
 <header class="header">
-  <h1>🏆 Scoreboard</h1>
+  <h1>Scoreboard</h1>
   {#if clockError}
     <p class="status muted">⚠️ Clock unavailable{lastBoard ? ' — showing last verified scores' : ''}</p>
   {:else if ended}
@@ -220,7 +220,7 @@
   {:else}
     {#each ranked as score, i (score.teamId)}
       {@const team = teamById.get(score.teamId)}
-      <div class="card team-card">
+      <div class="card team-card" class:champ={i === 0}>
         <button
           class="team-row"
           type="button"
@@ -282,13 +282,12 @@
 
 <style>
   .header {
-    background: linear-gradient(135deg, var(--green-dark), var(--green));
-    color: var(--green-ink);
-    padding: max(20px, env(safe-area-inset-top)) 16px 18px;
+    background: var(--card);
+    color: var(--text);
+    padding: max(12px, env(safe-area-inset-top)) 16px 14px;
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
-    border-radius: 0 0 24px 24px;
-    box-shadow: var(--shadow-md);
+    border-bottom: 1px solid var(--border);
     position: relative;
     z-index: 1;
   }
@@ -296,11 +295,10 @@
   .status {
     margin: 6px 0 0;
     font-size: 0.9rem;
-    color: light-dark(rgb(255 255 255 / 0.9), rgb(5 36 15 / 0.85));
   }
 
   .status.decay {
-    color: light-dark(#fcd34d, #451a03);
+    color: var(--warn-text);
     font-weight: 700;
   }
 
@@ -330,6 +328,16 @@
   .team-card {
     padding: 0;
     overflow: hidden;
+  }
+
+  /* Champion card — profile-header treatment for first place. */
+  .team-card.champ {
+    border-color: var(--gold);
+    box-shadow: 0 0 0 1px var(--gold), var(--shadow-sm);
+  }
+
+  .team-card.champ .total {
+    font-size: 1.65rem;
   }
 
   .team-row {

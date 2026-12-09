@@ -1,6 +1,7 @@
 <script lang="ts">
   import { colorName, colorHex, type SubmissionRow, type TaskRow, type TeamInfo } from '../lib/config'
   import { earliestApproved } from '../lib/bonuses'
+  import { flagSubmission, type FlagResult } from '../lib/feed'
   import {
     getGameState,
     subscribeGameState,
@@ -40,10 +41,10 @@
   // generic 📌 label.
   const CATEGORY_META: Record<string, { label: string; emoji: string }> = {
     fetch: { label: '🎯 Fetch Quest', emoji: '🎯' },
-    landmark: { label: '📍 Landmarks', emoji: '📍' },
-    action: { label: '🎭 Actions', emoji: '🎭' },
+    sightings: { label: '📍 Sightings', emoji: '📍' },
+    challenges: { label: '🎭 Challenges', emoji: '🎭' },
   }
-  const FALLBACK_ORDER: Category[] = ['fetch', 'landmark', 'action']
+  const FALLBACK_ORDER: Category[] = ['fetch', 'sightings', 'challenges']
 
   let tasks = $state<TaskRow[]>([])
   // submission created_at per (task) with approved status — drives the M15
@@ -60,6 +61,8 @@
   let clockError = $state(false)
   let now = $state(Date.now())
   let listEl = $state<HTMLElement | null>(null)
+  // Dispute (flag for review) state, keyed by submission id — mirrors Feed.
+  let flagState = $state<Record<string, 'sending' | FlagResult>>({})
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
   const notStarted = $derived(gameStart !== null && now < gameStart)
@@ -85,7 +88,7 @@
     if (loading || loadError || savedScroll == null) return
     window.scrollTo(0, savedScroll)
     const card = savedTaskId
-      ? listEl?.querySelector<HTMLButtonElement>(`[data-task-id="${CSS.escape(savedTaskId)}"]`)
+      ? listEl?.querySelector<HTMLButtonElement>(`[data-task-id="${CSS.escape(savedTaskId)}"] .task-open`)
       : null
     card?.focus({ preventScroll: true })
     onrestored?.()
@@ -146,6 +149,36 @@
 
   function taskPastLimit(task: TaskRow): boolean {
     return !clockError && approvedTasks.has(task.id) && !eligibleTasks.has(task.id)
+  }
+
+  function taskApproved(task: TaskRow): boolean {
+    return !clockError && approvedTasks.has(task.id)
+  }
+
+  // The team's earliest approved submission claiming this task — the claim
+  // a dispute flags for review. Null when there's nothing to dispute.
+  function claimSubmission(taskId: string): SubmissionRow | null {
+    const candidates = submissions
+      .filter((s) => s.task_id === taskId && s.status === 'approved')
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    return candidates[0] ?? null
+  }
+
+  async function dispute(taskId: string): Promise<void> {
+    const claim = claimSubmission(taskId)
+    if (!claim || flagState[claim.id]) return
+    flagState = { ...flagState, [claim.id]: 'sending' }
+    const result = await flagSubmission(supabase, claim.id)
+    if (result === 'flagged') {
+      submissions = submissions.map((s) =>
+        s.id === claim.id ? { ...s, status: 'flagged' } : s,
+      )
+      const next = { ...flagState }
+      delete next[claim.id]
+      flagState = next
+    } else {
+      flagState = { ...flagState, [claim.id]: result }
+    }
   }
 
   load()
@@ -214,25 +247,46 @@
     {#each grouped as group (group.category)}
       <h2 class="cat-label">{group.label}</h2>
       {#each group.tasks as task (task.id)}
-        <button class="card task" type="button" data-task-id={task.id} onclick={() => onopen(task)}>
-          <div class="task-top">
-            <span class="title">{task.title}</span>
-            {#if taskDone(task)}
-              <span class="badge badge-easy">✓ Done</span>
-            {:else if taskPastLimit(task)}
-              <span class="badge badge-hard">0 pts (past the limit)</span>
+        {@const claim = claimSubmission(task.id)}
+        <article class="card task" data-task-id={task.id}>
+          <button class="task-open" type="button" onclick={() => onopen(task)}>
+            <span class="task-top">
+              <span class="title">{task.title}</span>
+              {#if taskDone(task)}
+                <span class="check" aria-label="done">✓</span>
+              {/if}
+            </span>
+            <span class="task-bottom">
+              <span class={badgeClass(task.difficulty)}>{task.points} pts</span>
+              {#if taskPastLimit(task)}
+                <span class="badge badge-hard">0 pts (past the limit)</span>
+              {:else if taskApproved(task)}
+                <span class="badge badge-easy">✓ Approved</span>
+              {/if}
+              {#if !taskDone(task) && !taskPastLimit(task) && inDecay && currentPoints(task) < task.points}
+                <span class="decay-note">now worth {currentPoints(task)} pts</span>
+              {/if}
+              {#if !taskDone(task) && !taskPastLimit(task) && hardStopped}
+                <span class="decay-note">closed</span>
+              {/if}
+            </span>
+          </button>
+          {#if claim}
+            {@const flagging = flagState[claim.id]}
+            {#if flagging === 'sending'}
+              <span class="flag-note">sending…</span>
+            {:else if flagging === 'host-side'}
+              <span class="flag-note">Flagging is host-side for now — tell the host!</span>
+            {:else}
+              <button
+                class="dispute-btn"
+                type="button"
+                onclick={() => dispute(task.id)}
+                aria-label="Flag this task's completion for review"
+              >⚑ Dispute</button>
             {/if}
-          </div>
-          <div class="task-bottom">
-            <span class={badgeClass(task.difficulty)}>{task.points} pts</span>
-            {#if !taskDone(task) && !taskPastLimit(task) && inDecay && currentPoints(task) < task.points}
-              <span class="decay-note">now worth {currentPoints(task)} pts</span>
-            {/if}
-            {#if !taskDone(task) && !taskPastLimit(task) && hardStopped}
-              <span class="decay-note">closed</span>
-            {/if}
-          </div>
-        </button>
+          {/if}
+        </article>
       {/each}
     {/each}
     {#if tasks.length === 0}
@@ -243,13 +297,12 @@
 
 <style>
   .header {
-    background: linear-gradient(135deg, var(--green-dark), var(--green));
-    color: var(--green-ink);
-    padding: max(20px, env(safe-area-inset-top, 20px)) 16px 18px;
+    background: var(--card);
+    color: var(--text);
+    padding: max(12px, env(safe-area-inset-top)) 16px 14px;
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
-    border-radius: 0 0 24px 24px;
-    box-shadow: var(--shadow-md);
+    border-bottom: 1px solid var(--border);
     position: relative;
     z-index: 1;
   }
@@ -265,12 +318,11 @@
     width: 14px;
     height: 14px;
     border-radius: 50%;
-    border: 2px solid light-dark(rgb(255 255 255 / 0.7), rgb(5 36 15 / 0.7));
     flex-shrink: 0;
   }
 
   .header .muted {
-    color: light-dark(rgb(255 255 255 / 0.9), rgb(5 36 15 / 0.85));
+    color: var(--muted);
     margin: 4px 0 0;
     font-size: 0.9rem;
   }
@@ -278,7 +330,7 @@
   .link {
     background: none;
     border: none;
-    color: inherit;
+    color: var(--green);
     text-decoration: underline;
     text-underline-offset: 2px;
     padding: 6px 4px;
@@ -289,25 +341,25 @@
 
   .clock {
     margin-top: 12px;
-    background: light-dark(rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.2));
-    border: 1px solid light-dark(rgb(255 255 255 / 0.25), rgb(5 36 15 / 0.25));
-    border-radius: 14px;
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+    border-radius: 12px;
     padding: 10px 14px;
     font-weight: 700;
     text-align: center;
     font-variant-numeric: tabular-nums;
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
   }
 
   .clock.decay {
-    background: light-dark(#b45309, #92400e);
-    color: #fff;
+    background: var(--warn-bg);
+    border-color: var(--warn-text);
+    color: var(--warn-text);
   }
 
   .clock.stopped {
-    background: light-dark(#7f1d1d, #450a0a);
-    color: #fff;
+    background: var(--danger-bg);
+    border-color: var(--danger-text);
+    color: var(--danger-text);
   }
 
   .list {
@@ -347,31 +399,46 @@
   .task {
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    gap: 8px;
     width: 100%;
     text-align: left;
-    min-height: 72px;
+  }
+
+  .task-open {
+    display: flex;
+    flex-direction: column;
     gap: 10px;
-    color: var(--text);
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: none;
+    color: inherit;
     font: inherit;
-    transition: transform 0.08s ease, box-shadow 0.15s ease, border-color 0.15s ease;
-  }
-
-  .task:hover {
-    border-color: var(--green);
-    box-shadow: var(--shadow-md);
-  }
-
-  .task:active {
-    transform: scale(0.99);
+    padding: 0;
+    min-height: var(--target-size);
+    border-radius: 8px;
   }
 
   .task-top {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
+    align-items: center;
     gap: 12px;
     min-width: 0;
+  }
+
+  .check {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--success-bg);
+    color: var(--success-text);
+    border: 1px solid var(--success-text);
+    font-weight: 800;
   }
 
   .title {
@@ -387,6 +454,31 @@
     align-items: center;
     gap: 10px;
     flex-wrap: wrap;
+  }
+
+  .dispute-btn {
+    align-self: flex-start;
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-weight: 700;
+    font-size: 0.8rem;
+    border-radius: 999px;
+    padding: 6px 14px;
+    min-height: var(--target-size);
+    transition: border-color 0.15s ease, color 0.15s ease;
+  }
+
+  .dispute-btn:hover {
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+
+  .flag-note {
+    color: var(--muted);
+    font-size: 0.82rem;
+    font-weight: 600;
+    text-wrap: pretty;
   }
 
   .decay-note {

@@ -442,13 +442,12 @@
 
 <style>
   .header {
-    background: linear-gradient(135deg, var(--green-dark), var(--green));
-    color: var(--green-ink);
-    padding: max(12px, env(safe-area-inset-top)) 16px 16px;
+    background: var(--card);
+    color: var(--text);
+    padding: max(8px, env(safe-area-inset-top)) 16px 12px;
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
-    border-radius: 0 0 24px 24px;
-    box-shadow: var(--shadow-md);
+    border-bottom: 1px solid var(--border);
     position: relative;
     z-index: 1;
   }
@@ -456,7 +455,7 @@
   .back {
     background: none;
     border: none;
-    color: inherit;
+    color: var(--green);
     font-weight: 700;
     padding: 8px 4px;
     min-height: var(--target-size);
@@ -488,7 +487,7 @@
   .team-line {
     margin: 2px 0 0;
     font-size: 0.9rem;
-    color: light-dark(rgb(255 255 255 / 0.9), rgb(5 36 15 / 0.85));
+    color: var(--muted);
   }
 
   .detail {

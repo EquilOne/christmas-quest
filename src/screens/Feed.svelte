@@ -270,7 +270,7 @@
 
 <header class="header">
   <div class="title-row">
-    <h1>📰 Feed</h1>
+    <h1>Feed</h1>
     {#if !connected}
       <span class="conn conn-off">reconnecting…</span>
     {:else}
@@ -325,7 +325,7 @@
           use:markViewed={seenStamp}
         >
           <div class="thread-head">
-            <span class="dot" style="background: {v.hex}"></span>
+            <span class="avatar" style="background: {v.hex}">{v.name.charAt(0)}</span>
             <span class="team-name">{v.name}</span>
             <span class="task-name">· {item.thread.task.title}</span>
             {#if flagged}
@@ -416,13 +416,12 @@
 
 <style>
   .header {
-    background: linear-gradient(135deg, var(--green-dark), var(--green));
-    color: var(--green-ink);
-    padding: max(20px, env(safe-area-inset-top)) 16px 18px;
+    background: var(--card);
+    color: var(--text);
+    padding: max(12px, env(safe-area-inset-top)) 16px 14px;
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
-    border-radius: 0 0 24px 24px;
-    box-shadow: var(--shadow-md);
+    border-bottom: 1px solid var(--border);
     position: relative;
     z-index: 1;
   }
@@ -435,7 +434,7 @@
   }
 
   .sub {
-    color: light-dark(rgb(255 255 255 / 0.9), rgb(5 36 15 / 0.85));
+    color: var(--muted);
     margin: 4px 0 0;
     font-size: 0.9rem;
     text-wrap: pretty;
@@ -447,16 +446,21 @@
     padding: 4px 10px;
     border-radius: 999px;
     white-space: nowrap;
-    border: 1px solid light-dark(rgb(255 255 255 / 0.3), rgb(5 36 15 / 0.3));
+    border: 1px solid var(--border);
+    color: var(--muted);
+    background: var(--card-soft);
   }
 
   .conn-on {
-    background: light-dark(rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.2));
+    color: var(--success-text);
+    border-color: var(--success-text);
+    background: var(--success-bg);
   }
 
   .conn-off {
-    background: light-dark(#b45309, #92400e);
-    color: #fff;
+    background: var(--warn-bg);
+    border-color: var(--warn-text);
+    color: var(--warn-text);
   }
 
   .feed {
@@ -533,15 +537,21 @@
     border-radius: 999px;
   }
 
+  /* Proof media: single item spans the full card width (Instagram-style).
+     Multiple items fall back to a 2-up grid. */
   .media-cluster {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: 1fr;
     gap: 8px;
+  }
+
+  .media-cluster:has(> :nth-child(2)) {
+    grid-template-columns: repeat(2, 1fr);
   }
 
   .photo {
     width: 100%;
-    aspect-ratio: 1;
+    aspect-ratio: 4 / 5;
     object-fit: cover;
     border-radius: 12px;
     background: var(--card-soft);
@@ -549,9 +559,14 @@
     block-size: auto;
   }
 
+  .media-cluster:has(> :nth-child(2)) .photo {
+    aspect-ratio: 1;
+  }
+
   .photo-btn {
     display: block;
     width: 100%;
+    min-height: var(--target-size);
     padding: 0;
     border: 0;
     background: none;
