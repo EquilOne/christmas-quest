@@ -221,15 +221,15 @@
     onreport={(trigger) => reportBug('task_detail', trigger)}
   />
 {:else if screen === 'feed'}
-  <div class="screen-body feed-screen">
+  <section class="screen-body feed-screen">
     <Feed supabase={supabase!} />
-  </div>
+  </section>
 {:else if screen === 'scoreboard'}
-  <div class="screen-body">
+  <section class="screen-body">
     <Scoreboard supabase={supabase!} />
-  </div>
+  </section>
 {:else if screen === 'map'}
-  <div class="screen-body screen-body-map">
+  <section class="screen-body screen-body-map">
     {#await import('./screens/Map.svelte')}
       <p class="muted">Loading map…</p>
     {:then { default: MapScreen }}
@@ -237,9 +237,9 @@
     {:catch}
       <p class="error-box">Couldn't load the map. Reload and try again.</p>
     {/await}
-  </div>
+  </section>
 {:else}
-  <div class="screen-body">
+  <section class="screen-body">
     <TaskList
       supabase={supabase!}
       team={team!}
@@ -250,7 +250,7 @@
       onopen={openTask}
       onsignout={signOut}
     />
-  </div>
+  </section>
 {/if}
 
 {#if joined && team && screen !== 'detail'}
