@@ -449,7 +449,7 @@
       <textarea
         rows="5"
         spellcheck="false"
-        placeholder={'[{"title": "Big tree", "category": "landmark", "difficulty": "easy", "points": 10, "lat": 32.78, "lng": -96.8}]'}
+        placeholder={'[{"title": "Big tree", "category": "sightings", "difficulty": "easy", "points": 10, "lat": 32.78, "lng": -96.8}]'}
         bind:value={tasksJson}
       ></textarea>
     </div>

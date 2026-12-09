@@ -13,7 +13,7 @@
     "Katy O.": "BELL"
   },
   "pairs": [],
-  "categories": ["fetch", "landmark", "action", "test"],
+  "categories": ["fetch", "sightings", "challenges", "test"],
   "difficultyPoints": { "easy": 10, "medium": 25, "hard": 50 },
   "allowFreeNames": false,
   "tasks": [

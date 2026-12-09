@@ -97,8 +97,8 @@ export function colorHex(team: TeamLike): string {
 // categories fall back to a generic style.
 const CATEGORY_META_FALLBACK: Record<string, { label: string; emoji: string }> = {
   fetch: { label: '🎯 Fetch Quest', emoji: '🎯' },
-  landmark: { label: '📍 Landmarks', emoji: '📍' },
-  action: { label: '🎭 Actions', emoji: '🎭' },
+  sightings: { label: '📍 Sightings', emoji: '📍' },
+  challenges: { label: '🎭 Challenges', emoji: '🎭' },
 }
 
 export function categoryMeta(name: string): { label: string; emoji: string } {

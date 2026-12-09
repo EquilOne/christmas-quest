@@ -25,8 +25,8 @@ export function effectiveBonusAwards(awards: BonusAwardRow[]): BonusAwardRow[] {
 
 export const CATEGORY_LABELS: Record<string, string> = {
   fetch: 'Fetch Quest',
-  landmark: 'Landmarks',
-  action: 'Actions',
+  sightings: 'Sightings',
+  challenges: 'Challenges',
 }
 
 export function categoryLabel(category: string): string {
