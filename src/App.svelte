@@ -159,7 +159,7 @@
     {#await import('./screens/Map.svelte')}
       <p class="muted">Loading map…</p>
     {:then { default: MapScreen }}
-      <MapScreen supabase={supabase!} onOpenTask={openTask} />
+      <MapScreen supabase={supabase!} />
     {:catch}
       <p class="error-box">Couldn't load the map. Reload and try again.</p>
     {/await}

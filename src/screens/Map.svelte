@@ -3,22 +3,17 @@
   import L from 'leaflet'
   import 'leaflet/dist/leaflet.css'
   import type { Supabase } from '../lib/supabase'
-  import type { TaskRow } from '../lib/config'
   import { fmtFeedTime } from '../lib/feed'
   import { serializeRefresh } from '../lib/refresh'
   import {
     fetchMapSnapshot,
-    buildPins,
     buildTeamPaths,
     subscribeMap,
-    categoryStyle,
     type MapSnapshot,
-    type TaskPin,
     type TeamPath,
   } from '../lib/map'
 
-  let { supabase, onOpenTask }: { supabase: Supabase; onOpenTask?: (task: TaskRow) => void } =
-    $props()
+  let { supabase }: { supabase: Supabase } = $props()
 
   let snap = $state<MapSnapshot | null>(null)
   let loading = $state(true)
@@ -26,11 +21,18 @@
   let connected = $state(false)
   let tilesFailed = $state(false)
 
+  // The viewer's own position — display-only, never used to validate anything
+  // and never persisted. Requested while the map screen is open.
+  let userPos = $state<[number, number] | null>(null)
+  let userAccuracy = $state<number | null>(null)
+  let geoDenied = $state(false)
+
   let mapEl: HTMLDivElement | undefined = $state()
   let map: L.Map | null = null
   let tileLayer: L.TileLayer | null = null
-  let pinLayer: L.LayerGroup | null = null
   let teamLayer: L.LayerGroup | null = null
+  let userLayer: L.LayerGroup | null = null
+  let geoWatchId: number | null = null
   let didFitBounds = false
   let tileErrors = 0
   let tileLoads = 0
@@ -65,9 +67,9 @@
     }
   })
 
-  const pins = $derived(snap ? buildPins(snap.tasks) : [])
   const teamPaths = $derived(snap ? buildTeamPaths(snap) : [])
-  const hasLocations = $derived(pins.length > 0 || teamPaths.some((p) => p.points.length > 0))
+  const hasCheckIns = $derived(teamPaths.some((p) => p.points.length > 0))
+  const lastCheckIns = $derived(teamPaths.filter((p) => p.last))
 
   function esc(s: string): string {
     return s
@@ -77,56 +79,28 @@
       .replaceAll('"', '&quot;')
   }
 
-  function renderLayers(): void {
-    if (!map) return
-    pinLayer?.remove()
-    teamLayer?.remove()
-    pinLayer = L.layerGroup()
-    teamLayer = L.layerGroup()
-
-    for (const pin of pins) addPin(pin)
-    for (const path of teamPaths) addTeamPath(path)
-
-    pinLayer.addTo(map)
-    teamLayer.addTo(map)
-
-    if (!didFitBounds && (pins.length || teamPaths.some((p) => p.points.length))) {
+  function fitOnce(): void {
+    if (!map || didFitBounds) return
+    const pts: [number, number][] = teamPaths.flatMap((p) => p.points)
+    if (pts.length) {
       didFitBounds = true
-      const pts: [number, number][] = [
-        ...pins.map((p) => [p.lat, p.lng] as [number, number]),
-        ...teamPaths.flatMap((p) => p.points),
-      ]
+      if (userPos) pts.push(userPos)
       map.fitBounds(L.latLngBounds(pts), { padding: [32, 32] })
+    } else if (userPos) {
+      didFitBounds = true
+      map.setView(userPos, 16)
     }
   }
 
-  function addPin(pin: TaskPin): void {
-    if (!pinLayer) return
-    const style = categoryStyle(pin.task.category)
-    const icon = L.divIcon({
-      className: 'map-pin-icon',
-      html: `<div class="map-pin" style="--pin:${style.color}" role="img" aria-label="${esc(
-        style.label,
-      )} task"><span>${style.icon}</span></div>`,
-      iconSize: [32, 32],
-      iconAnchor: [16, 32],
-      popupAnchor: [0, -30],
-    })
-    const marker = L.marker([pin.lat, pin.lng], { icon, title: pin.task.title })
-    marker.bindPopup(
-      `<div class="map-popup">
-        <strong>${esc(pin.task.title)}</strong>
-        <span class="map-popup-meta">${esc(style.label)} · ${pin.task.points} pts</span>
-        ${onOpenTask ? '<button type="button" class="map-popup-btn" data-task-id="' + pin.task.id + '">View task</button>' : ''}
-      </div>`,
-    )
-    if (onOpenTask) {
-      marker.on('popupopen', (e) => {
-        const btn = e.popup.getElement()?.querySelector<HTMLButtonElement>('[data-task-id]')
-        btn?.addEventListener('click', () => onOpenTask(pin.task))
-      })
-    }
-    pinLayer.addLayer(marker)
+  function renderLayers(): void {
+    if (!map) return
+    teamLayer?.remove()
+    teamLayer = L.layerGroup()
+
+    for (const path of teamPaths) addTeamPath(path)
+
+    teamLayer.addTo(map)
+    fitOnce()
   }
 
   function addTeamPath(path: TeamPath): void {
@@ -163,6 +137,67 @@
     teamLayer.addLayer(marker)
   }
 
+  function renderUserMarker(): void {
+    if (!map) return
+    userLayer?.remove()
+    if (!userPos) {
+      userLayer = null
+      return
+    }
+    userLayer = L.layerGroup()
+    if (userAccuracy !== null) {
+      // Accuracy halo, clamped so a wild GPS fix can't flood the screen.
+      L.circle(userPos, {
+        radius: Math.min(Math.max(userAccuracy, 10), 500),
+        color: '#2563eb',
+        weight: 1,
+        opacity: 0.35,
+        fillColor: '#2563eb',
+        fillOpacity: 0.08,
+      }).addTo(userLayer)
+    }
+    L.circleMarker(userPos, {
+      radius: 7,
+      weight: 3,
+      color: '#ffffff',
+      fillColor: '#2563eb',
+      fillOpacity: 1,
+    })
+      .bindPopup('<div class="map-popup"><strong>You are here</strong></div>')
+      .addTo(userLayer)
+    userLayer.addTo(map)
+  }
+
+  function startGeolocation(): void {
+    if (!('geolocation' in navigator)) return
+    geoWatchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        geoDenied = false
+        userPos = [pos.coords.latitude, pos.coords.longitude]
+        userAccuracy = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null
+        renderUserMarker()
+        fitOnce()
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          geoDenied = true
+          userPos = null
+          userAccuracy = null
+          renderUserMarker()
+        }
+        // POSITION_UNAVAILABLE / TIMEOUT: stay quiet, keep any earlier fix.
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 },
+    )
+  }
+
+  function stopGeolocation(): void {
+    if (geoWatchId !== null) {
+      navigator.geolocation.clearWatch(geoWatchId)
+      geoWatchId = null
+    }
+  }
+
   onMount(() => {
     if (!mapEl) return
     map = L.map(mapEl, {
@@ -186,9 +221,11 @@
     })
     tileLayer.addTo(map)
     renderLayers()
+    startGeolocation()
     return () => {
+      stopGeolocation()
       tileLayer = null
-      pinLayer = null
+      userLayer = null
       teamLayer = null
       map?.remove()
       map = null
@@ -201,7 +238,6 @@
 
   $effect(() => {
     // Rebuild layers whenever the snapshot-derived data changes.
-    pins
     teamPaths
     if (map) renderLayers()
   })
@@ -210,13 +246,19 @@
 <div class="map-wrap">
   <div class="map-canvas" bind:this={mapEl} aria-label="Christmas Quest map"></div>
 
-  {#if connected === false}
-    <div class="map-banner">Reconnecting to live updates…</div>
-  {/if}
+  <div class="map-banners">
+    {#if connected === false}
+      <div class="map-banner">Reconnecting to live updates…</div>
+    {/if}
 
-  {#if tilesFailed}
-    <div class="map-banner" role="status">Map tiles unavailable — check your connection. Pins still work.</div>
-  {/if}
+    {#if tilesFailed}
+      <div class="map-banner" role="status">Map tiles unavailable — check your connection.</div>
+    {/if}
+
+    {#if geoDenied}
+      <div class="map-banner" role="status">Location off — your position isn't shown. Check-ins still appear.</div>
+    {/if}
+  </div>
 
   {#if loading}
     <div class="map-overlay"><p class="muted">Loading map…</p></div>
@@ -225,29 +267,29 @@
       <p>⚠️ Couldn't load map data.</p>
       <button class="btn btn-secondary" type="button" onclick={() => void load()}>Retry</button>
     </div>
-  {:else if !hasLocations}
-    <div class="map-overlay" role="status"><p class="muted">No task pins or GPS check-ins yet.</p></div>
   {:else if tilesFailed}
-    <!-- m1: fallback view — tiles dead, pins unusable, but the data still is. -->
+    <!-- m1: fallback view — tiles dead, but the check-in data still is. -->
     <div class="map-overlay fallback">
-      <p>⚠️ Map tiles unavailable. Task list instead:</p>
+      <p>⚠️ Map tiles unavailable. Last check-ins:</p>
       <ul class="fallback-list">
-        {#each pins as p (p.task.id)}
+        {#each lastCheckIns as p (p.team.id)}
           <li>
-            <span>{categoryStyle(p.task.category).icon} {p.task.title}</span>
+            <span><i class="team-dot" style="--c:{p.hex}"></i>{p.label}</span>
             <a
-              href="https://www.openstreetmap.org/?mlat={p.lat}&mlon={p.lng}#map=17/{p.lat}/{p.lng}"
+              href="https://www.openstreetmap.org/?mlat={p.last![0]}&mlon={p.last![1]}#map=17/{p.last![0]}/{p.last![1]}"
               target="_blank"
               rel="noopener"
-              >{p.lat.toFixed(5)}, {p.lng.toFixed(5)}</a
+              >{p.last![0].toFixed(5)}, {p.last![1].toFixed(5)}</a
             >
           </li>
         {/each}
-        {#if pins.length === 0}
-          <li class="muted">No pinned tasks yet.</li>
+        {#if lastCheckIns.length === 0}
+          <li class="muted">No check-ins yet.</li>
         {/if}
       </ul>
     </div>
+  {:else if !hasCheckIns}
+    <div class="map-note" role="status">No check-ins yet — they appear as teams submit tasks.</div>
   {/if}
 </div>
 
@@ -274,9 +316,31 @@
     }
   }
 
-  .map-banner {
+  .map-banners {
     position: absolute;
     top: 8px;
+    left: 0;
+    right: 0;
+    z-index: 800;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    pointer-events: none;
+  }
+
+  .map-banner {
+    max-width: calc(100% - 24px);
+    background: light-dark(rgb(28 25 23 / 0.85), rgb(5 10 8 / 0.9));
+    color: #fff;
+    font-size: 0.8rem;
+    padding: 6px 12px;
+    border-radius: 999px;
+  }
+
+  .map-note {
+    position: absolute;
+    bottom: 64px;
     left: 50%;
     transform: translateX(-50%);
     max-width: calc(100% - 24px);
@@ -330,6 +394,15 @@
     padding: 10px 12px;
   }
 
+  .team-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--c, #374151);
+    margin-right: 6px;
+  }
+
   .fallback-list a {
     color: light-dark(#0e7490, #67e8f9);
     white-space: nowrap;
@@ -343,33 +416,6 @@
   :global(.map-pin-icon) {
     background: none;
     border: none;
-  }
-
-  :global(.map-pin) {
-    width: 32px;
-    height: 32px;
-    border-radius: 50% 50% 50% 0;
-    transform: rotate(-45deg);
-    background: var(--pin, #374151);
-    border: 2px solid #fff;
-    box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-  }
-
-  /* Extend the 32px pin to a 44px touch target without enlarging the visual. */
-  :global(.map-pin::after) {
-    content: '';
-    position: absolute;
-    inset: -6px;
-  }
-
-  :global(.map-pin span) {
-    transform: rotate(45deg);
-    font-size: 15px;
-    line-height: 1;
   }
 
   :global(.team-marker) {
@@ -404,15 +450,5 @@
   :global(.map-popup-meta) {
     font-size: 0.8rem;
     color: var(--muted);
-  }
-
-  :global(.map-popup-btn) {
-    min-height: var(--target-size);
-    border: none;
-    border-radius: 10px;
-    background: var(--green);
-    color: var(--green-ink);
-    font-weight: 700;
-    padding: 8px 14px;
   }
 </style>
