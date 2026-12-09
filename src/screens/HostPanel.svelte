@@ -364,3 +364,340 @@
     />
   {/if}
 </section>
+<<<<<<< HEAD
+=======
+
+<style>
+  .host-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    padding-bottom: max(24px, env(safe-area-inset-bottom));
+    container: host / inline-size;
+  }
+
+  /* Wide container: host cards flow into 2 columns on desktop. */
+  @container host (min-width: 44rem) {
+    .host-panel {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      align-content: start;
+    }
+  }
+
+  .host-panel h2 {
+    margin-bottom: 8px;
+  }
+
+  .sub {
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin: 14px 0 6px;
+    font-weight: 800;
+  }
+
+  .gate input,
+  .host-panel input,
+  .host-panel select,
+  .host-panel textarea {
+    width: 100%;
+    min-height: 48px;
+    padding: 0 14px;
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    background: var(--card);
+    color: var(--text);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .host-panel textarea {
+    padding: 10px 12px;
+    min-height: 88px;
+  }
+
+  .gate input:focus,
+  .host-panel input:focus,
+  .host-panel select:focus,
+  .host-panel textarea:focus {
+    border-color: var(--green);
+    outline: none;
+    box-shadow: 0 0 0 3px light-dark(rgb(20 83 45 / 0.15), rgb(34 197 94 / 0.25));
+  }
+
+  .gate-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .gate-row input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .gate-row .btn {
+    width: auto;
+    min-width: 110px;
+  }
+
+  .notice {
+    background: var(--success-bg);
+    color: var(--success-text);
+    border: 1px solid var(--success-text);
+    border-radius: 12px;
+    padding: 12px 16px;
+    font-weight: 600;
+    margin: 0;
+    text-wrap: pretty;
+  }
+
+  .flagged-row,
+  .bonus-row,
+  .captain-row,
+  .assign-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px dashed var(--border);
+    flex-wrap: wrap;
+  }
+
+  .flagged-row:last-child,
+  .bonus-row:last-child,
+  .captain-row:last-child,
+  .assign-row:last-child {
+    border-bottom: none;
+  }
+
+  .flagged-info,
+  .bonus-info {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 140px;
+  }
+
+  .thumb {
+    width: 72px;
+    height: 72px;
+    object-fit: cover;
+    border-radius: 10px;
+    background: #000;
+    aspect-ratio: 1;
+    max-inline-size: 100%;
+    block-size: auto;
+  }
+
+  .flagged-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .flagged-actions .btn {
+    width: auto;
+    min-height: 48px;
+    padding: 0 16px;
+    font-size: 0.95rem;
+  }
+
+  .captain-row select {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .captain-row .btn {
+    width: auto;
+    min-height: 48px;
+    padding: 0 16px;
+  }
+
+  .dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .team-name {
+    font-weight: 700;
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+
+  .tiny {
+    font-size: 0.8rem;
+    text-wrap: pretty;
+  }
+
+  .center {
+    text-align: center;
+  }
+
+  .two-col {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .two-col > * {
+    flex: 1 1 8rem;
+    min-width: 0;
+  }
+
+  .select-field {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+    font-size: 0.9rem;
+    font-weight: 600;
+  }
+
+  .limit-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .pending {
+    margin: 4px 0 10px;
+    padding-left: 20px;
+    font-size: 0.9rem;
+    text-wrap: pretty;
+  }
+
+  .task-edit {
+    border-bottom: 1px dashed var(--border);
+    padding: 8px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .task-edit:last-child {
+    border-bottom: none;
+  }
+
+  .task-edit-toggle {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    background: none;
+    border: none;
+    color: var(--text);
+    padding: 6px 4px;
+    min-height: var(--target-size);
+    font-weight: 600;
+    text-align: left;
+    border-radius: 8px;
+  }
+
+  .custom-points {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    flex-wrap: wrap;
+  }
+
+  .custom-points input {
+    width: auto;
+    min-height: auto;
+  }
+
+  .preview img,
+  .preview video {
+    width: 100%;
+    max-height: 30dvh;
+    object-fit: contain;
+    border-radius: 12px;
+    background: #000;
+    aspect-ratio: 4 / 3;
+    max-inline-size: 100%;
+    block-size: auto;
+  }
+
+  .lock {
+    margin-top: 4px;
+  }
+
+  .setup-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    flex-wrap: wrap;
+  }
+
+  .setup-row > span:first-child {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+
+  .setup-row input[type='text'],
+  .setup-row input[type='number'],
+  .setup-row select,
+  .setup-row textarea {
+    min-height: var(--target-size);
+    padding: 0 10px;
+    border: 2px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    color: var(--text);
+    flex: 1;
+    min-width: 0;
+  }
+
+  .setup-row textarea {
+    padding: 8px 10px;
+    font-family: ui-monospace, monospace;
+    font-size: 0.8rem;
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .setup-row button {
+    flex-shrink: 0;
+    min-height: var(--target-size);
+    min-width: var(--target-size);
+  }
+
+  .color-input {
+    width: 44px;
+    height: 44px;
+    padding: 2px;
+    border: 2px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    flex-shrink: 0;
+  }
+
+  .order-input {
+    max-width: 84px;
+  }
+
+  .code-chip {
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .team-count {
+    min-width: 1.5em;
+    text-align: center;
+  }
+
+  .task-line {
+    flex: 1;
+    min-width: 140px;
+  }
+</style>
+>>>>>>> 34d8a00 (feat(ui): refresh mobile-first design system with dark mode)

@@ -547,6 +547,7 @@
     background: var(--card-soft);
     max-inline-size: 100%;
     block-size: auto;
+<<<<<<< HEAD
   }
 
   .photo-btn {
@@ -600,6 +601,8 @@
     background: rgb(0 0 0 / 0.5);
     border: 1px solid rgb(255 255 255 / 0.4);
     border-radius: 999px;
+=======
+>>>>>>> 34d8a00 (feat(ui): refresh mobile-first design system with dark mode)
   }
 
   .video {
