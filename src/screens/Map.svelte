@@ -314,7 +314,6 @@
     .map-canvas :global(.leaflet-tile-pane) {
       filter: brightness(0.85) saturate(0.8);
     }
-<<<<<<< HEAD
   }
 
   .map-banners {
@@ -328,8 +327,6 @@
     align-items: center;
     gap: 6px;
     pointer-events: none;
-=======
->>>>>>> 34d8a00 (feat(ui): refresh mobile-first design system with dark mode)
   }
 
   .map-banner {
@@ -421,36 +418,6 @@
     border: none;
   }
 
-<<<<<<< HEAD
-=======
-  :global(.map-pin) {
-    width: 32px;
-    height: 32px;
-    border-radius: 50% 50% 50% 0;
-    transform: rotate(-45deg);
-    background: var(--pin, #374151);
-    border: 2px solid #fff;
-    box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-  }
-
-  /* Extend the 32px pin to a 44px touch target without enlarging the visual. */
-  :global(.map-pin::after) {
-    content: '';
-    position: absolute;
-    inset: -6px;
-  }
-
-  :global(.map-pin span) {
-    transform: rotate(45deg);
-    font-size: 15px;
-    line-height: 1;
-  }
-
->>>>>>> 34d8a00 (feat(ui): refresh mobile-first design system with dark mode)
   :global(.team-marker) {
     width: 28px;
     height: 28px;
@@ -483,18 +450,5 @@
   :global(.map-popup-meta) {
     font-size: 0.8rem;
     color: var(--muted);
-<<<<<<< HEAD
-=======
-  }
-
-  :global(.map-popup-btn) {
-    min-height: var(--target-size);
-    border: none;
-    border-radius: 10px;
-    background: var(--green);
-    color: var(--green-ink);
-    font-weight: 700;
-    padding: 8px 14px;
->>>>>>> 34d8a00 (feat(ui): refresh mobile-first design system with dark mode)
   }
 </style>
