@@ -223,32 +223,34 @@
 
 <style>
   .header {
-    background: var(--green);
-    color: #fff;
-    padding: calc(20px + env(safe-area-inset-top)) 16px 16px;
-    border-radius: 0 0 20px 20px;
+    background: linear-gradient(135deg, var(--green-dark), var(--green));
+    color: var(--green-ink);
+    padding: max(20px, env(safe-area-inset-top, 20px)) 16px 18px;
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+    border-radius: 0 0 24px 24px;
+    box-shadow: var(--shadow-md);
+    position: relative;
+    z-index: 1;
   }
 
   .team-line {
     display: flex;
     align-items: center;
     gap: 10px;
-  }
-
-  .team-line h1 {
-    font-size: 1.35rem;
+    flex-wrap: wrap;
   }
 
   .dot {
     width: 14px;
     height: 14px;
     border-radius: 50%;
-    border: 2px solid rgba(255, 255, 255, 0.7);
+    border: 2px solid light-dark(rgb(255 255 255 / 0.7), rgb(5 36 15 / 0.7));
     flex-shrink: 0;
   }
 
   .header .muted {
-    color: rgba(255, 255, 255, 0.75);
+    color: light-dark(rgb(255 255 255 / 0.9), rgb(5 36 15 / 0.85));
     margin: 4px 0 0;
     font-size: 0.9rem;
   }
@@ -256,70 +258,115 @@
   .link {
     background: none;
     border: none;
-    color: #fff;
+    color: inherit;
     text-decoration: underline;
-    padding: 0;
-    min-height: 44px;
+    text-underline-offset: 2px;
+    padding: 6px 4px;
+    min-height: var(--target-size);
     font-weight: 600;
+    border-radius: 8px;
   }
 
   .clock {
-    margin-top: 10px;
-    background: rgba(255, 255, 255, 0.14);
-    border-radius: 12px;
+    margin-top: 12px;
+    background: light-dark(rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.2));
+    border: 1px solid light-dark(rgb(255 255 255 / 0.25), rgb(5 36 15 / 0.25));
+    border-radius: 14px;
     padding: 10px 14px;
     font-weight: 700;
     text-align: center;
+    font-variant-numeric: tabular-nums;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
   }
 
   .clock.decay {
-    background: #b45309;
+    background: light-dark(#b45309, #92400e);
+    color: #fff;
   }
 
   .clock.stopped {
-    background: #7f1d1d;
+    background: light-dark(#7f1d1d, #450a0a);
+    color: #fff;
   }
 
   .list {
     flex: 1;
     padding: 16px;
+    padding-bottom: 24px;
     display: flex;
     flex-direction: column;
     gap: 12px;
+    /* Container for card-level adaption (children query this width). */
+    container: tasks / inline-size;
+  }
+
+  /* Wide container: task cards flow into 2 columns; category headings span. */
+  @container tasks (min-width: 38rem) {
+    .list {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      align-content: start;
+      gap: 12px 16px;
+    }
+
+    .cat-label {
+      grid-column: 1 / -1;
+    }
   }
 
   .cat-label {
-    font-size: 1rem;
+    font-size: 0.85rem;
     text-transform: uppercase;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.08em;
     color: var(--muted);
-    margin: 8px 0 0;
+    margin: 12px 0 0;
+    font-weight: 800;
   }
 
   .task {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
     width: 100%;
     text-align: left;
     min-height: 72px;
     gap: 10px;
+    color: var(--text);
+    font: inherit;
+    transition: transform 0.08s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  }
+
+  .task:hover {
+    border-color: var(--green);
+    box-shadow: var(--shadow-md);
+  }
+
+  .task:active {
+    transform: scale(0.99);
   }
 
   .task-top {
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    align-items: flex-start;
     gap: 12px;
+    min-width: 0;
   }
 
   .title {
-    font-weight: 600;
+    font-weight: 650;
     font-size: 1.05rem;
+    line-height: 1.3;
+    text-wrap: balance;
+    min-width: 0;
   }
 
   .task-bottom {
     display: flex;
     align-items: center;
     gap: 10px;
+    flex-wrap: wrap;
   }
 
   .decay-note {

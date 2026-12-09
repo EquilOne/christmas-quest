@@ -282,24 +282,25 @@
 
 <style>
   .header {
-    background: var(--green);
-    color: #fff;
-    padding: calc(20px + env(safe-area-inset-top)) 16px 16px;
-    border-radius: 0 0 20px 20px;
-  }
-
-  .header h1 {
-    font-size: 1.35rem;
+    background: linear-gradient(135deg, var(--green-dark), var(--green));
+    color: var(--green-ink);
+    padding: max(20px, env(safe-area-inset-top)) 16px 18px;
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+    border-radius: 0 0 24px 24px;
+    box-shadow: var(--shadow-md);
+    position: relative;
+    z-index: 1;
   }
 
   .status {
     margin: 6px 0 0;
     font-size: 0.9rem;
-    color: rgba(255, 255, 255, 0.75);
+    color: light-dark(rgb(255 255 255 / 0.9), rgb(5 36 15 / 0.85));
   }
 
   .status.decay {
-    color: #fcd34d;
+    color: light-dark(#fcd34d, #451a03);
     font-weight: 700;
   }
 
@@ -309,11 +310,21 @@
     flex-direction: column;
     gap: 12px;
     padding: 16px;
+    container: board / inline-size;
+  }
+
+  @container board (min-width: 44rem) {
+    .list {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      align-content: start;
+    }
   }
 
   .center-note {
     text-align: center;
     padding: 24px 0;
+    grid-column: 1 / -1;
   }
 
   .team-card {
@@ -327,18 +338,25 @@
     gap: 10px;
     width: 100%;
     min-height: 60px;
+    min-block-size: var(--target-size);
     padding: 12px 16px;
     background: none;
     border: none;
     text-align: left;
     color: inherit;
+    border-radius: var(--radius) var(--radius) 0 0;
+    transition: background-color 0.15s ease;
+  }
+
+  .team-row:hover {
+    background: var(--card-soft);
   }
 
   .rank {
     width: 28px;
     height: 28px;
     border-radius: 50%;
-    background: var(--border);
+    background: light-dark(var(--border), #2f3b37);
     color: var(--muted);
     font-weight: 800;
     font-size: 0.9rem;
@@ -346,11 +364,13 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
   }
 
   .rank.gold {
     background: var(--gold);
-    color: #fff;
+    color: light-dark(#ffffff, #1c0a00);
+    box-shadow: var(--shadow-sm);
   }
 
   .dot {
@@ -401,6 +421,7 @@
   .members {
     font-size: 0.85rem;
     margin: 0 0 10px;
+    text-wrap: pretty;
   }
 
   .section-label {
@@ -409,6 +430,7 @@
     letter-spacing: 0.05em;
     color: var(--muted);
     margin: 10px 0 6px;
+    font-weight: 800;
   }
 
   .line {
@@ -435,6 +457,10 @@
     flex: 1;
     font-size: 0.8rem;
     text-align: right;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .line-pts {
@@ -451,5 +477,6 @@
   .line-note {
     font-size: 0.9rem;
     margin: 2px 0;
+    text-wrap: pretty;
   }
 </style>

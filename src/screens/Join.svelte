@@ -123,22 +123,26 @@
 
 <main class="screen">
   {#if step === 'code'}
-    <form class="card" onsubmit={submitCode}>
-      <h1>🎄 Christmas Quest</h1>
+    <form class="card hero" onsubmit={submitCode}>
+      <p class="hero-emoji" aria-hidden="true">🎄</p>
+      <h1>Christmas Quest</h1>
       <p class="muted">Enter your team's 4-letter code to join.</p>
+      <label class="code-label" for="team-code">Team code</label>
       <input
+        id="team-code"
         class="code-input"
         type="text"
         autocomplete="off"
         autocapitalize="characters"
+        inputmode="text"
         maxlength="4"
-        aria-label="Team code"
+        aria-describedby={error ? 'code-error' : undefined}
         disabled={busy}
         placeholder="e.g. XMAS"
         bind:value={code}
         oninput={() => (code = code.toUpperCase())}
       />
-      {#if error}<p class="error-box">{error}</p>{/if}
+      {#if error}<p class="error-box" id="code-error" role="alert">{error}</p>{/if}
       <button class="btn btn-primary" type="submit" disabled={busy}>{busy ? 'Checking…' : 'Next'}</button>
     </form>
   {:else}
@@ -174,10 +178,13 @@
           <div class="free-name">
             <p class="muted tiny">Not on the list?</p>
             <div class="free-name-row">
+              <label class="visually-hidden" for="free-name-input">Your name</label>
               <input
+                id="free-name-input"
                 type="text"
                 maxlength="60"
                 placeholder="Add a name"
+                autocomplete="off"
                 bind:value={newFreeName}
                 onkeydown={(e) => e.key === 'Enter' && addFreeName()}
               />
@@ -213,21 +220,42 @@
     flex-direction: column;
     justify-content: center;
     padding: 24px 16px;
+    width: 100%;
+    max-width: 28rem;
+    margin: 0 auto;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .hero {
+    text-align: center;
+    box-shadow: var(--shadow-md);
+  }
+
+  .hero-emoji {
+    margin: 0;
+    font-size: clamp(2.5rem, 2rem + 4vw, 3.5rem);
+    line-height: 1;
   }
 
   .card {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 14px;
     padding: 24px 20px;
   }
 
-  h1 {
-    font-size: 1.5rem;
-  }
-
-  .muted {
-    margin: 0;
+  .code-label {
+    font-weight: 700;
+    font-size: 0.9rem;
+    text-align: left;
   }
 
   .code-input {
@@ -237,15 +265,27 @@
     text-align: center;
     font-size: 2rem;
     font-weight: 800;
-    letter-spacing: 0.4em;
+    letter-spacing: 0.35em;
+    text-indent: 0.35em;
     text-transform: uppercase;
     border: 2px solid var(--border);
     border-radius: 14px;
     outline: none;
+    background: var(--bg);
+    color: var(--text);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .code-input::placeholder {
+    letter-spacing: 0.1em;
+    color: var(--muted);
+    font-size: 1.25rem;
+    font-weight: 600;
   }
 
   .code-input:focus {
     border-color: var(--green);
+    box-shadow: 0 0 0 3px light-dark(rgb(20 83 45 / 0.15), rgb(34 197 94 / 0.25));
   }
 
   .back {
@@ -254,39 +294,52 @@
     border: none;
     color: var(--muted);
     font-weight: 700;
-    padding: 4px 0;
+    padding: 4px 8px;
     min-height: 44px;
+    border-radius: 8px;
   }
 
   .name-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr));
     gap: 10px;
   }
 
   .name-btn {
-    min-height: 56px;
+    min-height: 52px;
+    min-block-size: var(--target-size);
     border: 2px solid var(--border);
     border-radius: 14px;
     background: var(--bg);
+    color: var(--text);
     font-weight: 600;
+    padding: 0.75rem;
+    transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.08s ease;
+  }
+
+  .name-btn:hover {
+    border-color: var(--green);
   }
 
   .name-btn:active {
+    transform: scale(0.98);
     border-color: var(--green);
   }
 
   .name-btn:disabled {
     opacity: 0.5;
+    cursor: default;
   }
 
   .kid-note {
     margin: 0;
-    background: #fef9c3;
-    color: #854d0e;
+    background: var(--warn-bg);
+    color: var(--warn-text);
+    border: 1px solid var(--warn-text);
     border-radius: 12px;
     padding: 12px 14px;
     font-size: 0.9rem;
+    text-wrap: pretty;
   }
 
   .free-name {
@@ -301,11 +354,19 @@
 
   .free-name-row input {
     flex: 1;
+    min-width: 0;
     min-height: 48px;
     padding: 0 14px;
     border: 2px solid var(--border);
     border-radius: 12px;
     background: var(--bg);
+    color: var(--text);
+  }
+
+  .free-name-row input:focus {
+    border-color: var(--green);
+    outline: none;
+    box-shadow: 0 0 0 3px light-dark(rgb(20 83 45 / 0.15), rgb(34 197 94 / 0.25));
   }
 
   .free-name-row .btn {

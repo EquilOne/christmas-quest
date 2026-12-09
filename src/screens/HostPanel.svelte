@@ -1902,40 +1902,70 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 0 16px 4px;
+    padding: 16px;
+    padding-bottom: max(24px, env(safe-area-inset-bottom));
+    container: host / inline-size;
+  }
+
+  /* Wide container: host cards flow into 2 columns on desktop. */
+  @container host (min-width: 44rem) {
+    .host-panel {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      align-content: start;
+    }
   }
 
   .host-panel h2 {
-    font-size: 1.05rem;
     margin-bottom: 8px;
   }
 
   .sub {
     font-size: 0.8rem;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.06em;
     color: var(--muted);
     margin: 14px 0 6px;
+    font-weight: 800;
   }
 
   .gate input,
   .host-panel input,
-  .host-panel select {
+  .host-panel select,
+  .host-panel textarea {
     width: 100%;
     min-height: 48px;
     padding: 0 14px;
     border: 2px solid var(--border);
     border-radius: 12px;
     background: var(--card);
+    color: var(--text);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .host-panel textarea {
+    padding: 10px 12px;
+    min-height: 88px;
+  }
+
+  .gate input:focus,
+  .host-panel input:focus,
+  .host-panel select:focus,
+  .host-panel textarea:focus {
+    border-color: var(--green);
+    outline: none;
+    box-shadow: 0 0 0 3px light-dark(rgb(20 83 45 / 0.15), rgb(34 197 94 / 0.25));
   }
 
   .gate-row {
     display: flex;
     gap: 8px;
+    flex-wrap: wrap;
   }
 
   .gate-row input {
     flex: 1;
+    min-width: 0;
   }
 
   .gate-row .btn {
@@ -1944,12 +1974,14 @@
   }
 
   .notice {
-    background: #dcfce7;
-    color: #166534;
+    background: var(--success-bg);
+    color: var(--success-text);
+    border: 1px solid var(--success-text);
     border-radius: 12px;
     padding: 12px 16px;
     font-weight: 600;
     margin: 0;
+    text-wrap: pretty;
   }
 
   .flagged-row,
@@ -1985,11 +2017,15 @@
     object-fit: cover;
     border-radius: 10px;
     background: #000;
+    aspect-ratio: 1;
+    max-inline-size: 100%;
+    block-size: auto;
   }
 
   .flagged-actions {
     display: flex;
     gap: 8px;
+    flex-wrap: wrap;
   }
 
   .flagged-actions .btn {
@@ -2020,10 +2056,13 @@
   .team-name {
     font-weight: 700;
     flex: 1;
+    min-width: 0;
+    overflow-wrap: break-word;
   }
 
   .tiny {
     font-size: 0.8rem;
+    text-wrap: pretty;
   }
 
   .center {
@@ -2033,10 +2072,12 @@
   .two-col {
     display: flex;
     gap: 8px;
+    flex-wrap: wrap;
   }
 
   .two-col > * {
-    flex: 1;
+    flex: 1 1 8rem;
+    min-width: 0;
   }
 
   .select-field {
@@ -2051,12 +2092,14 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+    min-width: 0;
   }
 
   .pending {
     margin: 4px 0 10px;
     padding-left: 20px;
     font-size: 0.9rem;
+    text-wrap: pretty;
   }
 
   .task-edit {
@@ -2078,10 +2121,12 @@
     gap: 10px;
     background: none;
     border: none;
-    padding: 6px 0;
-    min-height: 44px;
+    color: var(--text);
+    padding: 6px 4px;
+    min-height: var(--target-size);
     font-weight: 600;
     text-align: left;
+    border-radius: 8px;
   }
 
   .custom-points {
@@ -2089,6 +2134,7 @@
     align-items: center;
     gap: 8px;
     min-height: 48px;
+    flex-wrap: wrap;
   }
 
   .custom-points input {
@@ -2103,6 +2149,9 @@
     object-fit: contain;
     border-radius: 12px;
     background: #000;
+    aspect-ratio: 4 / 3;
+    max-inline-size: 100%;
+    block-size: auto;
   }
 
   .lock {
@@ -2119,25 +2168,27 @@
 
   .setup-row > span:first-child {
     flex: 1;
-    min-width: 140px;
+    min-width: 0;
+    overflow-wrap: break-word;
   }
 
   .setup-row input[type='text'],
   .setup-row input[type='number'],
   .setup-row select,
   .setup-row textarea {
-    min-height: 44px;
+    min-height: var(--target-size);
     padding: 0 10px;
     border: 2px solid var(--border);
     border-radius: 10px;
     background: var(--card);
+    color: var(--text);
     flex: 1;
     min-width: 0;
   }
 
   .setup-row textarea {
     padding: 8px 10px;
-    font-family: monospace;
+    font-family: ui-monospace, monospace;
     font-size: 0.8rem;
     width: 100%;
     flex: 1 1 100%;
@@ -2145,6 +2196,8 @@
 
   .setup-row button {
     flex-shrink: 0;
+    min-height: var(--target-size);
+    min-width: var(--target-size);
   }
 
   .color-input {
@@ -2164,6 +2217,7 @@
   .code-chip {
     font-weight: 700;
     letter-spacing: 0.1em;
+    font-variant-numeric: tabular-nums;
   }
 
   .team-count {

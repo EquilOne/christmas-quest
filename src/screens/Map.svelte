@@ -257,12 +257,21 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
+    border-radius: 0;
   }
 
   .map-canvas {
     position: absolute;
     inset: 0;
-    background: #e7e5e4;
+    background: light-dark(#e7e5e4, #1a2420);
+  }
+
+  /* Leaflet dark-mode dim: subtle invert filter on tiles when the page is dark,
+     removed in forced-colors / reduced-motion contexts. */
+  @media (prefers-color-scheme: dark) {
+    .map-canvas :global(.leaflet-tile-pane) {
+      filter: brightness(0.85) saturate(0.8);
+    }
   }
 
   .map-banner {
@@ -272,7 +281,7 @@
     transform: translateX(-50%);
     max-width: calc(100% - 24px);
     z-index: 800;
-    background: rgba(28, 25, 23, 0.85);
+    background: light-dark(rgb(28 25 23 / 0.85), rgb(5 10 8 / 0.9));
     color: #fff;
     font-size: 0.8rem;
     padding: 6px 12px;
@@ -297,6 +306,7 @@
     justify-content: flex-start;
     padding: 24px 16px;
     overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .fallback-list {
@@ -321,8 +331,11 @@
   }
 
   .fallback-list a {
-    color: #0e7490;
+    color: light-dark(#0e7490, #67e8f9);
     white-space: nowrap;
+    min-height: var(--target-size);
+    display: inline-flex;
+    align-items: center;
   }
 
   /* Global styles: Leaflet injects these nodes into the map DOM, outside
@@ -339,10 +352,18 @@
     transform: rotate(-45deg);
     background: var(--pin, #374151);
     border: 2px solid #fff;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
     display: flex;
     align-items: center;
     justify-content: center;
+    position: relative;
+  }
+
+  /* Extend the 32px pin to a 44px touch target without enlarging the visual. */
+  :global(.map-pin::after) {
+    content: '';
+    position: absolute;
+    inset: -6px;
   }
 
   :global(.map-pin span) {
@@ -357,13 +378,20 @@
     border-radius: 50%;
     background: var(--team, #374151);
     border: 2px solid #fff;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
     color: #fff;
     font-size: 13px;
     font-weight: 700;
     display: flex;
     align-items: center;
     justify-content: center;
+    position: relative;
+  }
+
+  :global(.team-marker::after) {
+    content: '';
+    position: absolute;
+    inset: -8px;
   }
 
   :global(.map-popup) {
@@ -375,15 +403,15 @@
 
   :global(.map-popup-meta) {
     font-size: 0.8rem;
-    color: #78716c;
+    color: var(--muted);
   }
 
   :global(.map-popup-btn) {
-    min-height: 44px;
+    min-height: var(--target-size);
     border: none;
     border-radius: 10px;
-    background: #14532d;
-    color: #fff;
+    background: var(--green);
+    color: var(--green-ink);
     font-weight: 700;
     padding: 8px 14px;
   }

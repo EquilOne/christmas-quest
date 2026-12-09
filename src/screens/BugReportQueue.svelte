@@ -145,16 +145,15 @@
 
 <style>
   .queue, .report { display: grid; gap: 8px; }
-  .queue-header, .filters, .actions { display: flex; align-items: center; gap: 6px; }
+  .queue-header, .filters, .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .queue-header { justify-content: space-between; }
   .queue-header .btn { width: auto; }
   .report { border-top: 1px solid var(--border); padding-top: 12px; overflow-wrap: anywhere; }
-  h2 { font-size: 1.05rem; }
   h3 { font-size: 1rem; }
-  p { margin: 0; }
-  .metadata, time { font-size: 0.85rem; color: #57534e; }
-  .description { white-space: pre-wrap; }
+  p { margin: 0; text-wrap: pretty; }
+  .metadata, time { font-size: 0.85rem; color: var(--muted); }
+  .description { white-space: pre-wrap; overflow-wrap: break-word; }
   .btn { min-height: 48px; padding: 4px 8px; font-size: 0.9rem; }
   .btn:disabled { opacity: 0.65; cursor: default; }
-  a { display: inline-flex; align-items: center; min-height: 48px; justify-self: start; color: var(--green); }
+  a { display: inline-flex; align-items: center; min-height: var(--target-size); justify-self: start; color: var(--green); border-radius: 8px; }
 </style>
