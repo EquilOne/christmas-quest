@@ -10,6 +10,7 @@ import {
   pickRecorderMime,
   clampTrim,
   needsTrim,
+  captureReviewBounds,
   openCameraPreview,
   startCameraRecorder,
   type IsTypeSupported,
@@ -99,7 +100,17 @@ test('capture cap is 60s and hand-syncs with the 30s output cap', () => {
   assert.ok(MAX_CAPTURE_SECONDS > MAX_TRIM_SECONDS)
 })
 
-function fakeCamera(t: TestContext, failure?: 'constructor' | 'start') {
+test('raw captures require elapsed time and verified metadata at or below the output cap', () => {
+  assert.deepEqual(captureReviewBounds(32, 29), { duration: 32, mustTrim: true })
+  assert.deepEqual(captureReviewBounds(30.01, 29), { duration: 30.01, mustTrim: true })
+  assert.deepEqual(captureReviewBounds(29, 32), { duration: 32, mustTrim: true })
+  assert.deepEqual(captureReviewBounds(29, null), { duration: 29, mustTrim: true })
+  assert.deepEqual(captureReviewBounds(30, 30), { duration: 30, mustTrim: false })
+  assert.deepEqual(captureReviewBounds(60, 61), { duration: 60, mustTrim: true })
+  assert.deepEqual(clampTrim(0, 32, captureReviewBounds(32, 29).duration), { start: 0, end: 30 })
+})
+
+function fakeCamera(t: TestContext, failure?: 'constructor' | 'start', startupMs = 0) {
   const calls: string[] = []
   const tracks = ['camera', 'microphone'].map((name) => ({ stop: () => calls.push(`close:${name}`) }))
   const stream = { getTracks: () => tracks }
@@ -107,6 +118,8 @@ function fakeCamera(t: TestContext, failure?: 'constructor' | 'start') {
   const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
   const mediaDevices = { getUserMedia: async () => stream }
   let recorder: FakeRecorder | undefined
+  let monotonic = 45_000
+  let wall = 1_700_000_000_000
 
   class FakeRecorder {
     static isTypeSupported = allSupported
@@ -123,6 +136,7 @@ function fakeCamera(t: TestContext, failure?: 'constructor' | 'start') {
     start(timeslice: number) {
       calls.push(`start:${timeslice}`)
       if (failure === 'start') throw new Error('Raw start error')
+      monotonic += startupMs
       this.state = 'recording'
     }
 
@@ -137,10 +151,8 @@ function fakeCamera(t: TestContext, failure?: 'constructor' | 'start') {
     [globalThis, 'document', doc],
     [globalThis, 'window', page],
     [globalThis, 'MediaRecorder', FakeRecorder],
-    // startCameraRecorder times everything on the monotonic clock; mock
-    // timers can't tick performance.now, so pin it to the mocked Date clock
-    // (only differences are read, so the epochs differing is irrelevant).
-    [performance, 'now', () => Date.now()],
+    [performance, 'now', () => monotonic],
+    [Date, 'now', () => wall],
   ] as const) {
     const descriptor = Object.getOwnPropertyDescriptor(target, key)
     Object.defineProperty(target, key, { configurable: true, value })
@@ -149,13 +161,22 @@ function fakeCamera(t: TestContext, failure?: 'constructor' | 'start') {
       else Reflect.deleteProperty(target, key)
     })
   }
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
 
   return {
     calls,
     page,
     doc,
+    advance(ms: number) {
+      monotonic += ms
+      wall += ms
+      t.mock.timers.tick(ms)
+    },
+    adjustWall(ms: number) {
+      wall += ms
+    },
     flush() {
+      if (recorder) recorder.state = 'inactive'
       recorder?.ondataavailable?.({ data: new Blob(['video']) })
       recorder?.onstop?.()
     },
@@ -163,23 +184,36 @@ function fakeCamera(t: TestContext, failure?: 'constructor' | 'start') {
 }
 
 test('preview does not record or spend any of the capture budget', async (t) => {
-  const { calls, flush } = fakeCamera(t)
+  const { calls, flush, advance } = fakeCamera(t)
   const camera = await openCameraPreview()
   const capMs = MAX_CAPTURE_SECONDS * 1000
-  t.mock.timers.tick(capMs + 1000)
+  advance(capMs + 1000)
   assert.deepEqual(calls, [])
 
   const take = startCameraRecorder(camera)
   assert.deepEqual(calls, ['construct', 'start:1000'])
   assert.equal(take.elapsedSeconds, 0)
-  t.mock.timers.tick(capMs - 1)
+  advance(capMs - 1)
   assert.equal(take.stoppedFor, null)
-  t.mock.timers.tick(1)
+  advance(1)
   assert.equal(take.stoppedFor, 'limit')
   assert.equal(take.elapsedSeconds, MAX_CAPTURE_SECONDS)
   flush()
   assert.equal(await (await take.done)?.text(), 'video')
   assert.deepEqual(calls.slice(2), ['stop', 'close:camera', 'close:microphone'])
+})
+
+test('hard-stop scheduling subtracts startup time on the monotonic epoch', async (t) => {
+  const { advance, flush } = fakeCamera(t, undefined, 400)
+  const take = startCameraRecorder(await openCameraPreview())
+  advance(59_599)
+  assert.equal(take.elapsedSeconds, 59.999)
+  assert.equal(take.stoppedFor, null)
+  advance(1)
+  assert.equal(take.stoppedFor, 'limit')
+  assert.equal(take.elapsedSeconds, MAX_CAPTURE_SECONDS)
+  flush()
+  await take.done
 })
 
 for (const failure of ['constructor', 'start'] as const) {
@@ -192,9 +226,9 @@ for (const failure of ['constructor', 'start'] as const) {
 }
 
 test('cancelling after the hard stop releases tracks even if onstop never fires', async (t) => {
-  const { calls } = fakeCamera(t)
+  const { calls, advance } = fakeCamera(t)
   const take = startCameraRecorder(await openCameraPreview())
-  t.mock.timers.tick(MAX_CAPTURE_SECONDS * 1000)
+  advance(MAX_CAPTURE_SECONDS * 1000)
   assert.equal(take.stoppedFor, 'limit')
   take.cancel()
   assert.equal(await take.done, null)
@@ -202,50 +236,43 @@ test('cancelling after the hard stop releases tracks even if onstop never fires'
   assert.deepEqual(calls.slice(2), ['stop', 'close:camera', 'close:microphone'])
 })
 
-test('a backward wall-clock jump cannot distort elapsed time or the hard stop', async (t) => {
-  const { flush } = fakeCamera(t) // enables mock timers (Date + setTimeout)
-  // Re-patch the harness clock stub with an independent monotonic counter
-  // (the shape of the real performance.now), so mocked-Date jumps below
-  // cannot move it — exactly the NTP scenario that mis-aged a take.
-  let mono = 0
-  const perfDescriptor = Object.getOwnPropertyDescriptor(performance, 'now')
-  Object.defineProperty(performance, 'now', { configurable: true, value: () => mono })
-  t.after(() => {
-    if (perfDescriptor) Object.defineProperty(performance, 'now', perfDescriptor)
-    else Reflect.deleteProperty(performance, 'now')
-  })
-
+test('a backward wall-clock jump cannot make a 31.54s take eligible for raw delivery', async (t) => {
+  const { advance, adjustWall, flush } = fakeCamera(t)
   const take = startCameraRecorder(await openCameraPreview())
-  t.mock.timers.tick(10000)
-  mono += 10000
+  advance(10_000)
+  adjustWall(-4540)
   assert.equal(take.elapsedSeconds, 10)
-  // Wall clock jumps backward 5s mid-recording (NTP correction): pin the
-  // mocked Date.now (which the old code read) 5s in its past.
-  const mockedNow = Date.now
-  const jumpDescriptor = Object.getOwnPropertyDescriptor(Date, 'now')
-  Object.defineProperty(Date, 'now', { configurable: true, value: () => mockedNow() - 5000 })
-  t.after(() => {
-    if (jumpDescriptor) Object.defineProperty(Date, 'now', jumpDescriptor)
-    else Reflect.deleteProperty(Date, 'now')
-  })
-  assert.equal(take.elapsedSeconds, 10) // unchanged under the monotonic clock
-  mono += 50000
-  t.mock.timers.tick(50000)
-  assert.equal(take.stoppedFor, 'limit') // hard stop still lands at 60s
-  assert.equal(take.elapsedSeconds, MAX_CAPTURE_SECONDS)
+  advance(21_540)
+  take.stop('manual')
+  advance(1000)
   flush()
   assert.equal(await (await take.done)?.text(), 'video')
+  assert.equal(take.elapsedSeconds, 31.54)
+  assert.deepEqual(captureReviewBounds(take.elapsedSeconds, 29), { duration: 31.54, mustTrim: true })
+})
+
+test('spontaneous recorder stop freezes elapsed time on the monotonic epoch', async (t) => {
+  const { calls, advance, adjustWall, flush } = fakeCamera(t)
+  const take = startCameraRecorder(await openCameraPreview())
+  advance(32_000)
+  adjustWall(-5000)
+  flush()
+  advance(60_000)
+  assert.equal(take.elapsedSeconds, 32)
+  assert.equal(take.stoppedFor, null)
+  assert.equal(await (await take.done)?.text(), 'video')
+  assert.deepEqual(calls.slice(2), ['close:camera', 'close:microphone'])
 })
 
 for (const event of ['visibilitychange', 'pagehide'] as const) {
   test(`${event} stops recording and keeps the partial take`, async (t) => {
-    const { page, doc, flush } = fakeCamera(t)
+    const { page, doc, flush, advance } = fakeCamera(t)
     const take = startCameraRecorder(await openCameraPreview())
-    t.mock.timers.tick(2000)
+    advance(2000)
     doc.visibilityState = 'hidden'
     const target = event === 'pagehide' ? page : doc
     target.dispatchEvent(new Event(event))
-    t.mock.timers.tick(5000)
+    advance(5000)
     flush()
     assert.equal(take.stoppedFor, 'background')
     assert.equal(take.elapsedSeconds, 2)
