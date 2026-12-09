@@ -1,8 +1,11 @@
 <script lang="ts">
   import { untrack } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
   import { DIFFICULTY_POINTS, type CategoryRow, type TaskRow } from '../../lib/config'
   import { createTask, updateTask, deleteTask, replaceTasks, createCategory, updateCategory, deleteCategory } from '../../lib/host'
+  import TasksDarkIcon from '../../lib/icons/TasksDarkIcon.svelte'
+  import TasksLightIcon from '../../lib/icons/TasksLightIcon.svelte'
   import type { HostCtx, HostOps } from './context'
   import SectionShell from './SectionShell.svelte'
 
@@ -31,6 +34,9 @@
     backLabel: string
     onback: () => void
   } = $props()
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const TasksIcon = $derived(darkScheme.current ? TasksDarkIcon : TasksLightIcon)
 
   function wrapOp(fn: () => Promise<void>): () => void {
     // Read the wrap prop at call time, not at component init.
@@ -279,7 +285,10 @@
     })
 </script>
 
-<SectionShell title="📝 Tasks & categories" {backLabel} {onback}>
+<SectionShell title="Tasks & categories" {backLabel} {onback}>
+  {#snippet icon()}
+    <TasksIcon />
+  {/snippet}
   <div class="card">
     <h3 class="sub">Categories</h3>
     {#each categories as c (c.id)}

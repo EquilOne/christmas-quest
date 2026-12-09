@@ -1,16 +1,31 @@
 <script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity'
   import { supabase, ENV_MISSING } from './lib/supabase'
   import { session, setSession, clearSession } from './lib/session.svelte'
   import { clearHostCode } from './lib/host'
   import { fetchTeam } from './lib/join'
   import type { BugReportScreen } from './lib/bugReports'
   import type { TaskRow, TeamInfo } from './lib/config'
+  import FeedDarkIcon from './lib/icons/FeedDarkIcon.svelte'
+  import FeedLightIcon from './lib/icons/FeedLightIcon.svelte'
+  import MapDarkIcon from './lib/icons/MapDarkIcon.svelte'
+  import MapLightIcon from './lib/icons/MapLightIcon.svelte'
+  import TasksDarkIcon from './lib/icons/TasksDarkIcon.svelte'
+  import TasksLightIcon from './lib/icons/TasksLightIcon.svelte'
+  import TrophyDarkIcon from './lib/icons/TrophyDarkIcon.svelte'
+  import TrophyLightIcon from './lib/icons/TrophyLightIcon.svelte'
   import Join from './screens/Join.svelte'
   import TaskList from './screens/TaskList.svelte'
   import TaskDetail from './screens/TaskDetail.svelte'
   import Feed from './screens/Feed.svelte'
   import Scoreboard from './screens/Scoreboard.svelte'
   import BugReportDialog from './screens/BugReportDialog.svelte'
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const TasksIcon = $derived(darkScheme.current ? TasksDarkIcon : TasksLightIcon)
+  const FeedIcon = $derived(darkScheme.current ? FeedDarkIcon : FeedLightIcon)
+  const MapIcon = $derived(darkScheme.current ? MapDarkIcon : MapLightIcon)
+  const TrophyIcon = $derived(darkScheme.current ? TrophyDarkIcon : TrophyLightIcon)
 
   let screen = $state<'list' | 'detail' | 'feed' | 'scoreboard' | 'map'>('list')
   let currentTask = $state<TaskRow | null>(null)
@@ -228,16 +243,16 @@
   <div class="bottom-nav">
     <nav class="nav-links" aria-label="Main">
       <button class="nav-item" class:active={screen === 'list'} aria-current={screen === 'list' ? 'page' : undefined} type="button" onclick={toTasks}>
-        <span class="nav-icon" aria-hidden="true">🎯</span><span>Tasks</span>
+        <TasksIcon class="nav-icon" /><span>Tasks</span>
       </button>
       <button class="nav-item" class:active={screen === 'feed'} aria-current={screen === 'feed' ? 'page' : undefined} type="button" onclick={toFeed}>
-        <span class="nav-icon" aria-hidden="true">📰</span><span>Feed</span>
+        <FeedIcon class="nav-icon" /><span>Feed</span>
       </button>
       <button class="nav-item" class:active={screen === 'map'} aria-current={screen === 'map' ? 'page' : undefined} type="button" onclick={toMap}>
-        <span class="nav-icon" aria-hidden="true">🗺️</span><span>Map</span>
+        <MapIcon class="nav-icon" /><span>Map</span>
       </button>
       <button class="nav-item" class:active={screen === 'scoreboard'} aria-current={screen === 'scoreboard' ? 'page' : undefined} type="button" onclick={toScoreboard}>
-        <span class="nav-icon" aria-hidden="true">🏆</span><span>Scoreboard</span>
+        <TrophyIcon class="nav-icon" /><span>Scoreboard</span>
       </button>
     </nav>
     {@render reportButton(screen === 'list' ? 'tasks' : screen)}

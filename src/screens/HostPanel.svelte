@@ -11,10 +11,15 @@
     clearHostCode,
     HostOpError,
   } from '../lib/host'
-  import { onDestroy, tick } from 'svelte'
+  import { onDestroy, tick, type Component } from 'svelte'
+  import type { SVGAttributes } from 'svelte/elements'
+  import { MediaQuery } from 'svelte/reactivity'
   import { DEFAULT_LIMITS, elapsedMinutes } from '../lib/game'
   import type { BonusRow, ScoreboardData, SubmissionRow } from '../lib/scoring'
   import { startNarratorWatcher } from '../lib/narrator'
+  import FlaggedIcon from '../lib/icons/FlaggedIcon.svelte'
+  import TasksDarkIcon from '../lib/icons/TasksDarkIcon.svelte'
+  import TasksLightIcon from '../lib/icons/TasksLightIcon.svelte'
   import BugReportQueue from './BugReportQueue.svelte'
   import type { HostCtx } from './host/context'
   import SectionShell from './host/SectionShell.svelte'
@@ -206,11 +211,13 @@
 
   interface MenuEntry {
     id: SectionId
-    icon: string
+    icon: string | Component<SVGAttributes<SVGSVGElement>>
     title: string
     blurb: string
     chip?: string
   }
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
 
   const clockChip = $derived(
     clockError ? 'Clock error' : ended ? 'Ended' : gameStart == null ? 'Not started' : 'Running',
@@ -219,10 +226,10 @@
   const menuEntries = $derived.by(() => {
     const entries: MenuEntry[] = [
       { id: 'clock', icon: '⏱', title: 'Game clock', blurb: 'Start & stop, time limits, new game', chip: clockChip },
-      { id: 'flagged', icon: '🚩', title: 'Flagged for review', blurb: 'Approve or reject flagged submissions', ...(flaggedCount > 0 ? { chip: `${flaggedCount} flagged` } : {}) },
+      { id: 'flagged', icon: FlaggedIcon, title: 'Flagged for review', blurb: 'Approve or reject flagged submissions', ...(flaggedCount > 0 ? { chip: `${flaggedCount} flagged` } : {}) },
       { id: 'teams', icon: '🎖', title: 'Teams & captains', blurb: 'Teams, join codes, and captains' },
       { id: 'roster', icon: '🙋', title: 'Roster & pairs', blurb: 'Join names, mom/kid pairs, free names' },
-      { id: 'tasks', icon: '📝', title: 'Tasks & categories', blurb: 'Task list, points, and categories' },
+      { id: 'tasks', icon: darkScheme.current ? TasksDarkIcon : TasksLightIcon, title: 'Tasks & categories', blurb: 'Task list, points, and categories' },
       { id: 'bonuses', icon: '⭐', title: 'Bonuses & awards', blurb: 'Add bonuses, voting, and awards' },
       { id: 'bugs', icon: '🐞', title: 'Bug reports', blurb: 'Player-submitted bug reports' },
     ]
@@ -322,7 +329,11 @@
       {#each menuEntries as entry (entry.id)}
         <li>
           <button class="menu-row" type="button" onclick={() => void openSection(entry.id)}>
-            <span class="menu-icon">{entry.icon}</span>
+            {#if typeof entry.icon === 'string'}
+              <span class="menu-icon">{entry.icon}</span>
+            {:else}
+              <entry.icon class="menu-icon" />
+            {/if}
             <span class="menu-text">
               <span class="menu-title">{entry.title}</span>
               <span class="menu-blurb">{entry.blurb}</span>

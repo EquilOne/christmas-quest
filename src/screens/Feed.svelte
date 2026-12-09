@@ -1,8 +1,14 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { SvelteSet } from 'svelte/reactivity'
+  import { MediaQuery, SvelteSet } from 'svelte/reactivity'
   import type { Supabase } from '../lib/supabase'
   import type { SubmissionRow } from '../lib/config'
+  import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
+  import FeedDarkIcon from '../lib/icons/FeedDarkIcon.svelte'
+  import FeedLightIcon from '../lib/icons/FeedLightIcon.svelte'
+  import FlaggedIcon from '../lib/icons/FlaggedIcon.svelte'
+  import TrophyDarkIcon from '../lib/icons/TrophyDarkIcon.svelte'
+  import TrophyLightIcon from '../lib/icons/TrophyLightIcon.svelte'
   import {
     fetchFeedSnapshot,
     buildThreads,
@@ -21,6 +27,10 @@
   } from '../lib/feed'
 
   let { supabase }: { supabase: Supabase } = $props()
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const FeedIcon = $derived(darkScheme.current ? FeedDarkIcon : FeedLightIcon)
+  const TrophyIcon = $derived(darkScheme.current ? TrophyDarkIcon : TrophyLightIcon)
 
   let snap = $state<FeedSnapshot | null>(null)
   let loading = $state(true)
@@ -270,7 +280,7 @@
 
 <header class="header">
   <div class="title-row">
-    <h1>Feed</h1>
+    <h1><FeedIcon /> Feed</h1>
     {#if !connected}
       <span class="conn conn-off">reconnecting…</span>
     {:else}
@@ -302,7 +312,7 @@
       {:else if item.kind === 'bonus'}
         {@const v = teamView(item.ev.team)}
         <div class="card bonus-card" data-bonus-id={item.ev.id}>
-          <span class="bonus-emoji">🏆</span>
+          <span class="bonus-emoji"><TrophyIcon /></span>
           <div class="bonus-body">
             <span class="bonus-line">
               <span class="dot" style="background: {v.hex}"></span>
@@ -372,11 +382,11 @@
                 </div>
                 <div class="row-side">
                   {#if sub.status === 'flagged'}
-                    <span class="badge badge-medium">⚑ flagged</span>
+                    <span class="badge badge-medium"><FlaggedIcon /> flagged</span>
                   {:else if sub.status === 'rejected'}
                     <span class="badge badge-hard">rejected</span>
                   {:else if sub.status === 'approved'}
-                    <span class="badge badge-easy">✓ approved</span>
+                    <span class="badge badge-easy"><ApprovedIcon /> approved</span>
                   {/if}
                   {#if flagState[sub.id] === 'sending'}
                     <span class="flag-note">sending…</span>
@@ -388,7 +398,7 @@
                       type="button"
                       onclick={() => flag(sub.id)}
                       aria-label="Flag this submission for review"
-                    >⚑ Flag</button>
+                    ><FlaggedIcon /> Flag</button>
                   {/if}
                 </div>
               </li>

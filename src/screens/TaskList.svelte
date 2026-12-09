@@ -1,7 +1,12 @@
 <script lang="ts">
   import { colorName, colorHex, type SubmissionRow, type TaskRow, type TeamInfo } from '../lib/config'
-  import { earliestApproved } from '../lib/bonuses'
+  import { categoryLabel, earliestApproved } from '../lib/bonuses'
   import { flagSubmission, type FlagResult } from '../lib/feed'
+  import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
+  import ChallengesIcon from '../lib/icons/ChallengesIcon.svelte'
+  import FetchQuestIcon from '../lib/icons/FetchQuestIcon.svelte'
+  import FlaggedIcon from '../lib/icons/FlaggedIcon.svelte'
+  import SightingsIcon from '../lib/icons/SightingsIcon.svelte'
   import {
     getGameState,
     subscribeGameState,
@@ -37,13 +42,11 @@
 
   type Category = string
 
-  // Legacy labels for the seeded category names; host-defined categories get a
-  // generic 📌 label.
-  const CATEGORY_META: Record<string, { label: string; emoji: string }> = {
-    fetch: { label: '🎯 Fetch Quest', emoji: '🎯' },
-    sightings: { label: '📍 Sightings', emoji: '📍' },
-    challenges: { label: '🎭 Challenges', emoji: '🎭' },
-  }
+  const CATEGORY_ICONS = new Map([
+    ['fetch', FetchQuestIcon],
+    ['sightings', SightingsIcon],
+    ['challenges', ChallengesIcon],
+  ])
   const FALLBACK_ORDER: Category[] = ['fetch', 'sightings', 'challenges']
 
   let tasks = $state<TaskRow[]>([])
@@ -197,7 +200,7 @@
     return order
       .map((cat) => ({
         category: cat,
-        label: CATEGORY_META[cat]?.label ?? `📌 ${cat}`,
+        label: categoryLabel(cat),
         tasks: tasks.filter((t) => t.category === cat),
       }))
       .filter((g) => g.tasks.length > 0)
@@ -245,7 +248,10 @@
     <button class="btn btn-secondary" type="button" onclick={load}>Retry</button>
   {:else}
     {#each grouped as group (group.category)}
-      <h2 class="cat-label">{group.label}</h2>
+      {@const Icon = CATEGORY_ICONS.get(group.category)}
+      <h2 class="cat-label">
+        {#if Icon}<Icon />{:else}📌{/if}{' '}{group.label}
+      </h2>
       {#each group.tasks as task (task.id)}
         {@const claim = claimSubmission(task.id)}
         <article class="card task" data-task-id={task.id}>
@@ -261,7 +267,7 @@
               {#if taskPastLimit(task)}
                 <span class="badge badge-hard">0 pts (past the limit)</span>
               {:else if taskApproved(task)}
-                <span class="badge badge-easy">✓ Approved</span>
+                <span class="badge badge-easy"><ApprovedIcon /> Approved</span>
               {/if}
               {#if !taskDone(task) && !taskPastLimit(task) && inDecay && currentPoints(task) < task.points}
                 <span class="decay-note">now worth {currentPoints(task)} pts</span>
@@ -283,7 +289,7 @@
                 type="button"
                 onclick={() => dispute(task.id)}
                 aria-label="Flag this task's completion for review"
-              >⚑ Dispute</button>
+              ><FlaggedIcon /> Dispute</button>
             {/if}
           {/if}
         </article>

@@ -4,6 +4,7 @@
   import { mediaPublicUrl, type MediaRow } from '../../lib/feed'
   import { pagedAll, tableOrder } from '../../lib/paged'
   import type { SubmissionRow } from '../../lib/scoring'
+  import FlaggedIcon from '../../lib/icons/FlaggedIcon.svelte'
   import type { HostCtx, HostOps } from './context'
   import SectionShell from './SectionShell.svelte'
 
@@ -83,7 +84,10 @@
   }
 </script>
 
-<SectionShell title="🚩 Flagged for review" {backLabel} {onback}>
+<SectionShell title="Flagged for review" {backLabel} {onback}>
+  {#snippet icon()}
+    <FlaggedIcon />
+  {/snippet}
   <div class="card">
     {#if flagged.length === 0}
       <p class="muted">Nothing flagged. 🎉</p>

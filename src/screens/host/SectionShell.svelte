@@ -5,8 +5,9 @@
   // after the view it returns to and a clear section header. Focus lands on
   // the heading when the section is drilled into (user-initiated only — the
   // shell mounts on navigation, never on initial page load).
-  let { title, backLabel, onback, children }: {
+  let { title, icon, backLabel, onback, children }: {
     title: string
+    icon?: Snippet
     backLabel: string
     onback: () => void
     children: Snippet
@@ -21,6 +22,8 @@
 
 <header class="hp-head">
   <button class="hp-back" type="button" onclick={onback}>‹ {backLabel}</button>
-  <h2 class="hp-title" tabindex="-1" bind:this={heading}>{title}</h2>
+  <h2 class="hp-title" tabindex="-1" bind:this={heading}>
+    {#if icon}{@render icon()}{' '}{/if}{title}
+  </h2>
 </header>
 {@render children()}

@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import { colorName, colorHex, type TeamRow } from '../lib/config'
+  import TrophyDarkIcon from '../lib/icons/TrophyDarkIcon.svelte'
+  import TrophyLightIcon from '../lib/icons/TrophyLightIcon.svelte'
   import {
     computeScoreboard,
     rankScores,
@@ -27,6 +30,9 @@
   // (every visitor sees the same board, which is also the future host panel
   // home, P-1448).
   let { supabase, setup = false }: { supabase: Supabase; setup?: boolean } = $props()
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const TrophyIcon = $derived(darkScheme.current ? TrophyDarkIcon : TrophyLightIcon)
 
   let teams = $state<TeamRow[]>([])
   let tasks = $state<TaskRow[]>([])
@@ -162,7 +168,7 @@
 </script>
 
 <header class="header">
-  <h1>Scoreboard</h1>
+  <h1><TrophyIcon /> Scoreboard</h1>
   {#if clockError}
     <p class="status muted">⚠️ Clock unavailable{lastBoard ? ' — showing last verified scores' : ''}</p>
   {:else if ended}
