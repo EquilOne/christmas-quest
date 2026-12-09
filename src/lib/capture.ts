@@ -130,7 +130,10 @@ export async function openCameraPreview(): Promise<CameraPreview> {
 
 export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
   const { stream, mime } = camera
-  const startedAt = Date.now()
+  // Monotonic clock only: Date.now() steps backward on NTP corrections, which
+  // under-counted elapsed time (a 31.54s take displayed as 27s and passed the
+  // trim gates). performance.now() is immune.
+  const startedAt = performance.now()
   let recorder: MediaRecorder
   try {
     recorder = new MediaRecorder(stream, {
@@ -150,7 +153,7 @@ export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
 
   const hardStop = setTimeout(
     () => stop('limit'),
-    Math.max(0, MAX_CAPTURE_SECONDS * 1000 - (Date.now() - startedAt)),
+    Math.max(0, MAX_CAPTURE_SECONDS * 1000 - (performance.now() - startedAt)),
   )
   const onBackground = () => {
     if (document.visibilityState === 'hidden') stop('background')
@@ -167,7 +170,7 @@ export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
   const done = new Promise<Blob | null>((resolve, reject) => {
     settle = (result) => {
       finished = true
-      stoppedAt ??= Date.now()
+      stoppedAt ??= performance.now()
       clearStopTriggers()
       recorder.ondataavailable = null
       recorder.onstop = null
@@ -189,7 +192,7 @@ export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
     if (finished) return
     if (!stoppedFor) {
       stoppedFor = reason
-      stoppedAt = Date.now()
+      stoppedAt = performance.now()
       clearStopTriggers()
       try {
         if (recorder.state !== 'inactive') recorder.stop()
@@ -208,7 +211,7 @@ export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
       return stoppedFor
     },
     get elapsedSeconds() {
-      return Math.min(MAX_CAPTURE_SECONDS, Math.max(0, ((stoppedAt ?? Date.now()) - startedAt) / 1000))
+      return Math.min(MAX_CAPTURE_SECONDS, Math.max(0, ((stoppedAt ?? performance.now()) - startedAt) / 1000))
     },
     done,
   }

@@ -137,6 +137,10 @@ function fakeCamera(t: TestContext, failure?: 'constructor' | 'start') {
     [globalThis, 'document', doc],
     [globalThis, 'window', page],
     [globalThis, 'MediaRecorder', FakeRecorder],
+    // startCameraRecorder times everything on the monotonic clock; mock
+    // timers can't tick performance.now, so pin it to the mocked Date clock
+    // (only differences are read, so the epochs differing is irrelevant).
+    [performance, 'now', () => Date.now()],
   ] as const) {
     const descriptor = Object.getOwnPropertyDescriptor(target, key)
     Object.defineProperty(target, key, { configurable: true, value })
@@ -196,6 +200,41 @@ test('cancelling after the hard stop releases tracks even if onstop never fires'
   assert.equal(await take.done, null)
   assert.equal(take.stoppedFor, 'limit')
   assert.deepEqual(calls.slice(2), ['stop', 'close:camera', 'close:microphone'])
+})
+
+test('a backward wall-clock jump cannot distort elapsed time or the hard stop', async (t) => {
+  const { flush } = fakeCamera(t) // enables mock timers (Date + setTimeout)
+  // Re-patch the harness clock stub with an independent monotonic counter
+  // (the shape of the real performance.now), so mocked-Date jumps below
+  // cannot move it — exactly the NTP scenario that mis-aged a take.
+  let mono = 0
+  const perfDescriptor = Object.getOwnPropertyDescriptor(performance, 'now')
+  Object.defineProperty(performance, 'now', { configurable: true, value: () => mono })
+  t.after(() => {
+    if (perfDescriptor) Object.defineProperty(performance, 'now', perfDescriptor)
+    else Reflect.deleteProperty(performance, 'now')
+  })
+
+  const take = startCameraRecorder(await openCameraPreview())
+  t.mock.timers.tick(10000)
+  mono += 10000
+  assert.equal(take.elapsedSeconds, 10)
+  // Wall clock jumps backward 5s mid-recording (NTP correction): pin the
+  // mocked Date.now (which the old code read) 5s in its past.
+  const mockedNow = Date.now
+  const jumpDescriptor = Object.getOwnPropertyDescriptor(Date, 'now')
+  Object.defineProperty(Date, 'now', { configurable: true, value: () => mockedNow() - 5000 })
+  t.after(() => {
+    if (jumpDescriptor) Object.defineProperty(Date, 'now', jumpDescriptor)
+    else Reflect.deleteProperty(Date, 'now')
+  })
+  assert.equal(take.elapsedSeconds, 10) // unchanged under the monotonic clock
+  mono += 50000
+  t.mock.timers.tick(50000)
+  assert.equal(take.stoppedFor, 'limit') // hard stop still lands at 60s
+  assert.equal(take.elapsedSeconds, MAX_CAPTURE_SECONDS)
+  flush()
+  assert.equal(await (await take.done)?.text(), 'video')
 })
 
 for (const event of ['visibilitychange', 'pagehide'] as const) {
