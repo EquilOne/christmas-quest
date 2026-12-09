@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import type { Supabase } from '../lib/supabase'
   import type { SubmissionRow } from '../lib/config'
@@ -26,6 +27,22 @@
   let loadError = $state(false)
   let connected = $state(false)
   let now = $state(Date.now())
+
+  // Issue #5: one shared native <dialog> opened with showModal() for
+  // fullscreen photo viewing; the page behind stays modal-inert.
+  let viewerEl = $state<HTMLDialogElement | null>(null)
+  let viewer = $state<{ src: string; alt: string } | null>(null)
+
+  async function openViewer(src: string, alt: string): Promise<void> {
+    if (viewerEl?.open) return
+    viewer = { src, alt }
+    await tick()
+    viewerEl?.showModal()
+  }
+
+  function closeViewer(): void {
+    viewerEl?.close()
+  }
 
   // C17: realtime events can arrive before the snapshot resolves (and during a
   // resync refetch). They are buffered as replay closures and applied after the
@@ -329,12 +346,18 @@
                     src={mediaPublicUrl(supabase, m)}
                   ></video>
                 {:else}
-                  <img
-                    class="photo"
-                    loading="lazy"
-                    alt="Evidence from {sub.person_name}"
-                    src={mediaPublicUrl(supabase, m)}
-                  />
+                  <button
+                    class="photo-btn"
+                    type="button"
+                    onclick={() => openViewer(mediaPublicUrl(supabase, m), `Evidence from ${sub.person_name}`)}
+                  >
+                    <img
+                      class="photo"
+                      loading="lazy"
+                      alt="Evidence from {sub.person_name}"
+                      src={mediaPublicUrl(supabase, m)}
+                    />
+                  </button>
                 {/if}
               {/each}
             </div>
@@ -376,6 +399,20 @@
     {/each}
   {/if}
 </main>
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<dialog
+  bind:this={viewerEl}
+  class="viewer"
+  aria-label="Fullscreen photo"
+  onclick={closeViewer}
+  onclose={() => (viewer = null)}
+>
+  {#if viewer}
+    <img class="viewer-img" src={viewer.src} alt={viewer.alt} />
+  {/if}
+  <button class="viewer-close" type="button" onclick={closeViewer} aria-label="Close">✕</button>
+</dialog>
 
 <style>
   .header {
@@ -510,6 +547,59 @@
     background: var(--card-soft);
     max-inline-size: 100%;
     block-size: auto;
+  }
+
+  .photo-btn {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: zoom-in;
+  }
+
+  /* Fullscreen viewer: native <dialog> in the top layer. Tap anywhere, the
+     ✕ button, or Esc closes; pinch gestures zoom (iOS natively, Android via
+     the pinch-zoom touch-action opt-in). */
+  .viewer {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: rgb(0 0 0 / 0.94);
+    overscroll-behavior: contain;
+  }
+
+  .viewer::backdrop {
+    background: rgb(0 0 0 / 0.94);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  .viewer-img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    touch-action: pinch-zoom;
+  }
+
+  .viewer-close {
+    position: absolute;
+    top: max(10px, env(safe-area-inset-top));
+    right: max(10px, env(safe-area-inset-right));
+    min-width: var(--target-size);
+    min-height: var(--target-size);
+    color: #fff;
+    font-size: 1.1rem;
+    background: rgb(0 0 0 / 0.5);
+    border: 1px solid rgb(255 255 255 / 0.4);
+    border-radius: 999px;
   }
 
   .video {
