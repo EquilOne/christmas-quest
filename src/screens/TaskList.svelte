@@ -18,12 +18,18 @@
     supabase,
     team,
     personName,
+    savedScroll,
+    savedTaskId,
+    onrestored,
     onopen,
     onsignout,
   }: {
     supabase: Supabase
     team: TeamInfo
     personName: string
+    savedScroll?: number | null
+    savedTaskId?: string | null
+    onrestored?: () => void
     onopen: (task: TaskRow) => void
     onsignout: () => void
   } = $props()
@@ -53,6 +59,7 @@
   // state and flag the clock unavailable (submitting disabled fail-closed).
   let clockError = $state(false)
   let now = $state(Date.now())
+  let listEl = $state<HTMLElement | null>(null)
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
   const notStarted = $derived(gameStart !== null && now < gameStart)
@@ -69,6 +76,19 @@
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 1000)
     return () => clearInterval(t)
+  })
+
+  // Back from TaskDetail (issue #4): once loaded content is back on screen,
+  // jump to the scroll offset the list had when the task was tapped and
+  // re-focus that card so keyboard/screen-reader users resume in place.
+  $effect(() => {
+    if (loading || loadError || savedScroll == null) return
+    window.scrollTo(0, savedScroll)
+    const card = savedTaskId
+      ? listEl?.querySelector<HTMLButtonElement>(`[data-task-id="${CSS.escape(savedTaskId)}"]`)
+      : null
+    card?.focus({ preventScroll: true })
+    onrestored?.()
   })
 
   async function applyGameState(): Promise<void> {
@@ -184,7 +204,7 @@
   {/if}
 </header>
 
-<main class="list">
+<main class="list" bind:this={listEl}>
   {#if loading}
     <p class="muted" style="text-align:center">Loading tasks…</p>
   {:else if loadError}
@@ -194,7 +214,7 @@
     {#each grouped as group (group.category)}
       <h2 class="cat-label">{group.label}</h2>
       {#each group.tasks as task (task.id)}
-        <button class="card task" type="button" onclick={() => onopen(task)}>
+        <button class="card task" type="button" data-task-id={task.id} onclick={() => onopen(task)}>
           <div class="task-top">
             <span class="title">{task.title}</span>
             {#if taskDone(task)}

@@ -14,6 +14,10 @@
 
   let screen = $state<'list' | 'detail' | 'feed' | 'scoreboard' | 'map'>('list')
   let currentTask = $state<TaskRow | null>(null)
+  // Issue #4: where the task list was scrolled (and which card was tapped)
+  // when a task was opened, restored on back; null when entering from the map.
+  let savedListScroll = $state<number | null>(null)
+  let savedListTaskId = $state<string | null>(null)
   let team = $state<TeamInfo | null>(null)
   let teamLoadFailed = $state(false)
   let reportDialog = $state<ReturnType<typeof BugReportDialog>>()
@@ -56,11 +60,24 @@
   }
 
   function openTask(task: TaskRow) {
+    if (screen === 'list') {
+      savedListScroll = window.scrollY
+      savedListTaskId = task.id
+    } else {
+      // Opened from the map: there is no list position to come back to.
+      savedListScroll = null
+      savedListTaskId = null
+    }
     currentTask = task
     screen = 'detail'
+    // A pushed screen starts at the top, like a native drill-down.
+    window.scrollTo(0, 0)
   }
 
   function closeTask() {
+    // The list remounts while loading; start at the top, then TaskList's
+    // restore effect jumps to the saved position once content lands.
+    window.scrollTo(0, 0)
     screen = 'list'
     currentTask = null
   }
@@ -80,7 +97,13 @@
     currentTask = null
   }
 
+  function restoreDone() {
+    savedListScroll = null
+    savedListTaskId = null
+  }
+
   function toTasks() {
+    restoreDone()
     screen = 'list'
     currentTask = null
   }
@@ -170,6 +193,9 @@
       supabase={supabase!}
       team={team!}
       personName={session.personName!}
+      savedScroll={savedListScroll}
+      savedTaskId={savedListTaskId}
+      onrestored={restoreDone}
       onopen={openTask}
       onsignout={signOut}
     />
