@@ -4,6 +4,8 @@
   import type { Supabase } from '../../lib/supabase'
   import { DIFFICULTY_POINTS, type CategoryRow, type TaskRow } from '../../lib/config'
   import { createTask, updateTask, deleteTask, replaceTasks, createCategory, updateCategory, deleteCategory } from '../../lib/host'
+  import CloseDarkIcon from '../../lib/icons/CloseDarkIcon.svelte'
+  import CloseLightIcon from '../../lib/icons/CloseLightIcon.svelte'
   import TasksDarkIcon from '../../lib/icons/TasksDarkIcon.svelte'
   import TasksLightIcon from '../../lib/icons/TasksLightIcon.svelte'
   import type { HostCtx, HostOps } from './context'
@@ -37,6 +39,7 @@
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const TasksIcon = $derived(darkScheme.current ? TasksDarkIcon : TasksLightIcon)
+  const CloseIcon = $derived(darkScheme.current ? CloseDarkIcon : CloseLightIcon)
 
   function wrapOp(fn: () => Promise<void>): () => void {
     // Read the wrap prop at call time, not at component init.
@@ -303,7 +306,7 @@
         />
         <span class="muted tiny">{categoryUseCount.get(c.name) ?? 0} tasks</span>
         <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doSaveCategory(c.id)}>Save</button>
-        <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} aria-label={`Delete category ${c.name}`} onclick={doDeleteCategory(c.id)}>✕</button>
+        <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} aria-label={`Delete category ${c.name}`} onclick={doDeleteCategory(c.id)}><CloseIcon /></button>
       </div>
     {/each}
     <div class="setup-row">

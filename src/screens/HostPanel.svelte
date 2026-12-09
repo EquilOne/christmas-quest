@@ -19,7 +19,19 @@
   import { startNarratorWatcher } from '../lib/narrator'
   import CaptainBadgeDarkIcon from '../lib/icons/CaptainBadgeDarkIcon.svelte'
   import CaptainBadgeLightIcon from '../lib/icons/CaptainBadgeLightIcon.svelte'
+  import ClockDarkIcon from '../lib/icons/ClockDarkIcon.svelte'
+  import ClockLightIcon from '../lib/icons/ClockLightIcon.svelte'
   import FlaggedIcon from '../lib/icons/FlaggedIcon.svelte'
+  import LockDarkIcon from '../lib/icons/LockDarkIcon.svelte'
+  import LockLightIcon from '../lib/icons/LockLightIcon.svelte'
+  import LockWithKeyDarkIcon from '../lib/icons/LockWithKeyDarkIcon.svelte'
+  import LockWithKeyLightIcon from '../lib/icons/LockWithKeyLightIcon.svelte'
+  import MedalDarkIcon from '../lib/icons/MedalDarkIcon.svelte'
+  import MedalLightIcon from '../lib/icons/MedalLightIcon.svelte'
+  import RosterDarkIcon from '../lib/icons/RosterDarkIcon.svelte'
+  import RosterLightIcon from '../lib/icons/RosterLightIcon.svelte'
+  import StarDarkIcon from '../lib/icons/StarDarkIcon.svelte'
+  import StarLightIcon from '../lib/icons/StarLightIcon.svelte'
   import TasksDarkIcon from '../lib/icons/TasksDarkIcon.svelte'
   import TasksLightIcon from '../lib/icons/TasksLightIcon.svelte'
   import BugReportQueue from './BugReportQueue.svelte'
@@ -221,6 +233,12 @@
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
+  const ClockIcon = $derived(darkScheme.current ? ClockDarkIcon : ClockLightIcon)
+  const LockIcon = $derived(darkScheme.current ? LockDarkIcon : LockLightIcon)
+  const LockWithKeyIcon = $derived(darkScheme.current ? LockWithKeyDarkIcon : LockWithKeyLightIcon)
+  const MedalIcon = $derived(darkScheme.current ? MedalDarkIcon : MedalLightIcon)
+  const RosterIcon = $derived(darkScheme.current ? RosterDarkIcon : RosterLightIcon)
+  const StarIcon = $derived(darkScheme.current ? StarDarkIcon : StarLightIcon)
 
   const clockChip = $derived(
     clockError ? 'Clock error' : ended ? 'Ended' : gameStart == null ? 'Not started' : 'Running',
@@ -228,12 +246,12 @@
 
   const menuEntries = $derived.by(() => {
     const entries: MenuEntry[] = [
-      { id: 'clock', icon: '⏱', title: 'Game clock', blurb: 'Start & stop, time limits, new game', chip: clockChip },
+      { id: 'clock', icon: ClockIcon, title: 'Game clock', blurb: 'Start & stop, time limits, new game', chip: clockChip },
       { id: 'flagged', icon: FlaggedIcon, title: 'Flagged for review', blurb: 'Approve or reject flagged submissions', ...(flaggedCount > 0 ? { chip: `${flaggedCount} flagged` } : {}) },
-      { id: 'teams', icon: '🎖', title: 'Teams & captains', blurb: 'Teams, join codes, and captains' },
-      { id: 'roster', icon: '🙋', title: 'Roster & pairs', blurb: 'Join names, mom/kid pairs, free names' },
+      { id: 'teams', icon: MedalIcon, title: 'Teams & captains', blurb: 'Teams, join codes, and captains' },
+      { id: 'roster', icon: RosterIcon, title: 'Roster & pairs', blurb: 'Join names, mom/kid pairs, free names' },
       { id: 'tasks', icon: darkScheme.current ? TasksDarkIcon : TasksLightIcon, title: 'Tasks & categories', blurb: 'Task list, points, and categories' },
-      { id: 'bonuses', icon: '⭐', title: 'Bonuses & awards', blurb: 'Add bonuses, voting, and awards' },
+      { id: 'bonuses', icon: StarIcon, title: 'Bonuses & awards', blurb: 'Add bonuses, voting, and awards' },
       { id: 'bugs', icon: '🐞', title: 'Bug reports', blurb: 'Player-submitted bug reports' },
     ]
     if (captainTeam) {
@@ -278,7 +296,7 @@
 
   {#if !unlocked}
     <div class="card gate">
-      <h2>🔐 Host panel</h2>
+      <h2><LockWithKeyIcon /> Host panel</h2>
       <p class="muted">Enter the host code to unlock game controls.</p>
       {#if gateError}<p class="error-box">{gateError}</p>{/if}
       <div class="gate-row">
@@ -347,7 +365,7 @@
         </li>
       {/each}
     </ul>
-    <button class="btn btn-sm btn-secondary lock" type="button" onclick={lock}>🔒 Lock host panel</button>
+    <button class="btn btn-sm btn-secondary lock" type="button" onclick={lock}><LockIcon /> Lock host panel</button>
   {:else if section === 'clock'}
     <ClockSection {supabase} {gameStart} {clockError} {ended} {limits} {...sectionProps} />
   {:else if section === 'flagged'}

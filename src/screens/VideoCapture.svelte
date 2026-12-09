@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import {
     MAX_CAPTURE_SECONDS,
     MAX_TRIM_SECONDS,
@@ -14,6 +15,17 @@
     type CameraRecorder,
   } from '../lib/capture'
   import { MAX_VIDEO_BYTES, videoDurationSeconds, fmtSeconds } from '../lib/media'
+  import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
+  import LocationPinDarkIcon from '../lib/icons/LocationPinDarkIcon.svelte'
+  import LocationPinLightIcon from '../lib/icons/LocationPinLightIcon.svelte'
+  import MovieCameraDarkIcon from '../lib/icons/MovieCameraDarkIcon.svelte'
+  import MovieCameraLightIcon from '../lib/icons/MovieCameraLightIcon.svelte'
+  import RecordDarkIcon from '../lib/icons/RecordDarkIcon.svelte'
+  import RecordLightIcon from '../lib/icons/RecordLightIcon.svelte'
+  import ScissorsDarkIcon from '../lib/icons/ScissorsDarkIcon.svelte'
+  import ScissorsLightIcon from '../lib/icons/ScissorsLightIcon.svelte'
+  import StopDarkIcon from '../lib/icons/StopDarkIcon.svelte'
+  import StopLightIcon from '../lib/icons/StopLightIcon.svelte'
 
   let {
     ondone,
@@ -22,6 +34,13 @@
     ondone: (blob: Blob) => void
     onclose: () => void
   } = $props()
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const LocationPinIcon = $derived(darkScheme.current ? LocationPinDarkIcon : LocationPinLightIcon)
+  const MovieCameraIcon = $derived(darkScheme.current ? MovieCameraDarkIcon : MovieCameraLightIcon)
+  const RecordIcon = $derived(darkScheme.current ? RecordDarkIcon : RecordLightIcon)
+  const ScissorsIcon = $derived(darkScheme.current ? ScissorsDarkIcon : ScissorsLightIcon)
+  const StopIcon = $derived(darkScheme.current ? StopDarkIcon : StopLightIcon)
 
   type Phase = 'starting' | 'ready' | 'recording' | 'review' | 'processing' | 'error' | 'fallback'
 
@@ -337,7 +356,7 @@
 
 <div class="card capture">
   <div class="capture-head">
-    <h2>🎥 Record video</h2>
+    <h2><MovieCameraIcon /> Record video</h2>
     <button class="btn btn-secondary btn-sm" type="button" onclick={cancelCapture}>Cancel</button>
   </div>
 
@@ -360,10 +379,10 @@
       {/if}
     </div>
     {#if phase === 'ready'}
-      <button class="btn btn-primary" type="button" onclick={beginRecording}>⏺ Record (up to {MAX_CAPTURE_SECONDS}s)</button>
+      <button class="btn btn-primary" type="button" onclick={beginRecording}><RecordIcon /> Record (up to {MAX_CAPTURE_SECONDS}s)</button>
       <p class="muted tiny">Recording stops at {MAX_CAPTURE_SECONDS}s — clips longer than {MAX_TRIM_SECONDS}s must be trimmed before posting.</p>
     {:else}
-      <button class="btn btn-danger" type="button" onclick={() => rec?.stop('manual')}>■ Stop</button>
+      <button class="btn btn-danger" type="button" onclick={() => rec?.stop('manual')}><StopIcon /> Stop</button>
     {/if}
   {:else if phase === 'review'}
     {#if reading}
@@ -408,7 +427,11 @@
         <p class="error-box">Trim to {MAX_TRIM_SECONDS}s to post</p>
       {/if}
       <button class="btn btn-primary" type="button" onclick={useClip} disabled={blocked}>
-        {trimmed ? `✂ Use trimmed clip (${fmtSeconds(trim.end - trim.start)})` : '✓ Use this video'}
+        {#if trimmed}
+          <ScissorsIcon /> Use trimmed clip ({fmtSeconds(trim.end - trim.start)})
+        {:else}
+          <ApprovedIcon /> Use this video
+        {/if}
       </button>
       <button class="btn btn-secondary" type="button" onclick={rerecord}>↺ Re-record</button>
     {/if}
@@ -416,19 +439,19 @@
     <p class="muted" style="text-align:center">Processing trimmed clip…</p>
   {:else if phase === 'fallback'}
     <p class="muted">In-app recording isn't available in this browser. Record or choose a video — clips longer than {MAX_TRIM_SECONDS}s get trimmed before posting.</p>
-    <button class="btn btn-primary" type="button" onclick={() => pickInput!.click()}>🎥 Open camera / choose video</button>
+    <button class="btn btn-primary" type="button" onclick={() => pickInput!.click()}><MovieCameraIcon /> Open camera / choose video</button>
     <input bind:this={pickInput} type="file" accept="video/*" hidden onchange={onPick} />
   {:else if phase === 'error'}
     {#if error}<p class="error-box">{error}</p>{/if}
     <button class="btn btn-secondary" type="button" onclick={() => void openCamera()}>Try camera again</button>
-    <button class="btn btn-primary" type="button" onclick={() => pickInput!.click()}>🎥 Open camera / choose video</button>
+    <button class="btn btn-primary" type="button" onclick={() => pickInput!.click()}><MovieCameraIcon /> Open camera / choose video</button>
     <input bind:this={pickInput} type="file" accept="video/*" hidden onchange={onPick} />
   {/if}
 
   {#if error && phase !== 'error'}
     <p class="error-box">{error}</p>
   {/if}
-  <p class="muted tiny">📍 Your location is captured on submit to pin your check-in on the map.</p>
+  <p class="muted tiny"><LocationPinIcon /> Your location is captured on submit to pin your check-in on the map.</p>
 </div>
 
 <style>

@@ -4,6 +4,8 @@
   import type { Supabase } from '../lib/supabase'
   import type { SubmissionRow } from '../lib/config'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
+  import CloseDarkIcon from '../lib/icons/CloseDarkIcon.svelte'
+  import CloseLightIcon from '../lib/icons/CloseLightIcon.svelte'
   import FeedDarkIcon from '../lib/icons/FeedDarkIcon.svelte'
   import FeedLightIcon from '../lib/icons/FeedLightIcon.svelte'
   import FlaggedIcon from '../lib/icons/FlaggedIcon.svelte'
@@ -31,6 +33,7 @@
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const FeedIcon = $derived(darkScheme.current ? FeedDarkIcon : FeedLightIcon)
   const TrophyIcon = $derived(darkScheme.current ? TrophyDarkIcon : TrophyLightIcon)
+  const CloseIcon = $derived(darkScheme.current ? CloseDarkIcon : CloseLightIcon)
 
   let snap = $state<FeedSnapshot | null>(null)
   let loading = $state(true)
@@ -421,7 +424,7 @@
   {#if viewer}
     <img class="viewer-img" src={viewer.src} alt={viewer.alt} />
   {/if}
-  <button class="viewer-close" type="button" onclick={closeViewer} aria-label="Close">✕</button>
+  <button class="viewer-close" type="button" onclick={closeViewer} aria-label="Close"><CloseIcon /></button>
 </dialog>
 
 <style>

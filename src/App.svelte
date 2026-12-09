@@ -8,12 +8,18 @@
   import type { TaskRow, TeamInfo } from './lib/config'
   import FeedDarkIcon from './lib/icons/FeedDarkIcon.svelte'
   import FeedLightIcon from './lib/icons/FeedLightIcon.svelte'
+  import GearDarkIcon from './lib/icons/GearDarkIcon.svelte'
+  import GearLightIcon from './lib/icons/GearLightIcon.svelte'
+  import HourglassDarkIcon from './lib/icons/HourglassDarkIcon.svelte'
+  import HourglassLightIcon from './lib/icons/HourglassLightIcon.svelte'
   import MapDarkIcon from './lib/icons/MapDarkIcon.svelte'
   import MapLightIcon from './lib/icons/MapLightIcon.svelte'
   import TasksDarkIcon from './lib/icons/TasksDarkIcon.svelte'
   import TasksLightIcon from './lib/icons/TasksLightIcon.svelte'
   import TrophyDarkIcon from './lib/icons/TrophyDarkIcon.svelte'
   import TrophyLightIcon from './lib/icons/TrophyLightIcon.svelte'
+  import WarningDarkIcon from './lib/icons/WarningDarkIcon.svelte'
+  import WarningLightIcon from './lib/icons/WarningLightIcon.svelte'
   import Join from './screens/Join.svelte'
   import TaskList from './screens/TaskList.svelte'
   import TaskDetail from './screens/TaskDetail.svelte'
@@ -26,6 +32,9 @@
   const FeedIcon = $derived(darkScheme.current ? FeedDarkIcon : FeedLightIcon)
   const MapIcon = $derived(darkScheme.current ? MapDarkIcon : MapLightIcon)
   const TrophyIcon = $derived(darkScheme.current ? TrophyDarkIcon : TrophyLightIcon)
+  const GearIcon = $derived(darkScheme.current ? GearDarkIcon : GearLightIcon)
+  const HourglassIcon = $derived(darkScheme.current ? HourglassDarkIcon : HourglassLightIcon)
+  const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
 
   let screen = $state<'list' | 'detail' | 'feed' | 'scoreboard' | 'map'>('list')
   let currentTask = $state<TaskRow | null>(null)
@@ -156,7 +165,7 @@
 {#if ENV_MISSING}
   <main class="screen">
     <div class="card center">
-      <h1>⚙️ Setup needed</h1>
+      <h1><GearIcon /> Setup needed</h1>
       <p class="muted">
         The app isn't configured yet. Add <code>VITE_SUPABASE_URL</code> and
         <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> to a <code>.env</code> file (see
@@ -177,13 +186,13 @@
   <main class="screen">
     <div class="card center">
       {#if teamLoadFailed}
-        <h1>⚠️ Connection trouble</h1>
+        <h1><WarningIcon /> Connection trouble</h1>
         <p class="muted">Couldn't load your team. Check your connection and try again.</p>
         <button class="btn btn-secondary" type="button" onclick={() => (teamLoadFailed = false)}>
           Retry
         </button>
       {:else}
-        <h1>⏳ One moment…</h1>
+        <h1><HourglassIcon /> One moment…</h1>
         <p class="muted">Loading your team…</p>
       {/if}
       {@render reportButton('team_load')}

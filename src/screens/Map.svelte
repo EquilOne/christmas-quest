@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import L from 'leaflet'
   import 'leaflet/dist/leaflet.css'
   import type { Supabase } from '../lib/supabase'
   import { fmtFeedTime } from '../lib/feed'
   import { serializeRefresh } from '../lib/refresh'
+  import WarningDarkIcon from '../lib/icons/WarningDarkIcon.svelte'
+  import WarningLightIcon from '../lib/icons/WarningLightIcon.svelte'
   import {
     fetchMapSnapshot,
     buildTeamPaths,
@@ -14,6 +17,9 @@
   } from '../lib/map'
 
   let { supabase }: { supabase: Supabase } = $props()
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
 
   let snap = $state<MapSnapshot | null>(null)
   let loading = $state(true)
@@ -264,13 +270,13 @@
     <div class="map-overlay"><p class="muted">Loading map…</p></div>
   {:else if loadError}
     <div class="map-overlay">
-      <p>⚠️ Couldn't load map data.</p>
+      <p><WarningIcon /> Couldn't load map data.</p>
       <button class="btn btn-secondary" type="button" onclick={() => void load()}>Retry</button>
     </div>
   {:else if tilesFailed}
     <!-- m1: fallback view — tiles dead, but the check-in data still is. -->
     <div class="map-overlay fallback">
-      <p>⚠️ Map tiles unavailable. Last check-ins:</p>
+      <p><WarningIcon /> Map tiles unavailable. Last check-ins:</p>
       <ul class="fallback-list">
         {#each lastCheckIns as p (p.team.id)}
           <li>

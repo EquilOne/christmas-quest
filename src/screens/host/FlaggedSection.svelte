@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
   import { approveSubmission, rejectSubmission } from '../../lib/host'
   import { mediaPublicUrl, type MediaRow } from '../../lib/feed'
   import { pagedAll, tableOrder } from '../../lib/paged'
   import type { SubmissionRow } from '../../lib/scoring'
   import FlaggedIcon from '../../lib/icons/FlaggedIcon.svelte'
+  import PartyPopperDarkIcon from '../../lib/icons/PartyPopperDarkIcon.svelte'
+  import PartyPopperLightIcon from '../../lib/icons/PartyPopperLightIcon.svelte'
   import type { HostCtx, HostOps } from './context'
   import SectionShell from './SectionShell.svelte'
 
@@ -29,6 +32,9 @@
     backLabel: string
     onback: () => void
   } = $props()
+
+  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const PartyPopperIcon = $derived(darkScheme.current ? PartyPopperDarkIcon : PartyPopperLightIcon)
 
   type Media = MediaRow
   let flaggedMedia = $state<Map<string, Media[]>>(new Map())
@@ -90,7 +96,7 @@
   {/snippet}
   <div class="card">
     {#if flagged.length === 0}
-      <p class="muted">Nothing flagged. 🎉</p>
+      <p class="muted">Nothing flagged. <PartyPopperIcon /></p>
     {:else}
       {#each flagged as f (f.id)}
         <div class="flagged-row">
