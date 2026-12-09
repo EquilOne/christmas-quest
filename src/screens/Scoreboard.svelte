@@ -212,7 +212,7 @@
   {/await}
 {/if}
 
-<main class="list">
+<div class="list">
   {#if loading}
     <p class="muted center-note">Loading scores…</p>
   {:else if loadError}
@@ -284,7 +284,7 @@
       </div>
     {/each}
   {/if}
-</main>
+</div>
 
 <style>
   .header {

@@ -221,15 +221,15 @@
     onreport={(trigger) => reportBug('task_detail', trigger)}
   />
 {:else if screen === 'feed'}
-  <section class="screen-body feed-screen">
+  <main class="screen-body feed-screen">
     <Feed supabase={supabase!} />
-  </section>
+  </main>
 {:else if screen === 'scoreboard'}
-  <section class="screen-body">
+  <main class="screen-body">
     <Scoreboard supabase={supabase!} />
-  </section>
+  </main>
 {:else if screen === 'map'}
-  <section class="screen-body screen-body-map">
+  <main class="screen-body screen-body-map">
     {#await import('./screens/Map.svelte')}
       <p class="muted">Loading map…</p>
     {:then { default: MapScreen }}
@@ -237,9 +237,9 @@
     {:catch}
       <p class="error-box">Couldn't load the map. Reload and try again.</p>
     {/await}
-  </section>
+  </main>
 {:else}
-  <section class="screen-body">
+  <main class="screen-body">
     <TaskList
       supabase={supabase!}
       team={team!}
@@ -250,7 +250,7 @@
       onopen={openTask}
       onsignout={signOut}
     />
-  </section>
+  </main>
 {/if}
 
 {#if joined && team && screen !== 'detail'}
@@ -306,10 +306,13 @@
   }
 
   /* Map needs a real viewport: with wrapped shell bars left in flow the
-     flex body collapses to 0; this rem floor (scales with text size) keeps
-     the map renderable, reachable by page scroll. */
+     flex body collapses to 0; the rem floor (scales with text size) keeps
+     it renderable. The dvh half-cap guarantees non-map page area always
+     exists alongside the map, so a touch pan on the map can never strand
+     the page scroll or the shell bars — a touch anywhere else scrolls.
+     (Leaflet's own touch-action keeps pinch/pan working on the map.) */
   .screen-body-map {
-    min-height: 12rem;
+    min-height: min(12rem, 50dvh);
   }
 
   .feed-screen > :global(header .title-row) {

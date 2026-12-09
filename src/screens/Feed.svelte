@@ -290,7 +290,7 @@
   <p class="sub">All teams' evidence and bonus events</p>
 </header>
 
-<main class="feed">
+<div class="feed">
   {#if loading}
     <p class="muted center-note">Loading the feed…</p>
   {:else if loadError}
@@ -408,7 +408,7 @@
       {/if}
     {/each}
   {/if}
-</main>
+</div>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <dialog

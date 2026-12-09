@@ -240,7 +240,7 @@
   {/if}
 </header>
 
-<main class="list" bind:this={listEl}>
+<div class="list" bind:this={listEl}>
   {#if loading}
     <p class="muted" style="text-align:center">Loading tasks…</p>
   {:else if loadError}
@@ -299,7 +299,7 @@
       <p class="muted" style="text-align:center">No tasks posted yet — check back soon!</p>
     {/if}
   {/if}
-</main>
+</div>
 
 <style>
   .header {
