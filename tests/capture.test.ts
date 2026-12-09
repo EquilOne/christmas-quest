@@ -1,7 +1,7 @@
 // Unit tests for src/lib/capture.ts pure helpers (P-1504): MP4-first
 // MediaRecorder mime selection and trim-window clamping. Run via
 // scripts/run-tests.mjs (same esbuild + node approach as bugReports.test.ts).
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   MAX_CAPTURE_SECONDS,
@@ -10,6 +10,8 @@ import {
   pickRecorderMime,
   clampTrim,
   needsTrim,
+  openCameraPreview,
+  startCameraRecorder,
   type IsTypeSupported,
 } from '../src/lib/capture'
 
@@ -96,3 +98,118 @@ test('capture cap is 60s and hand-syncs with the 30s output cap', () => {
   assert.equal(MAX_CAPTURE_SECONDS, 60)
   assert.ok(MAX_CAPTURE_SECONDS > MAX_TRIM_SECONDS)
 })
+
+function fakeCamera(t: TestContext, failure?: 'constructor' | 'start') {
+  const calls: string[] = []
+  const tracks = ['camera', 'microphone'].map((name) => ({ stop: () => calls.push(`close:${name}`) }))
+  const stream = { getTracks: () => tracks }
+  const page = new EventTarget()
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  const mediaDevices = { getUserMedia: async () => stream }
+  let recorder: FakeRecorder | undefined
+
+  class FakeRecorder {
+    static isTypeSupported = allSupported
+    onstop: (() => void) | null = null
+    ondataavailable: ((e: { data: Blob }) => void) | null = null
+    state = 'inactive'
+
+    constructor() {
+      calls.push('construct')
+      if (failure === 'constructor') throw new Error('Raw constructor error')
+      recorder = this
+    }
+
+    start(timeslice: number) {
+      calls.push(`start:${timeslice}`)
+      if (failure === 'start') throw new Error('Raw start error')
+      this.state = 'recording'
+    }
+
+    stop() {
+      calls.push('stop')
+      this.state = 'inactive'
+    }
+  }
+
+  for (const [target, key, value] of [
+    [navigator, 'mediaDevices', mediaDevices],
+    [globalThis, 'document', doc],
+    [globalThis, 'window', page],
+    [globalThis, 'MediaRecorder', FakeRecorder],
+  ] as const) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key)
+    Object.defineProperty(target, key, { configurable: true, value })
+    t.after(() => {
+      if (descriptor) Object.defineProperty(target, key, descriptor)
+      else Reflect.deleteProperty(target, key)
+    })
+  }
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+
+  return {
+    calls,
+    page,
+    doc,
+    flush() {
+      recorder?.ondataavailable?.({ data: new Blob(['video']) })
+      recorder?.onstop?.()
+    },
+  }
+}
+
+test('preview does not record or spend any of the capture budget', async (t) => {
+  const { calls, flush } = fakeCamera(t)
+  const camera = await openCameraPreview()
+  const capMs = MAX_CAPTURE_SECONDS * 1000
+  t.mock.timers.tick(capMs + 1000)
+  assert.deepEqual(calls, [])
+
+  const take = startCameraRecorder(camera)
+  assert.deepEqual(calls, ['construct', 'start:1000'])
+  assert.equal(take.elapsedSeconds, 0)
+  t.mock.timers.tick(capMs - 1)
+  assert.equal(take.stoppedFor, null)
+  t.mock.timers.tick(1)
+  assert.equal(take.stoppedFor, 'limit')
+  assert.equal(take.elapsedSeconds, MAX_CAPTURE_SECONDS)
+  flush()
+  assert.equal(await (await take.done)?.text(), 'video')
+  assert.deepEqual(calls.slice(2), ['stop', 'close:camera', 'close:microphone'])
+})
+
+for (const failure of ['constructor', 'start'] as const) {
+  test(`a ${failure} failure releases the preview tracks`, async (t) => {
+    const { calls } = fakeCamera(t, failure)
+    const camera = await openCameraPreview()
+    assert.throws(() => startCameraRecorder(camera), /^Error: Couldn't start recording/)
+    assert.deepEqual(calls.slice(-2), ['close:camera', 'close:microphone'])
+  })
+}
+
+test('cancelling after the hard stop releases tracks even if onstop never fires', async (t) => {
+  const { calls } = fakeCamera(t)
+  const take = startCameraRecorder(await openCameraPreview())
+  t.mock.timers.tick(MAX_CAPTURE_SECONDS * 1000)
+  assert.equal(take.stoppedFor, 'limit')
+  take.cancel()
+  assert.equal(await take.done, null)
+  assert.equal(take.stoppedFor, 'limit')
+  assert.deepEqual(calls.slice(2), ['stop', 'close:camera', 'close:microphone'])
+})
+
+for (const event of ['visibilitychange', 'pagehide'] as const) {
+  test(`${event} stops recording and keeps the partial take`, async (t) => {
+    const { page, doc, flush } = fakeCamera(t)
+    const take = startCameraRecorder(await openCameraPreview())
+    t.mock.timers.tick(2000)
+    doc.visibilityState = 'hidden'
+    const target = event === 'pagehide' ? page : doc
+    target.dispatchEvent(new Event(event))
+    t.mock.timers.tick(5000)
+    flush()
+    assert.equal(take.stoppedFor, 'background')
+    assert.equal(take.elapsedSeconds, 2)
+    assert.equal(await (await take.done)?.text(), 'video')
+  })
+}

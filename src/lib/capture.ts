@@ -95,24 +95,21 @@ export function captureSupported(): boolean {
   return pickRecorderMime((t) => MediaRecorder.isTypeSupported(t)) !== null
 }
 
-export interface CameraRecorder {
+export interface CameraPreview {
   stream: MediaStream
   mime: string
-  // Stop recording and flush the blob: 'manual' (player tap), 'limit' (the
-  // 60s capture-cap stop, never player-trusted), 'background' (lock/visibility
-  // teardown), 'cancel' (tear down without surfacing a blob).
+  close: () => void
+}
+
+export interface CameraRecorder {
   stop: (reason: StopReason) => void
   cancel: () => void
   readonly stoppedFor: StopReason | null
   readonly elapsedSeconds: number
-  done: Promise<Blob>
+  done: Promise<Blob | null>
 }
 
-// Rear camera preferred, ≤1080p at source (trimmed re-encodes cap at 720p).
-// The recorder starts with a 1s timeslice so partial data survives an abrupt
-// teardown, and a wall-clock timer stops it at the 60s capture cap no matter
-// what the UI does.
-export async function startCameraRecorder(): Promise<CameraRecorder> {
+export async function openCameraPreview(): Promise<CameraPreview> {
   if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
     throw new CaptureUnsupportedError()
   }
@@ -128,76 +125,90 @@ export async function startCameraRecorder(): Promise<CameraRecorder> {
     },
   })
 
-  const recorder = new MediaRecorder(stream, {
-    mimeType: mime,
-    videoBitsPerSecond: CAPTURE_VIDEO_BITS_PER_SECOND,
-  })
-  const chunks: BlobPart[] = []
-  recorder.ondataavailable = (e) => {
-    if (e.data.size > 0) chunks.push(e.data)
-  }
-  recorder.start(1000)
+  return { stream, mime, close: () => stream.getTracks().forEach((track) => track.stop()) }
+}
 
+export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
+  const { stream, mime } = camera
   const startedAt = Date.now()
+  let recorder: MediaRecorder
+  try {
+    recorder = new MediaRecorder(stream, {
+      mimeType: mime,
+      videoBitsPerSecond: CAPTURE_VIDEO_BITS_PER_SECOND,
+    })
+    recorder.start(1000)
+  } catch {
+    camera.close()
+    throw new Error("Couldn't start recording — try again.")
+  }
+
+  const chunks: BlobPart[] = []
   let stoppedFor: StopReason | null = null
+  let stoppedAt: number | null = null
   let finished = false
 
-  const hardStop = setTimeout(() => stop('limit'), MAX_CAPTURE_SECONDS * 1000)
+  const hardStop = setTimeout(
+    () => stop('limit'),
+    Math.max(0, MAX_CAPTURE_SECONDS * 1000 - (Date.now() - startedAt)),
+  )
   const onBackground = () => {
     if (document.visibilityState === 'hidden') stop('background')
   }
-  document.addEventListener('visibilitychange', onBackground)
-  window.addEventListener('pagehide', onPageHide)
+  const onPageHide = () => stop('background')
 
-  function onPageHide() {
-    stop('background')
-  }
-
-  function stop(reason: StopReason) {
-    if (stoppedFor) return
-    stoppedFor = reason
+  function clearStopTriggers() {
     clearTimeout(hardStop)
     document.removeEventListener('visibilitychange', onBackground)
     window.removeEventListener('pagehide', onPageHide)
-    if (recorder.state !== 'inactive') {
-      try {
-        recorder.stop()
-      } catch {
-        // Stop raced an inactive recorder — the timeslice chunks are already
-        // collected, nothing left to flush.
-      }
-    }
-    if (reason === 'cancel') stream.getTracks().forEach((t) => t.stop())
   }
 
-  const done = new Promise<Blob>((resolve, reject) => {
-    recorder.onstop = () => {
-      if (finished) return
+  let settle!: (result: Blob | Error | null) => void
+  const done = new Promise<Blob | null>((resolve, reject) => {
+    settle = (result) => {
       finished = true
-      stream.getTracks().forEach((t) => t.stop())
-      resolve(new Blob(chunks, { type: mime.split(';')[0] }))
+      stoppedAt ??= Date.now()
+      clearStopTriggers()
+      recorder.ondataavailable = null
+      recorder.onstop = null
+      recorder.onerror = null
+      camera.close()
+      if (result instanceof Error) reject(result)
+      else resolve(result)
     }
-    recorder.onerror = () => {
-      if (finished) return
-      finished = true
-      clearTimeout(hardStop)
-      document.removeEventListener('visibilitychange', onBackground)
-      window.removeEventListener('pagehide', onPageHide)
-      stream.getTracks().forEach((t) => t.stop())
-      reject(new Error('Recording failed — try again.'))
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data)
     }
+    recorder.onstop = () => settle(new Blob(chunks, { type: mime.split(';')[0] }))
+    recorder.onerror = () => settle(new Error('Recording failed — try again.'))
   })
+  document.addEventListener('visibilitychange', onBackground)
+  window.addEventListener('pagehide', onPageHide)
+
+  function stop(reason: StopReason) {
+    if (finished) return
+    if (!stoppedFor) {
+      stoppedFor = reason
+      stoppedAt = Date.now()
+      clearStopTriggers()
+      try {
+        if (recorder.state !== 'inactive') recorder.stop()
+      } catch {
+        settle(reason === 'cancel' ? null : new Error("Couldn't stop recording — try again."))
+        return
+      }
+    }
+    if (reason === 'cancel') settle(null)
+  }
 
   return {
-    stream,
-    mime,
     stop,
     cancel: () => stop('cancel'),
     get stoppedFor() {
       return stoppedFor
     },
     get elapsedSeconds() {
-      return Math.min(MAX_CAPTURE_SECONDS, (Date.now() - startedAt) / 1000)
+      return Math.min(MAX_CAPTURE_SECONDS, Math.max(0, ((stoppedAt ?? Date.now()) - startedAt) / 1000))
     },
     done,
   }

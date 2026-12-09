@@ -10,7 +10,7 @@
     MAX_VIDEO_BYTES,
     MAX_VIDEO_SECONDS,
   } from '../lib/media'
-  import { captureSupported } from '../lib/capture'
+  import { captureSupported, MAX_CAPTURE_SECONDS } from '../lib/capture'
   import VideoCapture from './VideoCapture.svelte'
   import {
     getGameState,
@@ -393,8 +393,9 @@
           </button>
           {#if canCapture}
             <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => (capturing = true)}>
-              ⏺ Record video (≤{MAX_VIDEO_SECONDS}s)
+              ⏺ Record video (up to {MAX_CAPTURE_SECONDS}s)
             </button>
+            <p class="muted tiny">Trim clips longer than {MAX_VIDEO_SECONDS}s before posting.</p>
           {/if}
           <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => videoInput!.click()}>
             🎥 Pick a video (≤{MAX_VIDEO_SECONDS}s)

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import {
     MAX_CAPTURE_SECONDS,
     MAX_TRIM_SECONDS,
@@ -7,8 +7,10 @@
     captureSupported,
     clampTrim,
     needsTrim,
+    openCameraPreview,
     startCameraRecorder,
     trimVideo,
+    type CameraPreview,
     type CameraRecorder,
   } from '../lib/capture'
   import { MAX_VIDEO_BYTES, videoDurationSeconds, fmtSeconds } from '../lib/media'
@@ -25,9 +27,10 @@
 
   const canCapture = captureSupported()
   let alive = true
+  let cameraRequest = 0
   let phase = $state<Phase>(canCapture ? 'starting' : 'fallback')
   let error = $state<string | null>(null)
-  // $state.raw: MediaStream/MediaRecorder objects must not be proxied.
+  let camera = $state.raw<CameraPreview | null>(null)
   let rec = $state.raw<CameraRecorder | null>(null)
   let remaining = $state(MAX_CAPTURE_SECONDS)
   let blob = $state<Blob | null>(null)
@@ -47,13 +50,33 @@
   const ringColor = $derived(remaining < 5 ? 'var(--red)' : 'var(--green)')
 
   $effect(() => {
-    const stream = rec?.stream
-    if (camEl && stream) camEl.srcObject = stream
+    const el = camEl
+    const stream = camera?.stream
+    if (!el || !stream) return
+    el.srcObject = stream
+    return () => { el.srcObject = null }
   })
 
   $effect(() => {
+    const tracks = camera?.stream.getTracks()
+    if (!tracks) return
+    for (const track of tracks) track.addEventListener('ended', pausePreview)
+    return () => {
+      for (const track of tracks) track.removeEventListener('ended', pausePreview)
+    }
+  })
+
+  onMount(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden) pausePreview()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('pagehide', pausePreview)
     if (canCapture) void openCamera()
-    return () => teardown()
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('pagehide', pausePreview)
+    }
   })
 
   onDestroy(() => {
@@ -70,8 +93,10 @@
   })
 
   function teardown() {
-    rec?.cancel()
+    if (rec) rec.cancel()
+    else camera?.close()
     rec = null
+    camera = null
     blob = null
     blobUrl = null
   }
@@ -95,20 +120,34 @@
     return "Couldn't start the camera — try again, or use the camera app option below."
   }
 
+  function pausePreview() {
+    if (phase !== 'ready' && phase !== 'starting') return
+    cameraRequest++
+    fail('Camera paused. Try the camera again when you’re ready.')
+  }
+
   async function openCamera() {
-    if (rec) return
+    const request = ++cameraRequest
     error = null
     phase = 'starting'
+    if (document.hidden) {
+      pausePreview()
+      return
+    }
     try {
-      const started = await startCameraRecorder()
-      if (!alive) {
-        started.cancel()
+      const preview = await openCameraPreview()
+      if (!alive || request !== cameraRequest) {
+        preview.close()
         return
       }
-      rec = started
+      camera = preview
+      if (document.hidden || preview.stream.getTracks().some((track) => track.readyState === 'ended')) {
+        pausePreview()
+        return
+      }
       phase = 'ready'
     } catch (e) {
-      if (!alive) return
+      if (!alive || request !== cameraRequest) return
       if (e instanceof Error && e.name === 'CaptureUnsupportedError') {
         phase = 'fallback'
         return
@@ -119,41 +158,58 @@
   }
 
   async function beginRecording() {
-    const current = rec
-    if (!current || phase !== 'ready') return
+    if (!camera || phase !== 'ready') return
+    if (document.hidden) {
+      pausePreview()
+      return
+    }
     error = null
-    phase = 'recording'
-    remaining = MAX_CAPTURE_SECONDS
-    // Display ticker only: the 60s capture-cap stop lives in the recorder.
-    const timer = setInterval(() => {
-      remaining = Math.max(0, Math.ceil(MAX_CAPTURE_SECONDS - current.elapsedSeconds))
-    }, 100)
+    let current: CameraRecorder
     try {
-      const result = await Promise.race([
-        current.done.then((b) => ({ blob: b as Blob | null, reason: current.stoppedFor })),
-        new Promise<{ blob: null; reason: 'timeout' }>((resolve) =>
-          setTimeout(() => resolve({ blob: null, reason: 'timeout' }), (MAX_CAPTURE_SECONDS + 10) * 1000),
-        ),
+      current = startCameraRecorder(camera)
+    } catch (e) {
+      camera = null
+      fail(e instanceof Error ? e.message : 'Recording failed — try again.')
+      return
+    }
+    rec = current
+    phase = 'recording'
+    const updateRemaining = () => {
+      remaining = Math.max(0, Math.ceil(MAX_CAPTURE_SECONDS - current.elapsedSeconds))
+    }
+    updateRemaining()
+    const ticker = setInterval(updateRemaining, 100)
+    let backstop: ReturnType<typeof setTimeout> | undefined
+    let result: Blob | null
+    try {
+      result = await Promise.race([
+        current.done,
+        new Promise<never>((_, reject) => {
+          backstop = setTimeout(
+            () => reject(new Error("Recording didn't finish — try again.")),
+            (MAX_CAPTURE_SECONDS + 10) * 1000,
+          )
+        }),
       ])
-      if (!alive || phase !== 'recording') return // cancelled or unmounted mid-wait
-      if (result.reason === 'cancel') return
-      if (!result.blob || result.blob.size === 0) {
-        fail('Nothing was captured — try again.')
-        return
-      }
-      // Lock/background mid-record: keep what was captured if it is usable,
-      // else prompt re-record — never a stuck spinner.
-      if (result.reason === 'background' && current.elapsedSeconds < 1) {
-        fail('Recording was interrupted — try again.')
-        return
-      }
-      remaining = MAX_CAPTURE_SECONDS
-      await openReview(result.blob, 'captured', current.elapsedSeconds)
     } catch (e) {
       if (alive) fail(e instanceof Error ? e.message : 'Recording failed — try again.')
+      return
     } finally {
-      clearInterval(timer)
+      clearTimeout(backstop)
+      clearInterval(ticker)
     }
+    if (!alive || !result) return
+    if (current.stoppedFor === 'background' && current.elapsedSeconds < 1) {
+      fail('Recording was interrupted — try again.')
+      return
+    }
+    if (result.size === 0) {
+      fail('Nothing was captured — try again.')
+      return
+    }
+    rec = null
+    camera = null
+    await openReview(result, 'captured', current.elapsedSeconds)
   }
 
   function fail(msg: string) {
@@ -244,6 +300,7 @@
     try {
       const result = await trimVideo(blob, trim.start, trim.end)
       if (!alive) return
+      if (result.blob.size === 0) throw new Error("Couldn't trim that video — try again.")
       if (result.blob.size > MAX_VIDEO_BYTES) {
         phase = 'review'
         error = 'Still over 50 MB after trimming — try a shorter clip.'
@@ -273,7 +330,6 @@
   function rerecord() {
     teardown()
     error = null
-    remaining = MAX_CAPTURE_SECONDS
     if (canCapture) void openCamera()
     else phase = 'fallback'
   }
@@ -359,14 +415,14 @@
   {:else if phase === 'processing'}
     <p class="muted" style="text-align:center">Processing trimmed clip…</p>
   {:else if phase === 'fallback'}
-    <p class="muted">In-app recording isn't available in this browser. Record with your camera app, then pick the video here — clips longer than {MAX_TRIM_SECONDS}s get trimmed before posting.</p>
+    <p class="muted">In-app recording isn't available in this browser. Record or choose a video — clips longer than {MAX_TRIM_SECONDS}s get trimmed before posting.</p>
     <button class="btn btn-primary" type="button" onclick={() => pickInput!.click()}>🎥 Open camera / choose video</button>
-    <input bind:this={pickInput} type="file" accept="video/*" capture="environment" hidden onchange={onPick} />
+    <input bind:this={pickInput} type="file" accept="video/*" hidden onchange={onPick} />
   {:else if phase === 'error'}
     {#if error}<p class="error-box">{error}</p>{/if}
     <button class="btn btn-secondary" type="button" onclick={() => void openCamera()}>Try camera again</button>
-    <button class="btn btn-primary" type="button" onclick={() => pickInput!.click()}>🎥 Use camera app instead</button>
-    <input bind:this={pickInput} type="file" accept="video/*" capture="environment" hidden onchange={onPick} />
+    <button class="btn btn-primary" type="button" onclick={() => pickInput!.click()}>🎥 Open camera / choose video</button>
+    <input bind:this={pickInput} type="file" accept="video/*" hidden onchange={onPick} />
   {/if}
 
   {#if error && phase !== 'error'}
