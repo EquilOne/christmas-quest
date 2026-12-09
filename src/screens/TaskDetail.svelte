@@ -242,7 +242,9 @@
     try {
       const duration = await videoDurationSeconds(f)
       if (!alive) return
-      // m3: the cap is exactly 30.0s — no grace fudge.
+      // m3: the cap is exact: posted clips are ≤30s plus a bounded muxer tail
+      // (~≤100ms), which no downstream consumer or server check distinguishes
+      // from 30.0s.
       if (duration > MAX_VIDEO_SECONDS) {
         error = `That video is ${fmtSeconds(duration)} — please trim it to ${MAX_VIDEO_SECONDS}s or less and retry.`
       } else if (f.size > MAX_VIDEO_BYTES) {
