@@ -260,6 +260,18 @@ textarea {
   border: 2px solid var(--danger-text);
 }
 
+/* Compact variant for dense panels (host controls): auto-width, tighter
+   padding, still a 44px touch target. */
+.btn-sm {
+  width: auto;
+  min-height: var(--target-size);
+  min-block-size: var(--target-size);
+  padding: 0 0.9rem;
+  font-size: 0.92rem;
+  border-radius: 10px;
+  box-shadow: none;
+}
+
 .error-box {
   background: var(--danger-bg);
   color: var(--danger-text);

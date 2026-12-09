@@ -1,0 +1,26 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte'
+
+  // Shared sub-screen chrome for the nested host menu: a back control named
+  // after the view it returns to and a clear section header. Focus lands on
+  // the heading when the section is drilled into (user-initiated only — the
+  // shell mounts on navigation, never on initial page load).
+  let { title, backLabel, onback, children }: {
+    title: string
+    backLabel: string
+    onback: () => void
+    children: Snippet
+  } = $props()
+
+  let heading = $state<HTMLHeadingElement | null>(null)
+
+  $effect(() => {
+    heading?.focus({ preventScroll: true })
+  })
+</script>
+
+<header class="hp-head">
+  <button class="hp-back" type="button" onclick={onback}>‹ {backLabel}</button>
+  <h2 class="hp-title" tabindex="-1" bind:this={heading}>{title}</h2>
+</header>
+{@render children()}

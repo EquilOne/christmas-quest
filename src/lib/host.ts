@@ -204,6 +204,15 @@ export async function stopGameClock(supabase: Supabase): Promise<void> {
   await invoke(supabase, 'clock-stop', {})
 }
 
+// New game (issue #6): clears the game clock back to "not started" —
+// game_start/ended_at null — so time limits unlock and the next clock-start
+// begins a fresh game. wipe=true also deletes per-game scoring data
+// (submissions, votes, awards, narrator posts) for a clean scoreboard;
+// teams/roster/tasks/bonuses are setup data and are never touched.
+export async function resetGame(supabase: Supabase, wipe = false): Promise<void> {
+  await invoke(supabase, 'clock-reset', { wipe })
+}
+
 export interface GameLimits {
   soft: number
   hard: number
