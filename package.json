@@ -8,7 +8,7 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "preview": "vite preview",
-    "deploy": "QUEST_DEPLOY=1 vite build && gh-pages -d dist"
+    "deploy": "QUEST_DEPLOY=1 vite build && gh-pages -d dist --nojekyll"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.0",
