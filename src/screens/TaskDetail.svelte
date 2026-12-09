@@ -10,6 +10,8 @@
     MAX_VIDEO_BYTES,
     MAX_VIDEO_SECONDS,
   } from '../lib/media'
+  import { captureSupported } from '../lib/capture'
+  import VideoCapture from './VideoCapture.svelte'
   import {
     getGameState,
     subscribeGameState,
@@ -68,6 +70,9 @@
 
   let photoInput = $state<HTMLInputElement | null>(null)
   let videoInput = $state<HTMLInputElement | null>(null)
+  let capturing = $state(false)
+
+  const canCapture = captureSupported()
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
   const notStarted = $derived(gameStart == null || gameStart > now)
@@ -255,6 +260,22 @@
     stage = ''
   }
 
+  // P-1504: the capture flow only delivers clips bounded to ≤30s (takes longer
+  // than 30s are mandatory-trimmed inside the capture screen before ondone;
+  // iOS recorder metadata can defeat duration parsing — skip that gate for
+  // takes we produced ourselves); the size gate still applies.
+  function onCaptureDone(blob: Blob) {
+    capturing = false
+    reset()
+    if (blob.size > MAX_VIDEO_BYTES) {
+      error = 'That video is over 50 MB — record a shorter clip.'
+      return
+    }
+    file = blob
+    previewUrl = URL.createObjectURL(blob)
+    kind = 'video'
+  }
+
   function reset() {
     void discardPendingVideo(file)
     file = null
@@ -364,26 +385,35 @@
   {:else if !submitBlocked}
     <div class="card">
       {#if !file}
-        <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => photoInput!.click()}>
-          📷 Take / pick a photo
-        </button>
-        <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => videoInput!.click()}>
-          🎥 Pick a video (≤{MAX_VIDEO_SECONDS}s)
-        </button>
-        <input
-          bind:this={photoInput}
-          type="file"
-          accept="image/*"
-          hidden
-          onchange={onPhotoPick}
-        />
-        <input
-          bind:this={videoInput}
-          type="file"
-          accept="video/*"
-          hidden
-          onchange={onVideoPick}
-        />
+        {#if capturing}
+          <VideoCapture ondone={onCaptureDone} onclose={() => (capturing = false)} />
+        {:else}
+          <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => photoInput!.click()}>
+            📷 Take / pick a photo
+          </button>
+          {#if canCapture}
+            <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => (capturing = true)}>
+              ⏺ Record video (≤{MAX_VIDEO_SECONDS}s)
+            </button>
+          {/if}
+          <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => videoInput!.click()}>
+            🎥 Pick a video (≤{MAX_VIDEO_SECONDS}s)
+          </button>
+          <input
+            bind:this={photoInput}
+            type="file"
+            accept="image/*"
+            hidden
+            onchange={onPhotoPick}
+          />
+          <input
+            bind:this={videoInput}
+            type="file"
+            accept="video/*"
+            hidden
+            onchange={onVideoPick}
+          />
+        {/if}
       {:else}
         <div class="preview">
           {#if kind === 'image'}

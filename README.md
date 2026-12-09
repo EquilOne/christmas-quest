@@ -38,7 +38,8 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 ### Media pipeline
 
 - Photos are compressed client-side via canvas (JPEG output; HEIC is converted to JPEG as a side effect) — photos are never size-rejected
-- Videos are checked for ≤30s duration and a 50 MB size cap (`MAX_VIDEO_BYTES`) pre-upload; oversized uploads are rejected client-side
+- Videos can be captured in-app (`getUserMedia` + `MediaRecorder`, MP4-first mime chain, 60s wall-clock capture cap, `src/lib/capture.ts` + `src/screens/VideoCapture.svelte`) with a bounded head/tail trim before posting; takes longer than 30s are mandatory-trimmed — the post button stays locked ("Trim to 30s to post") until the clip fits the output cap; browsers without MediaRecorder (notably Firefox Android, some in-app browsers) fall back to the OS camera via `<input capture>`
+- Videos are checked for ≤30s duration and a 50 MB size cap (`MAX_VIDEO_BYTES`) pre-upload; oversized uploads are rejected client-side (the capture flow only delivers ≤30s clips — longer takes are trimmed first, and a full 60s take at 2 Mbps stays ≈15 MB — so captured takes skip the duration read, whose metadata iOS can mis-report)
 - Video uploads use resumable tus uploads (`tus-js-client`, Supabase's `/storage/v1/upload/resumable` endpoint), so an interrupted upload resumes instead of restarting
 - Storage bucket size caps act as a server-side backstop
 
