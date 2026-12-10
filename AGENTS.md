@@ -2,6 +2,8 @@
 
 Static web app (GitHub Pages + Supabase) for Christmas Quest on **Dec 23, 2026** — hard deadline.
 
+**This is a family party app.** It runs once a year at most for ~5–20 players, holds no sensitive data, and will never serve meaningful traffic. It does not need to scale, harden against attackers, or preserve data across games. **Optimize for: it works well on the day, on phones, for the people playing.** When a choice is between "more robust/secure/compatible" and "simpler and more likely to work at the party," pick simpler. Review findings that only matter at production scale (hostile actors, large data sets, cross-version compatibility, data retention) are policy decisions to waive, not defects.
+
 ## Plan / Spec (authoritative)
 
 - Linear project **P-P-13** "Christmas Quest App"
@@ -54,6 +56,7 @@ Static web app (GitHub Pages + Supabase) for Christmas Quest on **Dec 23, 2026**
 
 - **Never commit Supabase keys** — `.env*` is gitignored; keep secrets out of tracked files.
 - **Trust model accepted (do not re-litigate)**: no accounts/tokens — players are client-asserted names and the anon write surface is intentionally trusted for this event; server-side checks enforce game-logic invariants only (timestamps, admission windows, frozen tasks, bonus rules). Public read-all is also accepted. Future code reviews may flag spoofing vectors — treat them as known-accepted unless the host reopens the decision.
+- **Family-party scale is the bar** (owner directive): one game a year, ~5–20 players, no sensitive data, no adversarial users. Do not add complexity for scale, uptime, multi-tenancy, retention, or hostile-input defense. A temporarily broken app between merges is fine; a working app on Dec 23 is the only must. Data is disposable between games; results are archived via the JSON export (P-1526) before reset.
 - **Extremely mobile-first**: phones in the field are the design target; desktop is a courtesy layout.
 - **No geo-fence**: GPS is captured only for map check-in markers — never used to validate or reject submissions.
 - **Game setup is runtime data in the DB**, managed via the host panel: teams, roster (joining creates `people` rows by name), categories, tasks, point values, and time limits. `config/game.json` + `scripts/seed-game.mjs` seed it as data via `rpc/reset_game` (seed = reset) — don't assume fixed teams or hardcoded categories.
