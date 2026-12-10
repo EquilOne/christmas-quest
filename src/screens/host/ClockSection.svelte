@@ -441,7 +441,7 @@
       </label>
     </div>
     <button
-      class="btn btn-sm btn-secondary"
+      class="btn btn-sm btn-secondary form-action"
       type="button"
       disabled={ctx.busy || limitsLocked}
       onclick={doSetLimits}
