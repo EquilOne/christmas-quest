@@ -3,7 +3,7 @@
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
   import { DIFFICULTY_POINTS, type CategoryRow, type TaskRow } from '../../lib/config'
-  import { createTask, updateTask, deleteTask, replaceTasks, createCategory, updateCategory, deleteCategory } from '../../lib/host'
+  import { createTask, updateTask, deleteTask, replaceTasks, createCategory, updateCategory, deleteCategory, setTaskFlags } from '../../lib/host'
   import CloseDarkIcon from '../../lib/icons/CloseDarkIcon.svelte'
   import CloseLightIcon from '../../lib/icons/CloseLightIcon.svelte'
   import TasksDarkIcon from '../../lib/icons/TasksDarkIcon.svelte'
@@ -147,7 +147,29 @@
   let taskCustomPoints = $state(false)
   let taskLat = $state('')
   let taskLng = $state('')
+  let taskIsReturn = $state(false)
+  let taskFirstTeam = $state(false)
+  // L8: the roles are mutually exclusive — setting one clears the other.
+  function setNewTaskIsReturn(on: boolean): void {
+    taskIsReturn = on
+    if (on) taskFirstTeam = false
+  }
+  function setNewTaskFirstTeam(on: boolean): void {
+    taskFirstTeam = on
+    if (on) taskIsReturn = false
+  }
   let tasksJson = $state('')
+
+  // P-1527 per-task flags: is_return marks THE return-to-start task (150 m
+  // GPS + team selfie; the only geo-validated task), first_team enables the
+  // 20% first-approved-submission award. Both are refused once the task has
+  // submissions (frozen), same as any other edit.
+  const doToggleTaskFlag = (taskId: string, flags: { isReturn?: boolean; firstTeam?: boolean }) =>
+    wrap(async () => {
+      await setTaskFlags(supabase, taskId, flags)
+      onChanged()
+      done('Task flags updated.')
+    })
 
   // #24: difficulty drives the CONFIGURED points unless custom points is on —
   // a "hard" task can never silently submit with easy points.
@@ -179,6 +201,9 @@
       fail('Points must be a whole number between 0 and 1000.')
       return
     }
+    // P-1527: the flags ride the create payload (one call, no partial state —
+    // a failed flag apply can never leave a created row behind a retry that
+    // then trips the unique-title constraint).
     await createTask(supabase, {
       title,
       description: taskDesc.trim(),
@@ -187,11 +212,15 @@
       points,
       lat,
       lng,
+      is_return: taskIsReturn,
+      first_team: taskFirstTeam,
     })
     taskTitle = ''
     taskDesc = ''
     taskLat = ''
     taskLng = ''
+    taskIsReturn = false
+    taskFirstTeam = false
     taskDifficulty = 'easy'
     taskPoints = DIFFICULTY_POINTS.easy
     taskCustomPoints = false
@@ -376,6 +405,24 @@
         Add task
       </button>
     </div>
+    <div class="setup-row">
+      <label class="custom-points">
+        <input
+          type="checkbox"
+          checked={taskIsReturn}
+          onchange={(e) => setNewTaskIsReturn((e.target as HTMLInputElement).checked)}
+        />
+        <span class="muted tiny">Return-to-start task (150 m GPS + team selfie)</span>
+      </label>
+      <label class="custom-points">
+        <input
+          type="checkbox"
+          checked={taskFirstTeam}
+          onchange={(e) => setNewTaskFirstTeam((e.target as HTMLInputElement).checked)}
+        />
+        <span class="muted tiny">First team bonus (+20% of points)</span>
+      </label>
+    </div>
 
     <h3 class="sub">Edit tasks</h3>
     {#each tasks as t (t.id)}
@@ -443,6 +490,30 @@
             <button class="btn btn-sm btn-primary" type="button" disabled={ctx.busy || !edit.dirty} onclick={doSaveTask(t.id)}>
               Save task
             </button>
+            <div class="setup-row">
+              <label class="custom-points">
+                <input
+                  type="checkbox"
+                  checked={t.is_return}
+                  onchange={(e) => {
+                    const on = (e.target as HTMLInputElement).checked
+                    doToggleTaskFlag(t.id, { isReturn: on, ...(on ? { firstTeam: false } : {}) })
+                  }}
+                />
+                <span class="muted tiny">Return-to-start (150 m GPS)</span>
+              </label>
+              {#if !t.is_return}
+                <label class="custom-points">
+                  <input
+                    type="checkbox"
+                    checked={t.first_team}
+                    onchange={(e) =>
+                      doToggleTaskFlag(t.id, { firstTeam: (e.target as HTMLInputElement).checked })}
+                  />
+                  <span class="muted tiny">First team +20%</span>
+                </label>
+              {/if}
+            </div>
           {/if}
         </div>
       {/if}

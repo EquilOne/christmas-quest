@@ -326,7 +326,8 @@ psqlq -f tests/results-export.sql
 psqlq >"$root/live.json" <<'SQL'
 select jsonb_build_object(
   'game', (select jsonb_build_object('game_start', game_start, 'ended_at', ended_at,
-    'soft_limit_minutes', soft_limit_minutes, 'hard_limit_minutes', hard_limit_minutes)
+    'soft_limit_minutes', soft_limit_minutes, 'hard_limit_minutes', hard_limit_minutes,
+    'max_penalty', max_penalty)
     from public.game_state where id = 1),
   'teams', (select coalesce(jsonb_agg(to_jsonb(t) order by t.join_code, t.id), '[]'::jsonb) from public.teams t),
   'tasks', (select coalesce(jsonb_agg(to_jsonb(t) order by t.title, t.id), '[]'::jsonb) from public.tasks t),
@@ -367,4 +368,10 @@ if [[ $reset_rc -eq 0 ]] || ! grep -q "Results changed after the last export" "$
 fi
 echo "reset vs ballot: refused on the changed archive, no deadlock"
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard)"
+
+# P-1527 scoring mechanic (settings lock, start marker, return-task GPS,
+# task flags). Runs last: it resets the game, so it must not disturb the
+# draft fixtures above.
+psqlq -f tests/scoring.sql
+
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + scoring mechanic)"

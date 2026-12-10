@@ -25,6 +25,7 @@
   } from '../lib/game'
   import { colorName, type TaskRow, type TeamInfo, type SubmissionRow } from '../lib/config'
   import { castVote } from '../lib/host'
+  import { firstMoverPoints } from '../lib/scoring'
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
   import type { BonusRow } from '../lib/bonuses'
@@ -45,6 +46,8 @@
   import RecordDarkIcon from '../lib/icons/RecordDarkIcon.svelte'
   import RecordLightIcon from '../lib/icons/RecordLightIcon.svelte'
   import SightingsIcon from '../lib/icons/SightingsIcon.svelte'
+  import TrophyDarkIcon from '../lib/icons/TrophyDarkIcon.svelte'
+  import TrophyLightIcon from '../lib/icons/TrophyLightIcon.svelte'
   import WarningDarkIcon from '../lib/icons/WarningDarkIcon.svelte'
   import WarningLightIcon from '../lib/icons/WarningLightIcon.svelte'
 
@@ -72,6 +75,7 @@
   const MovieCameraIcon = $derived(darkScheme.current ? MovieCameraDarkIcon : MovieCameraLightIcon)
   const PartyPopperIcon = $derived(darkScheme.current ? PartyPopperDarkIcon : PartyPopperLightIcon)
   const RecordIcon = $derived(darkScheme.current ? RecordDarkIcon : RecordLightIcon)
+  const TrophyIcon = $derived(darkScheme.current ? TrophyDarkIcon : TrophyLightIcon)
   const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
 
   let gameStart = $state<number | null>(null)
@@ -366,6 +370,16 @@
       <h1>{task.title}</h1>
       <span class="badge badge-{task.difficulty}">{task.points} pts</span>
     </div>
+    {#if task.first_team}
+      <p class="flag-note"><TrophyIcon /> First team to get this approved earns +{firstMoverPoints(task.points)} bonus points.</p>
+    {/if}
+    {#if task.is_return}
+      <p class="flag-note">
+        <LocationPinIcon /> The finish line: come back to where the game started, take a <strong>team selfie</strong>
+        (front camera) or video, and submit. Your GPS must be within 150 m of the start point. The late penalty
+        stops when this is approved.
+      </p>
+    {/if}
     {#if task.description}<p class="desc">{task.description}</p>{/if}
     {#if gameStart && minutes >= limits.soft && !hardStopped}
       <p class="decay-note"><ClockIcon /> Live: this task is worth {currentPoints} pts right now (ends at 0:00)</p>
@@ -443,6 +457,7 @@
             bind:this={photoInput}
             type="file"
             accept="image/*"
+            capture={task.is_return ? 'user' : undefined}
             hidden
             onchange={onPhotoPick}
           />
@@ -450,6 +465,7 @@
             bind:this={videoInput}
             type="file"
             accept="video/*"
+            capture={task.is_return ? 'user' : undefined}
             hidden
             onchange={onVideoPick}
           />
@@ -568,6 +584,28 @@
     color: var(--danger-text);
     font-weight: 700;
     font-size: 0.95rem;
+  }
+
+  .flag-note {
+    display: block;
+    margin: 0.5rem 0 0;
+    padding: 0.5rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: 0.6rem;
+    background: var(--warn-bg);
+    color: var(--warn-text);
+    font-size: 0.9rem;
+    font-weight: 600;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+
+  .flag-note :global(svg) {
+    display: inline-block;
+    width: 1.1rem;
+    height: 1.1rem;
+    vertical-align: -0.15em;
+    margin-right: 0.35rem;
   }
 
   .center {

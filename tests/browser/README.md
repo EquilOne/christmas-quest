@@ -39,6 +39,21 @@ node tests/browser/map-pills.browser.mjs
 node tests/browser/map-pills.browser.mjs --browser chromium
 ```
 
+# Scoring mechanic (P-1527)
+
+`scoring.browser.mjs` covers the scoring UI on the same fixture build:
+first-mover and return-to-start badges, the live return penalty on the
+scoreboard (row badge, champion note, breakdown), the return task's 150 m +
+team-selfie instructions, and the host clock start with a mocked geolocation
+failure (blocked, actionable message, no host-op call) and success (the
+marker coordinates ride `scoring-start`). 320/360 px at 32px text, light and
+dark; no horizontal overflow on any screen it opens.
+
+```sh
+node tests/browser/scoring.browser.mjs
+node tests/browser/scoring.browser.mjs --browser chromium
+```
+
 ## Requirements
 
 - The fixture build and a Playwright module resolvable by the harness.

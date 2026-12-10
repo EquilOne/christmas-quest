@@ -4,7 +4,13 @@ import { preciseTimestamp } from '../supabase/functions/_shared/game.ts'
 import { scoreboardFor, toScoreboardView, type ResultsDocument } from '../supabase/functions/_shared/results.ts'
 
 interface LiveSnapshot {
-  game: { game_start: string | null; ended_at: string | null; soft_limit_minutes: number; hard_limit_minutes: number }
+  game: {
+    game_start: string | null
+    ended_at: string | null
+    soft_limit_minutes: number
+    hard_limit_minutes: number
+    max_penalty: number | null
+  }
   teams: Parameters<typeof computeScoreboard>[0]['teams']
   tasks: Parameters<typeof computeScoreboard>[0]['tasks']
   submissions: Parameters<typeof computeScoreboard>[0]['submissions']
@@ -37,7 +43,11 @@ const liveBoard = toScoreboardView(computeScoreboard({
   bonusAwards: live.bonus_awards,
   gameStart: live.game.game_start ? preciseTimestamp(live.game.game_start) : null,
   endedAt: live.game.ended_at ? preciseTimestamp(live.game.ended_at) : null,
-  limits: { soft: live.game.soft_limit_minutes, hard: live.game.hard_limit_minutes },
+  limits: {
+    soft: live.game.soft_limit_minutes,
+    hard: live.game.hard_limit_minutes,
+    maxPenalty: live.game.max_penalty ?? 50,
+  },
 }))
 const dumpBoard = scoreboardFor(dump)
 
