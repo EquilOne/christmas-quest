@@ -52,6 +52,31 @@ Static web app (GitHub Pages + Supabase) for Christmas Quest on **Dec 23, 2026**
   result (`game_state.results_exported_at`, P-1526) unless forced
   (`--force` / `GAME_RESET_FORCE=1`).
 
+## Results archive (P-1526)
+
+- Export: Host panel > Game clock > Results > Export results, or host-op
+  `export-results`. Downloads `christmas-quest-<YYYY-MM-DD>.json` (local date,
+  pretty-printed). Allowed mid-game. Each export stamps
+  `game_state.results_exported_at` (`clock_timestamp()`, same call). The P17IX
+  reset guard needs that stamp after `ended_at`, so a game that ends after an
+  export must be exported again.
+- Document, `schema_version` "1": `exported_at`, `game` (`game_start`,
+  `ended_at`, `soft_limit_minutes`, `hard_limit_minutes`), and the row lists
+  `teams` (+ `members[{id,name}]`), `people`, `categories`, `tasks`, `bonuses`,
+  `submissions` (+ `task_title`, `team_name`, `media[]`), `bonus_awards` (+
+  `bonus_name`, `team_name`), `bonus_votes`, `vote_decisions`. Columns keep their
+  schema names; `submissions.created_at` is the submission time. host-op adds
+  `scoreboard` (`teams` ranked, `sweeps`, `firstTeams`).
+- Media: storage paths only. `images` bucket for images, `media` bucket for video.
+- Not archived (no column, or derived): award reasons, submission review notes,
+  and per-award points (they come from `bonuses.points` or the sweep formula and
+  appear in `scoreboard`).
+- Rebuild standings from a dump, with Deno:
+  `deno eval --allow-read "import { scoreboardFor } from './supabase/functions/_shared/results.ts'; console.log(JSON.stringify(scoreboardFor(JSON.parse(Deno.readTextFileSync('dump.json')))))"`.
+  It reads only `game`, `teams`, `tasks`, `submissions`, `bonuses`, `bonus_awards`.
+  `tests/results-export.check.ts` (run by `tests/run-sql.sh`) proves the dump
+  recomputes to the live scoreboard.
+
 ## Hard rules
 
 - **Never commit Supabase keys** — `.env*` is gitignored; keep secrets out of tracked files.
