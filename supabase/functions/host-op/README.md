@@ -44,6 +44,12 @@ submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
 `trivia-questions`, `submit-trivia`, and `respond-captain-offer`, plus the
 P-1521 draft action `draft-pick`.
 
+Captain-or-host actions (P-1523): `update-team-identity` and `pickup-free-agent`.
+Without an `x-host-code` header they are player actions authorized by the
+captain's `personId` (identity) or `captainPersonId` (free agents). With a valid
+host code they take the host path (no captain check; `pickup-free-agent` takes an
+optional `teamId`, else the team with the fewest members that has a seat).
+
 Host actions (host code required): `ping`, `reject-submission`,
 `set-captain`, `rename-team`, `clock-start` (`force` restarts; M21 narrator
 claims are keyed per `game_start`, so a restart never collides with old
@@ -158,6 +164,13 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   turn; repeat calls while active do not resnapshot or reshuffle. If the pool
   cannot be seated, `would_strand` rolls back the start.
 - `draft-skip { turnSeq }` (host): passes the turn, logged `skip`/`host`.
+- `update-team-identity { teamId, name, mascotKey, color, personId? }`: name 1–40
+  characters after trim, mascot from the shared catalog, color from the 8-color
+  palette. Allowed at any time. Captain-only without a host code (403 otherwise).
+- `pickup-free-agent { personId, captainPersonId? | teamId? }`: only after the
+  draft completes (`wrong_phase` otherwise). Seats an unassigned person that is
+  not in the draft pool. Caps: 5 seats, or 4 when the team or the person is a
+  `small_team`. Codes: `full`, `already_seated`, `in_draft_pool`.
   The same skip sweep scans at most two snake rounds. If no team has a
   legal pick after that, use `restart-captains`.
 - `draft-auto-pick { turnSeq }` (host): drafts the first legal player

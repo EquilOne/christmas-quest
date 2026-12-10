@@ -43,6 +43,9 @@ let triviaError: { message: string; code: string } | null = null
 // Same pattern for the P-1521 draft RPCs.
 let draftError: { message: string; code: string; details?: string } | null = null
 
+// Same pattern for the P-1523 identity and free-agent RPCs.
+let teamError: { message: string; code: string } | null = null
+
 // The onboarding phase the mock's get_onboarding_state reports (drives the
 // team-mutation guard tests).
 let onboardingPhase = 'idle'
@@ -120,6 +123,16 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('close_trivia', null)
     if (triviaError) return json(triviaError, 400)
     return json({ cycle: 1, ranked: 12, phase: 'offers' })
+  }
+  if (url.pathname === '/rest/v1/rpc/update_team_identity') {
+    record('update_team_identity', req.body ? await req.json() : null)
+    if (teamError) return json(teamError, 400)
+    return json({ teamId: UUID, name: 'Rudolph', mascotKey: 'Reindeer', color: '#2a9d8f' })
+  }
+  if (url.pathname === '/rest/v1/rpc/pickup_free_agent') {
+    record('pickup_free_agent', req.body ? await req.json() : null)
+    if (teamError) return json(teamError, 400)
+    return json({ teamId: UUID, personId: UUID })
   }
   if (url.pathname === '/rest/v1/rpc/draft_pick') {
     record('draft_pick', req.body ? await req.json() : null)
@@ -860,6 +873,143 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
       }
     } finally {
       draftError = null
+    }
+  })
+})
+
+Deno.test('host-op team identity + free agents: captain or host paths, validation, error mapping (P-1523)', async (t) => {
+  await waitForEdge()
+  const CAPTAIN = '22222222-2222-2222-2222-222222222222'
+  const FREE_AGENT = '33333333-3333-3333-3333-333333333333'
+  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
+  const identity = {
+    action: 'update-team-identity', teamId: UUID, personId: CAPTAIN,
+    name: '  Rudolph  ', mascotKey: 'Reindeer', color: '#2A9D8F',
+  }
+
+  await t.step('captain path: no host code, personId is the captain, identity is normalized', async () => {
+    captured.length = 0
+    const { status, body } = await post(JSON.stringify(identity))
+    eq(status, 200)
+    eq(body.action, 'update-team-identity')
+    eq(captured.length, 1)
+    eq(captured[0].kind, 'update_team_identity')
+    deq(captured[0].body, {
+      p_team: UUID, p_captain: CAPTAIN, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#2a9d8f',
+    })
+  })
+
+  await t.step('captain path: an empty x-host-code header still takes the player path', async () => {
+    captured.length = 0
+    const { status } = await post(JSON.stringify(identity), { 'x-host-code': '' })
+    eq(status, 200)
+    deq(captured[0].body, {
+      p_team: UUID, p_captain: CAPTAIN, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#2a9d8f',
+    })
+  })
+
+  await t.step('captain path without a personId or with a wrong host code is refused before the RPC', async () => {
+    captured.length = 0
+    const { personId: _omit, ...noPerson } = identity
+    eq((await post(JSON.stringify(noPerson))).status, 400)
+    eq((await post(JSON.stringify(identity), { 'x-host-code': 'wrong-code-value-xyz' })).status, 401)
+    eq(captured.length, 0)
+  })
+
+  await t.step('identity validation: mascot, color, and name bounds are refused before the RPC', async () => {
+    captured.length = 0
+    const bad = [
+      { ...identity, mascotKey: 'Dragon' },
+      { ...identity, color: '#000000' },
+      { ...identity, color: 'red' },
+      { ...identity, name: '   ' },
+      { ...identity, name: 'x'.repeat(41) },
+      { ...identity, name: undefined },
+    ]
+    for (const payload of bad) {
+      eq((await post(JSON.stringify(payload))).status, 400)
+    }
+    eq(captured.length, 0)
+  })
+
+  await t.step('host path: a valid host code writes without a captain (p_captain null)', async () => {
+    captured.length = 0
+    const { status } = await post(JSON.stringify({ ...identity, personId: undefined }), host)
+    eq(status, 200)
+    deq(captured[0].body, {
+      p_team: UUID, p_captain: null, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#2a9d8f',
+    })
+  })
+
+  await t.step('identity RPC errors: not-captain is 403, missing team is 404', async () => {
+    teamError = { message: "Only this team's captain can change its identity", code: 'P17AU' }
+    try {
+      const denied = await post(JSON.stringify(identity))
+      eq(denied.status, 403)
+      ok(denied.body.error.includes('captain'))
+    } finally {
+      teamError = null
+    }
+    teamError = { message: 'Team not found', code: 'P0002' }
+    try {
+      eq((await post(JSON.stringify(identity))).status, 404)
+    } finally {
+      teamError = null
+    }
+  })
+
+  await t.step('captain free-agent pickup routes with the captain id and no team override', async () => {
+    captured.length = 0
+    const pickup = { action: 'pickup-free-agent', captainPersonId: CAPTAIN, personId: FREE_AGENT }
+    const { status, body } = await post(JSON.stringify(pickup))
+    eq(status, 200)
+    eq(body.action, 'pickup-free-agent')
+    eq(captured[0].kind, 'pickup_free_agent')
+    deq(captured[0].body, { p_captain: CAPTAIN, p_person: FREE_AGENT, p_team: null })
+  })
+
+  await t.step('free-agent pickup: missing captain or bad person is refused before the RPC', async () => {
+    captured.length = 0
+    eq((await post(JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT }))).status, 400)
+    eq((await post(JSON.stringify({ action: 'pickup-free-agent', captainPersonId: CAPTAIN, personId: 'nope' }))).status, 400)
+    eq((await post(JSON.stringify({ action: 'pickup-free-agent', captainPersonId: CAPTAIN, personId: FREE_AGENT }), { 'x-host-code': 'wrong-code-value-xyz' })).status, 401)
+    eq(captured.length, 0)
+  })
+
+  await t.step('host free-agent assign: explicit team or lowest-count team (p_team null)', async () => {
+    captured.length = 0
+    const explicit = await post(JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT, teamId: UUID }), host)
+    eq(explicit.status, 200)
+    deq(captured[0].body, { p_captain: null, p_person: FREE_AGENT, p_team: UUID })
+    const auto = await post(JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT }), host)
+    eq(auto.status, 200)
+    deq(captured[1].body, { p_captain: null, p_person: FREE_AGENT, p_team: null })
+    eq((await post(JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT, teamId: 'nope' }), host)).status, 400)
+  })
+
+  await t.step('pickup RPC errors: wrong phase, full, and already seated map to 409 with a code', async () => {
+    for (const message of [
+      'wrong_phase: free agents can be added once the draft is complete',
+      'full: this team has no seat for this person',
+      'already_seated: this person already has a team',
+    ]) {
+      teamError = { message, code: 'P17TC' }
+      try {
+        const { status, body } = await post(JSON.stringify({
+          action: 'pickup-free-agent', captainPersonId: CAPTAIN, personId: FREE_AGENT,
+        }))
+        eq(status, 409)
+        eq(body.code, message.split(':')[0])
+        eq(body.error, message)
+      } finally {
+        teamError = null
+      }
+    }
+    teamError = { message: 'Team name must be 1–40 characters', code: '22023' }
+    try {
+      eq((await post(JSON.stringify(identity))).status, 400)
+    } finally {
+      teamError = null
     }
   })
 })
