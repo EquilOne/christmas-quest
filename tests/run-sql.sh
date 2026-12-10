@@ -367,6 +367,53 @@ if [[ $reset_rc -eq 0 ]] || ! grep -q "Results changed after the last export" "$
 fi
 echo "reset vs ballot: refused on the changed archive, no deadlock"
 
+# P-1514 toggle race: 5 parallel toggles on the SAME (submission, person) must
+# serialize on the submission row (FOR UPDATE). Without the lock, concurrent
+# insert attempts race the unique constraint and at least one transaction
+# errors; with it, every call succeeds and the final row count is 5 mod 2 = 1.
+psqlq <<'SQL'
+select public.reset_game('{}'::jsonb, true);
+insert into public.teams (id, join_code, color) values
+  ('eeeeeeee-0000-0000-0000-000000000001', 'TOGL', '#123456');
+insert into public.categories (name, display_order) values ('toggle', 1);
+insert into public.tasks (id, title, category, difficulty, points) values
+  ('ffffffff-0000-0000-0000-000000000001', 'Toggle task', 'toggle', 'easy', 10);
+insert into public.people (id, name, name_key) values
+  ('aaaaaaaa-0000-0000-0000-000000000001', 'Toggler', 'toggler');
+update public.game_state set game_start = now() - interval '1 minute' where id = 1;
+insert into public.submissions (id, task_id, team_id, person_id, person_name) values
+  ('dddddddd-0000-0000-0000-000000000001',
+   'ffffffff-0000-0000-0000-000000000001',
+   'eeeeeeee-0000-0000-0000-000000000001',
+   'aaaaaaaa-0000-0000-0000-000000000001', 'Toggler');
+SQL
+: >"$root/toggle.out"
+: >"$root/toggle.err"
+for _ in 1 2 3 4 5; do
+  psql -X -qAt -v ON_ERROR_STOP=1 \
+    -c "select public.toggle_submission_like(
+      'aaaaaaaa-0000-0000-0000-000000000001',
+      'dddddddd-0000-0000-0000-000000000001');" \
+    >>"$root/toggle.out" 2>>"$root/toggle.err" &
+done
+wait || true
+if [[ -s "$root/toggle.err" ]]; then
+  echo "toggle race: concurrent same-key toggles errored — the submission row lock is gone:" >&2
+  cat "$root/toggle.err" >&2
+  exit 1
+fi
+if [[ $(wc -l <"$root/toggle.out") -ne 5 ]]; then
+  echo "toggle race: expected 5 results, got $(wc -l <"$root/toggle.out")" >&2
+  cat "$root/toggle.out" >&2
+  exit 1
+fi
+toggle_rows=$(psqlq -c "select count(*) from public.submission_reactions
+  where submission_id = 'dddddddd-0000-0000-0000-000000000001'")
+if [[ "$toggle_rows" != 1 ]]; then
+  echo "toggle race: expected exactly 1 row after 5 toggles, got $toggle_rows" >&2
+  exit 1
+fi
+
 # P-1514 feed engagement: grants, limits, cascade, wipe, person-delete guard.
 psqlq -f tests/engagement.sql
 

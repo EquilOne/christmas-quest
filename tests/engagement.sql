@@ -54,6 +54,22 @@ select p1517_assert(
       and indexdef like '%(submission_id, created_at)%'),
   'comments have a (submission_id, created_at) index');
 
+select p1517_assert(
+  (select relreplident = 'f' from pg_class
+    where oid = 'public.submission_reactions'::regclass)
+  and (select relreplident = 'f' from pg_class
+    where oid = 'public.submission_comments'::regclass),
+  'engagement tables carry REPLICA IDENTITY FULL for filtered DELETE events');
+
+select p1517_assert(
+  not has_table_privilege('anon', 'public.submission_reactions', 'truncate')
+    and not has_table_privilege('anon', 'public.submission_reactions', 'references')
+    and not has_table_privilege('anon', 'public.submission_reactions', 'trigger')
+    and not has_table_privilege('anon', 'public.submission_comments', 'truncate')
+    and not has_table_privilege('anon', 'public.submission_comments', 'references')
+    and not has_table_privilege('anon', 'public.submission_comments', 'trigger'),
+  'anon holds no truncate/references/trigger grant on engagement tables');
+
 -- ---------------------------------------------------------------------------
 -- RLS: anon can read (empty), cannot write.
 -- ---------------------------------------------------------------------------
@@ -92,11 +108,14 @@ insert into public.submissions (id, task_id, team_id, person_id, person_name) va
    'aaaaaaaa-0000-0000-0000-000000000001', 'Engager');
 
 -- ---------------------------------------------------------------------------
--- One like per person per submission.
+-- One like per person per submission. The first insert runs as service_role
+-- to prove the intended writer path.
 -- ---------------------------------------------------------------------------
+set role service_role;
 insert into public.submission_reactions (submission_id, person_id) values
   ('dddddddd-0000-0000-0000-000000000001',
    'aaaaaaaa-0000-0000-0000-000000000001');
+reset role;
 select p1517_fails('23505', 'duplicate key',
   $q$insert into public.submission_reactions (submission_id, person_id)
      values ('dddddddd-0000-0000-0000-000000000001',
@@ -107,29 +126,46 @@ select p1517_assert(
   'a duplicate like leaves exactly one reaction row');
 
 -- ---------------------------------------------------------------------------
--- Comment length bounds: 1 and 500 pass, 0 and 501 fail the check.
+-- Comment length bounds: 1 and 500 pass, 0 and 501 fail the check. Comments
+-- are authored by the OTHER person so each person-delete FK below is isolated.
 -- ---------------------------------------------------------------------------
+set role service_role;
 insert into public.submission_comments (submission_id, person_id, body) values
   ('dddddddd-0000-0000-0000-000000000001',
-   'aaaaaaaa-0000-0000-0000-000000000001', 'x');
+   'aaaaaaaa-0000-0000-0000-000000000002', 'x');
+reset role;
 insert into public.submission_comments (submission_id, person_id, body) values
   ('dddddddd-0000-0000-0000-000000000001',
-   'aaaaaaaa-0000-0000-0000-000000000001', repeat('y', 500));
+   'aaaaaaaa-0000-0000-0000-000000000002', repeat('y', 500));
 select p1517_fails('23514', 'check constraint',
   $q$insert into public.submission_comments (submission_id, person_id, body)
      values ('dddddddd-0000-0000-0000-000000000001',
-             'aaaaaaaa-0000-0000-0000-000000000001', '')$q$);
+             'aaaaaaaa-0000-0000-0000-000000000002', '')$q$);
 select p1517_fails('23514', 'check constraint',
   $q$insert into public.submission_comments (submission_id, person_id, body)
      values ('dddddddd-0000-0000-0000-000000000001',
-             'aaaaaaaa-0000-0000-0000-000000000001', repeat('z', 501))$q$);
+             'aaaaaaaa-0000-0000-0000-000000000002', repeat('z', 501))$q$);
+
+-- Anon reads must see real rows, not just the empty result a missing policy
+-- would also produce.
+set role anon;
+select p1517_assert(
+  (select count(*) from public.submission_reactions
+    where submission_id = 'dddddddd-0000-0000-0000-000000000001') = 1
+  and (select count(*) from public.submission_comments
+    where submission_id = 'dddddddd-0000-0000-0000-000000000001') = 2,
+  'anon SELECT sees the stored reaction and comments');
+reset role;
 
 -- ---------------------------------------------------------------------------
--- Delete-person: a person with a like or comment is an artifact (FK blocks
--- the delete); a person with no artifacts still deletes.
+-- Delete-person: person 1 has a like (no comment) and person 2 has comments
+-- (no like), so a missing FK on EITHER table fails its own assertion. A person
+-- with no artifacts still deletes.
 -- ---------------------------------------------------------------------------
 select p1517_fails('23503', 'violates foreign key constraint',
   $q$delete from public.people where id = 'aaaaaaaa-0000-0000-0000-000000000001'$q$);
+select p1517_fails('23503', 'violates foreign key constraint',
+  $q$delete from public.people where id = 'aaaaaaaa-0000-0000-0000-000000000002'$q$);
 delete from public.people where id = 'aaaaaaaa-0000-0000-0000-000000000003';
 select p1517_assert(not exists (select 1 from public.people
   where id = 'aaaaaaaa-0000-0000-0000-000000000003'),
@@ -204,7 +240,7 @@ select p1517_assert(
   'clock reset with wipe clears reactions and comments');
 
 -- ---------------------------------------------------------------------------
--- Actions: toggle is concurrency-safe and reports the stored state.
+-- Actions: a toggle FLIPS and reports the stored { liked, count }.
 -- ---------------------------------------------------------------------------
 select public.reset_game('{}'::jsonb, true);
 insert into public.teams (id, join_code, color) values
@@ -233,6 +269,17 @@ select p1517_assert(
     where submission_id = 'dddddddd-0000-0000-0000-000000000001') = 0,
   'toggle-like leaves no row after an even number of toggles');
 
+-- Count is the stored total for the submission: 1 after the like, 0 after the
+-- flip back. A hardcoded 0 (or a stale count) fails these.
+select p1517_assert(
+  (public.toggle_submission_like('aaaaaaaa-0000-0000-0000-000000000001',
+    'dddddddd-0000-0000-0000-000000000001') ->> 'count')::int = 1,
+  'toggle-like reports count 1 after liking');
+select p1517_assert(
+  (public.toggle_submission_like('aaaaaaaa-0000-0000-0000-000000000001',
+    'dddddddd-0000-0000-0000-000000000001') ->> 'count')::int = 0,
+  'toggle-like reports count 0 after unliking');
+
 select p1517_fails('P0002', 'Person not found',
   $q$select public.toggle_submission_like('aaaaaaaa-0000-0000-0000-0000000000ff',
      'dddddddd-0000-0000-0000-000000000001')$q$);
@@ -247,6 +294,21 @@ select p1517_fails('P0001', '1–500',
 select p1517_fails('P0001', '1–500',
   $q$select public.add_submission_comment('aaaaaaaa-0000-0000-0000-000000000001',
      'dddddddd-0000-0000-0000-000000000001', repeat('q', 501))$q$);
+select p1517_fails('P0002', 'Person not found',
+  $q$select public.add_submission_comment('aaaaaaaa-0000-0000-0000-0000000000ff',
+     'dddddddd-0000-0000-0000-000000000001', 'hello')$q$);
+select p1517_fails('P0002', 'Submission not found',
+  $q$select public.add_submission_comment('aaaaaaaa-0000-0000-0000-000000000001',
+     'dddddddd-0000-0000-0000-0000000000ff', 'hello')$q$);
+
+-- 500 code points (multi-byte) pass; 501 fail. char_length counts characters,
+-- so a UTF-16 or byte-length regression breaks one of these.
+select public.add_submission_comment('aaaaaaaa-0000-0000-0000-000000000001',
+  'dddddddd-0000-0000-0000-000000000001', repeat('😀', 500));
+select p1517_fails('P0001', '1–500',
+  $q$select public.add_submission_comment('aaaaaaaa-0000-0000-0000-000000000001',
+     'dddddddd-0000-0000-0000-000000000001', repeat('😀', 501))$q$);
+delete from public.submission_comments;
 
 create temp table added_comment as
   select public.add_submission_comment('aaaaaaaa-0000-0000-0000-000000000001',

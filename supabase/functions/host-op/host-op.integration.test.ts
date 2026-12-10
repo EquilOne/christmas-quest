@@ -64,6 +64,8 @@ let commentDeleteError: { message: string; code: string } | null = null
 let deniedLimitKey: string | null = null
 let personArtifact: 'reactions' | 'comments' | null = null
 const COMMENT_ID = '44444444-4444-4444-4444-444444444444'
+// Sentinel the mock answers with P0002 so edge → 404 mapping is exercised.
+const UNKNOWN = '00000000-0000-0000-0000-000000000000'
 
 function json(v: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } })
@@ -80,6 +82,8 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/rpc/toggle_submission_like') {
     const payload = req.body ? await req.json() : {}
     record('toggle_submission_like', payload)
+    if (payload.p_person === UNKNOWN) return json({ message: 'Person not found', code: 'P0002' }, 400)
+    if (payload.p_submission === UNKNOWN) return json({ message: 'Submission not found', code: 'P0002' }, 400)
     const key = `${payload.p_submission}:${payload.p_person}`
     const liked = !reactions.has(key)
     if (liked) reactions.add(key)
@@ -90,6 +94,8 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/rpc/add_submission_comment') {
     const payload = req.body ? await req.json() : {}
     record('add_submission_comment', payload)
+    if (payload.p_person === UNKNOWN) return json({ message: 'Person not found', code: 'P0002' }, 400)
+    if (payload.p_submission === UNKNOWN) return json({ message: 'Submission not found', code: 'P0002' }, 400)
     return json({
       id: COMMENT_ID,
       submission_id: payload.p_submission,
@@ -1266,7 +1272,7 @@ Deno.test('host-op acknowledge-results-export: host-code gated, fingerprint-chec
   })
 })
 
-Deno.test('host-op feed engagement: player write paths, validation, idempotent toggle (P-1514)', async (t) => {
+Deno.test('host-op feed engagement: player write paths, validation, toggle semantics (P-1514)', async (t) => {
   await waitForEdge()
   const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-e' }
   const target = { personId: UUID, submissionId: UUID }
@@ -1341,7 +1347,7 @@ Deno.test('host-op feed engagement: player write paths, validation, idempotent t
 
   await t.step('rate limits: the denied bucket is a 429 and no write reaches the RPC', async () => {
     captured.length = 0
-    deniedLimitKey = 'add-comment'
+    deniedLimitKey = `add-comment:${UUID}`
     try {
       const { status, body } = await post(JSON.stringify({
         action: 'add-comment', ...target, body: 'Spam',
@@ -1352,6 +1358,39 @@ Deno.test('host-op feed engagement: player write paths, validation, idempotent t
     } finally {
       deniedLimitKey = null
     }
+  })
+
+  await t.step('unknown person/submission is a 404 (P0002), not a raw 400', async () => {
+    for (const [action, extra] of [
+      ['toggle-like', {}],
+      ['add-comment', { body: 'hello' }],
+    ] as const) {
+      const badPerson = await post(JSON.stringify({
+        action, personId: UNKNOWN, submissionId: UUID, ...extra,
+      }))
+      eq(badPerson.status, 404, `${action} unknown person`)
+      ok(String(badPerson.body.error).includes('Person not found'), action)
+      const badSubmission = await post(JSON.stringify({
+        action, personId: UUID, submissionId: UNKNOWN, ...extra,
+      }))
+      eq(badSubmission.status, 404, `${action} unknown submission`)
+      ok(String(badSubmission.body.error).includes('Submission not found'), action)
+    }
+  })
+
+  await t.step('add-comment counts code points, not UTF-16 units (300 emoji pass, 501 fail)', async () => {
+    captured.length = 0
+    const accepted = await post(JSON.stringify({
+      action: 'add-comment', ...target, body: '😀'.repeat(300),
+    }))
+    eq(accepted.status, 200)
+    const sent = captured.find((c) => c.kind === 'add_submission_comment')
+    eq([...(sent!.body as { p_body: string }).p_body].length, 300)
+    const rejected = await post(JSON.stringify({
+      action: 'add-comment', ...target, body: '😀'.repeat(501),
+    }))
+    eq(rejected.status, 400)
+    ok(String(rejected.body.error).includes('1–500'))
   })
 
   await t.step('delete-person: a like or comment is an artifact and blocks the delete (409)', async () => {
@@ -1373,7 +1412,7 @@ Deno.test('host-op feed engagement: player write paths, validation, idempotent t
   })
 })
 
-
+// Stop servers after tests settle.
 globalThis.addEventListener('unload', () => {
   try { mock.shutdown() } catch { /* noop */ }
   try { proc.kill() } catch { /* noop */ }

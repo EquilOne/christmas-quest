@@ -32,6 +32,11 @@ create table public.submission_comments (
 create index submission_comments_feed_idx
   on public.submission_comments (submission_id, created_at);
 
+-- P-1515 filters DELETE events by submission_id; a filtered DELETE never
+-- arrives unless the old row is in the WAL payload.
+alter table public.submission_reactions replica identity full;
+alter table public.submission_comments replica identity full;
+
 -- ---------------------------------------------------------------------------
 -- Data API surface: public read, writes only through host-op (service_role).
 -- ---------------------------------------------------------------------------
@@ -68,8 +73,9 @@ end $$;
 
 -- ---------------------------------------------------------------------------
 -- Engagement actions. Each validates the person and submission explicitly so
--- the caller gets a clean 404 instead of an FK error, and each mutates in one
--- statement so concurrent retries converge.
+-- the caller gets a clean 404 instead of an FK error. A like is a TOGGLE: it
+-- FLIPS the stored row and returns the resulting { liked, count }, so callers
+-- must use the returned state and never assume a retry is idempotent.
 -- ---------------------------------------------------------------------------
 
 -- Toggle a like. Locking the submission row serializes concurrent toggles for
@@ -185,17 +191,28 @@ grant execute on function public.toggle_submission_like(uuid, uuid),
 do $$
 declare
   def text := pg_get_functiondef('public.reset_game(jsonb, boolean)'::regprocedure);
+  anchor constant text := 'truncate public.draft_state,';
+  patched constant text := 'truncate public.submission_reactions, public.submission_comments, public.draft_state,';
 begin
-  def := replace(def, 'truncate public.draft_state,',
-    'truncate public.submission_reactions, public.submission_comments, public.draft_state,');
+  def := replace(def, anchor, patched);
+  if strpos(def, patched) = 0 then
+    raise exception 'P-1514: reset_game anchor drifted — engagement tables were NOT added to the truncate list';
+  end if;
   execute def;
 end $$;
 
+-- The p_wipe deletes below are redundant with submissions' ON DELETE CASCADE;
+-- they are kept so BOTH reset paths clear engagement explicitly, and because
+-- the TRUNCATE path (reset_game) has no cascade and must list the tables.
 do $$
 declare
   def text := pg_get_functiondef('public.host_clock_reset(boolean, boolean)'::regprocedure);
+  anchor constant text := 'delete from public.vote_decisions;';
+  patched constant text := 'delete from public.submission_reactions; delete from public.submission_comments; delete from public.vote_decisions;';
 begin
-  def := replace(def, 'delete from public.vote_decisions;',
-    'delete from public.submission_reactions; delete from public.submission_comments; delete from public.vote_decisions;');
+  def := replace(def, anchor, patched);
+  if strpos(def, patched) = 0 then
+    raise exception 'P-1514: host_clock_reset anchor drifted — engagement tables were NOT added to the wipe list';
+  end if;
   execute def;
 end $$;

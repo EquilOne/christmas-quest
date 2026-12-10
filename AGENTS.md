@@ -61,7 +61,9 @@ Static web app (GitHub Pages + Supabase) for Christmas Quest on **Dec 23, 2026**
   acknowledges the download. Only an acknowledged archive that still matches
   its fingerprint satisfies the P17IX reset guard.
 - Not archived: award reasons and submission review notes (no columns), per-award
-  points (derived, shown in `scoreboard`), the trivia answer key (private table).
+  points (derived, shown in `scoreboard`), the trivia answer key (private table),
+  and feed likes/comments (engagement is disposable per game and is cleared by
+  every reset/wipe with its submission).
 - Mascot: no separate field. From P-1523 onward `teams.mascot_key` is archived
   with the team row. Before that the client derived the mascot from the team id.
 - Rebuild standings from a dump, with Deno:

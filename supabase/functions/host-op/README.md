@@ -214,12 +214,14 @@ auto-pick to handle stalls. Revisit a timeout after the event.
 - Feed engagement (P-1514): `toggle-like { personId, submissionId }` returns
   `{ liked, count }` and flips the caller's like (one per person per
   submission; the submission row is locked so concurrent toggles serialize).
+  Use the returned `liked` — a toggle is not idempotent, so a retried request
+  flips it back.
   `add-comment { personId, submissionId, body }` trims the body, requires
   1–500 characters, and returns the stored comment row.
   `delete-comment { personId, commentId }` deletes only the caller's own
   comment (`403` otherwise; `404` when missing). Likes and comments bind to
-  `person_id`, never a name, and never affect scoring. Limits: 60 likes/min,
-  20 comments/min, 60 comment deletes/min.
+  `person_id`, never a name, and never affect scoring. Limits are per person:
+  60 likes/min, 20 comments/min, 60 comment deletes/min.
 
 ### Host validation contracts
 

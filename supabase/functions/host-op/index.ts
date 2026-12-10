@@ -1408,7 +1408,7 @@ Deno.serve(async (req) => {
         const { personId, submissionId } = body as { personId?: unknown; submissionId?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
         if (!isUuid(submissionId)) return fail('submissionId must be a uuid')
-        if (!(await consumeLimit(admin, 'toggle-like', 60, 60))) {
+        if (!(await consumeLimit(admin, `toggle-like:${personId}`, 60, 60))) {
           return fail('Too many likes — try again in a minute.', 429)
         }
         const { data, error } = await admin.rpc('toggle_submission_like', {
@@ -1426,7 +1426,7 @@ Deno.serve(async (req) => {
         const raw = (body as { body?: unknown }).body
         const text = typeof raw === 'string' ? raw.trim() : ''
         if (!text || [...text].length > 500) return fail('Comment must be 1–500 characters')
-        if (!(await consumeLimit(admin, 'add-comment', 20, 60))) {
+        if (!(await consumeLimit(admin, `add-comment:${personId}`, 20, 60))) {
           return fail('Too many comments — try again in a minute.', 429)
         }
         const { data, error } = await admin.rpc('add_submission_comment', {
@@ -1442,7 +1442,7 @@ Deno.serve(async (req) => {
         const { personId, commentId } = body as { personId?: unknown; commentId?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
         if (!isUuid(commentId)) return fail('commentId must be a uuid')
-        if (!(await consumeLimit(admin, 'delete-comment', 60, 60))) {
+        if (!(await consumeLimit(admin, `delete-comment:${personId}`, 60, 60))) {
           return fail('Too many comment changes — try again in a minute.', 429)
         }
         const { error } = await admin.rpc('delete_submission_comment', {
