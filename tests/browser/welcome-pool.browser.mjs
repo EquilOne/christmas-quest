@@ -413,8 +413,8 @@ async function welcomeChecks(page, tag, rootFont) {
     `${tag}: welcome heading has no focus ring (${headingFocus.style} ${headingFocus.width}px)`,
     headingFocus.style === 'none' || headingFocus.width === 0,
   )
-  // #12/#13: copy sits under the address, and the host action stays inside the
-  // card's column instead of spanning the wider shell.
+  // #12/#13: copy sits under the address, and the host action stays a quiet
+  // link centred in the card's column instead of spanning the wider shell.
   const share = await page.evaluate(() => {
     const link = document.querySelector('code.link')?.getBoundingClientRect()
     const copy = document.querySelector('.share button')?.getBoundingClientRect()
@@ -424,15 +424,22 @@ async function welcomeChecks(page, tag, rootFont) {
     return {
       copyBelow: link && copy ? copy.top >= link.bottom - 1 : false,
       copyInsideCard: link && copy ? copy.left >= link.left - 1 && copy.right <= link.right + 1 : false,
+      hostInsideCard: card && hostBox ? hostBox.left >= card.left - 1 && hostBox.right <= card.right + 1 : false,
+      hostOffset: card && hostBox ? Math.abs((hostBox.left + hostBox.right) / 2 - (card.left + card.right) / 2) : null,
       hostWidth: hostBox?.width ?? null,
       cardWidth: card?.width ?? null,
       gap: card && hostBox ? hostBox.top - card.bottom : null,
+      hostStyle: host ? { underline: getComputedStyle(host).textDecorationLine, minHeight: getComputedStyle(host).minHeight } : null,
       explanation: document.body.textContent.includes('type this address into their browser'),
     }
   })
   check(`${tag}: copy button sits under the share link`, share.copyBelow)
   check(`${tag}: copy button within the share column`, share.copyInsideCard)
-  check(`${tag}: host action matches the card width (${share.hostWidth} / ${share.cardWidth})`, Math.abs(share.hostWidth - share.cardWidth) < 1)
+  check(`${tag}: host action stays inside the card column`, share.hostInsideCard)
+  check(`${tag}: host action is centred under the card (offset ${share.hostOffset}px)`, share.hostOffset !== null && share.hostOffset < 1)
+  check(`${tag}: host action is content-width, not full-width (${share.hostWidth} of ${share.cardWidth})`, share.hostWidth !== null && share.hostWidth < 160 && share.hostWidth < share.cardWidth * 0.75)
+  console.log(`  ${tag}: host setup link ${Math.round(share.hostWidth)}px in a ${Math.round(share.cardWidth)}px card column`)
+  check(`${tag}: host action reads as a quiet link (${share.hostStyle?.underline}, ${share.hostStyle?.minHeight})`, share.hostStyle?.underline === 'underline' && share.hostStyle.minHeight === '48px')
   check(`${tag}: host action clears the card (gap ${share.gap}px)`, share.gap >= 8)
   check(`${tag}: share explanation text removed`, !share.explanation)
 
@@ -482,6 +489,17 @@ async function poolCheck(page, tag, name = 'Chase K.') {
   check(`${tag}: pool card addresses the player (${h1})`, h1.includes("You're in the pool") && h1.includes(name))
   check(`${tag}: 44px target — Leave button`, await targetOk(page, 'main .card button'))
   check(`${tag}: host setup reachable from the pool`, (await page.getByRole('button', { name: 'Host setup' }).count()) === 1)
+  const poolHost = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Host setup')
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { width: r.width, offset: Math.abs((r.left + r.right) / 2 - innerWidth / 2), viewport: innerWidth }
+  })
+  check(
+    `${tag}: pool host setup is a content-width centred link (${poolHost?.width}px, offset ${poolHost?.offset}px)`,
+    poolHost !== null && poolHost.width < poolHost.viewport * 0.75 && poolHost.offset < 2,
+  )
+  if (poolHost) console.log(`  ${tag}: pool host setup link ${Math.round(poolHost.width)}px in a ${poolHost.viewport}px viewport`)
   const focused = await page.evaluate(() => document.activeElement?.textContent ?? '')
   check(`${tag}: focus on the pool heading (${focused})`, focused.includes("You're in the pool"))
 }

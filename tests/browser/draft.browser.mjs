@@ -396,6 +396,12 @@ async function layoutAndPick(browser, width, scheme) {
     await teamRegion(page, 'Team Red').getByText('Jules with a long surname (captain)', { exact: true }).waitFor()
     await page.getByRole('heading', { name: 'Available players (3)' }).waitFor()
     await fit(page, width)
+    const hostLink = page.getByRole('button', { name: 'Host setup', exact: true })
+    const hostBox = await hostLink.boundingBox()
+    assert.ok(hostBox && hostBox.width < 160, `host setup link is content-width (${hostBox?.width}px)`)
+    assert.ok(hostBox.height >= 44, `host setup link keeps a 44px target (${hostBox.height}px)`)
+    assert.equal(await hostLink.evaluate((el) => getComputedStyle(el).textDecorationLine), 'underline')
+    console.log(`  ${width}px / 32px ${scheme}: host setup reads as a quiet ${Math.round(hostBox.width)}px link`)
     assert.ok(await page.locator('.pool-grid button').evaluateAll((nodes) =>
       nodes.every((node) => node.getBoundingClientRect().height >= 44)))
     const search = page.getByRole('searchbox', { name: 'Search players' })

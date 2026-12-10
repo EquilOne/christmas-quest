@@ -878,7 +878,7 @@
 <svelte:window bind:innerHeight={viewportHeight} />
 
 {#snippet reportButton(reportScreen: BugReportScreen)}
-  <button class="report-button" type="button" aria-haspopup="dialog" onclick={(event) => reportBug(reportScreen, event.currentTarget)}>
+  <button class="text-link-button" type="button" aria-haspopup="dialog" onclick={(event) => reportBug(reportScreen, event.currentTarget)}>
     Report a bug
   </button>
 {/snippet}
@@ -944,7 +944,7 @@
 {:else if !joined}
   <Join onjoined={handleJoined} notice={leftNotice} />
   <div class="welcome-actions">
-    <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
+    <button class="text-link-button" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
     <div class="report-footer">{@render reportButton('join')}</div>
   </div>
 {:else if draftMode && draft && !pendingOffer}
@@ -1014,7 +1014,9 @@
       </div>
     </main>
   {/if}
-  <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
+  <div class="report-footer">
+    <button class="text-link-button" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
+  </div>
 {:else if !team}
   <main class="screen">
     <div class="card center">
@@ -1240,21 +1242,7 @@
     gap: 8px;
   }
 
-  .report-button {
-    min-height: 48px;
-    min-width: var(--target-size);
-    padding: 4px 12px;
-    background: transparent;
-    color: var(--muted);
-    border: 0;
-    border-radius: 10px;
-    font-size: 0.8rem;
-    font-weight: 600;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-
-  .bottom-nav .report-button {
+  .bottom-nav .text-link-button {
     max-inline-size: 100%;
     margin-inline-start: auto;
     padding: 6px 8px;
@@ -1263,7 +1251,7 @@
     border-radius: 12px;
   }
 
-  .bottom-nav .report-button:hover {
+  .bottom-nav .text-link-button:hover {
     color: var(--text);
   }
 
