@@ -23,6 +23,21 @@
 import { readFileSync } from 'node:fs'
 
 export async function seedGame(definition, { baseUrl, apiKey, force = false, transport } = {}) {
+  // reset_game wipes everything it is given and seeds from the payload — a
+  // bare JSON array parses fine and would WIPE the active game while seeding
+  // nothing. Refuse non-objects and missing teams before the RPC.
+  if (
+    definition == null || typeof definition !== 'object' || Array.isArray(definition) ||
+    !Array.isArray(definition.teams)
+  ) {
+    return {
+      ok: false,
+      error: {
+        message:
+          'The game definition must be a JSON object with a "teams" array (a bare JSON array is not a game definition). Nothing was reset.',
+      },
+    }
+  }
   const post = transport ?? (async (path, headers, body) =>
     fetch(`${baseUrl.replace(/\/$/, '')}${path}`, {
       method: 'POST',

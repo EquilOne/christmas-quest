@@ -119,6 +119,9 @@ test('check-identity.mjs exits nonzero on a planted violation (mutation fixture)
     const inArray = 'sb.from(\'people\').select(\'id\').in(\'na' + 'me\', names)'
     const filter = 'sb.from(\'people\').select(\'id\').filter(\'na' + 'me\', \'eq\', personName)'
     const orFilter = 'sb.from(\'people\').select(\'id\').or(\'na' + 'me.eq.Foo\')'
+    const orMidList = 'sb.from(\'people\').select(\'id\').or(\'team_id.eq.111,na' + 'me.ilike.*bob*,team_id.eq.222\')'
+    const sqlCategories = 'db.raw(`select id from public.categories where na' + 'me = ${cat}`)'
+    const sqlPeople = 'db.raw(`update people set team_id = 1 where na' + 'me = ${nm}`)'
     const longChain = [
       "sb.from('people')",
       "  .select('id, name, team_id, small_team, created_at')",
@@ -136,7 +139,8 @@ test('check-identity.mjs exits nonzero on a planted violation (mutation fixture)
     ].join('\n')
     writeFileSync(
       join(root, 'src', 'regression.ts'),
-      `export const q = ${eqSingle}\n${eqDouble}\n${inArray}\n${filter}\n${orFilter}\n${longChain}\n${cleanCategories}\n`,
+      `export const q = ${eqSingle}\n${eqDouble}\n${inArray}\n${filter}\n${orFilter}\n${orMidList}\n` +
+        `export const raw1 = ${sqlCategories}\nexport const raw2 = ${sqlPeople}\n${longChain}\n${cleanCategories}\n`,
     )
     let exitCode = 0
     let out = ''
@@ -157,7 +161,10 @@ test('check-identity.mjs exits nonzero on a planted violation (mutation fixture)
     assert.match(out, /\.in\('name'/)
     assert.match(out, /\.filter\('name'/)
     assert.match(out, /\.or\('name\./)
+    assert.match(out, /\.or\( name condition \)/, 'a mid-list or= name condition on people is caught')
+    assert.match(out, /where\s+name\s*=/, 'raw people SQL name filter is caught')
     assert.match(out, /\.eq\('name', longChainName\)/, 'long people chains are caught past the old 6-line window')
+    assert.doesNotMatch(out, /raw1/, 'category SQL name filters are exempt (names are keys there)')
     assert.doesNotMatch(out, /regression\.ts.*categories/, 'categories-by-name is not an identity surface')
   } finally {
     rmSync(root, { recursive: true, force: true })

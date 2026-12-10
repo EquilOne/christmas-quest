@@ -22,7 +22,8 @@ const FORBIDDEN = [
   'voter_key',
   'enrollment_status',
   'allow_free_names',
-  'where name =',
+  // `where name =` is handled separately: it is an identity filter only
+  // against people (see WHERE_NAME_RE) — category/task SQL is exempt.
 ]
 
 // Name-keyed filters are identity violations only against the PEOPLE table
@@ -45,6 +46,15 @@ const NAME_PATTERNS = [
 ]
 
 const FROM_RE = /\.from\((['"])([A-Za-z_]+)\1\)/g
+// PostgREST or= conditions inside .or('...'): a name-touching condition in
+// ANY position (not just first) is an identity filter on a people chain.
+const OR_ARG_RE = /\.or\(\s*(['"])(.*?)\1/g
+const OR_NAME_COND_RE = /(^|[,(])\s*"?name"?\s*\.\s*(?:eq|neq|ilike|like|is|in|match|contains|gt|lt|gte|lte|fts)\b/i
+// Raw-SQL table references, for the `where name =` verdict: names are keys
+// ONLY on people — `where name =` against categories/tasks/teams/bonuses is
+// ordinary host-panel SQL and must not trip the checker.
+const TABLE_REF_RE = /\b(?:from|update|into|join)\s+(?:public\.)?([a-z_][a-z_0-9]*)/gi
+const WHERE_NAME_RE = /\bwhere\s+name\s*=/i
 
 function scanFile(rel, text, violations) {
   const lines = text.split('\n')
@@ -61,6 +71,28 @@ function scanFile(rel, text, violations) {
           violations.push(`${rel}: ${pat}: ${line.trim().slice(0, 120)}`)
         }
         idx = line.indexOf(pat, idx + pat.length)
+      }
+    }
+    // .or('name.eq.X') start-of-string matches sit in NAME_PATTERNS; the rest
+    // of the or= expression (name.ilike.X mid-list) needs argument parsing.
+    for (const arg of line.matchAll(OR_ARG_RE)) {
+      if (!OR_NAME_COND_RE.test(arg[2])) continue
+      const owner = [...froms].reverse().find((f) => f.i < (arg.index ?? 0))
+      if (owner ? owner.table === 'people' : peopleChain) {
+        violations.push(`${rel}: .or( name condition ): ${line.trim().slice(0, 120)}`)
+      }
+    }
+    // `where name =` in raw SQL: a violation only against people — the last
+    // table reference before the where decides; with no readable table
+    // reference the line stays flagged.
+    const whereName = WHERE_NAME_RE.exec(line)
+    if (whereName) {
+      let table
+      for (const ref of line.matchAll(TABLE_REF_RE)) {
+        if ((ref.index ?? 0) < (whereName.index ?? 0)) table = ref[1]
+      }
+      if (!table || table === 'people') {
+        violations.push(`${rel}: where name =: ${line.trim().slice(0, 120)}`)
       }
     }
     peopleChain = froms.length ? froms[froms.length - 1].table === 'people' : peopleChain

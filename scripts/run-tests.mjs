@@ -41,6 +41,9 @@ for (const entry of testFiles) {
       'import.meta.env.VITE_BUILD_ID': '"test-build"',
       'import.meta.env.PROD': 'false',
       'import.meta.env.TEST_REPO_ROOT': testRepoRoot,
+      // video-drafts stamps the backend URL on every draft record at module
+      // load — bundles need the key defined, not undefined import.meta.env.
+      'import.meta.env.VITE_SUPABASE_URL': '"http://127.0.0.1:46150"',
       // seed-game.mjs's CLI main block is skipped inside test bundles.
       'globalThis.TEST_BUNDLED': 'true',
     },

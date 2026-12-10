@@ -218,28 +218,29 @@
   }
 
   function onResetClose() {
-    const dialog = resetDialog
-    if (!dialog) return
-    // Esc / back gesture close with no value — treat as cancel.
-    const value = dialog.returnValue
-    dialog.returnValue = ''
-    if (value !== 'confirm') return
-    const wipe = resetWipe
-    const force = resetGuarded
+    // Esc / back gesture / cancel — no reset ran; clear the guard state so
+    // the next open starts clean.
     resetWipe = false
     resetGuarded = false
+  }
+
+  function runReset(force: boolean) {
+    const wipe = resetWipe
     void wrap(async () => {
       try {
         await resetGame(supabase, wipe, force)
       } catch (e) {
         // P-1526 export guard: the game ended and its results were never
-        // exported. Keep the dialog open and offer an explicit forced reset.
-        if (e instanceof HostOpError && /export/i.test(e.message)) {
+        // exported. The dialog STAYS OPEN — the warning renders inline and
+        // the host retries with force from here (a closed dialog would hide
+        // both forever).
+        if (e instanceof HostOpError && e.status === 409 && /export/i.test(e.message)) {
           resetGuarded = true
           return
         }
         throw e
       }
+      resetDialog?.close()
       await onChanged()
       done(
         wipe
@@ -352,16 +353,23 @@
   </label>
   {#if resetGuarded}
     <p class="error-box">
-      Results were not exported after the game ended — export first, or reset anyway and lose the
-      unexported results.
+      Results were not exported after the game ended — export first, or reset anyway and discard
+      the unexported results.
     </p>
-    <p class="muted tiny">Closing the dialog clears the export warning without resetting.</p>
   {/if}
-  <form class="dialog-actions" method="dialog">
+  <div class="dialog-actions">
     <!-- svelte-ignore a11y_autofocus -->
-    <button class="btn btn-sm btn-secondary" value="cancel" autofocus>Cancel</button>
-    <button class="btn btn-sm btn-danger" value="confirm" disabled={ctx.busy}>
-      {resetGuarded ? 'Reset anyway — discard unexported results' : 'Reset game'}
+    <button class="btn btn-sm btn-secondary" type="button" autofocus onclick={() => resetDialog?.close()}>
+      Cancel
     </button>
-  </form>
+    {#if resetGuarded}
+      <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={() => runReset(true)}>
+        Reset anyway (force)
+      </button>
+    {:else}
+      <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={() => runReset(false)}>
+        Reset game
+      </button>
+    {/if}
+  </div>
 </dialog>

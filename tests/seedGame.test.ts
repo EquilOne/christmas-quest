@@ -75,3 +75,25 @@ test('a non-JSON failure is an error, not a crash', async () => {
   assert.equal(result.ok, false)
   assert.match(result.error.message, /Non-JSON response/)
 })
+
+test('a bare JSON array (or any payload without teams) never reaches reset_game', async () => {
+  // reset_game wipes first and seeds from the payload — an array payload
+  // would destroy an active game while seeding nothing.
+  for (const bad of [
+    [{ join_code: 'AAAA' }],
+    null,
+    'not a game',
+    { categories: ['x'], tasks: [] },
+    { teams: 'not-an-array' },
+  ]) {
+    calls.length = 0
+    const result = await seedGame(bad, {
+      baseUrl: 'http://mock',
+      apiKey: 'k',
+      transport: transportOf(200, {}),
+    })
+    assert.equal(result.ok, false)
+    assert.match(result.error.message, /"teams" array/)
+    assert.equal(calls.length, 0, `nothing may be posted for ${JSON.stringify(bad)?.slice(0, 40)}`)
+  }
+})

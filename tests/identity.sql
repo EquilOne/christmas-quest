@@ -183,11 +183,16 @@ select p1517_assert(:'j1_person_id' = :'j2_person_id', 'resume converges on the 
 
 -- Sigma folding: the caller derives BOTH keys from the shared module —
 -- 'ΣΟΦΟΣ' and 'σοφος' produce ONE key there, so the DB must converge them.
+-- The pinned key is the module's ACTUAL output (lowercase FIRST, then the
+-- ς/σ fold): an all-plain-σ 'σοφος' built from chr() codes (963, 959, 966,
+-- 959, 963) — never the word-final-ς form toLowerCase alone leaves behind.
+-- Written via chr() so the fixture bytes cannot drift; the TS twin asserts
+-- the module side (tests/personName.test.ts).
 select created as gk_created, person_id as gk_person_id
-  from public.join_person('ΣΟΦΟΣ', 'σοφος') \gset
+  from public.join_person('ΣΟΦΟΣ', chr(963) || chr(959) || chr(966) || chr(959) || chr(963)) \gset
 select p1517_assert(:'gk_created'::boolean, 'sigma join creates');
 select created as gk2_created, person_id as gk2_person_id
-  from public.join_person('σοφος', 'σοφος') \gset
+  from public.join_person('σοφος', chr(963) || chr(959) || chr(966) || chr(959) || chr(963)) \gset
 select p1517_assert(not :'gk2_created'::boolean and :'gk_person_id' = :'gk2_person_id',
   'ΣΟΦΟΣ and σοφος converge on one person (final-sigma fold)');
 
@@ -215,7 +220,8 @@ commit;
 -- counts BALLOTS (person rows), never distinct name strings — and eligibility
 -- is re-checked at tally time.
 -- ---------------------------------------------------------------------------
-delete from public.people where name_key like 'joinp%' or name_key in ('zeta', 'zeta renamed', 'Beta', 'beta', 'chase k.', 'σοφος');
+delete from public.people where name_key like 'joinp%' or name_key in ('zeta', 'zeta renamed', 'Beta', 'beta', 'chase k.')
+  or name_key = (chr(963) || chr(959) || chr(966) || chr(959) || chr(963));
 insert into public.teams (id, join_code, color) values
   ('11111111-1111-1111-1111-111111111111', 'AAAA', '#ff0000'),
   ('22222222-2222-2222-2222-222222222222', 'BBBB', '#00ff00');
@@ -412,6 +418,23 @@ select p1517_yields('already_submitted',
   $f$select public.prepare_evidence('44444444-1111-1111-1111-111111111111', '33333333-1111-1111-1111-111111111111',
         'aaaaaaaa-1111-1111-1111-111111111111', null, null)$f$);
 
+-- An unknown task id RETURNS a status instead of raising an FK error — a
+-- raised error would roll the rate-limit increment back, making probe spam
+-- free. The budget-burn proof: 60 invalid probes exhaust the bucket exactly
+-- like valid traffic.
+delete from public.rate_limit;
+do $$
+begin
+  for i in 1 .. 60 loop
+    perform public.prepare_evidence(gen_random_uuid(), gen_random_uuid(),
+      'aaaaaaaa-1111-1111-1111-111111111111', null, null);
+  end loop;
+end $$;
+select p1517_yields('rate_limited',
+  $f$select public.prepare_evidence(gen_random_uuid(), '33333333-1111-1111-1111-111111111111',
+        'aaaaaaaa-1111-1111-1111-111111111111', null, null)$f$);
+delete from public.rate_limit;
+
 -- Invalid input still burns the caller's rate-limit budget: 60 valid-or-not
 -- calls exhaust the bucket (the increment commits — no raise to roll it back).
 delete from public.rate_limit;
@@ -500,6 +523,23 @@ select p1517_assert(exists (select 1 from public.categories where name = 'test')
   'categories rebuild from the payload');
 select p1517_assert((select count(*) from public.bonuses where rule_type = 'sweep_category') = 0,
   'no sweep bonus is auto-generated — the payload decides');
+
+-- Rename-then-sweep (round 3): an explicit payload sweep bonus, then a
+-- category rename. Tasks follow via the FK's ON UPDATE CASCADE and the sweep
+-- bonus's config follows via the rename-sync trigger — the live sweep
+-- computation matches config.category against task.category, so this pairing
+-- is what keeps the sweep awarding points after a rename.
+insert into public.bonuses (id, name, points, rule_type, config) values
+  ('55555555-6666-6666-6666-666666666666', 'Test Sweep', 0, 'sweep_category',
+   jsonb_build_object('category', 'test'));
+update public.categories set name = 'renamed' where name = 'test';
+select p1517_assert(
+    (select config->>'category' from public.bonuses where id = '55555555-6666-6666-6666-666666666666') = 'renamed',
+  'a category rename carries sweep bonus configs along');
+select p1517_assert((select count(*) from public.tasks where category = 'renamed') = 2,
+  'tasks follow the category rename (FK cascade)');
+select p1517_assert((select count(*) from public.bonuses where rule_type = 'sweep_category') = 1,
+  'a rename never mints another sweep bonus');
 
 insert into public.people (name, name_key) values ('Wipe me', 'wipe me');
 

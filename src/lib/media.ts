@@ -269,7 +269,15 @@ export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<
     if (!attempt || attempt.key !== key) {
       const id = crypto.randomUUID()
       const draft = kind === 'video'
-        ? { scope, id, taskId, personId, file, expiresAt: Date.now() + 86_400_000 }
+        ? {
+            scope,
+            id,
+            taskId,
+            personId,
+            file,
+            expiresAt: Date.now() + 86_400_000,
+            backendUrl: import.meta.env.VITE_SUPABASE_URL,
+          }
         : undefined
       attempt = { key, id, draft }
       attempts.set(file, attempt)
@@ -300,6 +308,7 @@ export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<
       throw new Error('That submission already exists — refresh the task and try again.')
     }
     if (status === 'no_team') throw new Error('Join a team before submitting.')
+    if (status === 'invalid_task') throw new Error('That task is no longer available — refresh the task list.')
     if (status === 'slot_used') throw new Error('That upload slot is already used — start a new submission.')
     if (status === 'rate_limited') throw new Error('Too many uploads — try again in a minute.')
     if (status !== 'ok') throw new Error('Could not start the upload — try again.')

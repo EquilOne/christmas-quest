@@ -97,7 +97,10 @@ alter table public.game_state
 --     lineage). sync_category_sweep (20261222) auto-created a sweep bonus
 --     for every category: sweep bonuses now come ONLY from the payload's
 --     explicit bonus definitions (reset_game/host panel) — a payload that
---     omits them gets none.
+--     omits them gets none. What stays: rename synchronization — a category
+--     rename must carry its sweep bonuses' config.category along (tasks
+--     follow via the FK's ON UPDATE CASCADE; without this a renamed category
+--     sweeps zero, see 20261222's rename-sync half, minus auto-creation).
 -- ---------------------------------------------------------------------------
 drop trigger if exists bind_submission_person on public.submissions;
 drop trigger if exists link_uploaded_evidence on storage.objects;
@@ -114,6 +117,28 @@ drop function if exists public.sync_category_sweep();
 drop function if exists public.cast_bonus_vote(uuid, uuid, text);
 drop function if exists public.prepare_evidence(uuid, uuid, uuid, text, numeric, numeric);
 drop function if exists public.link_uploaded_evidence();
+
+-- Minimal category-rename sync: sweep bonuses key their category by NAME in
+-- config (config->>'category', the only config field holding a category
+-- name — vote bonuses hold task_id, first_team holds n/task_ids), so a
+-- rename must rewrite matching configs. This does NOT create bonuses.
+create function public.sync_category_rename()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  update public.bonuses
+    set config = jsonb_set(config, '{category}', to_jsonb(new.name))
+    where rule_type = 'sweep_category' and config->>'category' = old.name;
+  return new;
+end;
+$$;
+
+create trigger sync_category_rename
+  after update of name on public.categories
+  for each row
+  execute function public.sync_category_rename();
 
 -- ---------------------------------------------------------------------------
 -- (e1) Identity locks.
@@ -366,6 +391,12 @@ as $$
 declare
   intent public.evidence_intents;
 begin
+  -- Serialize against resets (and the upload webhook below): resets lock
+  -- game_state FOR UPDATE before wiping reservations, so a prepare either
+  -- commits before the reset (its reservation is deleted with the rest) or
+  -- runs after it (its person is gone) — it can never straddle the wipe and
+  -- leave an orphaned reservation in the next game.
+  perform 1 from public.game_state where id = 1 for share;
   -- Expired reservations are swept at the write boundary — no scheduler.
   delete from public.evidence_intents where created_at < now() - interval '1 hour';
   if not public.consume_rate_limit('evidence-intent', 60, 60) then
@@ -376,6 +407,11 @@ begin
   end if;
   if not exists (select 1 from public.people where id = p_person and team_id is not null) then
     return 'no_team';
+  end if;
+  -- Validate the task before the insert: an FK raise would roll the
+  -- rate-limit increment back (client-input failures must return instead).
+  if not exists (select 1 from public.tasks where id = p_task) then
+    return 'invalid_task';
   end if;
   insert into public.evidence_intents (id, task_id, person_id, lat, lng)
     values (p_id, p_task, p_person, p_lat, p_lng)
@@ -414,6 +450,12 @@ declare
   person_team uuid;
   person_name text;
 begin
+  -- Same reset serialization as prepare_evidence: hold a share lock on the
+  -- clock so a reset waits for this commit (its wipe then removes the
+  -- submission and media) or runs before it (the admission trigger then
+  -- rejects the upload against the cleared clock). The commit point of the
+  -- evidence flow must not straddle a reset either.
+  perform 1 from public.game_state where id = 1 for share;
   delete from public.evidence_intents
     where id = split_part(new.name, '/', 2)::uuid
     returning * into intent;
@@ -467,6 +509,11 @@ declare
   cfg jsonb;
 begin
   select * into strict gs from public.game_state where id = 1 for update;
+  -- FOR UPDATE here is the EXCLUSIVE side of the reset/prepare handshake:
+  -- prepares and the upload webhook hold FOR SHARE on this row, so they
+  -- either commit before this wipe (their rows go with it) or run after it
+  -- (prepare finds no person; the webhook's admission trigger rejects
+  -- against the cleared clock) — never straddle it.
   if gs.ended_at is not null and p_force is not true
     and (gs.results_exported_at is null or gs.results_exported_at < gs.ended_at) then
     raise exception 'Results were not exported after the game ended — export first, or call reset with force'
@@ -571,6 +618,9 @@ as $$
 declare
   gs public.game_state;
 begin
+  -- FOR UPDATE = the exclusive side of the reset/prepare handshake (see
+  -- prepare_evidence): in-flight prepares and uploads commit first (their
+  -- rows are wiped below) or run after (no person / admission rejects).
   select * into strict gs from public.game_state where id = 1 for update;
   if gs.game_start is null then
     raise exception 'No game to reset — the clock is already cleared';
