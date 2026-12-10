@@ -529,7 +529,7 @@
       </ul>
     </div>
   {:else if !hasCheckIns}
-    <p class="map-note muted" role="status">No check-ins yet — they appear as teams submit tasks.</p>
+    <p class="map-note muted" role="status">No check-ins yet.</p>
   {/if}
 </div>
 

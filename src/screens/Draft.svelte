@@ -38,13 +38,8 @@
   const completeCopy = $derived(
     !seatReady ? 'Syncing your seat…'
       : amCaptain ? 'Your team is set.'
-      : myTeam ? `You're on ${teamName(myTeam)}. Taking you to the game…`
-      : 'The draft is over. You are in the pool.',
-  )
-  const poolCopy = $derived(
-    canPick ? 'Your turn: choose a player.'
-      : turnOpen && picking ? `Waiting for ${teamName(picking)}.`
-      : 'Updating the turn…',
+      : myTeam ? null
+      : "You're in the pool.",
   )
 
   let search = $state('')
@@ -215,7 +210,9 @@
     {@render roster(myTeam, true)}
   {/if}
   {#if complete}
-    <p class="muted">{completeCopy}</p>
+    {#if completeCopy}
+      <p class="muted">{completeCopy}</p>
+    {/if}
     {#if seatReady && amCaptain}
       <button class="btn btn-primary" type="button" onclick={oncontinue}>Continue to game</button>
     {/if}
@@ -225,11 +222,11 @@
         <strong>{teamName(picking)} is picking{captain ? ` — ${captain.name}` : ''}</strong>
         <span class="muted">Pick {(turn?.current_pick_index ?? 0) + 1}</span>
       {:else}
-        <strong>The draft is paused.</strong>
+        <strong>Draft paused.</strong>
       {/if}
     </div>
   {:else}
-    <p class="muted">Loading the draft…</p>
+    <p class="muted">Loading draft…</p>
   {/if}
 
   <p class="announce" role="status">{announcement}</p>
@@ -243,7 +240,11 @@
   {#if board && turn?.started_at && !complete}
     <section class="pool card" aria-labelledby="draft-pool-heading">
       <h2 id="draft-pool-heading">Available players ({available.length})</h2>
-      <p>{poolCopy}</p>
+      {#if canPick}
+        <p>Your turn: pick someone.</p>
+      {:else if !turnOpen && picking}
+        <p>Updating turn…</p>
+      {/if}
       {#if poolError && !pending}
         <p class="error-box" role="alert" use:reveal>{poolError}</p>
       {/if}
@@ -259,7 +260,7 @@
             </button>
           </li>
         {:else}
-          <li class="muted">{available.length ? 'No matching players.' : 'No players left in the pool.'}</li>
+          <li class="muted">{available.length ? 'No matching players.' : 'No players left.'}</li>
         {/each}
       </ul>
     </section>

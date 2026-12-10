@@ -692,14 +692,14 @@ for (const [type, impl, executablePath] of launchers) {
           await joinAndCheckPool(page, tag)
           // Unlock the host panel, then draft THIS person mid-unlock.
           await page.getByRole('button', { name: 'Host setup' }).click()
-          await page.getByLabel('Host code').fill(HOST_CODE)
+          await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
           await page.getByRole('button', { name: 'Unlock' }).click()
           await page.getByRole('button', { name: /Game clock/ }).waitFor()
           const chase = peopleRows.get(CHASE_ID)
           chase.team_id = TEAM.id
           await getDeliver()(CHASE_ID, 'UPDATE', chase)
           await page.waitForTimeout(400)
-          check(`${tag}: draft does not re-lock the host panel`, (await page.getByLabel('Host code').count()) === 0)
+          check(`${tag}: draft does not re-lock the host panel`, (await page.getByLabel('Host code', { exact: true }).count()) === 0)
           check(`${tag}: host panel still shows controls`, (await page.getByRole('button', { name: /Game clock/ }).count()) === 1)
           // A host action still works after the draft (host code kept).
           await page.getByRole('button', { name: /Game clock/ }).click()

@@ -10,13 +10,11 @@
   let {
     supabase,
     personId,
-    personName,
     submitted = false,
     onsubmitted,
   }: {
     supabase: Supabase
     personId: string
-    personName: string | null
     submitted?: boolean
     onsubmitted: () => void
   } = $props()
@@ -159,13 +157,12 @@
   {:else if view === 'closed'}
     <div class="card center">
       <h1 tabindex="-1" bind:this={heading}><ElfIcon /> Trivia is closed</h1>
-      <p class="muted">The round is over. Wait for the host to move on.</p>
+      <p class="muted">Waiting for the host.</p>
     </div>
   {:else if view === 'waiting'}
     <div class="card center">
       <h1 tabindex="-1" bind:this={heading}><ApprovedIcon /> Answers in!</h1>
-      <p class="muted">Nice work{personName ? `, ${personName}` : ''}. Waiting for the other players to finish.</p>
-      <p class="muted tiny">Scores stay secret until the host closes the round.</p>
+      <p class="muted">Waiting for other players.</p>
     </div>
   {:else if view === 'quiz' && question}
     <div class="card">
@@ -192,7 +189,7 @@
   {:else if view === 'review' || view === 'submitting'}
     <div class="card">
       <h1 tabindex="-1" bind:this={heading}>Ready to send?</h1>
-      <p class="muted tiny">{answerCount} of {total} answered.{#if !sent} Tap a line to change it.{/if}</p>
+      <p class="muted tiny">{answerCount} of {total} answered.</p>
       <ol class="review">
         {#each questions as q, i (q.id)}
           <li>

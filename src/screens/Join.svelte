@@ -199,7 +199,7 @@
         oncompositionend={() => (composing = false)}
       />
       <p id="name-hint" class="muted tiny">
-        Already joined? Enter the same name to find yourself again.
+        Already joined? Enter your name again.
       </p>
       <p id="name-rule" class="muted tiny live-rule" aria-live="polite">{nameProblem ?? ''}</p>
 
@@ -210,7 +210,7 @@
         <button class="btn btn-secondary" type="button" disabled={busy} onclick={confirmSignIn}>
           That's me — sign in
         </button>
-        <p class="muted tiny">Not you? Change the name above.</p>
+        <p class="muted tiny">Not you? Edit the name.</p>
       {:else if error}
         <p class="error-box" id="name-error" role="alert">{error}</p>
       {/if}

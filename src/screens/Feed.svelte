@@ -299,7 +299,7 @@
     try {
       await castVote(supabase, { bonusId, submissionId: sub.id, personId: pid })
       myVotes = { ...myVotes, [bonusId]: sub.id }
-      voteNotice = { ...voteNotice, [sub.id]: 'Vote saved — you can change it until voting closes.' }
+      voteNotice = { ...voteNotice, [sub.id]: 'Vote saved; change it before voting closes.' }
     } catch (e) {
       voteError = {
         ...voteError,
@@ -579,17 +579,16 @@
       <span class="conn conn-on">live</span>
     {/if}
   </div>
-  <p class="sub">All teams' evidence and bonus events</p>
 </header>
 
 <div class="feed">
   {#if loading}
-    <p class="muted center-note">Loading the feed…</p>
+    <p class="muted center-note">Loading feed…</p>
   {:else if loadError}
     <p class="error-box">Couldn't load the feed. Check your connection and try again.</p>
     <button class="btn btn-secondary" type="button" onclick={load}>Retry</button>
   {:else if items.length === 0}
-    <p class="muted center-note">Nothing yet — be the first team to submit!</p>
+    <p class="muted center-note">Nothing on the feed yet.</p>
   {:else}
     {#each items as item (item.kind === 'thread' ? item.thread.key : item.kind === 'bonus' ? `b:${item.ev.id}` : `n:${item.post.id}`)}
       {#if item.kind === 'narrator'}
@@ -769,7 +768,7 @@
                       -->
                       <p class="row-msg thread-status" role="status">{threadError[sub.id] ?? ''}</p>
                       {#if !threadLoading[sub.id] && !threadError[sub.id] && (threadComments[sub.id] ?? []).length === 0}
-                        <p class="muted">No comments yet — say hi!</p>
+                        <p class="muted">No comments yet.</p>
                       {:else if (threadComments[sub.id] ?? []).length > 0}
                         <ul class="comments">
                           {#each threadComments[sub.id] as c (c.id)}
@@ -884,13 +883,6 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-  }
-
-  .sub {
-    color: var(--muted);
-    margin: 4px 0 0;
-    font-size: 0.9rem;
-    text-wrap: pretty;
   }
 
   .conn {

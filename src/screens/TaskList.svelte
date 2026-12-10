@@ -306,7 +306,7 @@
       {/each}
     {/each}
     {#if tasks.length === 0}
-      <p class="muted" style="text-align:center">No tasks posted yet — check back soon!</p>
+      <p class="muted" style="text-align:center">No tasks yet.</p>
     {/if}
   {/if}
 </div>

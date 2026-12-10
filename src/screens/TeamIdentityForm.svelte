@@ -110,7 +110,7 @@
   {#if error}
     <p class="error-box" role="alert">{error}</p>
   {/if}
-  <p class="muted tiny" role="status">{saved ? 'Team saved.' : valid ? '' : 'Pick a name, a mascot, and a color to save.'}</p>
+  <p class="muted tiny" role="status">{saved ? 'Team saved.' : valid ? '' : 'Choose a name, mascot, and color.'}</p>
   <button class="btn btn-primary" type="submit" disabled={saving || !valid}>
     {saving ? 'Saving…' : 'Save team'}
   </button>

@@ -368,7 +368,7 @@
     </div>
     {#if phase === 'ready'}
       <button class="btn btn-primary" type="button" onclick={beginRecording}><RecordIcon /> Record (up to {MAX_CAPTURE_SECONDS}s)</button>
-      <p class="muted tiny">Recording stops at {MAX_CAPTURE_SECONDS}s — clips longer than {MAX_TRIM_SECONDS}s must be trimmed before posting.</p>
+      <p class="muted tiny">Trim clips over {MAX_TRIM_SECONDS}s.</p>
     {:else}
       <button class="btn btn-danger" type="button" onclick={() => rec?.stop('manual')}><StopIcon /> Stop</button>
     {/if}
@@ -406,7 +406,7 @@
         Clip: {fmtSeconds(trim.start)} → {fmtSeconds(trim.end)} ({fmtSeconds(trim.end - trim.start)} of {fmtSeconds(duration)})
       </p>
       {#if mustTrim}
-        <p class="muted tiny">This take needs a clip of {MAX_TRIM_SECONDS}s or less to post. Drag the sliders to pick the part you want.</p>
+        <p class="muted tiny">Drag the sliders to trim your clip.</p>
       {/if}
       {#if blob && blob.size > MAX_VIDEO_BYTES && !trimmed && !blocked}
         <p class="error-box">That video is over 50 MB — trim it shorter and retry.</p>
@@ -426,7 +426,7 @@
   {:else if phase === 'processing'}
     <p class="muted" style="text-align:center">Processing trimmed clip…</p>
   {:else if phase === 'fallback'}
-    <p class="muted">In-app recording isn't available in this browser. Record or choose a video — clips longer than {MAX_TRIM_SECONDS}s get trimmed before posting.</p>
+    <p class="muted">In-app recording unavailable; use your camera instead.</p>
     <button class="btn btn-primary" type="button" onclick={() => pickInput!.click()}><MovieCameraIcon /> Open camera / choose video</button>
     <input bind:this={pickInput} type="file" accept="video/*" hidden onchange={onPick} />
   {:else if phase === 'error'}

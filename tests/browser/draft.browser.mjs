@@ -380,7 +380,7 @@ async function fit(page, width) {
 
 async function openHostSetup(page) {
   await button(page, 'Host setup').click()
-  await page.getByLabel('Host code').fill(hostCode)
+  await page.getByLabel('Host code', { exact: true }).fill(hostCode)
   await button(page, 'Unlock').click()
   await page.getByRole('region', { name: 'Draft', exact: true }).waitFor()
 }
@@ -428,7 +428,7 @@ async function layoutAndPick(browser, width, scheme) {
     ])
     await wait(page, 'Pat picked Sam for Team Blue.')
     await wait(page, 'Team Red is picking — Jules with a long surname')
-    await wait(page, 'Waiting for Team Red.')
+    assert.equal(await page.getByText('Your turn: pick someone.', { exact: true }).count(), 0)
     assert.equal(await button(page, 'Sam').count(), 0)
     await page.waitForFunction(() => document.activeElement?.id === 'draft-search')
     const chip = ownTeam(page).getByRole('listitem').filter({ hasText: 'Sam' })
@@ -446,7 +446,7 @@ async function hostDrivesDraft(browser) {
   const page = host.page
   try {
     await openHostSetup(page)
-    await wait(page, 'Not started: 2 waiting, 2 teams.')
+    await wait(page, '2 waiting · 2 teams')
     w.nextError = { code: 'would_strand', message: STRAND }
     await button(page, 'Start draft').click()
     await page.getByRole('dialog', { name: 'Start the draft and lock the pool?', exact: true }).waitFor()
@@ -459,9 +459,9 @@ async function hostDrivesDraft(browser) {
     assert.equal(await inline.textContent(), STRAND)
     await inViewport(inline)
     await confirm(page, 'Start draft', 'Start the draft and lock the pool?')
-    await wait(page, 'Team Blue is picking — Pat. Pick 1.')
+    await wait(page, 'Team Blue · Pat · Pick 1')
     await confirm(page, 'Skip pick', "Skip Team Blue's pick?")
-    await wait(page, 'Team Red is picking — Jules with a long surname. Pick 2.')
+    await wait(page, 'Team Red · Jules with a long surname · Pick 2')
     await button(page, 'Auto-pick').click()
     await page.getByRole('dialog', { name: 'Auto-pick for Team Red?', exact: true }).waitFor()
     w.state.turn_seq++
@@ -473,7 +473,7 @@ async function hostDrivesDraft(browser) {
     await page.getByRole('region', { name: 'Draft', exact: true }).getByRole('alert').filter({ hasText: STALE }).waitFor()
     await fit(page, 320)
     await confirm(page, 'Auto-pick', 'Auto-pick for Team Red?')
-    await wait(page, 'Team Red is picking — Jules with a long surname. Pick 3.')
+    await wait(page, 'Team Red · Jules with a long surname · Pick 3')
     await confirm(page, 'Auto-pick', 'Auto-pick for Team Red?')
     await wait(page, 'Draft complete.')
     assert.equal(await button(page, 'Skip pick').count(), 0)
@@ -621,7 +621,7 @@ async function emptyPoolStart(browser) {
   const host = await open(browser, w, { width: 320 })
   try {
     await openHostSetup(host.page)
-    await wait(host.page, 'Not started: 0 waiting, 2 teams.')
+    await wait(host.page, '0 waiting · 2 teams')
     await confirm(host.page, 'Start draft', 'Start the draft and lock the pool?')
     await wait(host.page, 'Draft complete.')
     assert.equal(await button(host.page, 'Start draft').count(), 0)
@@ -688,7 +688,7 @@ async function sessionSwitch(browser) {
     await button(page, "That's me — sign in").click()
     release(w, 'draft_order')
     await liveHeading(page).waitFor()
-    await wait(page, 'Waiting for Team Blue.')
+    await wait(page, 'Team Blue is picking — Pat')
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session')).personId), JULES)
     console.log('  session switch: a delayed board read cannot cross sessions')
   } finally {

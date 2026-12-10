@@ -284,11 +284,11 @@
   {#if clockError}
     <p class="status muted"><WarningIcon /> Clock unavailable{lastBoard ? ' — showing last verified scores' : ''}</p>
   {:else if ended}
-    <p class="status muted"><FinishFlagIcon /> Game over — final standings</p>
+    <p class="status muted"><FinishFlagIcon /> Final standings</p>
   {:else if gameStart == null}
-    <p class="status muted">Game hasn't started yet — points shown at full value</p>
+    <p class="status muted">Game hasn't started.</p>
   {:else if limits && minutes >= limits.hard}
-    <p class="status muted"><ClockIcon /> Time's up — submissions closed</p>
+    <p class="status muted"><ClockIcon /> Submissions closed.</p>
   {:else if limits && minutes >= limits.soft}
     <p class="status muted" class:decay={true}><ClockIcon /> {fmtCountdown(minutes, limits.hard)} left · points decaying</p>
   {:else}
@@ -334,7 +334,7 @@
     <p class="error-box">Scores aren't available until the game clock can be verified.</p>
     <button class="btn btn-secondary" type="button" onclick={load}>Retry</button>
   {:else if ranked.length === 0}
-    <p class="muted center-note">No teams yet — check back once everyone joins!</p>
+    <p class="muted center-note">No teams yet.</p>
   {:else}
     {@const champ = ranked[0]}
     {@const champTeam = teamById.get(champ.teamId)}
@@ -419,7 +419,7 @@
             {#if score.latePenalty > 0}
               <div class="line late-line">
                 <span class="line-name">Late return penalty</span>
-                <span class="line-detail muted">back to the start stops it</span>
+                <span class="line-detail muted">Stops when return is approved.</span>
                 <span class="line-pts late">−{score.latePenalty}</span>
               </div>
             {/if}

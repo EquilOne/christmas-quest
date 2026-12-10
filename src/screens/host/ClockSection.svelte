@@ -168,7 +168,7 @@
     done(
       restart
         ? 'New game started — the previous records were cleared.'
-        : 'Game on! Clock started.',
+        : 'Game on!',
     )
   })
 
@@ -374,10 +374,7 @@
       </p>
       <!-- Restart-carries-limits (P-1503): optional new limits applied
            atomically with the fresh game_start; as-is keeps current. -->
-      <p class="muted tiny">
-        New limits for the new game (optional — leave as-is to keep
-        {activeLimits.soft}/{activeLimits.hard}, max penalty {activeLimits.maxPenalty}):
-      </p>
+      <p class="muted tiny">Optional limits for the next game:</p>
       <div class="two-col">
         <label class="limit-field">
           <span class="muted tiny">Soft (decay starts)</span>
@@ -398,21 +395,18 @@
         Restart as a new game (wipe + fresh {restartPreview.soft}/{restartPreview.hard})
       </button>
     {:else if gameStart == null}
-      <p class="muted">Not started. Full points until the clock runs.</p>
+      <p class="muted">Game hasn't started.</p>
       <p class="muted tiny">Starting captures this phone's location as the start marker.</p>
       <button class="btn btn-sm btn-primary" type="button" disabled={ctx.busy} onclick={doStartClock}>
         ▶ Start game
       </button>
     {:else if minutes >= activeLimits.hard}
-      <p class="muted"><ClockIcon /> Time's up — submissions closed.</p>
+      <p class="muted"><ClockIcon /> Submissions closed.</p>
       <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doStopClock}>
         End game
       </button>
     {:else}
-      <p class="muted">
-        Running — {Math.floor(minutes)} min elapsed · decay starts at {activeLimits.soft}, hard
-        stop at {activeLimits.hard}.
-      </p>
+      <p class="muted">{Math.floor(minutes)} min elapsed</p>
       <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={doStopClock}>
         <StopIcon /> End game
       </button>
@@ -422,7 +416,7 @@
          locked for the rest of the game (P-1503, P-1527). -->
     <h3 class="sub">Scoring settings (minutes)</h3>
     {#if limitsLocked}
-      <p class="muted tiny"><LockIcon /> Locked — scoring settings can't change once the game starts.</p>
+      <p class="muted tiny"><LockIcon /> Scoring settings locked.</p>
     {/if}
     <div class="two-col">
       <label class="limit-field">
@@ -453,16 +447,13 @@
   {#if !clockError && gameStart != null}
     <div class="card">
       <h3 class="sub">Results</h3>
-      <p class="muted tiny">Download the full game as JSON. An ended game must be exported before it can be reset.</p>
+      <p class="muted tiny">Export JSON before resetting an ended game.</p>
       <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doExport}>
         Export results
       </button>
     </div>
     <div class="card reset-card">
       <h3 class="sub">New game</h3>
-      <p class="muted tiny">
-        Starting over? Reset the clock to “not started” — time limits unlock for the fresh game.
-      </p>
       <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={openReset}>
         <ResetIcon /> Reset for a new game…
       </button>

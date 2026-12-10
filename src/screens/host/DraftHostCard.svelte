@@ -32,11 +32,12 @@
   })
   const turnOpen = $derived(Boolean(started && !complete && picking && turn && turn.turn_seq !== blockedTurn))
   const summary = $derived.by(() => {
-    if (!store.loaded) return 'Loading the draft…'
-    if (!board || !turn) return store.phase ? `The draft is not open yet (phase: ${store.phase}).` : 'No draft yet.'
-    if (!started) return `Not started: ${waiting} waiting, ${board.teams.length} teams.`
+    if (!store.loaded) return 'Loading draft…'
+    if (!board || !turn) return 'No draft yet.'
+    if (!started) return `${waiting} waiting · ${board.teams.length} teams`
     if (complete) return 'Draft complete.'
-    return `${picking ? teamName(picking) : 'No team'} is picking${captain ? ` — ${captain.name}` : ''}. Pick ${turn.current_pick_index + 1}.`
+    if (!picking) return 'Draft paused.'
+    return `${teamName(picking)}${captain ? ` · ${captain.name}` : ''} · Pick ${turn.current_pick_index + 1}`
   })
 
   let busy = $state(false)

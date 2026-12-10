@@ -265,7 +265,7 @@
   <div class="card">
     <h3 class="sub">Player voting</h3>
     {#if voteBonuses.length === 0}
-      <p class="muted">No vote bonuses yet — add one above.</p>
+      <p class="muted">No vote bonuses yet.</p>
     {:else}
       {#each voteBonuses as b (b.id)}
         <div class="bonus-row">
@@ -321,7 +321,7 @@
 
   <div class="card">
     <h3 class="sub">Proxy vote</h3>
-    <p class="muted tiny">Cast a vote for someone not using the app.</p>
+    <p class="muted tiny">Vote for someone without the app.</p>
     <label class="select-field">
       <span>Bonus for proxy vote</span>
       <select bind:value={proxyBonusId}>

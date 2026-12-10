@@ -149,7 +149,7 @@
   }
 
   function identitySaved() {
-    notice = 'Team saved. Everyone sees the new look.'
+    notice = 'New look saved.'
     actionError = null
     void load()
   }
@@ -199,10 +199,10 @@
             {standing.approved} approved {standing.approved === 1 ? 'submission' : 'submissions'}
           </p>
           {#if standing.latePenalty > 0}
-            <p class="late-line">−{standing.latePenalty} late-return penalty — get back to the start!</p>
+            <p class="late-line">−{standing.latePenalty} late penalty · Head back!</p>
           {/if}
         {:else}
-          <p class="muted">Standings appear once the scoreboard has data.</p>
+          <p class="muted">No standings yet.</p>
         {/if}
       </div>
       <button class="btn btn-secondary" type="button" onclick={onstandings}>Full scoreboard</button>
@@ -211,7 +211,6 @@
     {#if isCaptain}
       <section class="card" aria-labelledby="identity-heading">
         <h2 id="identity-heading">Team identity</h2>
-        <p class="muted tiny">Name, mascot, and color show on the scoreboard, feed, and map.</p>
         <TeamIdentityForm supabase={supabase} team={team} captainPersonId={personId} onsaved={identitySaved} />
       </section>
     {/if}
@@ -242,9 +241,9 @@
       <section class="card" aria-labelledby="agents-heading">
         <h2 id="agents-heading">Free agents</h2>
         {#if !draftComplete}
-          <p class="muted">Free agents can join your team once the draft is complete.</p>
+          <p class="muted">Waiting for the draft.</p>
         {:else if freeAgents.length === 0}
-          <p class="muted">Nobody is waiting for a team right now.</p>
+          <p class="muted">No free agents yet.</p>
         {:else}
           <ul class="agents">
             {#each freeAgents as agent (agent.id)}
@@ -262,7 +261,7 @@
             {/each}
           </ul>
           {#if full}
-            <p class="muted tiny">Your team is full. Free agents can join once a seat opens.</p>
+            <p class="muted tiny">Your team is full.</p>
           {/if}
         {/if}
       </section>
