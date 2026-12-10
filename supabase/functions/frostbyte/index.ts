@@ -352,7 +352,7 @@ Deno.serve(async (req) => {
   try {
     const { data: gs, error: gsErr } = await admin
       .from('game_state')
-      .select('game_start, ended_at, soft_limit_minutes, hard_limit_minutes')
+      .select('game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty')
       .eq('id', 1)
       .maybeSingle()
     if (gsErr) return fail(gsErr.message, 400)

@@ -4,6 +4,8 @@
 // the approved return). Run via scripts/run-tests.mjs.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   decayedPoints,
   teamLatePenalty,
@@ -161,6 +163,33 @@ test('limitsFromRow: invalid values fall back to the whole default set', () => {
     limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90, max_penalty: 1001 }),
     DEFAULT_LIMITS,
   )
+})
+
+test('frostbyte reads max_penalty and scores with the shared limits helper', () => {
+  // Static guard: the narrator's game_state select must include the column,
+  // and its standings must come from the shared mapping (a 0 must survive).
+  const src = readFileSync(
+    join(import.meta.env.TEST_REPO_ROOT, 'supabase/functions/frostbyte/index.ts'), 'utf8')
+  assert.match(src, /\.select\(\s*'[^']*max_penalty[^']*'\s*\)/)
+  assert.match(src, /limits: limitsFromRow\(gs\)/)
+})
+
+test('frostbyte parity: a row with maxPenalty 0 scores like explicit limits', () => {
+  const rowLimits = limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90, max_penalty: 0 })
+  const explicit = { soft: 60, hard: 90, maxPenalty: 0 }
+  const tasks = [task('t1', 50), task('ret', 10, { is_return: true })]
+  const subs = [submission('s1', 't1', 'a', 70)]
+  const at = START + 120 * MIN
+  const viaRow = computeScoreboard({
+    teams: [team('a'), team('b')], tasks, submissions: subs,
+    bonuses: [], bonusAwards: [], gameStart: START, endedAt: null, limits: rowLimits, now: at,
+  })
+  const viaExplicit = computeScoreboard({
+    teams: [team('a'), team('b')], tasks, submissions: subs,
+    bonuses: [], bonusAwards: [], gameStart: START, endedAt: null, limits: explicit, now: at,
+  })
+  assert.deepEqual(viaRow.scores, viaExplicit.scores)
+  assert.equal(viaRow.scores.find((s) => s.teamId === 'a')!.latePenalty, 0)
 })
 
 // --- Scoreboard wiring ------------------------------------------------------
