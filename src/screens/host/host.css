@@ -262,6 +262,10 @@
   min-width: 0;
 }
 
+.host-panel .form-action {
+  margin-block-start: 0.75rem;
+}
+
 .host-panel .sub {
   font-size: 0.8rem;
   text-transform: uppercase;

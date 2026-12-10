@@ -314,7 +314,7 @@
         {/each}
       </select>
     </label>
-    <button class="btn btn-sm btn-primary" type="button" disabled={ctx.busy || !awardReady} onclick={doAward}>
+    <button class="btn btn-sm btn-primary form-action" type="button" disabled={ctx.busy || !awardReady} onclick={doAward}>
       Award
     </button>
   </div>
