@@ -75,6 +75,9 @@ interface TaskDef {
   points: number
   lat: number | null
   lng: number | null
+  /** P-1527 task roles. `null` = omitted (keep the existing row's value). */
+  is_return: boolean | null
+  first_team: boolean | null
 }
 
 // Shared shape for create-task and the replace-tasks bulk action — same task
@@ -95,6 +98,18 @@ function validateTaskDef(raw: unknown): { def?: TaskDef; error?: string } {
   }
   if (t.lat != null && !isNum(t.lat, -90, 90)) return { error: 'lat must be between -90 and 90' }
   if (t.lng != null && !isNum(t.lng, -180, 180)) return { error: 'lng must be between -180 and 180' }
+  // P-1527: the flags are part of the task shape (bulk replace carries them).
+  // An absent flag is null = "keep the existing value" in replace-tasks and
+  // defaults to false on create. A task cannot be both.
+  if (t.is_return != null && typeof t.is_return !== 'boolean') {
+    return { error: 'is_return must be a boolean' }
+  }
+  if (t.first_team != null && typeof t.first_team !== 'boolean') {
+    return { error: 'first_team must be a boolean' }
+  }
+  if (t.is_return === true && t.first_team === true) {
+    return { error: 'a task cannot be both the return task and a first-mover task' }
+  }
   return {
     def: {
       title: (t.title as string).trim(),
@@ -104,6 +119,8 @@ function validateTaskDef(raw: unknown): { def?: TaskDef; error?: string } {
       points: t.points as number,
       lat: (t.lat as number) ?? null,
       lng: (t.lng as number) ?? null,
+      is_return: typeof t.is_return === 'boolean' ? t.is_return : null,
+      first_team: typeof t.first_team === 'boolean' ? t.first_team : null,
     },
   }
 }
@@ -368,6 +385,24 @@ Deno.serve(async (req) => {
         if (!isUuid(submissionId)) return fail('submissionId must be a uuid')
         // C5: flagging is only meaningful for approved submissions — a
         // host-rejected submission stays rejected.
+        // P-1527 M2: players cannot flag the return task. Its submission is
+        // the penalty clock, so a self-serve flag would pause the penalty
+        // until review; return questions go to the host's review surface.
+        const { data: sub } = await admin
+          .from('submissions')
+          .select('id, task_id')
+          .eq('id', submissionId)
+          .eq('status', 'approved')
+          .maybeSingle()
+        if (!sub) return fail('Only approved submissions can be flagged', 409)
+        const { data: task } = await admin
+          .from('tasks')
+          .select('is_return')
+          .eq('id', sub.task_id)
+          .maybeSingle()
+        if (task?.is_return) {
+          return fail('The return-to-start task is reviewed by the host — it cannot be player-flagged', 409)
+        }
         const { data, error } = await admin
           .from('submissions')
           .update({ status: 'flagged' })
@@ -507,13 +542,17 @@ Deno.serve(async (req) => {
       }
 
       case 'clock-start': {
-        // One-way: refuses when a clock already exists unless force restarts.
-        // M21: a restart gets a fresh narrator-claim namespace via the
-        // game_start column on narrator_posts, so old claims never collide.
+        // Legacy marker-less start (kept for scripted/non-panel callers).
+        // Restarts are REFUSED here: a restart is a new game that wipes the
+        // previous records (P-1527 H1), and only `scoring-start` carries the
+        // start marker and runs that atomic wipe. A force restart through this
+        // action would start a game on top of the old scoreboard.
         // P-1503: optional limits are applied in the SAME update as the fresh
-        // game_start — a restart (or first start) can carry new limits; the
-        // DB trigger only allows that because game_start itself changes.
+        // game_start; the DB trigger allows that because game_start changes.
         const force = (body as { force?: unknown }).force === true
+        if (force) {
+          return fail('Restart through scoring-start — a restart starts a clean game and wipes the previous one', 409)
+        }
         const now = new Date().toISOString()
         const { softLimitMinutes, hardLimitMinutes } = body as {
           softLimitMinutes?: unknown
@@ -530,18 +569,19 @@ Deno.serve(async (req) => {
           patch.soft_limit_minutes = softLimitMinutes
           patch.hard_limit_minutes = hardLimitMinutes
         }
-        const q = admin.from('game_state').update(patch).eq('id', 1)
-        const { data, error } = await (force
-          ? q.not('ended_at', 'is', null)
-          : q.is('game_start', null)
-        ).select('id, soft_limit_minutes, hard_limit_minutes')
+        const { data, error } = await admin
+          .from('game_state')
+          .update(patch)
+          .eq('id', 1)
+          .is('game_start', null)
+          .select('id, soft_limit_minutes, hard_limit_minutes')
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Clock state changed — refresh before starting', 409)
         return json({
           ok: true,
           action: 'clock-start',
           game_start: now,
-          restarted: force,
+          restarted: false,
           soft_limit_minutes: data?.[0]?.soft_limit_minutes,
           hard_limit_minutes: data?.[0]?.hard_limit_minutes,
         })
@@ -1051,7 +1091,15 @@ Deno.serve(async (req) => {
           .eq('name', check.def.category)
           .maybeSingle()
         if (!cat) return fail(`Unknown category “${check.def.category}” — add it first`, 400)
-        const { data, error } = await admin.from('tasks').insert(check.def).select('id').single()
+        const { data, error } = await admin
+          .from('tasks')
+          .insert({
+            ...check.def,
+            is_return: check.def.is_return ?? false,
+            first_team: check.def.first_team ?? false,
+          })
+          .select('id')
+          .single()
         if (error) return fail(error.message, 400)
         return json({ ok: true, action: 'create-task', taskId: data!.id })
       }
@@ -1158,19 +1206,24 @@ Deno.serve(async (req) => {
         const payloadByTitle = new Map(defs.map((d) => [d.title, d]))
         const { data: existing } = await admin
           .from('tasks')
-          .select('id, title, description, category, difficulty, points, lat, lng, submissions (id)')
+          .select('id, title, description, category, difficulty, points, lat, lng, is_return, first_team, submissions (id)')
         for (const t of existing ?? []) {
           const subCount = (t as { submissions?: { id: string }[] }).submissions?.length ?? 0
           if (subCount === 0) continue
           const def = payloadByTitle.get(t.title)
           if (!def) return fail(`Task “${t.title}” has submissions and cannot be deleted`, 409)
+          // P-1527 C1: an omitted flag means "keep the row's value", so a
+          // legacy payload does not look like a change (the SQL function uses
+          // the same coalesce).
           if (
             def.description !== t.description ||
             def.category !== t.category ||
             def.difficulty !== t.difficulty ||
             def.points !== t.points ||
             def.lat !== (t.lat === null ? null : Number(t.lat)) ||
-            def.lng !== (t.lng === null ? null : Number(t.lng))
+            def.lng !== (t.lng === null ? null : Number(t.lng)) ||
+            (def.is_return ?? (t.is_return === true)) !== (t.is_return === true) ||
+            (def.first_team ?? (t.first_team === true)) !== (t.first_team === true)
           ) {
             return fail(`Task “${t.title}” has submissions and cannot be modified`, 409)
           }
@@ -1185,6 +1238,8 @@ Deno.serve(async (req) => {
             points: d.points,
             lat: d.lat,
             lng: d.lng,
+            is_return: d.is_return,
+            first_team: d.first_team,
           })),
         })
         if (error) return fail(error.message, 400)
@@ -1404,6 +1459,10 @@ Deno.serve(async (req) => {
       // -------------------------------------------------------------
       case 'scoring-start': {
         const force = (body as { force?: unknown }).force === true
+        // P-1527 H1: a restart is a NEW game. The export guard applies unless
+        // the host explicitly bypasses it (distinct from `force`, which only
+        // says "this is a restart").
+        const bypassExportGuard = (body as { bypassExportGuard?: unknown }).bypassExportGuard === true
         const now = new Date().toISOString()
         const { softLimitMinutes, hardLimitMinutes, maxPenalty, startLat, startLng, startAccuracy } =
           body as {
@@ -1441,18 +1500,42 @@ Deno.serve(async (req) => {
           if ((maxPenalty as number) > 1000) return fail('maxPenalty capped at 1000')
           patch.max_penalty = maxPenalty
         }
-        const q = admin.from('game_state').update(patch).eq('id', 1)
-        const { data, error } = await (force
-          ? q.not('ended_at', 'is', null)
-          : q.is('game_start', null)
-        ).select('id, soft_limit_minutes, hard_limit_minutes, max_penalty, start_lat, start_lng, start_accuracy')
+        if (force) {
+          // Restart = wipe (owner decision): guard + destructive wipe + fresh
+          // clock and marker in ONE transaction, so an upload can never land
+          // between the old game's records and the new one.
+          const { data, error } = await admin.rpc('host_game_restart', {
+            p_force: bypassExportGuard,
+            p_start_lat: startLat as number,
+            p_start_lng: startLng as number,
+            p_start_accuracy: startAccuracy != null ? (startAccuracy as number) : null,
+            p_soft: (softLimitMinutes as number | undefined) ?? null,
+            p_hard: (hardLimitMinutes as number | undefined) ?? null,
+            p_max_penalty: (maxPenalty as number | undefined) ?? null,
+          })
+          if (error) {
+            if (error.code === 'P17IX') {
+              return json({ ok: false, error: error.message, code: 'results_not_exported' }, 409)
+            }
+            if (error.code === 'P17XR') return fail(error.message, 409)
+            return fail(error.message, 400)
+          }
+          return json({ ok: true, action: 'scoring-start', restarted: true, wiped: true, ...(data as object) })
+        }
+        const { data, error } = await admin
+          .from('game_state')
+          .update(patch)
+          .eq('id', 1)
+          .is('game_start', null)
+          .select('id, soft_limit_minutes, hard_limit_minutes, max_penalty, start_lat, start_lng, start_accuracy')
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Clock state changed — refresh before starting', 409)
         return json({
           ok: true,
           action: 'scoring-start',
           game_start: now,
-          restarted: force,
+          restarted: false,
+          wiped: false,
           soft_limit_minutes: data?.[0]?.soft_limit_minutes,
           hard_limit_minutes: data?.[0]?.hard_limit_minutes,
           max_penalty: data?.[0]?.max_penalty,
@@ -1514,8 +1597,18 @@ Deno.serve(async (req) => {
         const update: Record<string, unknown> = {}
         if (isReturn != null) update.is_return = isReturn
         if (firstTeamFlag != null) update.first_team = firstTeamFlag
-        const { data: task } = await admin.from('tasks').select('id').eq('id', taskId!).maybeSingle()
+        const { data: task } = await admin
+          .from('tasks')
+          .select('id, is_return, first_team')
+          .eq('id', taskId!)
+          .maybeSingle()
         if (!task) return fail('Task not found', 404)
+        // L8: the roles are mutually exclusive (DB constraint backstops this).
+        const nextReturn = isReturn != null ? isReturn === true : task.is_return === true
+        const nextFirst = firstTeamFlag != null ? firstTeamFlag === true : task.first_team === true
+        if (nextReturn && nextFirst) {
+          return fail('A task cannot be both the return task and a first-mover task', 409)
+        }
         const { data: frozen } = await admin
           .from('submissions')
           .select('id')

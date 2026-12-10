@@ -55,6 +55,11 @@ let onboardingPhase = 'idle'
 
 // Whether the mock reports a live game clock (locks team mutations).
 let onboardingClockRunning = false
+// P-1527 restart: the RPC error to surface (P17IX guard matrix) and ids.
+let restartError: { message: string; code: string } | null = null
+const RETURN_TASK_ID = '44444444-4444-4444-4444-444444444444'
+const RETURN_SUB_ID = '55555555-5555-5555-5555-555555555555'
+const OTHER_SUB_ID = '66666666-6666-6666-6666-666666666666'
 let shrinkArtifact: 'submissions' | 'bonus_awards' | null = null
 
 function json(v: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -79,6 +84,14 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/rpc/rename_person') {
     record('rename_person', req.body ? await req.json() : null)
     return new Response(null, { status: 204 })
+  }
+  if (url.pathname === '/rest/v1/rpc/host_game_restart') {
+    record('host_game_restart', req.body ? await req.json() : null)
+    if (restartError) return json(restartError, 400)
+    return json({
+      game_start: '2026-12-24T12:05:00Z', soft_limit_minutes: 45, hard_limit_minutes: 75,
+      max_penalty: 25, start_lat: 32.78, start_lng: -96.8, start_accuracy: 8,
+    })
   }
   if (url.pathname === '/rest/v1/rpc/host_clock_reset') {
     record('host_clock_reset', req.body ? await req.json() : null)
@@ -229,6 +242,22 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/people' && ['PATCH', 'DELETE'].includes(req.method)) {
     if (draftError) return json(draftError, 400)
     return json([{ id: UUID, small_team: true }])
+  }
+  if (url.pathname === '/rest/v1/tasks' && req.method === 'GET' && url.searchParams.has('id')) {
+    const id = url.searchParams.get('id')?.replace(/^eq\./, '') ?? UUID
+    const row = { id, is_return: id === RETURN_TASK_ID, first_team: false }
+    return (req.headers.get('accept') ?? '').includes('vnd.pgrst.object') ? json(row) : json([row])
+  }
+  if (url.pathname === '/rest/v1/submissions' && req.method === 'GET' && url.searchParams.has('id')) {
+    const id = url.searchParams.get('id')?.replace(/^eq\./, '') ?? OTHER_SUB_ID
+    const row = {
+      id, task_id: id === RETURN_SUB_ID ? RETURN_TASK_ID : UUID, status: 'approved',
+    }
+    return (req.headers.get('accept') ?? '').includes('vnd.pgrst.object') ? json(row) : json([row])
+  }
+  if (url.pathname === '/rest/v1/submissions' && req.method === 'PATCH') {
+    const id = url.searchParams.get('id')?.replace(/^eq\./, '')
+    return json(id === RETURN_SUB_ID ? [] : [{ id }])
   }
   if (['/rest/v1/submissions', '/rest/v1/bonus_votes'].includes(url.pathname)) return json([])
   return json({ message: `unexpected mock path ${url.pathname}` }, 500)
@@ -1287,6 +1316,67 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     const badType = await post(JSON.stringify({ action: 'set-task-flags', taskId: UUID, firstTeam: 'yes' }), host)
     eq(badType.status, 400)
     ok(String(badType.body.error).includes('firstTeam'))
+  })
+
+  await t.step('set-task-flags refuses a task that would be both roles', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'set-task-flags', taskId: UUID, isReturn: true, firstTeam: true,
+    }), host)
+    eq(status, 409)
+    ok(String(body.error).includes('cannot be both'))
+  })
+
+  await t.step('flag: an ordinary submission is player-flaggable', async () => {
+    const { status, body } = await post(JSON.stringify({ action: 'flag', submissionId: OTHER_SUB_ID }))
+    eq(status, 200)
+    eq(body.status, 'flagged')
+  })
+
+  await t.step('flag: the return task cannot be player-flagged (penalty clock)', async () => {
+    const { status, body } = await post(JSON.stringify({ action: 'flag', submissionId: RETURN_SUB_ID }))
+    eq(status, 409)
+    ok(String(body.error).includes('cannot be player-flagged'))
+  })
+
+  await t.step('clock-start force restart is refused (restart = wipe)', async () => {
+    const { status, body } = await post(JSON.stringify({ action: 'clock-start', force: true }), host)
+    eq(status, 409)
+    ok(String(body.error).includes('scoring-start'))
+  })
+
+  await t.step('scoring-start restart maps the export guard to 409', async () => {
+    captured.length = 0
+    restartError = { message: 'Results were not exported after the game ended — export first, or restart with force', code: 'P17IX' }
+    try {
+      const { status, body } = await post(JSON.stringify({
+        action: 'scoring-start', force: true, startLat: 32.78, startLng: -96.8,
+      }), host)
+      eq(status, 409)
+      eq(body.code, 'results_not_exported')
+      ok(String(body.error).includes('export first'))
+      const call = captured.find((c) => c.kind === 'host_game_restart')
+      ok(call != null)
+      eq((call.body as { p_force: boolean }).p_force, false)
+    } finally {
+      restartError = null
+    }
+  })
+
+  await t.step('scoring-start restart with the explicit bypass wipes through the RPC', async () => {
+    captured.length = 0
+    const { status, body } = await post(JSON.stringify({
+      action: 'scoring-start', force: true, bypassExportGuard: true,
+      startLat: 32.7801, startLng: -96.8001, startAccuracy: 9,
+      softLimitMinutes: 45, hardLimitMinutes: 75, maxPenalty: 25,
+    }), host)
+    eq(status, 200)
+    eq(body.wiped, true)
+    const call = captured.find((c) => c.kind === 'host_game_restart')
+    ok(call != null)
+    deq(call.body, {
+      p_force: true, p_start_lat: 32.7801, p_start_lng: -96.8001,
+      p_start_accuracy: 9, p_soft: 45, p_hard: 75, p_max_penalty: 25,
+    })
   })
 })
 

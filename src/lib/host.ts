@@ -195,28 +195,18 @@ export async function renameTeam(supabase: Supabase, teamId: string, name: strin
   await invoke(supabase, 'rename-team', { teamId, name })
 }
 
-export async function startGameClock(
-  supabase: Supabase,
-  force = false,
-  limits?: { soft: number; hard: number },
-): Promise<void> {
-  await invoke(supabase, 'clock-start', {
-    force,
-    ...(limits ? { softLimitMinutes: limits.soft, hardLimitMinutes: limits.hard } : {}),
-  })
-}
-
 export async function stopGameClock(supabase: Supabase): Promise<void> {
   await invoke(supabase, 'clock-stop', {})
 }
 
 // New game (issue #6): clears the game clock back to "not started" —
-// game_start/ended_at null — so time limits unlock and the next clock-start
-// begins a fresh game. wipe=true also deletes per-game scoring data
-// (submissions, votes, awards, narrator posts) for a clean scoreboard;
-// teams/roster/tasks/bonuses are setup data and are never touched. The
-// P-1526 export guard refuses an ended, unexported game unless force=true
-// (pending evidence reservations are invalidated either way).
+// game_start/ended_at null — so time limits unlock and the next start begins
+// a fresh game. wipe=true deletes per-game scoring data (submissions, votes,
+// awards, narrator posts) for a clean scoreboard; teams/roster/tasks/bonuses
+// are setup data and are never touched. The P-1526 export guard refuses an
+// ended, unexported game unless force=true (pending evidence reservations are
+// invalidated either way). A RESTART (scoring-start with a live marker) runs
+// the same wipe in one transaction — see startGameClockWithMarker.
 export async function resetGame(supabase: Supabase, wipe = false, force = false): Promise<void> {
   await invoke(supabase, 'clock-reset', { wipe, force })
 }
@@ -236,8 +226,9 @@ export interface GameLimits {
 }
 
 // Host-configurable time limits. Editable pre-game only (409 once the clock
-// starts); to change them mid-cycle, restart via clock-start, which carries
-// the new limits atomically with the fresh game_start.
+// starts); to change them mid-cycle, restart via scoring-start, which carries
+// the new settings atomically with the fresh game_start and wipes the
+// previous game's records.
 export async function setLimits(supabase: Supabase, soft: number, hard: number): Promise<void> {
   await invoke(supabase, 'set-limits', { softLimitMinutes: soft, hardLimitMinutes: hard })
 }
@@ -386,6 +377,9 @@ export interface TaskInput {
   points: number
   lat?: number | null
   lng?: number | null
+  /** P-1527 task roles (snake_case = the server payload shape). */
+  is_return?: boolean
+  first_team?: boolean
 }
 
 export async function createTask(supabase: Supabase, input: TaskInput): Promise<string> {
@@ -421,7 +415,7 @@ export async function replaceTasks(supabase: Supabase, tasks: TaskInput[]): Prom
 // captured at clock start (the host phone's position), scoring settings
 // carry maxPenalty alongside the pre-game locked limits, and the
 // is_return / first_team task flags ride their own action (create-task
-// and update-task predate the flags and stay untouched).
+// accepts them in its task shape; update-task keeps its separate patch).
 // -------------------------------------------------------------------------
 
 export interface StartMarkerInput {
@@ -433,15 +427,26 @@ export interface StartMarkerInput {
 // Clock start WITH the start marker (P-1527): the caller captures the
 // host phone's lowest-effort position BEFORE calling; a failed capture
 // never reaches here (the host UI blocks the start instead). Optional
-// limits + maxPenalty apply atomically with the fresh game_start, the
-// same restart-carry rule as clock-start set-limits. Server contract:
-// host-op action `scoring-start`.
+// limits + maxPenalty apply atomically with the fresh game_start.
+//
+// A restart (force=true) is a NEW game: the server wipes the previous
+// game's records in the same transaction (H1 owner decision). The P-1526
+// export guard refuses an ended, unexported game with `results_not_exported`
+// unless the host explicitly bypasses it (bypassExportGuard), which the UI
+// only offers after showing the loss. Server contract: `scoring-start`.
 export async function startGameClockWithMarker(
   supabase: Supabase,
-  input: { force?: boolean; limits?: { soft: number; hard: number }; maxPenalty?: number; marker: StartMarkerInput },
+  input: {
+    force?: boolean
+    bypassExportGuard?: boolean
+    limits?: { soft: number; hard: number }
+    maxPenalty?: number
+    marker: StartMarkerInput
+  },
 ): Promise<void> {
   await invoke(supabase, 'scoring-start', {
     force: input.force === true,
+    ...(input.bypassExportGuard ? { bypassExportGuard: true } : {}),
     ...(input.limits ? { softLimitMinutes: input.limits.soft, hardLimitMinutes: input.limits.hard } : {}),
     ...(input.maxPenalty != null ? { maxPenalty: input.maxPenalty } : {}),
     startLat: input.marker.lat,
