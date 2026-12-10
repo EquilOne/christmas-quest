@@ -317,4 +317,7 @@ psqlq -c "select p1517_assert(not exists (select 1 from public.draft_pool)
 
 psqlq -f tests/team-identity.sql
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents)"
+# P-1512: map realtime publication.
+psqlq -f tests/map.sql >/dev/null
+
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication)"

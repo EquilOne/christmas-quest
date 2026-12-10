@@ -1,5 +1,5 @@
 import type { Supabase } from './supabase'
-import type { TeamRow, SubmissionRow } from './config'
+import type { TaskRow, TeamRow, SubmissionRow } from './config'
 import { colorHex, colorName } from './config'
 import { pagedTable } from './paged'
 
@@ -7,17 +7,20 @@ import { pagedTable } from './paged'
 // predetermined locations on the map.
 export interface MapSnapshot {
   teams: TeamRow[]
+  tasks: TaskRow[]
   submissions: SubmissionRow[]
 }
 
 export async function fetchMapSnapshot(sb: Supabase): Promise<MapSnapshot | null> {
-  const [teams, subs] = await Promise.all([
+  const [teams, tasks, subs] = await Promise.all([
     pagedTable<TeamRow>(sb, 'teams'),
+    pagedTable<TaskRow>(sb, 'tasks'),
     pagedTable<SubmissionRow>(sb, 'submissions'),
   ])
-  if (teams.error || subs.error) return null
+  if (teams.error || tasks.error || subs.error) return null
   return {
     teams: teams.data ?? [],
+    tasks: tasks.data ?? [],
     submissions: subs.data ?? [],
   }
 }
@@ -33,6 +36,69 @@ export function asCoord(v: string | number | null | undefined): number | null {
 // don't count as check-ins (status stays display-only — still no geo-fence).
 function isCheckIn(s: SubmissionRow): boolean {
   return s.status === 'approved' || s.status === 'flagged'
+}
+
+export function escapeHtml(s: string): string {
+  return s
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+export function teamInitial(team: TeamRow | undefined): string {
+  if (!team) return '?'
+  const name = team.name?.trim()
+  const label = name || colorName({ color: team.color }).replace(/^Team\s+/, '')
+  return label.match(/\p{L}/u)?.[0].toUpperCase() ?? '?'
+}
+
+export interface CheckIn {
+  id: string
+  lat: number
+  lng: number
+  createdAt: string
+  flagged: boolean
+  personName: string
+  taskTitle: string
+  category: string
+  teamName: string
+  teamHex: string
+  teamInitial: string
+}
+
+export function buildCheckIns(snap: MapSnapshot): CheckIn[] {
+  const teamById = new Map(snap.teams.map((t) => [t.id, t]))
+  const taskById = new Map(snap.tasks.map((t) => [t.id, t]))
+  const out: CheckIn[] = []
+  for (const s of snap.submissions) {
+    if (!isCheckIn(s)) continue
+    const lat = asCoord(s.lat)
+    const lng = asCoord(s.lng)
+    if (lat === null || lng === null) continue
+    const team = teamById.get(s.team_id)
+    const task = taskById.get(s.task_id)
+    out.push({
+      id: s.id,
+      lat,
+      lng,
+      createdAt: s.created_at,
+      flagged: s.status === 'flagged',
+      personName: s.person_name,
+      taskTitle: task?.title ?? 'Task',
+      category: task?.category ?? '',
+      teamName: colorName(team ?? {}),
+      teamHex: colorHex(team ?? {}),
+      teamInitial: teamInitial(team),
+    })
+  }
+  return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+}
+
+export function pillMarkup(c: CheckIn): string {
+  const label = `${c.teamName}: ${c.taskTitle}${c.flagged ? ' (flagged)' : ''}`
+  return `<button type="button" class="map-pill${c.flagged ? ' is-flagged' : ''}" data-check-in="${escapeHtml(c.id)}" aria-expanded="false" aria-label="${escapeHtml(label)}" style="--team:${escapeHtml(c.teamHex)}"><span class="map-pill-icon" data-pill-icon aria-hidden="true"></span><span class="map-pill-team" aria-hidden="true">${escapeHtml(c.teamInitial)}</span></button>`
 }
 
 export interface TeamPath {
@@ -81,8 +147,8 @@ export interface MapRealtimeHandlers {
 
 // Realtime for the map screen — mirrors feed.ts's subscribe approach: single
 // channel over the supabase_realtime publication, resync after reconnect so
-// check-ins missed while offline aren't lost. Submissions and team identity
-// (name, color) only: tasks are static during the game. Returns an unsubscribe fn.
+// check-ins missed while offline aren't lost. Teams and tasks label the pills,
+// so they resync the map too. Returns an unsubscribe fn.
 export function subscribeMap(sb: Supabase, h: MapRealtimeHandlers): () => void {
   let connected = false
 
@@ -93,11 +159,8 @@ export function subscribeMap(sb: Supabase, h: MapRealtimeHandlers): () => void {
       { event: '*', schema: 'public', table: 'submissions' },
       h.onResync,
     )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'teams' },
-      h.onResync,
-    )
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'teams' }, h.onResync)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, h.onResync)
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         if (!connected) {
