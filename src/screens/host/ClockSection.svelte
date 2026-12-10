@@ -1,8 +1,9 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
-  import { startGameClock, stopGameClock, setLimits, resetGame, HostOpError } from '../../lib/host'
+  import { startGameClock, stopGameClock, setLimits, resetGame, exportResults, HostOpError } from '../../lib/host'
   import { DEFAULT_LIMITS } from '../../lib/game'
+  import { downloadResults } from '../../lib/results'
   import ClockDarkIcon from '../../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../../lib/icons/ClockLightIcon.svelte'
   import FinishFlagDarkIcon from '../../lib/icons/FinishFlagDarkIcon.svelte'
@@ -210,10 +211,12 @@
   let resetDialog = $state<HTMLDialogElement | null>(null)
   let resetWipe = $state(false)
   let resetGuarded = $state(false)
+  let exportError = $state<string | null>(null)
 
   function openReset() {
     resetWipe = false
     resetGuarded = false
+    exportError = null
     resetDialog?.showModal()
   }
 
@@ -222,6 +225,31 @@
     // the next open starts clean.
     resetWipe = false
     resetGuarded = false
+    exportError = null
+  }
+
+  async function exportAndDownload(): Promise<void> {
+    const doc = await exportResults(supabase)
+    const name = downloadResults(doc)
+    resetGuarded = false
+    done(
+      doc.scoreboard
+        ? `Results saved to ${name}.`
+        : `Results saved to ${name}, but the standings could not be computed.`,
+    )
+  }
+
+  const doExport = wrapOp(exportAndDownload)
+
+  function exportFromDialog() {
+    exportError = null
+    void wrap(async () => {
+      try {
+        await exportAndDownload()
+      } catch (e) {
+        exportError = e instanceof HostOpError || e instanceof Error ? e.message : 'Export failed.'
+      }
+    })()
   }
 
   function runReset(force: boolean) {
@@ -326,6 +354,13 @@
   </div>
 
   {#if !clockError && gameStart != null}
+    <div class="card">
+      <h3 class="sub">Results</h3>
+      <p class="muted tiny">Download the full game as JSON. An ended game must be exported before it can be reset.</p>
+      <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doExport}>
+        Export results
+      </button>
+    </div>
     <div class="card reset-card">
       <h3 class="sub">New game</h3>
       <p class="muted tiny">
@@ -357,12 +392,16 @@
       the unexported results.
     </p>
   {/if}
+  {#if exportError}<p class="error-box">{exportError}</p>{/if}
   <div class="dialog-actions">
     <!-- svelte-ignore a11y_autofocus -->
     <button class="btn btn-sm btn-secondary" type="button" autofocus onclick={() => resetDialog?.close()}>
       Cancel
     </button>
     {#if resetGuarded}
+      <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={exportFromDialog}>
+        Export results
+      </button>
       <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={() => runReset(true)}>
         Reset anyway (force)
       </button>

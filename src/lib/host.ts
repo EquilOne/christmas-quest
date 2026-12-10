@@ -1,4 +1,5 @@
 import type { Supabase } from './supabase'
+import type { ResultsExport } from './results'
 
 // Host ops all go through the `host-op` Edge Function, which holds the
 // service-role key. The client authenticates with a shared host code sent in a
@@ -218,6 +219,11 @@ export async function stopGameClock(supabase: Supabase): Promise<void> {
 // (pending evidence reservations are invalidated either way).
 export async function resetGame(supabase: Supabase, wipe = false, force = false): Promise<void> {
   await invoke(supabase, 'clock-reset', { wipe, force })
+}
+
+export async function exportResults(supabase: Supabase): Promise<ResultsExport> {
+  const res = await invoke<HostOpResponse & { results: ResultsExport }>(supabase, 'export-results', {})
+  return res.results
 }
 
 export interface GameLimits {
