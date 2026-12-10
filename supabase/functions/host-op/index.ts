@@ -311,6 +311,8 @@ Deno.serve(async (req) => {
       body.action === 'cast-vote' || body.action === 'submit-bug-report' ||
       body.action === 'trivia-questions' || body.action === 'submit-trivia' ||
       body.action === 'respond-captain-offer' || body.action === 'draft-pick' ||
+      body.action === 'toggle-like' || body.action === 'add-comment' ||
+      body.action === 'delete-comment' ||
       (captainOrHost && presentedCode === '')
     const requiresHostCode = !isPlayerAction
     if (requiresHostCode) {
@@ -944,22 +946,24 @@ Deno.serve(async (req) => {
       case 'delete-person': {
         const { personId } = body as { personId?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
-        // Artifacts (submissions, ballots) reference the person without a
-        // cascade — the FK is the guarantee, this is the clean 409. The
-        // pre-check narrows the message; a 23503 from a concurrent insert
-        // (artifact landed between check and delete) maps to the same 409,
-        // and a vanished person is a 404, not a silent success.
-        const [{ data: subs }, { data: votes }] = await Promise.all([
+        // Artifacts (submissions, ballots, likes, comments) reference the
+        // person without a cascade — the FK is the guarantee, this is the
+        // clean 409. The pre-check narrows the message; a 23503 from a
+        // concurrent insert (artifact landed between check and delete) maps to
+        // the same 409, and a vanished person is a 404, not a silent success.
+        const [{ data: subs }, { data: votes }, { data: likes }, { data: comments }] = await Promise.all([
           admin.from('submissions').select('id').eq('person_id', personId).limit(1).throwOnError(),
           admin.from('bonus_votes').select('id').eq('person_id', personId).limit(1).throwOnError(),
+          admin.from('submission_reactions').select('id').eq('person_id', personId).limit(1).throwOnError(),
+          admin.from('submission_comments').select('id').eq('person_id', personId).limit(1).throwOnError(),
         ])
-        if (subs?.length || votes?.length) {
-          return fail('This person has submissions or votes — their evidence must stay attributed', 409)
+        if (subs?.length || votes?.length || likes?.length || comments?.length) {
+          return fail('This person has submissions, votes, likes, or comments — their evidence must stay attributed', 409)
         }
         const { data, error } = await admin.from('people').delete().eq('id', personId!).select('id')
         if (error) {
           if (error.code === '23503') {
-            return fail('This person has submissions or votes — their evidence must stay attributed', 409)
+            return fail('This person has submissions, votes, likes, or comments — their evidence must stay attributed', 409)
           }
           return fail(error.message, error.code === 'P17TC' ? 409 : 400)
         }
@@ -1392,6 +1396,61 @@ Deno.serve(async (req) => {
         })
         if (error) return rpcFail(error)
         return json({ ok: true, action: body.action, ...(data as object) })
+      }
+
+      // -------------------------------------------------------------
+      // P-1514: feed engagement. Likes and comments bind to the caller's
+      // person id (never a name) and never touch scoring. The SQL functions
+      // validate the person + submission (P0002 → 404), serialize a toggle on
+      // the submission row, and enforce comment authorship (P17AU → 403).
+      // -------------------------------------------------------------
+      case 'toggle-like': {
+        const { personId, submissionId } = body as { personId?: unknown; submissionId?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!isUuid(submissionId)) return fail('submissionId must be a uuid')
+        if (!(await consumeLimit(admin, 'toggle-like', 60, 60))) {
+          return fail('Too many likes — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('toggle_submission_like', {
+          p_person: personId,
+          p_submission: submissionId,
+        })
+        if (error) return rpcFail(error)
+        return json({ ok: true, action: 'toggle-like', submissionId, ...(data as object) })
+      }
+
+      case 'add-comment': {
+        const { personId, submissionId } = body as { personId?: unknown; submissionId?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!isUuid(submissionId)) return fail('submissionId must be a uuid')
+        const raw = (body as { body?: unknown }).body
+        const text = typeof raw === 'string' ? raw.trim() : ''
+        if (!text || [...text].length > 500) return fail('Comment must be 1–500 characters')
+        if (!(await consumeLimit(admin, 'add-comment', 20, 60))) {
+          return fail('Too many comments — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('add_submission_comment', {
+          p_person: personId,
+          p_submission: submissionId,
+          p_body: text,
+        })
+        if (error) return rpcFail(error)
+        return json({ ok: true, action: 'add-comment', comment: data })
+      }
+
+      case 'delete-comment': {
+        const { personId, commentId } = body as { personId?: unknown; commentId?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!isUuid(commentId)) return fail('commentId must be a uuid')
+        if (!(await consumeLimit(admin, 'delete-comment', 60, 60))) {
+          return fail('Too many comment changes — try again in a minute.', 429)
+        }
+        const { error } = await admin.rpc('delete_submission_comment', {
+          p_person: personId,
+          p_comment: commentId,
+        })
+        if (error) return rpcFail(error)
+        return json({ ok: true, action: 'delete-comment', commentId })
       }
 
       default:

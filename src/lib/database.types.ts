@@ -940,6 +940,83 @@ export type Database = {
         };
         Relationships: [];
       };
+      submission_comments: {
+        Row: {
+          body: string;
+          created_at: string;
+          id: string;
+          person_id: string;
+          submission_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          body: string;
+          created_at?: string;
+          id?: string;
+          person_id: string;
+          submission_id: string;
+        };
+        Update: {
+          body?: string;
+          created_at?: string;
+          id?: string;
+          person_id?: string;
+          submission_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "submission_comments_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "submission_comments_submission_id_fkey";
+            columns: ["submission_id"];
+            isOneToOne: false;
+            referencedRelation: "submissions";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      submission_reactions: {
+        Row: {
+          created_at: string;
+          id: string;
+          person_id: string;
+          submission_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          id?: string;
+          person_id: string;
+          submission_id: string;
+        };
+        Update: {
+          created_at?: string;
+          id?: string;
+          person_id?: string;
+          submission_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "submission_reactions_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "submission_reactions_submission_id_fkey";
+            columns: ["submission_id"];
+            isOneToOne: false;
+            referencedRelation: "submissions";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -1060,6 +1137,18 @@ export type Database = {
       };
       results_archive: {
         Args: Record<string, never>;
+        Returns: Json;
+      };
+      toggle_submission_like: {
+        Args: { p_person: string; p_submission: string };
+        Returns: Json;
+      };
+      add_submission_comment: {
+        Args: { p_person: string; p_submission: string; p_body: string };
+        Returns: Json;
+      };
+      delete_submission_comment: {
+        Args: { p_person: string; p_comment: string };
         Returns: Json;
       };
     };

@@ -367,4 +367,7 @@ if [[ $reset_rc -eq 0 ]] || ! grep -q "Results changed after the last export" "$
 fi
 echo "reset vs ballot: refused on the changed archive, no deadlock"
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard)"
+# P-1514 feed engagement: grants, limits, cascade, wipe, person-delete guard.
+psqlq -f tests/engagement.sql
+
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + feed engagement)"
