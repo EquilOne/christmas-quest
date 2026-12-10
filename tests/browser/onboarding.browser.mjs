@@ -456,11 +456,13 @@ async function joinChase(page, where) {
 
 async function scenarioTrivia(env) {
   const { tag } = env
+  ob = { ...ob, phase: 'idle' }
   const { context, page } = await open(env)
   try {
-    ob = { ...ob, phase: 'idle' }
     await joinChase(page, tag)
     await waitQuestion(page, 1)
+    check(`${tag}: joining a seeded round opens trivia without host action`,
+      captured('join-person').length === 1 && captured('start-trivia').length === 0)
     check(`${tag}: progress reads 1 / 8`, (await page.getByText('Question 1 / 8', { exact: true }).count()) === 1)
     check(`${tag}: eight progress dots`, (await page.locator('.dot').count()) === 8)
     check(`${tag}: option targets are at least 44px`, await targetsOk(page, '.option'))

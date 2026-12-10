@@ -135,12 +135,18 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('replace_tasks', req.body ? await req.json() : null)
     return json({ inserted: 1, updated: 0, removed: 0 })
   }
+  if (url.pathname === '/rest/v1/game_state' && req.method === 'PATCH') {
+    const patch = await req.json()
+    record('game_state.update', patch)
+    return json([{ id: 1, ...patch }])
+  }
   if (url.pathname === '/rest/v1/rpc/host_game_restart') {
-    record('host_game_restart', req.body ? await req.json() : null)
+    const payload = await req.json()
+    record('host_game_restart', payload)
     if (restartError) return json(restartError, 400)
     return json({
       game_start: '2026-12-24T12:05:00Z', soft_limit_minutes: 45, hard_limit_minutes: 75,
-      max_penalty: 25, start_lat: 32.78, start_lng: -96.8, start_accuracy: 8,
+      max_penalty: 25, start_lat: 32.78, start_lng: -96.8, start_accuracy: payload.p_start_accuracy,
     })
   }
   if (url.pathname === '/rest/v1/rpc/host_clock_reset') {
@@ -1407,6 +1413,20 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     ok(String(body.error).includes('startLat'))
   })
 
+  await t.step('scoring-start keeps precise accuracy and drops values above 50000', async () => {
+    for (const [startAccuracy, stored] of [[50, 50], [120000, null]]) {
+      captured.length = 0
+      const { status, body } = await post(JSON.stringify({
+        action: 'scoring-start', startLat: 32.78, startLng: -96.8, startAccuracy,
+      }), host)
+      eq(status, 200)
+      eq(body.start_accuracy, stored)
+      const call = captured.find((c) => c.kind === 'game_state.update')
+      ok(call != null)
+      eq((call.body as { start_accuracy: number | null }).start_accuracy, stored)
+    }
+  })
+
   await t.step('scoring-start rejects a soft limit at/above hard', async () => {
     const { status, body } = await post(JSON.stringify({
       action: 'scoring-start', startLat: 32.78, startLng: -96.8,
@@ -1548,16 +1568,17 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     captured.length = 0
     const { status, body } = await post(JSON.stringify({
       action: 'scoring-start', force: true, bypassExportGuard: true,
-      startLat: 32.7801, startLng: -96.8001, startAccuracy: 9,
+      startLat: 32.7801, startLng: -96.8001, startAccuracy: 120000,
       softLimitMinutes: 45, hardLimitMinutes: 75, maxPenalty: 25,
     }), host)
     eq(status, 200)
     eq(body.wiped, true)
+    eq(body.start_accuracy, null)
     const call = captured.find((c) => c.kind === 'host_game_restart')
     ok(call != null)
     deq(call.body, {
       p_force: true, p_start_lat: 32.7801, p_start_lng: -96.8001,
-      p_start_accuracy: 9, p_soft: 45, p_hard: 75, p_max_penalty: 25,
+      p_start_accuracy: null, p_soft: 45, p_hard: 75, p_max_penalty: 25,
     })
   })
 })
