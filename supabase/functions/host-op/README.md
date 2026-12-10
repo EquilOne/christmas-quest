@@ -63,8 +63,8 @@ REFUSED while the onboarding phase is `offers`/`draft` unless `force=true`),
 `update-task`, `delete-task`, `replace-tasks`, the P-1519 trivia actions
 `start-trivia`, `close-trivia`, `restart-captains`, `issue-captain-offers`
 (optional `teamCount`, advisory — the captainless teams in the DB are the
-truth), `expire-captain-offers`, the P-1521 draft actions `start-draft`,
-`draft-skip`, `draft-auto-pick`, and the bug-report triage
+truth), `expire-captain-offers`, the draft actions `start-draft`,
+`draft-skip`, `draft-auto-pick`, `set-small-team`, and the bug-report triage
 actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and
 `retry-bug-report-github`.
 
@@ -127,18 +127,22 @@ captain_offers → teams → people — resets and polls block, never deadlock.
 ### Snake draft (P-1521)
 
 The draft engine lives entirely in SQL (`20261230000001_draft_picks.sql`).
-`start_draft()` snapshots the draft pool once (everyone unassigned at that
-moment — captains are seated and excluded; later joiners are free agents
-that never block completion) and parks the turn on the first team with a
-legal pick. The turn lives on `draft_state` (`current_pick_index` is the
-0-based snake position, `current_team_id` the resolved team); `draft_order`
-stays the order authority and the snake maps positions to ordinals
-(1-2-3-3-2-1 repeating). All writers serialize on `draft_state FOR UPDATE`
-under P-1519's lock order; `draft_pool` rides the realtime publication with
-the other draft surfaces.
+After the last captain accepts, phase `draft` means ready, not started.
+`start_draft()` records `started_at`, freezes the pool and small-team flags,
+and shuffles `draft_order` once. Captains are already seated; later joiners
+are free agents and never block completion. Only teams in `draft_order`
+contribute capacity. The order determines snake positions (1-2-3-3-2-1
+repeating). `draft_state` publishes the 0-based `current_pick_index`,
+resolved `current_team_id`, and monotonic `turn_seq`.
 
-- `draft-pick { personId, pickPersonId }` (player action): the captain's
-  session personId is the caller; the SQL function checks phase, turn,
+Turn actions require the observed `turnSeq`; `stale_turn` returns HTTP 409
+with `code` and `currentTurn` (including the new sequence). The host actions
+act on the current turn at execution, but never retarget a stale request.
+There is no server turn timeout for this event: the host uses skip or
+auto-pick to handle stalls. Revisit a timeout after the event.
+
+- `draft-pick { personId, pickPersonId, turnSeq }` (player action): the captain's
+  session `personId` is the caller. SQL checks phase, turn,
   pool membership, capacity 5/4 (a team holding a `small_team` player caps
   at 4; captains count and are never draftable), the spread rule (a team's
   first flagged pick is the spread; doubling is blocked while any other
@@ -146,16 +150,22 @@ the other draft surfaces.
   completion feasibility (a pick that would strand someone is refused) in
   one transaction, then logs the pick, seats the player, and advances the
   turn — auto-skipping teams with no legal pick (actor `system` in
-  `draft_log`). Violations → 409 with an actionable code prefixing the
-  message: `not_turn`, `full`, `flagged_spread`, `would_strand`,
-  `not_in_pool`, `already_drafted`, `wrong_phase`, `no_legal_pick`.
-- `start-draft` (host): opens the draft (phase must already be `draft`);
-  idempotent while the snapshot stands; refuses a pool that can never
-  complete with 409 `would_strand` (rollback keeps the phase).
-- `draft-skip` (host): passes the current turn, logged `skip`/`host`; the
-  sweep still skips forward until a team with a legal pick is found.
-- `draft-auto-pick` (host): drafts the deterministic first legal player
-  (join order: created_at, id) for the current team, logged `auto`/`host`.
+  `draft_log`). Other rule codes: `not_turn`, `full`, `flagged_spread`,
+  `would_strand`, `not_in_pool`, `already_drafted`, `wrong_phase`.
+- `start-draft` (host): returns the shuffled `draftOrder` and first legal
+  turn; repeat calls while active do not resnapshot or reshuffle. If the pool
+  cannot be seated, `would_strand` rolls back the start.
+- `draft-skip { turnSeq }` (host): passes the turn, logged `skip`/`host`.
+  The same skip sweep scans at most two snake rounds. If no team has a
+  legal pick after that, use `restart-captains`.
+- `draft-auto-pick { turnSeq }` (host): drafts the first legal player
+  (`created_at`, then `id`), logged `auto`/`host`. If none is legal, returns
+  409 `no_legal_pick`; use `draft-skip` to advance.
+- `set-small-team { personId, small }` (host): available before draft start.
+  Once started, flags are frozen and changes return 409. `set-captain`
+  changes are refused during offers and draft, and `delete-person` cannot
+  remove a captain or member of the active draft pool. To make these
+  changes, first use `restart-captains`.
 - Completion: when every pool player is seated the phase flips to
   `complete` with a `complete` log entry; the pool snapshot is kept for
   audit. `restart-captains`, `reset_trivia`, and `reset_game` clear the

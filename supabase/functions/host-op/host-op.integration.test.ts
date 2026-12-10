@@ -41,7 +41,7 @@ let clockResetError: { message: string; code: string } | null = null
 let triviaError: { message: string; code: string } | null = null
 
 // Same pattern for the P-1521 draft RPCs.
-let draftError: { message: string; code: string } | null = null
+let draftError: { message: string; code: string; details?: string } | null = null
 
 // The onboarding phase the mock's get_onboarding_state reports (drives the
 // team-mutation guard tests).
@@ -137,7 +137,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     })
   }
   if (url.pathname === '/rest/v1/rpc/draft_skip') {
-    record('draft_skip', null)
+    record('draft_skip', await req.json())
     if (draftError) return json(draftError, 400)
     return json({
       status: 'skipped', seq: 5, teamId: UUID, phase: 'draft',
@@ -145,7 +145,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     })
   }
   if (url.pathname === '/rest/v1/rpc/draft_auto_pick') {
-    record('draft_auto_pick', null)
+    record('draft_auto_pick', await req.json())
     if (draftError) return json(draftError, 400)
     return json({
       status: 'auto_picked', seq: 6, teamId: UUID, personId: UUID, phase: 'draft',
@@ -166,6 +166,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     return json([])
   }
   if (url.pathname === '/rest/v1/teams') {
+    if (req.method === 'PATCH' && draftError) return json(draftError, 400)
     const accept = req.headers.get('accept') ?? ''
     if (req.method === 'POST') {
       const row = { id: UUID, join_code: 'NEWA' }
@@ -173,6 +174,11 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     }
     return json([])
   }
+  if (url.pathname === '/rest/v1/people' && ['PATCH', 'DELETE'].includes(req.method)) {
+    if (draftError) return json(draftError, 400)
+    return json([{ id: UUID, small_team: true }])
+  }
+  if (['/rest/v1/submissions', '/rest/v1/bonus_votes'].includes(url.pathname)) return json([])
   return json({ message: `unexpected mock path ${url.pathname}` }, 500)
 })
 
@@ -630,23 +636,25 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
 })
 
 Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
+  await waitForEdge()
+  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
+  const pick = { action: 'draft-pick', personId: UUID, pickPersonId: UUID, turnSeq: 12 }
+
   await t.step('draft-pick is a player action: routes to draft_pick', async () => {
     captured.length = 0
-    const { status, body } = await post(
-      JSON.stringify({ action: 'draft-pick', personId: UUID, pickPersonId: UUID }),
-    )
+    const { status, body } = await post(JSON.stringify(pick))
     eq(status, 200)
     eq(body.ok, true)
     eq(body.status, 'picked')
     eq(captured.length, 1)
     eq(captured[0].kind, 'draft_pick')
-    deq(captured[0].body, { p_captain: UUID, p_pick: UUID })
+    deq(captured[0].body, { p_turn_seq: 12, p_captain: UUID, p_pick: UUID })
   })
 
   await t.step('draft-pick: bad pickPersonId → 400 before the RPC', async () => {
     captured.length = 0
     const { status } = await post(
-      JSON.stringify({ action: 'draft-pick', personId: UUID, pickPersonId: 'nope' }),
+      JSON.stringify({ ...pick, pickPersonId: 'nope' }),
     )
     eq(status, 400)
     eq(captured.length, 0)
@@ -655,11 +663,9 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
   await t.step('draft-pick: rule violation (P17TC) → 409 with the actionable code', async () => {
     draftError = { message: 'not_turn: it is not your team\'s turn to pick', code: 'P17TC' }
     try {
-      const { status, body } = await post(
-        JSON.stringify({ action: 'draft-pick', personId: UUID, pickPersonId: UUID }),
-      )
+      const { status, body } = await post(JSON.stringify(pick))
       eq(status, 409)
-      ok(String(body.error).startsWith('not_turn'))
+      eq(body.code, 'not_turn')
     } finally {
       draftError = null
     }
@@ -674,6 +680,28 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
     eq(deniedAuto.status, 401)
   })
 
+  await t.step('all turn actions require the observed sequence and report stale state', async () => {
+    const currentTurn = { phase: 'draft', currentTeamId: UUID, currentPickIndex: 2, turnSeq: 13 }
+    draftError = { message: 'stale_turn: the turn changed', code: 'P17TC', details: JSON.stringify(currentTurn) }
+    try {
+      for (const action of ['draft-pick', 'draft-skip', 'draft-auto-pick']) {
+        captured.length = 0
+        const headers = action === 'draft-pick' ? {} : host
+        for (const turnSeq of [undefined, 0, '12', 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+          const bad = await post(JSON.stringify({ ...pick, action, turnSeq }), headers)
+          eq(bad.status, 400)
+        }
+        eq(captured.length, 0)
+        const stale = await post(JSON.stringify({ ...pick, action }), headers)
+        eq(stale.status, 409)
+        eq(stale.body.code, 'stale_turn')
+        deq(stale.body.currentTurn, currentTurn)
+      }
+    } finally {
+      draftError = null
+    }
+  })
+
   await t.step('draft host actions route with a valid host code', async () => {
     captured.length = 0
     const started = await post(JSON.stringify({ action: 'start-draft' }), {
@@ -681,12 +709,12 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
     })
     eq(started.status, 200)
     eq(started.body.status, 'started')
-    const skipped = await post(JSON.stringify({ action: 'draft-skip' }), {
+    const skipped = await post(JSON.stringify({ action: 'draft-skip', turnSeq: 12 }), {
       'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
     })
     eq(skipped.status, 200)
     eq(skipped.body.status, 'skipped')
-    const auto = await post(JSON.stringify({ action: 'draft-auto-pick' }), {
+    const auto = await post(JSON.stringify({ action: 'draft-auto-pick', turnSeq: 13 }), {
       'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
     })
     eq(auto.status, 200)
@@ -694,7 +722,9 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
     eq(captured.length, 3)
     eq(captured[0].kind, 'start_draft')
     eq(captured[1].kind, 'draft_skip')
+    deq(captured[1].body, { p_turn_seq: 12 })
     eq(captured[2].kind, 'draft_auto_pick')
+    deq(captured[2].body, { p_turn_seq: 13 })
   })
 
   await t.step('draft host action violation (P17TC) → 409', async () => {
@@ -705,6 +735,28 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
       })
       eq(status, 409)
       ok(String(body.error).startsWith('wrong_phase'))
+    } finally {
+      draftError = null
+    }
+  })
+
+  await t.step('captain, participant, and flag guards map to 409', async () => {
+    const setSmall = { action: 'set-small-team', personId: UUID, small: true }
+    eq((await post(JSON.stringify(setSmall))).status, 401)
+    const updated = await post(JSON.stringify(setSmall), host)
+    eq(updated.status, 200)
+    eq(updated.body.smallTeam, true)
+    draftError = { message: 'Locked — use restart-captains first', code: 'P17TC' }
+    try {
+      for (const payload of [
+        setSmall,
+        { action: 'set-captain', teamId: UUID, personId: null },
+        { action: 'delete-person', personId: UUID },
+      ]) {
+        const blocked = await post(JSON.stringify(payload), host)
+        eq(blocked.status, 409)
+        ok(blocked.body.error.includes('restart-captains'))
+      }
     } finally {
       draftError = null
     }

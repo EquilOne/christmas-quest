@@ -470,7 +470,7 @@ Deno.serve(async (req) => {
           .from('teams')
           .update({ captain_person_id: personId })
           .eq('id', teamId)
-        if (error) return fail(error.message, 400)
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
         return json({ ok: true, action: 'set-captain', teamId, personId })
       }
 
@@ -910,7 +910,7 @@ Deno.serve(async (req) => {
           if (error.code === '23503') {
             return fail('This person has submissions or votes — their evidence must stay attributed', 409)
           }
-          return fail(error.message, 400)
+          return fail(error.message, error.code === 'P17TC' ? 409 : 400)
         }
         if (!data?.length) return fail('Person not found', 404)
         return json({ ok: true, action: 'delete-person', personId })
@@ -1228,50 +1228,50 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: body.action, ...(data as object) })
       }
 
-      // -------------------------------------------------------------
-      // P-1521: the snake draft. `draft-pick` is a player action — the
-      // captain's session personId IS the caller (no separate captain id);
-      // the SQL function verifies phase, turn, pool snapshot, capacity
-      // 5/4, the spread rule, and completion feasibility in ONE
-      // transaction. Rule violations raise P17TC with an actionable code
-      // prefixing the message (not_turn:, full:, flagged_spread:,
-      // would_strand:, not_in_pool:, already_drafted:, wrong_phase:,
-      // no_legal_pick:) and map to 409.
-      // -------------------------------------------------------------
-      case 'draft-pick': {
-        const { personId, pickPersonId } = body as {
-          personId?: unknown
-          pickPersonId?: unknown
-        }
-        if (!isUuid(personId)) return fail('personId must be a uuid')
-        if (!isUuid(pickPersonId)) return fail('pickPersonId must be a uuid')
-        if (!(await consumeLimit(admin, 'draft-pick', 60, 60))) {
-          return fail('Too many draft picks — try again in a minute.', 429)
-        }
-        const { data, error } = await admin.rpc('draft_pick', {
-          p_captain: personId,
-          p_pick: pickPersonId,
-        })
-        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
-        return json({ ok: true, action: 'draft-pick', personId, ...(data as object) })
-      }
-
-      case 'start-draft': {
-        const { data, error } = await admin.rpc('start_draft')
-        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
-        return json({ ok: true, action: 'start-draft', ...(data as object) })
-      }
-
-      case 'draft-skip': {
-        const { data, error } = await admin.rpc('draft_skip')
-        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
-        return json({ ok: true, action: 'draft-skip', ...(data as object) })
-      }
-
+      case 'start-draft':
+      case 'draft-pick':
+      case 'draft-skip':
       case 'draft-auto-pick': {
-        const { data, error } = await admin.rpc('draft_auto_pick')
+        const action = body.action
+        const { personId, pickPersonId, turnSeq } = body
+        const args: Record<string, string | number> = {}
+        if (action !== 'start-draft') {
+          if (!isInt(turnSeq, 1) || !Number.isSafeInteger(turnSeq)) {
+            return fail('turnSeq must be a positive safe integer')
+          }
+          args.p_turn_seq = turnSeq
+        }
+        if (action === 'draft-pick') {
+          if (!isUuid(personId)) return fail('personId must be a uuid')
+          if (!isUuid(pickPersonId)) return fail('pickPersonId must be a uuid')
+          if (!(await consumeLimit(admin, 'draft-pick', 60, 60))) {
+            return fail('Too many draft picks — try again in a minute.', 429)
+          }
+          args.p_captain = personId
+          args.p_pick = pickPersonId
+        }
+        const { data, error } = await admin.rpc(action.replaceAll('-', '_'), args)
+        if (error?.code === 'P17TC') {
+          const code = error.message.split(':', 1)[0]
+          const currentTurn = code === 'stale_turn' ? JSON.parse(error.details) : undefined
+          return json({ ok: false, error: error.message, code, currentTurn }, 409)
+        }
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action, ...(data as object) })
+      }
+
+      case 'set-small-team': {
+        const { personId, small } = body
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (typeof small !== 'boolean') return fail('small must be a boolean')
+        const { data, error } = await admin
+          .from('people')
+          .update({ small_team: small })
+          .eq('id', personId)
+          .select('id, small_team')
         if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
-        return json({ ok: true, action: 'draft-auto-pick', ...(data as object) })
+        if (!data?.length) return fail('Person not found', 404)
+        return json({ ok: true, action: body.action, personId, smallTeam: data[0].small_team })
       }
 
       default:

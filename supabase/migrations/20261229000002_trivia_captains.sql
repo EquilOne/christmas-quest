@@ -525,6 +525,7 @@ declare
   v_cycle int;
   team_count int;
 begin
+  perform 1 from public.game_state where id = 1 for update;
   -- Idempotent under concurrency: two simultaneous starts serialize on the
   -- row (or the unique index), and the loser reports the standing round
   -- instead of a raw unique violation.
