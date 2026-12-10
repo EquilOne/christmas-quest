@@ -350,12 +350,38 @@ async function navigationFlow(page, tag) {
   await expectBaseSafe(page, tag, `#/tasks/${T2}`)
   check(`${tag}: deep-link detail title`, (await page.title()) === 'Sing a carol — Christmas Quest')
 
-  // Team route (top-bar action) + title + focus; reload restores it.
+  // Team route (game menu action) + title + focus; reload restores it.
   // (The shell bar hides on task detail, so go back to the list first.)
   await page.getByRole('button', { name: '← Back to tasks' }).click()
   await page.getByRole('heading', { name: 'Fixture Team', exact: true }).waitFor()
-  await page.getByRole('button', { name: 'My team', exact: true }).click()
+  const menu = page.getByRole('button', { name: 'Game menu' })
+  const myTeam = page.getByRole('button', { name: 'My team', exact: true })
+  await menu.press('Enter')
+  await myTeam.waitFor()
+  check(
+    `${tag}: opening the menu focuses My team`,
+    await myTeam.evaluate((el) => el === document.activeElement)
+  )
+  await page.keyboard.press('Tab')
+  check(
+    `${tag}: Tab reaches Host setup`,
+    await page
+      .getByRole('button', { name: 'Host setup' })
+      .evaluate((el) => el === document.activeElement)
+  )
+  await page.keyboard.press('Escape')
+  await myTeam.waitFor({ state: 'hidden' })
+  check(
+    `${tag}: Escape returns focus to the hamburger`,
+    await menu.evaluate(
+      (el) => el === document.activeElement && el.getAttribute('aria-expanded') === 'false'
+    )
+  )
+  await menu.press('Space')
+  await myTeam.waitFor()
+  await page.keyboard.press('Enter')
   await page.locator('#team-card-heading').waitFor()
+  await focusIsHeading(page)
   await expectBaseSafe(page, tag, '#/team')
   check(`${tag}: team title`, (await page.title()) === 'My team — Christmas Quest')
   await expectNoOverflow(page, `${tag} team`)
@@ -363,9 +389,40 @@ async function navigationFlow(page, tag) {
   await page.locator('#team-card-heading').waitFor()
   await expectBaseSafe(page, tag, '#/team')
 
+  const bottomReport = page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('button', { name: 'Report a bug' })
+  const menuReport = page.getByRole('banner').getByRole('button', { name: 'Report a bug' })
+  const reportDialog = page.getByRole('dialog', { name: 'Report a bug' })
+  for (const [opener, restoreTo] of [
+    [bottomReport, bottomReport],
+    [menuReport, menu],
+  ]) {
+    if (opener === menuReport) await menu.click()
+    await opener.click()
+    await reportDialog.getByText('Team', { exact: true }).waitFor()
+    await myTeam.waitFor({ state: 'hidden' })
+    await page.keyboard.press('Escape')
+    await reportDialog.waitFor({ state: 'hidden' })
+    check(
+      `${tag}: closing report restores its opener`,
+      await restoreTo.evaluate((el) => el === document.activeElement)
+    )
+  }
+
   // Map route (bottom nav) lazy-loads and restores on reload.
-  await page.goto(`${appUrl}#/map`)
-  await page.waitForFunction(() => !!document.querySelector('.map-canvas') || document.body.textContent.includes('No check-ins'), undefined, { timeout: 10_000 })
+  await menu.click()
+  await myTeam.waitFor()
+  await page.evaluate(() => {
+    location.hash = '#/map'
+  })
+  await myTeam.waitFor({ state: 'hidden' })
+  await page.waitForFunction(
+    () =>
+      !!document.querySelector('.map-canvas') || document.body.textContent.includes('No check-ins'),
+    undefined,
+    { timeout: 10_000 }
+  )
   await expectBaseSafe(page, tag, '#/map')
   check(`${tag}: map title`, (await page.title()) === 'Map — Christmas Quest')
   await expectNoOverflow(page, `${tag} map`)

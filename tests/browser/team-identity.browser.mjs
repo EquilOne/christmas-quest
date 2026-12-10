@@ -303,6 +303,7 @@ async function measureTargets(page, tag, selector) {
 }
 
 async function openMyTeam(page) {
+  await page.getByRole('button', { name: 'Game menu' }).click()
   await page.getByRole('button', { name: 'My team' }).click()
   await page.getByRole('heading', { level: 1 }).filter({ hasText: /Team/ }).first().waitFor()
 }
@@ -370,6 +371,7 @@ const SCENARIOS = {
   async 'host edits a team through the visible identity form'(env) {
     state.teams[1].color = 'red'
     const { page } = await openAs(env.browser, env.width, env.theme, MEMBER, TEAM_A, 'Bo Member')
+    await page.getByRole('button', { name: 'Game menu' }).click()
     await page.getByRole('button', { name: 'Host setup' }).click()
     await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
     await page.getByRole('button', { name: 'Unlock' }).click()

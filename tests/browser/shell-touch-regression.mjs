@@ -281,12 +281,51 @@ async function auditLandmarks(page, cdp, label, heading, banners = 1) {
   }
 }
 
+async function auditShellControls(page, label, standardText) {
+  await page.getByRole('button', { name: 'Game menu' }).click()
+  const geometry = await page.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector).getBoundingClientRect()
+    const report = document.querySelector('.nav-report button')
+    const box = report.getBoundingClientRect()
+    const text = document.createRange()
+    text.selectNodeContents(report)
+    const lines = [...text.getClientRects()]
+    const nav = [...document.querySelectorAll('.bottom-nav button')].map((button) =>
+      button.getBoundingClientRect()
+    )
+    const menu = rect('#game-menu')
+    const targets = [...document.querySelectorAll('.top-actions button')].map((button) =>
+      button.getBoundingClientRect()
+    )
+    return {
+      overflow: document.documentElement.scrollWidth > innerWidth,
+      menuFits: menu.left >= 0 && menu.right <= innerWidth,
+      targetsFit: [...targets, ...nav].every(({ width, height }) => width >= 44 && height >= 44),
+      reportFits:
+        lines.length > 0 &&
+        lines.every(({ left, right }) => left >= box.left && right <= box.right),
+      separatorInline: rect('.nav-report span').right <= box.left,
+      oneRow: nav.every(({ top, bottom }) => top >= nav[0].top && bottom <= nav[0].bottom),
+    }
+  })
+  check(`${label}: shell controls fit the viewport`, !geometry.overflow && geometry.menuFits)
+  check(`${label}: shell targets are at least 44px`, geometry.targetsFit)
+  check(
+    `${label}: report wraps within its button beside the separator`,
+    geometry.reportFits && geometry.separatorInline
+  )
+  if (standardText) check(`${label}: bottom bar is inline at standard text size`, geometry.oneRow)
+}
+
 async function runLandmarks(browserType, browser, w, h, font, theme) {
   const { context, page, cdp } = await openFixture(browserType, browser, w, h, font, theme)
   const label = `${w}x${h} ${font}px ${theme}`
   try {
     const audit = (view, heading, banners) => auditLandmarks(page, cdp, `${view} (${label})`, heading, banners)
     await audit('Tasks', 'Fixture Team')
+    await auditShellControls(page, label, font === 16)
+    await audit('Tasks with game menu open', 'Fixture Team')
+    await page.keyboard.press('Escape')
     await page.locator('.task-open').first().click()
     await audit('Task Detail', 'Task 01')
     await page.getByRole('button', { name: '← Back to tasks' }).click()
@@ -297,12 +336,13 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
     }
     // P-1518 removed the team-code "Switch team" control; leaving the game is
     // the local sign-out path that returns to the Join screen.
+    await page.getByRole('button', { name: 'Game menu' }).click()
     page.once('dialog', (dialog) => dialog.accept())
     await page.getByRole('button', { name: 'Leave game', exact: true }).first().click()
     await audit('Join', 'Christmas Quest', 0)
     await page.getByRole('button', { name: 'Host setup', exact: true }).click()
     await audit('Host Setup', 'Scoreboard')
-    return `${label} 7 views; Host Setup main=1 banner=1`
+    return `${label} 7 views + open menu; Host Setup main=1 banner=1`
   } finally {
     await context.close()
   }

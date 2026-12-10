@@ -18,8 +18,6 @@
   } from './lib/routes'
   import type { BugReportScreen } from './lib/bugReports'
   import type { TaskRow, TeamInfo } from './lib/config'
-  import CaptainBadgeDarkIcon from './lib/icons/CaptainBadgeDarkIcon.svelte'
-  import CaptainBadgeLightIcon from './lib/icons/CaptainBadgeLightIcon.svelte'
   import FeedDarkIcon from './lib/icons/FeedDarkIcon.svelte'
   import FeedLightIcon from './lib/icons/FeedLightIcon.svelte'
   import GearDarkIcon from './lib/icons/GearDarkIcon.svelte'
@@ -28,8 +26,6 @@
   import HourglassLightIcon from './lib/icons/HourglassLightIcon.svelte'
   import MapDarkIcon from './lib/icons/MapDarkIcon.svelte'
   import MapLightIcon from './lib/icons/MapLightIcon.svelte'
-  import RosterDarkIcon from './lib/icons/RosterDarkIcon.svelte'
-  import RosterLightIcon from './lib/icons/RosterLightIcon.svelte'
   import TasksDarkIcon from './lib/icons/TasksDarkIcon.svelte'
   import TasksLightIcon from './lib/icons/TasksLightIcon.svelte'
   import TrophyDarkIcon from './lib/icons/TrophyDarkIcon.svelte'
@@ -50,13 +46,17 @@
   const FeedIcon = $derived(darkScheme.current ? FeedDarkIcon : FeedLightIcon)
   const MapIcon = $derived(darkScheme.current ? MapDarkIcon : MapLightIcon)
   const TrophyIcon = $derived(darkScheme.current ? TrophyDarkIcon : TrophyLightIcon)
-  const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
   const GearIcon = $derived(darkScheme.current ? GearDarkIcon : GearLightIcon)
   const HourglassIcon = $derived(darkScheme.current ? HourglassDarkIcon : HourglassLightIcon)
   const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
-  const RosterIcon = $derived(darkScheme.current ? RosterDarkIcon : RosterLightIcon)
 
   let screen = $state<'list' | 'detail' | 'feed' | 'scoreboard' | 'map' | 'team'>('list')
+  let menuScreen = $state<typeof screen | null>(null)
+  let menuButton = $state<HTMLButtonElement>()
+  let firstMenuAction = $state<HTMLButtonElement>()
+  const shellReportScreen = $derived(
+    screen === 'list' ? 'tasks' : screen === 'detail' ? 'task_detail' : screen
+  )
   let currentTask = $state<TaskRow | null>(null)
   // Issue #4: where the task list was scrolled (and which card was tapped)
   // when a task was opened, restored on back; null when entering from the map.
@@ -113,6 +113,10 @@
   const pinHeader = $derived(
     topBarHeight > 0 && topBarHeight + bottomNavHeight <= viewportHeight * 0.45,
   )
+
+  $effect.pre(() => {
+    if (menuScreen !== null && (menuScreen !== screen || !showShell || hostSetup)) menuScreen = null
+  })
 
   $effect(() => {
     // Host setup unmounts both bars — drop their scroll-padding vars so focus
@@ -541,7 +545,36 @@
     clearHostCode()
     hostSetup = false
     await tick()
-    hostSetupButton?.focus()
+    const trigger = menuButton ?? hostSetupButton
+    trigger?.focus()
+  }
+
+  function runMenuAction(action?: () => void) {
+    menuScreen = null
+    menuButton?.focus({ preventScroll: true })
+    action?.()
+  }
+
+  async function toggleMenu() {
+    if (menuScreen !== null) {
+      runMenuAction()
+      return
+    }
+    menuScreen = screen
+    await tick()
+    if (menuScreen !== null) firstMenuAction?.focus({ preventScroll: true })
+  }
+
+  function dismissMenuOnEscape(event: KeyboardEvent) {
+    if (menuScreen === null || event.key !== 'Escape') return
+    event.preventDefault()
+    runMenuAction()
+  }
+
+  function dismissMenuOutside(event: MouseEvent) {
+    if (menuScreen !== null && !menuButton?.parentElement?.contains(event.target as Node)) {
+      menuScreen = null
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -875,10 +908,20 @@
   }
 </script>
 
-<svelte:window bind:innerHeight={viewportHeight} />
+<svelte:window
+  bind:innerHeight={viewportHeight}
+  onkeydown={dismissMenuOnEscape}
+  onclick={dismissMenuOutside}
+/>
 
-{#snippet reportButton(reportScreen: BugReportScreen)}
-  <button class="text-link-button" type="button" aria-haspopup="dialog" onclick={(event) => reportBug(reportScreen, event.currentTarget)}>
+{#snippet reportButton(reportScreen: BugReportScreen, inline = false)}
+  <button
+    class="text-link-button"
+    class:report-button={inline}
+    type="button"
+    aria-haspopup="dialog"
+    onclick={(event) => reportBug(reportScreen, event.currentTarget)}
+  >
     Report a bug
   </button>
 {/snippet}
@@ -900,15 +943,41 @@
         <span class="brand-name">Christmas Quest</span>
       </div>
     </div>
-    <div class="top-actions">
-      <button class="top-action" type="button" aria-label="My team" title="My team" onclick={toTeam}>
-        <RosterIcon />
+    <div
+      class="top-actions"
+      onfocusout={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node))
+          menuScreen = null
+      }}
+    >
+      <button
+        class="top-action menu-toggle"
+        type="button"
+        aria-label="Game menu"
+        aria-expanded={menuScreen !== null}
+        aria-controls="game-menu"
+        bind:this={menuButton}
+        onclick={toggleMenu}
+      >
+        <span aria-hidden="true">☰</span>
       </button>
-      <button class="top-action host-action" type="button" aria-label="Host setup" title="Host setup"
-        bind:this={hostSetupButton} onclick={openHostSetup}>
-        <CaptainBadgeIcon />
-      </button>
-      <button class="top-action" type="button" onclick={leaveGame}>Leave game</button>
+      <div class="top-menu" id="game-menu" hidden={menuScreen === null}>
+        <button type="button" bind:this={firstMenuAction} onclick={() => runMenuAction(toTeam)}>
+          My team
+        </button>
+        <button type="button" onclick={() => runMenuAction(openHostSetup)}>Host setup</button>
+        <button type="button" onclick={() => runMenuAction(leaveGame)}>Leave game</button>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onclick={() => {
+            runMenuAction()
+            if (menuButton) reportBug(shellReportScreen, menuButton)
+          }}
+        >
+          Report a bug
+        </button>
+      </div>
     </div>
   </header>
 {/if}
@@ -1136,7 +1205,7 @@
   </main>
 {/if}
 
-{#if joined && team && !hostSetup && screen !== 'detail' && !draftMode}
+{#if showShell && !hostSetup}
   <footer class="bottom-nav" class:pinned={pinNav} bind:offsetHeight={bottomNavHeight}>
     <nav class="nav-links" aria-label="Main">
       <button class="nav-item" aria-current={screen === 'list' ? 'page' : undefined} type="button" onclick={toTasks}>
@@ -1151,8 +1220,11 @@
       <button class="nav-item" aria-current={screen === 'scoreboard' ? 'page' : undefined} type="button" onclick={toScoreboard}>
         <TrophyIcon class="nav-icon" /><span>Scoreboard</span>
       </button>
+      <div class="nav-report">
+        <span aria-hidden="true">|</span>
+        {@render reportButton(shellReportScreen, true)}
+      </div>
     </nav>
-    {@render reportButton(screen === 'list' ? 'tasks' : screen)}
   </footer>
 {/if}
 
@@ -1202,20 +1274,51 @@
   }
 
   .top-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 6px;
-    margin-inline-start: auto;
-    min-inline-size: 0;
-    max-inline-size: 100%;
+    position: relative;
+    flex: none;
   }
 
-  .host-action {
+  .menu-toggle {
     display: grid;
     place-items: center;
-    font-size: 1.25rem;
-    padding-inline: 6px;
+    inline-size: var(--target-size);
+    padding: 0;
+    font-size: 1.2rem;
+    line-height: 1;
+  }
+
+  .top-menu {
+    position: absolute;
+    inset-block-start: calc(100% + 4px);
+    inset-inline-end: 0;
+    inline-size: max-content;
+    max-inline-size: calc(100vw - 32px - var(--inset-left) - var(--inset-right));
+    padding: 4px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-md);
+  }
+
+  .top-menu:not([hidden]) {
+    display: grid;
+  }
+
+  .top-menu button {
+    min-block-size: var(--target-size);
+    min-inline-size: var(--target-size);
+    padding: 4px 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text);
+    font-size: 0.875rem;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+
+  .top-menu button:hover {
+    background: var(--card-soft);
   }
 
   .report-footer {
@@ -1252,16 +1355,27 @@
     gap: 8px;
   }
 
-  .bottom-nav .text-link-button {
-    max-inline-size: 100%;
-    margin-inline-start: auto;
-    padding: 6px 8px;
+  .nav-report {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    flex: 1 1 4rem;
+    min-inline-size: 0;
+    color: var(--muted);
     font-size: 0.72rem;
-    align-self: center;
+  }
+
+  .report-button {
+    max-inline-size: 100%;
+    padding: 4px 2px;
+    font-size: inherit;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
     border-radius: 12px;
   }
 
-  .bottom-nav .text-link-button:hover {
+  .report-button:hover {
     color: var(--text);
   }
 

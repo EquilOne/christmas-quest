@@ -192,9 +192,9 @@ test('scoreboard shows the champion profile without expansion', () => {
 // view as the pre-join entry, no new auth path.
 test('joined top bar reaches host setup', () => {
   assert.match(app, /\{#if showShell && !hostSetup\}/)
-  assert.match(app, /class="top-action host-action"/)
-  assert.match(app, /aria-label="Host setup"/)
-  assert.match(app, /onclick=\{openHostSetup\}/)
+  assert.match(app, /aria-controls="game-menu"/)
+  assert.match(app, /id="game-menu" hidden=\{menuScreen === null\}/)
+  assert.match(app, /onclick=\{\(\) => runMenuAction\(openHostSetup\)\}>Host setup<\/button>/)
   assert.match(app, /bind:this=\{hostSetupButton\}\s*onclick=\{openHostSetup\}/)
   // Exiting still clears the in-memory host code.
   assert.match(app, /function exitHostSetup[\s\S]*?clearHostCode\(\)/)
