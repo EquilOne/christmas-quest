@@ -15,7 +15,7 @@ const HOST_CODE = Deno.env.get('HOST_CODE') ?? ''
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 
-const RULE_TYPES = ['sweep_category', 'first_team', 'manual', 'vote'] as const
+const RULE_TYPES = ['sweep_category', 'manual', 'vote'] as const
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -75,6 +75,9 @@ interface TaskDef {
   points: number
   lat: number | null
   lng: number | null
+  /** P-1527 task roles. `null` = omitted (keep the existing row's value). */
+  is_return: boolean | null
+  first_team: boolean | null
 }
 
 // Shared shape for create-task and the replace-tasks bulk action — same task
@@ -95,6 +98,18 @@ function validateTaskDef(raw: unknown): { def?: TaskDef; error?: string } {
   }
   if (t.lat != null && !isNum(t.lat, -90, 90)) return { error: 'lat must be between -90 and 90' }
   if (t.lng != null && !isNum(t.lng, -180, 180)) return { error: 'lng must be between -180 and 180' }
+  // P-1527: the flags are part of the task shape (bulk replace carries them).
+  // An absent flag is null = "keep the existing value" in replace-tasks and
+  // defaults to false on create. A task cannot be both.
+  if (t.is_return != null && typeof t.is_return !== 'boolean') {
+    return { error: 'is_return must be a boolean' }
+  }
+  if (t.first_team != null && typeof t.first_team !== 'boolean') {
+    return { error: 'first_team must be a boolean' }
+  }
+  if (t.is_return === true && t.first_team === true) {
+    return { error: 'a task cannot be both the return task and a first-mover task' }
+  }
   return {
     def: {
       title: (t.title as string).trim(),
@@ -104,6 +119,8 @@ function validateTaskDef(raw: unknown): { def?: TaskDef; error?: string } {
       points: t.points as number,
       lat: (t.lat as number) ?? null,
       lng: (t.lng as number) ?? null,
+      is_return: typeof t.is_return === 'boolean' ? t.is_return : null,
+      first_team: typeof t.first_team === 'boolean' ? t.first_team : null,
     },
   }
 }
@@ -123,7 +140,7 @@ async function generateJoinCode(admin: SupabaseClient): Promise<string> {
 // set-team-count bounds: 4-letter codes make any count technically possible,
 // but a family scavenger hunt tops out around 8 — the scoreboard/feed stay
 // readable on a phone and a 16-ish roster splits sensibly. 1 is a legal game
-// (solo run against the clock); sweep/first_team bonuses just degenerate.
+// (solo run against the clock); sweep bonuses just degenerate.
 const MAX_TEAMS = 8
 
 // Colors for teams added by set-team-count: picked in order, skipping any
@@ -198,6 +215,14 @@ async function validateVoteConfig(
   }
   return null
 }
+
+// P-1528: first_team bonus rows are retired. First-mover is a per-task
+// toggle (tasks.first_team, P-1527), not a bonus row — the DB CHECK no
+// longer accepts rule_type 'first_team'. Reject it here with an actionable
+// message instead of a raw constraint error (insert-bonus entry point;
+// update-bonus cannot change rule_type, and seed rejects it before the RPC).
+const FIRST_TEAM_RETIRED =
+  'First-mover is a per-task toggle (Tasks → first-team), not a bonus row — remove the bonus and set the task flag instead'
 
 // M1: durable global rate limiting backed by the rate_limit table (atomic
 // per-key upsert in the DB). X-Forwarded-For is client-supplied and never
@@ -311,6 +336,8 @@ Deno.serve(async (req) => {
       body.action === 'cast-vote' || body.action === 'submit-bug-report' ||
       body.action === 'trivia-questions' || body.action === 'submit-trivia' ||
       body.action === 'respond-captain-offer' || body.action === 'draft-pick' ||
+      body.action === 'toggle-like' || body.action === 'add-comment' ||
+      body.action === 'delete-comment' ||
       (captainOrHost && presentedCode === '')
     const requiresHostCode = !isPlayerAction
     if (requiresHostCode) {
@@ -368,6 +395,24 @@ Deno.serve(async (req) => {
         if (!isUuid(submissionId)) return fail('submissionId must be a uuid')
         // C5: flagging is only meaningful for approved submissions — a
         // host-rejected submission stays rejected.
+        // P-1527 M2: players cannot flag the return task. Its submission is
+        // the penalty clock, so a self-serve flag would pause the penalty
+        // until review; return questions go to the host's review surface.
+        const { data: sub } = await admin
+          .from('submissions')
+          .select('id, task_id')
+          .eq('id', submissionId)
+          .eq('status', 'approved')
+          .maybeSingle()
+        if (!sub) return fail('Only approved submissions can be flagged', 409)
+        const { data: task } = await admin
+          .from('tasks')
+          .select('is_return')
+          .eq('id', sub.task_id)
+          .maybeSingle()
+        if (task?.is_return) {
+          return fail('The return-to-start task is reviewed by the host — it cannot be player-flagged', 409)
+        }
         const { data, error } = await admin
           .from('submissions')
           .update({ status: 'flagged' })
@@ -507,13 +552,17 @@ Deno.serve(async (req) => {
       }
 
       case 'clock-start': {
-        // One-way: refuses when a clock already exists unless force restarts.
-        // M21: a restart gets a fresh narrator-claim namespace via the
-        // game_start column on narrator_posts, so old claims never collide.
+        // Legacy marker-less start (kept for scripted/non-panel callers).
+        // Restarts are REFUSED here: a restart is a new game that wipes the
+        // previous records (P-1527 H1), and only `scoring-start` carries the
+        // start marker and runs that atomic wipe. A force restart through this
+        // action would start a game on top of the old scoreboard.
         // P-1503: optional limits are applied in the SAME update as the fresh
-        // game_start — a restart (or first start) can carry new limits; the
-        // DB trigger only allows that because game_start itself changes.
+        // game_start; the DB trigger allows that because game_start changes.
         const force = (body as { force?: unknown }).force === true
+        if (force) {
+          return fail('Restart through scoring-start — a restart starts a clean game and wipes the previous one', 409)
+        }
         const now = new Date().toISOString()
         const { softLimitMinutes, hardLimitMinutes } = body as {
           softLimitMinutes?: unknown
@@ -530,18 +579,19 @@ Deno.serve(async (req) => {
           patch.soft_limit_minutes = softLimitMinutes
           patch.hard_limit_minutes = hardLimitMinutes
         }
-        const q = admin.from('game_state').update(patch).eq('id', 1)
-        const { data, error } = await (force
-          ? q.not('ended_at', 'is', null)
-          : q.is('game_start', null)
-        ).select('id, soft_limit_minutes, hard_limit_minutes')
+        const { data, error } = await admin
+          .from('game_state')
+          .update(patch)
+          .eq('id', 1)
+          .is('game_start', null)
+          .select('id, soft_limit_minutes, hard_limit_minutes')
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Clock state changed — refresh before starting', 409)
         return json({
           ok: true,
           action: 'clock-start',
           game_start: now,
-          restarted: force,
+          restarted: false,
           soft_limit_minutes: data?.[0]?.soft_limit_minutes,
           hard_limit_minutes: data?.[0]?.hard_limit_minutes,
         })
@@ -649,6 +699,7 @@ Deno.serve(async (req) => {
           return fail('description must be ≤300 characters')
         }
         if (!isInt(b.points)) return fail('points must be a non-negative integer')
+        if (b.ruleType === 'first_team') return fail(FIRST_TEAM_RETIRED, 400)
         if (typeof b.ruleType !== 'string' || !RULE_TYPES.includes(b.ruleType as never)) {
           return fail(`ruleType must be one of: ${RULE_TYPES.join(', ')}`)
         }
@@ -681,6 +732,9 @@ Deno.serve(async (req) => {
         if (!isUuid(bonusId)) return fail('bonusId must be a uuid')
         if (typeof patch !== 'object' || patch === null) return fail('patch must be an object')
         const p = patch as Record<string, unknown>
+        if (p.rule_type === 'first_team' || p.ruleType === 'first_team') {
+          return fail(FIRST_TEAM_RETIRED, 400)
+        }
         const update: Record<string, unknown> = {}
         if ('name' in p) {
           if (!isStr(p.name, 1, 80)) return fail('name must be 1–80 characters')
@@ -729,21 +783,16 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: 'update-bonus', bonusId, update })
       }
 
-      case 'award-bonus':
-      case 'award-computed': {
-        // Host backfill for awards the scoreboard computes client-side
-        // (first_team winners; sweep results are live-computed every render and
-        // would double-count if persisted, so they are rejected here).
-        const computed = body.action === 'award-computed'
-        const raw = computed ? body.awards : [body]
-        if (!Array.isArray(raw) || raw.length === 0) return fail('awards must be a non-empty array')
-        if (raw.length > 64) return fail('awards limited to 64 per call')
+      case 'award-bonus': {
+        // Single manual/judged award. Computed backfill (the retired
+        // award-computed, which persisted first_team winners) is gone: the
+        // per-task first-mover toggle pays live and is never stored.
+        const raw = [body]
         const awards = raw.map(normalizeAward)
         if (awards.some((a) => a === null)) return fail('each award needs bonusId + teamId (uuids)')
-        const { data: inserted, error } = await admin.rpc('record_awards', { items: awards, computed })
+        const { data: inserted, error } = await admin.rpc('record_awards', { items: awards, computed: false })
         if (error) return fail(error.message, 409)
-        return json(computed ? { ok: true, action: body.action, inserted, skipped: awards.length - inserted }
-          : { ok: true, action: body.action, inserted: !!inserted, alreadyAwarded: !inserted })
+        return json({ ok: true, action: body.action, inserted: !!inserted, alreadyAwarded: !inserted })
       }
 
       // ---------------------------------------------------------------
@@ -944,22 +993,24 @@ Deno.serve(async (req) => {
       case 'delete-person': {
         const { personId } = body as { personId?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
-        // Artifacts (submissions, ballots) reference the person without a
-        // cascade — the FK is the guarantee, this is the clean 409. The
-        // pre-check narrows the message; a 23503 from a concurrent insert
-        // (artifact landed between check and delete) maps to the same 409,
-        // and a vanished person is a 404, not a silent success.
-        const [{ data: subs }, { data: votes }] = await Promise.all([
+        // Artifacts (submissions, ballots, likes, comments) reference the
+        // person without a cascade — the FK is the guarantee, this is the
+        // clean 409. The pre-check narrows the message; a 23503 from a
+        // concurrent insert (artifact landed between check and delete) maps to
+        // the same 409, and a vanished person is a 404, not a silent success.
+        const [{ data: subs }, { data: votes }, { data: likes }, { data: comments }] = await Promise.all([
           admin.from('submissions').select('id').eq('person_id', personId).limit(1).throwOnError(),
           admin.from('bonus_votes').select('id').eq('person_id', personId).limit(1).throwOnError(),
+          admin.from('submission_reactions').select('id').eq('person_id', personId).limit(1).throwOnError(),
+          admin.from('submission_comments').select('id').eq('person_id', personId).limit(1).throwOnError(),
         ])
-        if (subs?.length || votes?.length) {
-          return fail('This person has submissions or votes — their evidence must stay attributed', 409)
+        if (subs?.length || votes?.length || likes?.length || comments?.length) {
+          return fail('This person has submissions, votes, likes, or comments — their evidence must stay attributed', 409)
         }
         const { data, error } = await admin.from('people').delete().eq('id', personId!).select('id')
         if (error) {
           if (error.code === '23503') {
-            return fail('This person has submissions or votes — their evidence must stay attributed', 409)
+            return fail('This person has submissions, votes, likes, or comments — their evidence must stay attributed', 409)
           }
           return fail(error.message, error.code === 'P17TC' ? 409 : 400)
         }
@@ -1051,7 +1102,15 @@ Deno.serve(async (req) => {
           .eq('name', check.def.category)
           .maybeSingle()
         if (!cat) return fail(`Unknown category “${check.def.category}” — add it first`, 400)
-        const { data, error } = await admin.from('tasks').insert(check.def).select('id').single()
+        const { data, error } = await admin
+          .from('tasks')
+          .insert({
+            ...check.def,
+            is_return: check.def.is_return ?? false,
+            first_team: check.def.first_team ?? false,
+          })
+          .select('id')
+          .single()
         if (error) return fail(error.message, 400)
         return json({ ok: true, action: 'create-task', taskId: data!.id })
       }
@@ -1158,19 +1217,36 @@ Deno.serve(async (req) => {
         const payloadByTitle = new Map(defs.map((d) => [d.title, d]))
         const { data: existing } = await admin
           .from('tasks')
-          .select('id, title, description, category, difficulty, points, lat, lng, submissions (id)')
+          .select('id, title, description, category, difficulty, points, lat, lng, is_return, first_team, submissions (id)')
+        // Friendly pre-check for the exclusive roles, including the effective
+        // values when a payload sets only one flag (the SQL CHECK is the
+        // backstop, but its message is not host-readable).
+        const existingByTitle = new Map((existing ?? []).map((t) => [t.title, t]))
+        for (const def of defs) {
+          const row = existingByTitle.get(def.title)
+          const effReturn = def.is_return ?? row?.is_return === true
+          const effFirst = def.first_team ?? row?.first_team === true
+          if (effReturn && effFirst) {
+            return fail(`Task “${def.title}” cannot be both the return task and a first-mover task`, 409)
+          }
+        }
         for (const t of existing ?? []) {
           const subCount = (t as { submissions?: { id: string }[] }).submissions?.length ?? 0
           if (subCount === 0) continue
           const def = payloadByTitle.get(t.title)
           if (!def) return fail(`Task “${t.title}” has submissions and cannot be deleted`, 409)
+          // P-1527 C1: an omitted flag means "keep the row's value", so a
+          // legacy payload does not look like a change (the SQL function uses
+          // the same coalesce).
           if (
             def.description !== t.description ||
             def.category !== t.category ||
             def.difficulty !== t.difficulty ||
             def.points !== t.points ||
             def.lat !== (t.lat === null ? null : Number(t.lat)) ||
-            def.lng !== (t.lng === null ? null : Number(t.lng))
+            def.lng !== (t.lng === null ? null : Number(t.lng)) ||
+            (def.is_return ?? (t.is_return === true)) !== (t.is_return === true) ||
+            (def.first_team ?? (t.first_team === true)) !== (t.first_team === true)
           ) {
             return fail(`Task “${t.title}” has submissions and cannot be modified`, 409)
           }
@@ -1185,6 +1261,8 @@ Deno.serve(async (req) => {
             points: d.points,
             lat: d.lat,
             lng: d.lng,
+            is_return: d.is_return,
+            first_team: d.first_team,
           })),
         })
         if (error) return fail(error.message, 400)
@@ -1392,6 +1470,234 @@ Deno.serve(async (req) => {
         })
         if (error) return rpcFail(error)
         return json({ ok: true, action: body.action, ...(data as object) })
+      }
+
+      // -------------------------------------------------------------
+      // P-1527 scoring mechanic (appended block): the start marker
+      // rides the clock start (the host phone's position captured
+      // client-side before this call), the pre-game settings triad
+      // (soft/hard/maxPenalty) shares set-limits' lock, and the
+      // is_return/first_team task flags ride their own action —
+      // create-task/update-task predate the flags and stay untouched.
+      // -------------------------------------------------------------
+      case 'scoring-start': {
+        const force = (body as { force?: unknown }).force === true
+        // P-1527 H1: a restart is a NEW game. The export guard applies unless
+        // the host explicitly bypasses it (distinct from `force`, which only
+        // says "this is a restart").
+        const bypassExportGuard = (body as { bypassExportGuard?: unknown }).bypassExportGuard === true
+        const now = new Date().toISOString()
+        const { softLimitMinutes, hardLimitMinutes, maxPenalty, startLat, startLng, startAccuracy } =
+          body as {
+            softLimitMinutes?: unknown
+            hardLimitMinutes?: unknown
+            maxPenalty?: unknown
+            startLat?: unknown
+            startLng?: unknown
+            startAccuracy?: unknown
+          }
+        if (!isNum(startLat, -90, 90)) return fail('startLat must be between -90 and 90')
+        if (!isNum(startLng, -180, 180)) return fail('startLng must be between -180 and 180')
+        if (startAccuracy != null && !isNum(startAccuracy, 0, 50000)) {
+          return fail('startAccuracy must be between 0 and 50000')
+        }
+        const patch: Record<string, unknown> = {
+          game_start: now,
+          ended_at: null,
+          start_lat: startLat as number,
+          start_lng: startLng as number,
+          start_accuracy: startAccuracy != null ? (startAccuracy as number) : null,
+        }
+        if (softLimitMinutes !== undefined || hardLimitMinutes !== undefined) {
+          if (!isInt(softLimitMinutes, 1)) return fail('softLimitMinutes must be an integer ≥ 1')
+          if (!isInt(hardLimitMinutes, 1)) return fail('hardLimitMinutes must be an integer ≥ 1')
+          if ((hardLimitMinutes as number) > 600) return fail('hardLimitMinutes capped at 600')
+          if ((softLimitMinutes as number) >= (hardLimitMinutes as number)) {
+            return fail('softLimitMinutes must be strictly less than hardLimitMinutes')
+          }
+          patch.soft_limit_minutes = softLimitMinutes
+          patch.hard_limit_minutes = hardLimitMinutes
+        }
+        if (maxPenalty !== undefined) {
+          if (!isInt(maxPenalty, 0)) return fail('maxPenalty must be an integer ≥ 0')
+          if ((maxPenalty as number) > 1000) return fail('maxPenalty capped at 1000')
+          patch.max_penalty = maxPenalty
+        }
+        if (force) {
+          // Restart = wipe (owner decision): guard + destructive wipe + fresh
+          // clock and marker in ONE transaction, so an upload can never land
+          // between the old game's records and the new one.
+          const { data, error } = await admin.rpc('host_game_restart', {
+            p_force: bypassExportGuard,
+            p_start_lat: startLat as number,
+            p_start_lng: startLng as number,
+            p_start_accuracy: startAccuracy != null ? (startAccuracy as number) : null,
+            p_soft: (softLimitMinutes as number | undefined) ?? null,
+            p_hard: (hardLimitMinutes as number | undefined) ?? null,
+            p_max_penalty: (maxPenalty as number | undefined) ?? null,
+          })
+          if (error) {
+            if (error.code === 'P17IX') {
+              return json({ ok: false, error: error.message, code: 'results_not_exported' }, 409)
+            }
+            if (error.code === 'P17XR') return fail(error.message, 409)
+            return fail(error.message, 400)
+          }
+          return json({ ok: true, action: 'scoring-start', restarted: true, wiped: true, ...(data as object) })
+        }
+        const { data, error } = await admin
+          .from('game_state')
+          .update(patch)
+          .eq('id', 1)
+          .is('game_start', null)
+          .select('id, soft_limit_minutes, hard_limit_minutes, max_penalty, start_lat, start_lng, start_accuracy')
+        if (error) return fail(error.message, 400)
+        if (!data.length) return fail('Clock state changed — refresh before starting', 409)
+        return json({
+          ok: true,
+          action: 'scoring-start',
+          game_start: now,
+          restarted: false,
+          wiped: false,
+          soft_limit_minutes: data?.[0]?.soft_limit_minutes,
+          hard_limit_minutes: data?.[0]?.hard_limit_minutes,
+          max_penalty: data?.[0]?.max_penalty,
+          start_lat: data?.[0]?.start_lat,
+          start_lng: data?.[0]?.start_lng,
+          start_accuracy: data?.[0]?.start_accuracy,
+        })
+      }
+
+      case 'set-scoring-settings': {
+        const { softLimitMinutes, hardLimitMinutes, maxPenalty } = body as {
+          softLimitMinutes?: unknown
+          hardLimitMinutes?: unknown
+          maxPenalty?: unknown
+        }
+        if (!isInt(softLimitMinutes, 1)) return fail('softLimitMinutes must be an integer ≥ 1')
+        if (!isInt(hardLimitMinutes, 1)) return fail('hardLimitMinutes must be an integer ≥ 1')
+        if ((hardLimitMinutes as number) > 600) return fail('hardLimitMinutes capped at 600')
+        if ((softLimitMinutes as number) >= (hardLimitMinutes as number)) {
+          return fail('softLimitMinutes must be strictly less than hardLimitMinutes')
+        }
+        if (!isInt(maxPenalty, 0)) return fail('maxPenalty must be an integer ≥ 0')
+        if ((maxPenalty as number) > 1000) return fail('maxPenalty capped at 1000')
+        const { error, data } = await admin
+          .from('game_state')
+          .update({
+            soft_limit_minutes: softLimitMinutes as number,
+            hard_limit_minutes: hardLimitMinutes as number,
+            max_penalty: maxPenalty as number,
+          })
+          .eq('id', 1)
+          .is('game_start', null)
+          .select('soft_limit_minutes, hard_limit_minutes, max_penalty')
+        if (error) return fail(error.message, 400)
+        if (!data.length) return fail('Scoring settings are locked once the game starts', 409)
+        return json({
+          ok: true,
+          action: 'set-scoring-settings',
+          soft_limit_minutes: data?.[0]?.soft_limit_minutes,
+          hard_limit_minutes: data?.[0]?.hard_limit_minutes,
+          max_penalty: data?.[0]?.max_penalty,
+        })
+      }
+
+      case 'set-task-flags': {
+        const { taskId, isReturn, firstTeam: firstTeamFlag } = body as {
+          taskId?: unknown
+          isReturn?: unknown
+          firstTeam?: unknown
+        }
+        if (!isUuid(taskId)) return fail('taskId must be a uuid')
+        if (isReturn == null && firstTeamFlag == null) {
+          return fail('At least one flag is required: isReturn and/or firstTeam')
+        }
+        if (isReturn != null && typeof isReturn !== 'boolean') return fail('isReturn must be a boolean')
+        if (firstTeamFlag != null && typeof firstTeamFlag !== 'boolean') {
+          return fail('firstTeam must be a boolean')
+        }
+        const update: Record<string, unknown> = {}
+        if (isReturn != null) update.is_return = isReturn
+        if (firstTeamFlag != null) update.first_team = firstTeamFlag
+        const { data: task } = await admin
+          .from('tasks')
+          .select('id, is_return, first_team')
+          .eq('id', taskId!)
+          .maybeSingle()
+        if (!task) return fail('Task not found', 404)
+        // L8: the roles are mutually exclusive (DB constraint backstops this).
+        const nextReturn = isReturn != null ? isReturn === true : task.is_return === true
+        const nextFirst = firstTeamFlag != null ? firstTeamFlag === true : task.first_team === true
+        if (nextReturn && nextFirst) {
+          return fail('A task cannot be both the return task and a first-mover task', 409)
+        }
+        const { data: frozen } = await admin
+          .from('submissions')
+          .select('id')
+          .eq('task_id', taskId!)
+          .limit(1)
+        if (frozen?.length) {
+          return fail('Task has submissions — it is frozen and cannot be modified', 409)
+        }
+        const { error } = await admin.from('tasks').update(update).eq('id', taskId!).select('id')
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: 'set-task-flags', taskId })
+      }
+
+      // -------------------------------------------------------------
+      // P-1514: feed engagement. Likes and comments bind to the caller's
+      // person id (never a name) and never touch scoring. The SQL functions
+      // validate the person + submission (P0002 → 404), serialize a toggle on
+      // the submission row, and enforce comment authorship (P17AU → 403).
+      // -------------------------------------------------------------
+      case 'toggle-like': {
+        const { personId, submissionId } = body as { personId?: unknown; submissionId?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!isUuid(submissionId)) return fail('submissionId must be a uuid')
+        if (!(await consumeLimit(admin, `toggle-like:${personId}`, 60, 60))) {
+          return fail('Too many likes — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('toggle_submission_like', {
+          p_person: personId,
+          p_submission: submissionId,
+        })
+        if (error) return rpcFail(error)
+        return json({ ok: true, action: 'toggle-like', submissionId, ...(data as object) })
+      }
+
+      case 'add-comment': {
+        const { personId, submissionId } = body as { personId?: unknown; submissionId?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!isUuid(submissionId)) return fail('submissionId must be a uuid')
+        const raw = (body as { body?: unknown }).body
+        const text = typeof raw === 'string' ? raw.trim() : ''
+        if (!text || [...text].length > 500) return fail('Comment must be 1–500 characters')
+        if (!(await consumeLimit(admin, `add-comment:${personId}`, 20, 60))) {
+          return fail('Too many comments — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('add_submission_comment', {
+          p_person: personId,
+          p_submission: submissionId,
+          p_body: text,
+        })
+        if (error) return rpcFail(error)
+        return json({ ok: true, action: 'add-comment', comment: data })
+      }
+
+      case 'delete-comment': {
+        const { personId, commentId } = body as { personId?: unknown; commentId?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!isUuid(commentId)) return fail('commentId must be a uuid')
+        if (!(await consumeLimit(admin, `delete-comment:${personId}`, 60, 60))) {
+          return fail('Too many comment changes — try again in a minute.', 429)
+        }
+        const { error } = await admin.rpc('delete_submission_comment', {
+          p_person: personId,
+          p_comment: commentId,
+        })
+        if (error) return rpcFail(error)
+        return json({ ok: true, action: 'delete-comment', commentId })
       }
 
       default:

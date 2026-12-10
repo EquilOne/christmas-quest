@@ -146,9 +146,13 @@ export type Database = {
           game_start: string | null;
           hard_limit_minutes: number;
           id: number;
+          max_penalty: number;
           results_exported_at: string | null;
           results_fingerprint: string | null;
           soft_limit_minutes: number;
+          start_accuracy: number | null;
+          start_lat: number | null;
+          start_lng: number | null;
         };
         ComputedFields: never;
         Insert: {
@@ -156,18 +160,26 @@ export type Database = {
           game_start?: string | null;
           hard_limit_minutes?: number;
           id?: number;
+          max_penalty?: number;
           results_exported_at?: string | null;
           results_fingerprint?: string | null;
           soft_limit_minutes?: number;
+          start_accuracy?: number | null;
+          start_lat?: number | null;
+          start_lng?: number | null;
         };
         Update: {
           ended_at?: string | null;
           game_start?: string | null;
           hard_limit_minutes?: number;
           id?: number;
+          max_penalty?: number;
           results_exported_at?: string | null;
           results_fingerprint?: string | null;
           soft_limit_minutes?: number;
+          start_accuracy?: number | null;
+          start_lat?: number | null;
+          start_lng?: number | null;
         };
         Relationships: [];
       };
@@ -522,7 +534,9 @@ export type Database = {
           created_at: string;
           description: string;
           difficulty: string;
+          first_team: boolean;
           id: string;
+          is_return: boolean;
           lat: number | null;
           lng: number | null;
           points: number;
@@ -534,7 +548,9 @@ export type Database = {
           created_at?: string;
           description?: string;
           difficulty: string;
+          first_team?: boolean;
           id?: string;
+          is_return?: boolean;
           lat?: number | null;
           lng?: number | null;
           points: number;
@@ -545,7 +561,9 @@ export type Database = {
           created_at?: string;
           description?: string;
           difficulty?: string;
+          first_team?: boolean;
           id?: string;
+          is_return?: boolean;
           lat?: number | null;
           lng?: number | null;
           points?: number;
@@ -940,6 +958,83 @@ export type Database = {
         };
         Relationships: [];
       };
+      submission_comments: {
+        Row: {
+          body: string;
+          created_at: string;
+          id: string;
+          person_id: string;
+          submission_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          body: string;
+          created_at?: string;
+          id?: string;
+          person_id: string;
+          submission_id: string;
+        };
+        Update: {
+          body?: string;
+          created_at?: string;
+          id?: string;
+          person_id?: string;
+          submission_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "submission_comments_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "submission_comments_submission_id_fkey";
+            columns: ["submission_id"];
+            isOneToOne: false;
+            referencedRelation: "submissions";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      submission_reactions: {
+        Row: {
+          created_at: string;
+          id: string;
+          person_id: string;
+          submission_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          id?: string;
+          person_id: string;
+          submission_id: string;
+        };
+        Update: {
+          created_at?: string;
+          id?: string;
+          person_id?: string;
+          submission_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "submission_reactions_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "submission_reactions_submission_id_fkey";
+            columns: ["submission_id"];
+            isOneToOne: false;
+            referencedRelation: "submissions";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -1060,6 +1155,18 @@ export type Database = {
       };
       results_archive: {
         Args: Record<string, never>;
+        Returns: Json;
+      };
+      toggle_submission_like: {
+        Args: { p_person: string; p_submission: string };
+        Returns: Json;
+      };
+      add_submission_comment: {
+        Args: { p_person: string; p_submission: string; p_body: string };
+        Returns: Json;
+      };
+      delete_submission_comment: {
+        Args: { p_person: string; p_comment: string };
         Returns: Json;
       };
     };

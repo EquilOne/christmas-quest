@@ -13,6 +13,7 @@
   import TrophyLightIcon from '../lib/icons/TrophyLightIcon.svelte'
   import {
     fetchFeedSnapshot,
+    fetchBonuses,
     buildThreads,
     buildBonusEvents,
     subscribeFeed,
@@ -27,6 +28,28 @@
     type MediaRow,
     type NarratorPostRow,
   } from '../lib/feed'
+  import { session } from '../lib/session.svelte'
+  import { castVote } from '../lib/host'
+  import BallotDarkIcon from '../lib/icons/BallotDarkIcon.svelte'
+  import BallotLightIcon from '../lib/icons/BallotLightIcon.svelte'
+  import {
+    buildLikeState,
+    voteBonusForSubmission,
+    isVoteEligible,
+    fetchReactionRows,
+    fetchCommentCounts,
+    fetchComments,
+    fetchPeopleNames,
+    fetchMyVotes,
+    toggleLike as toggleLikeOp,
+    addComment as addCommentOp,
+    deleteComment as deleteCommentOp,
+    friendlyEngagementError,
+    isValidCommentBody,
+    commentCodePoints,
+    toCommentViews,
+    type CommentView,
+  } from '../lib/engagement'
 
   let { supabase }: { supabase: Supabase } = $props()
 
@@ -34,6 +57,7 @@
   const FeedIcon = $derived(darkScheme.current ? FeedDarkIcon : FeedLightIcon)
   const TrophyIcon = $derived(darkScheme.current ? TrophyDarkIcon : TrophyLightIcon)
   const CloseIcon = $derived(darkScheme.current ? CloseDarkIcon : CloseLightIcon)
+  const BallotIcon = $derived(darkScheme.current ? BallotDarkIcon : BallotLightIcon)
 
   let snap = $state<FeedSnapshot | null>(null)
   let loading = $state(true)
@@ -109,6 +133,250 @@
 
   type FlagState = 'sending' | 'host-side'
   let flagState = $state<Record<string, FlagState>>({})
+
+  // P-1515 engagement: likes/comments per submission + vote-vs-like
+  // eligibility. Session (not props) so this screen needs no App.svelte
+  // change while P-1509 rewrites it.
+  let likeCounts = $state<Record<string, number>>({})
+  let myLiked = $state(new SvelteSet<string>())
+  let likeBusy = $state<Record<string, boolean>>({})
+  let likeError = $state<Record<string, string | null>>({})
+  let myVotes = $state<Record<string, string>>({})
+  let voteBusy = $state<Record<string, boolean>>({})
+  let voteError = $state<Record<string, string | null>>({})
+  let voteNotice = $state<Record<string, string | null>>({})
+  let commentCounts = $state<Record<string, number>>({})
+  let engagementLoaded = $state(false)
+  let openThread = $state<Record<string, boolean>>({})
+  let threadComments = $state<Record<string, CommentView[]>>({})
+  let threadLoading = $state<Record<string, boolean>>({})
+  let threadError = $state<Record<string, string | null>>({})
+  let composerBody = $state<Record<string, string>>({})
+  let composerComposing = $state<Record<string, boolean>>({})
+  let composerBusy = $state<Record<string, boolean>>({})
+  let composerError = $state<Record<string, string | null>>({})
+  let threadEls = $state<Record<string, HTMLElement | undefined>>({})
+  let toggleEls = $state<Record<string, HTMLButtonElement | undefined>>({})
+  let engGen = 0
+  // C2: per-thread generation. Every load writes only if it is still the
+  // newest for that submission.
+  let threadGen: Record<string, number> = {}
+  let bonusGen = 0
+
+  // C1: bonuses gate the Vote button. Award/close/reopen changes arrive on
+  // the feed channel; re-read the table rather than patching payloads, and
+  // let the template's eligibility derive from the fresh rows.
+  async function refreshBonuses(): Promise<void> {
+    const gen = ++bonusGen
+    const rows = await fetchBonuses(supabase)
+    if (gen !== bonusGen || !rows || !snap) return
+    snap.bonuses = rows
+  }
+
+  async function loadEngagement(): Promise<void> {
+    const pid = session.personId
+    const ids = snap ? snap.submissions.map((s) => s.id) : []
+    const gen = ++engGen
+    if (!pid || ids.length === 0) {
+      engagementLoaded = Boolean(pid)
+      return
+    }
+    const [reactions, counts, votes] = await Promise.all([
+      fetchReactionRows(supabase, ids),
+      fetchCommentCounts(supabase, ids),
+      fetchMyVotes(supabase, pid),
+    ])
+    if (gen !== engGen) return
+    if (reactions) {
+      const st = buildLikeState(reactions, pid)
+      likeCounts = Object.fromEntries(st.counts)
+      myLiked = new SvelteSet(st.liked)
+    }
+    if (counts) commentCounts = Object.fromEntries(counts)
+    if (votes) myVotes = Object.fromEntries(votes)
+    engagementLoaded = true
+    // Open threads re-read too, so a teammate's comment appears live.
+    for (const id of Object.keys(openThread)) {
+      if (openThread[id]) void loadThread(id)
+    }
+  }
+
+  // C2: no `loaded` short-circuit and no loading guard — a refresh that lands
+  // while another is in flight is dropped only by an OLDER generation, never
+  // silently skipped. Opening a thread always fetches.
+  async function loadThread(subId: string): Promise<void> {
+    const gen = (threadGen[subId] ?? 0) + 1
+    threadGen = { ...threadGen, [subId]: gen }
+    threadLoading = { ...threadLoading, [subId]: true }
+    const rows = await fetchComments(supabase, subId)
+    const names = rows
+      ? await fetchPeopleNames(supabase, [...new Set(rows.map((r) => r.person_id))])
+      : null
+    if (threadGen[subId] !== gen) return
+    if (rows && names) {
+      threadComments = { ...threadComments, [subId]: toCommentViews(rows, names) }
+      threadError = { ...threadError, [subId]: null }
+      if (snap) commentCounts = { ...commentCounts, [subId]: rows.length }
+    } else {
+      threadError = { ...threadError, [subId]: "Couldn't load comments — try again." }
+    }
+    threadLoading = { ...threadLoading, [subId]: false }
+  }
+
+  function toggleThread(subId: string): void {
+    const open = !openThread[subId]
+    // Closing from inside the panel (keyboard) would drop focus on <body>;
+    // hand it back to the toggle that controls the panel.
+    const restore = openThread[subId] === true && (threadEls[subId]?.contains(document.activeElement) ?? false)
+    openThread = { ...openThread, [subId]: open }
+    if (!open) {
+      if (restore) void tick().then(() => toggleEls[subId]?.focus())
+      return
+    }
+    void loadThread(subId)
+    void tick().then(() => threadEls[subId]?.focus())
+  }
+
+  async function restoreFocus(btn?: HTMLButtonElement | null): Promise<void> {
+    if (!btn) return
+    await tick()
+    const active = document.activeElement
+    if (active === btn || (active && active !== document.body)) return
+    // Disabling a button mid-request blurs it to <body>; if the player has not
+    // moved focus deliberately, hand it back so keyboard flow continues.
+    btn.focus()
+  }
+
+  // L2: like toggling is not idempotent. After a failed call the server may
+  // still have applied it, so re-read the reaction rows; only when that also
+  // fails do we fall back to the optimistic rollback.
+  async function refreshReactions(): Promise<boolean> {
+    const pid = session.personId
+    const ids = snap ? snap.submissions.map((s) => s.id) : []
+    if (!pid || ids.length === 0) return false
+    const rows = await fetchReactionRows(supabase, ids)
+    if (!rows) return false
+    const st = buildLikeState(rows, pid)
+    likeCounts = Object.fromEntries(st.counts)
+    myLiked = new SvelteSet(st.liked)
+    return true
+  }
+
+  async function toggleLikeFor(subId: string, btn?: HTMLButtonElement): Promise<void> {
+    const pid = session.personId
+    if (!pid || likeBusy[subId]) return
+    const wasLiked = myLiked.has(subId)
+    const prevCount = likeCounts[subId] ?? 0
+    if (wasLiked) myLiked.delete(subId)
+    else myLiked.add(subId)
+    likeCounts = { ...likeCounts, [subId]: Math.max(0, prevCount + (wasLiked ? -1 : 1)) }
+    likeBusy = { ...likeBusy, [subId]: true }
+    likeError = { ...likeError, [subId]: null }
+    try {
+      const res = await toggleLikeOp(supabase, pid, subId)
+      likeCounts = { ...likeCounts, [subId]: res.count }
+      if (res.liked) myLiked.add(subId)
+      else myLiked.delete(subId)
+    } catch (e) {
+      if (!(await refreshReactions())) {
+        if (wasLiked) myLiked.add(subId)
+        else myLiked.delete(subId)
+        likeCounts = { ...likeCounts, [subId]: prevCount }
+      }
+      likeError = { ...likeError, [subId]: friendlyEngagementError(e, "Couldn't update the like — try again.") }
+    } finally {
+      likeBusy = { ...likeBusy, [subId]: false }
+      await restoreFocus(btn)
+    }
+  }
+
+  async function castVoteFor(sub: SubmissionRow, bonusId: string, btn?: HTMLButtonElement): Promise<void> {
+    const pid = session.personId
+    if (!pid || voteBusy[sub.id]) return
+    voteBusy = { ...voteBusy, [sub.id]: true }
+    voteError = { ...voteError, [sub.id]: null }
+    voteNotice = { ...voteNotice, [sub.id]: null }
+    try {
+      await castVote(supabase, { bonusId, submissionId: sub.id, personId: pid })
+      myVotes = { ...myVotes, [bonusId]: sub.id }
+      voteNotice = { ...voteNotice, [sub.id]: 'Vote saved — you can change it until voting closes.' }
+    } catch (e) {
+      voteError = {
+        ...voteError,
+        [sub.id]: friendlyEngagementError(e, "Couldn't record the vote — check your connection and try again."),
+      }
+    } finally {
+      voteBusy = { ...voteBusy, [sub.id]: false }
+      await restoreFocus(btn)
+    }
+  }
+
+  async function postComment(subId: string): Promise<void> {
+    const pid = session.personId
+    if (!pid || composerBusy[subId]) return
+    // L4: never swallow the submit silently. A stuck composition flag (the
+    // browser skipped compositionend, e.g. IME canceled by focus loss) gets a
+    // message; blur and a visibility fallback normally clear it first.
+    if (composerComposing[subId]) {
+      composerComposing = { ...composerComposing, [subId]: false }
+      composerError = { ...composerError, [subId]: 'Finish the word you are typing, then post.' }
+      return
+    }
+    // Validation is authoritative on CODE POINTS (each emoji counts once);
+    // the textarea's maxlength is only a coarse UTF-16 guard.
+    const raw = composerBody[subId] ?? ''
+    if (!isValidCommentBody(raw)) {
+      composerError = { ...composerError, [subId]: 'Comment must be 1–500 characters.' }
+      return
+    }
+    composerBusy = { ...composerBusy, [subId]: true }
+    composerError = { ...composerError, [subId]: null }
+    try {
+      const row = await addCommentOp(supabase, pid, subId, raw.trim())
+      const view: CommentView = {
+        id: row.id,
+        body: row.body,
+        createdAt: row.created_at,
+        personId: row.person_id,
+        authorName: session.personName ?? 'You',
+      }
+      threadComments = { ...threadComments, [subId]: [...(threadComments[subId] ?? []), view] }
+      threadError = { ...threadError, [subId]: null }
+      commentCounts = { ...commentCounts, [subId]: (commentCounts[subId] ?? 0) + 1 }
+      composerBody = { ...composerBody, [subId]: '' }
+    } catch (e) {
+      composerError = {
+        ...composerError,
+        [subId]: friendlyEngagementError(e, "Couldn't post the comment — try again."),
+      }
+    } finally {
+      composerBusy = { ...composerBusy, [subId]: false }
+    }
+  }
+
+  async function deleteCommentFor(subId: string, commentId: string): Promise<void> {
+    const pid = session.personId
+    if (!pid || composerBusy[subId]) return
+    if (!window.confirm('Delete this comment?')) return
+    const prev = threadComments[subId] ?? []
+    threadComments = { ...threadComments, [subId]: prev.filter((c) => c.id !== commentId) }
+    commentCounts = { ...commentCounts, [subId]: Math.max(0, (commentCounts[subId] ?? prev.length) - 1) }
+    composerBusy = { ...composerBusy, [subId]: true }
+    try {
+      await deleteCommentOp(supabase, pid, commentId)
+    } catch (e) {
+      threadComments = { ...threadComments, [subId]: prev }
+      commentCounts = { ...commentCounts, [subId]: prev.length }
+      composerError = {
+        ...composerError,
+        [subId]: friendlyEngagementError(e, "Couldn't delete the comment — try again."),
+      }
+      return
+    } finally {
+      composerBusy = { ...composerBusy, [subId]: false }
+    }
+    toggleEls[subId]?.focus()
+  }
 
   let refreshing = false
   let refreshAgain = false
@@ -204,9 +472,30 @@
       onNarratorUpdate: handleNarratorUpdate,
       onResync: resync,
       onConnected: (c) => (connected = c),
+      onReactionChange: () => void loadEngagement(),
+      onCommentChange: () => void loadEngagement(),
+      onBonusesChange: () => void refreshBonuses(),
     })
     void load()
     return unsubscribe
+  })
+
+  // L4 fallback: an IME can be torn down without compositionend (tab switch,
+  // app hidden). Clearing the flag on hide keeps Post working next time.
+  $effect(() => {
+    const reset = () => {
+      if (document.visibilityState === 'hidden') composerComposing = {}
+    }
+    document.addEventListener('visibilitychange', reset)
+    return () => document.removeEventListener('visibilitychange', reset)
+  })
+
+  // Engagement follows the snapshot's submission set (snapshot load,
+  // resync, realtime inserts all land here; engGen drops stale races).
+  $effect(() => {
+    const ids = snap ? snap.submissions.map((s) => s.id).join(',') : ''
+    void ids
+    void loadEngagement()
   })
 
   $effect(() => {
@@ -379,7 +668,7 @@
 
           <ul class="rows">
             {#each item.thread.submissions as sub (sub.id)}
-              <li class="row">
+              <li class="row" data-submission-id={sub.id}>
                 <div class="row-main">
                   <span class="person">{sub.person_name}</span>
                   <span class="time">{fmtFeedTime(sub.created_at, now)}</span>
@@ -405,6 +694,156 @@
                     ><FlaggedIcon /> Flag</button>
                   {/if}
                 </div>
+
+                {#if session.personId}
+                  <!--
+                    L6: likes are allowed on flagged/rejected rows — engagement
+                    is social, never scoring, so a hidden/flagged picture can
+                    still collect reactions.
+                    L7: when several open vote bonuses target the same task the
+                    FIRST one wins here; the server accepts a vote for any of
+                    them (it validates the chosen bonus itself).
+                  -->
+                  {@const vBonus = voteBonusForSubmission(snap?.bonuses ?? [], sub)}
+                  {@const canVote = isVoteEligible(vBonus, sub, session.teamId)}
+                  {@const voted = vBonus ? myVotes[vBonus.id] === sub.id : false}
+                  <!--
+                    M2: the accessible name must contain the visible label.
+                    Visible "Vote"/"Voted" appears verbatim in each branch, as
+                    does "Like"/"Liked · N".
+                  -->
+                  <div class="action-row">
+                    {#if canVote && vBonus}
+                      <button
+                        class="act-btn vote-btn"
+                        type="button"
+                        disabled={voteBusy[sub.id] ?? false}
+                        aria-pressed={voted}
+                        aria-label={voted
+                          ? `Voted for ${sub.person_name}'s submission — change vote`
+                          : `Vote for ${sub.person_name}'s submission`}
+                        onclick={(e) => castVoteFor(sub, vBonus.id, e.currentTarget)}
+                      ><BallotIcon /> {voted ? 'Voted' : 'Vote'}</button>
+                    {:else}
+                      <button
+                        class="act-btn like-btn"
+                        class:liked={myLiked.has(sub.id)}
+                        type="button"
+                        disabled={likeBusy[sub.id] ?? false}
+                        aria-pressed={myLiked.has(sub.id)}
+                        aria-label={myLiked.has(sub.id)
+                          ? `Liked · ${likeCounts[sub.id] ?? 0} likes — unlike ${sub.person_name}'s submission`
+                          : `Like ${sub.person_name}'s submission`}
+                        onclick={(e) => toggleLikeFor(sub.id, e.currentTarget)}
+                      >♥ {myLiked.has(sub.id) ? 'Liked' : 'Like'} · {likeCounts[sub.id] ?? 0}</button>
+                    {/if}
+                    <button
+                      class="act-btn"
+                      type="button"
+                      aria-expanded={openThread[sub.id] ?? false}
+                      aria-controls="thread-{sub.id}"
+                      onclick={() => toggleThread(sub.id)}
+                      bind:this={toggleEls[sub.id]}
+                    >{engagementLoaded ? `Comments · ${commentCounts[sub.id] ?? 0}` : 'Comments'}</button>
+                  </div>
+
+                  <p class="row-msg" class:note={!likeError[sub.id] && !voteError[sub.id] && Boolean(voteNotice[sub.id])} role="status">
+                    {likeError[sub.id] ?? voteError[sub.id] ?? voteNotice[sub.id] ?? ''}
+                  </p>
+
+                  {#if openThread[sub.id]}
+                    <section
+                      class="thread-panel"
+                      id="thread-{sub.id}"
+                      tabindex="-1"
+                      aria-label="Comments on {sub.person_name}'s submission"
+                      bind:this={threadEls[sub.id]}
+                    >
+                      {#if threadLoading[sub.id]}
+                        <p class="muted">Loading comments…</p>
+                      {/if}
+                      <!--
+                        M3: the live region is mounted for every open thread;
+                        only its text changes, so screen readers announce load
+                        failures reliably.
+                      -->
+                      <p class="row-msg thread-status" role="status">{threadError[sub.id] ?? ''}</p>
+                      {#if !threadLoading[sub.id] && !threadError[sub.id] && (threadComments[sub.id] ?? []).length === 0}
+                        <p class="muted">No comments yet — say hi!</p>
+                      {:else if (threadComments[sub.id] ?? []).length > 0}
+                        <ul class="comments">
+                          {#each threadComments[sub.id] as c (c.id)}
+                            <li class="comment">
+                              <div class="comment-head">
+                                <span class="comment-author">{c.authorName}</span>
+                                <span class="time">{fmtFeedTime(c.createdAt, now)}</span>
+                                {#if c.personId === session.personId}
+                                  <button
+                                    class="comment-del"
+                                    type="button"
+                                    disabled={composerBusy[sub.id] ?? false}
+                                    aria-label="Delete your comment from {fmtFeedTime(c.createdAt, now)}"
+                                    onclick={() => deleteCommentFor(sub.id, c.id)}
+                                  >Delete</button>
+                                {/if}
+                              </div>
+                              <p class="comment-body">{c.body}</p>
+                            </li>
+                          {/each}
+                        </ul>
+                      {/if}
+
+                      <form
+                        class="composer"
+                        onsubmit={(e) => {
+                          e.preventDefault()
+                          void postComment(sub.id)
+                        }}
+                      >
+                        <label class="composer-label" for="composer-{sub.id}">Add a comment</label>
+                        <!--
+                          maxlength is only a coarse UTF-16 guard (an emoji is
+                          two units); postComment's 1–500 CODE POINT check is
+                          the authoritative limit, matching the server.
+                        -->
+                        <textarea
+                          id="composer-{sub.id}"
+                          class="composer-input"
+                          rows="2"
+                          maxlength="2000"
+                          value={composerBody[sub.id] ?? ''}
+                          oninput={(e) => {
+                            composerBody = { ...composerBody, [sub.id]: e.currentTarget.value }
+                          }}
+                          oncompositionstart={() => {
+                            composerComposing = { ...composerComposing, [sub.id]: true }
+                          }}
+                          oncompositionend={() => {
+                            composerComposing = { ...composerComposing, [sub.id]: false }
+                          }}
+                          onblur={() => {
+                            if (composerComposing[sub.id]) {
+                              composerComposing = { ...composerComposing, [sub.id]: false }
+                            }
+                          }}
+                          disabled={composerBusy[sub.id] ?? false}
+                          aria-describedby="composer-meta-{sub.id} composer-error-{sub.id}"
+                        ></textarea>
+                        <div class="composer-meta" id="composer-meta-{sub.id}">
+                          <span title="Up to 500 characters — emoji count as one">{commentCodePoints((composerBody[sub.id] ?? '').trim())}/500 characters</span>
+                          <button
+                            class="act-btn composer-post"
+                            type="submit"
+                            disabled={composerBusy[sub.id] ?? false}
+                          >Post</button>
+                        </div>
+                        <p class="row-msg" id="composer-error-{sub.id}" role="status">
+                          {composerError[sub.id] ?? ''}
+                        </p>
+                      </form>
+                    </section>
+                  {/if}
+                {/if}
               </li>
             {/each}
           </ul>
@@ -708,6 +1147,163 @@
     font-size: 0.82rem;
     font-weight: 600;
     text-wrap: pretty;
+  }
+
+  /* Per-submission engagement row (P-1515): Vote xor Like, then Comments.
+     Full-width lines inside the wrapping row flex; 44px targets; wraps at
+     200% text without spilling past the card. */
+  .action-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    width: 100%;
+    padding-top: 2px;
+  }
+
+  .act-btn {
+    background: var(--card-soft);
+    border: 2px solid var(--border-strong);
+    color: var(--text);
+    font-weight: 700;
+    border-radius: 999px;
+    padding: 8px 16px;
+    min-height: var(--target-size);
+    min-width: var(--target-size);
+    font-size: 0.9rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+
+  .act-btn:disabled {
+    opacity: 0.55;
+    cursor: wait;
+  }
+
+  .act-btn:hover {
+    background: var(--card);
+  }
+
+  .like-btn.liked {
+    background: var(--gold-soft);
+    border-color: var(--gold);
+    color: var(--text);
+  }
+
+  .vote-btn[aria-pressed='true'] {
+    background: var(--gold-soft);
+    border-color: var(--gold);
+  }
+
+  .row-msg {
+    width: 100%;
+    margin: 2px 0 0;
+    color: var(--warn-text);
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-wrap: pretty;
+  }
+
+  .row-msg.note {
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  .thread-panel {
+    width: 100%;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+    outline: none;
+  }
+
+  .comments {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .comment {
+    background: var(--card-soft);
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+
+  .comment-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .comment-author {
+    font-weight: 700;
+  }
+
+  .comment-del {
+    margin-left: auto;
+    background: none;
+    border: 0;
+    padding: 6px 10px;
+    min-height: var(--target-size);
+    color: var(--warn-text);
+    font-weight: 700;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+
+  .comment-body {
+    margin: 2px 0 0;
+    overflow-wrap: break-word;
+    line-height: 1.45;
+    text-wrap: pretty;
+  }
+
+  .composer-label {
+    display: block;
+    font-weight: 700;
+    font-size: 0.9rem;
+    margin-bottom: 6px;
+  }
+
+  .composer-input {
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    padding: 10px;
+    font: inherit;
+    color: var(--text);
+    background: var(--card);
+    resize: vertical;
+    min-height: calc(var(--target-size) + 20px);
+  }
+
+  .composer-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  .composer-meta > span {
+    color: var(--muted);
+    font-size: 0.82rem;
+  }
+
+  .composer-post {
+    margin-left: auto;
+  }
+
+  /* Only .flag-btn animates; .act-btn has no transition, so it needs no rule. */
+  @media (prefers-reduced-motion: reduce) {
+    .flag-btn {
+      transition: none;
+    }
   }
 
   .bonus-card {

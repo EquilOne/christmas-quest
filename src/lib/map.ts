@@ -2,26 +2,40 @@ import type { Supabase } from './supabase'
 import type { TaskRow, TeamRow, SubmissionRow } from './config'
 import { colorHex, colorName } from './config'
 import { pagedTable } from './paged'
+import { getGameState } from './game'
 
 // Map shows only where teams checked in (submission GPS). Tasks have no
-// predetermined locations on the map.
+// predetermined locations on the map. The P-1527 start marker is the host
+// phone's position captured at clock start — the return task's anchor,
+// shown as a small star (additive; nothing else on the map moved).
+export interface StartMarker {
+  lat: number
+  lng: number
+}
+
 export interface MapSnapshot {
   teams: TeamRow[]
   tasks: TaskRow[]
   submissions: SubmissionRow[]
+  startMarker: StartMarker | null
 }
 
 export async function fetchMapSnapshot(sb: Supabase): Promise<MapSnapshot | null> {
-  const [teams, tasks, subs] = await Promise.all([
+  const [teams, tasks, subs, gs] = await Promise.all([
     pagedTable<TeamRow>(sb, 'teams'),
     pagedTable<TaskRow>(sb, 'tasks'),
     pagedTable<SubmissionRow>(sb, 'submissions'),
+    getGameState(sb),
   ])
   if (teams.error || tasks.error || subs.error) return null
   return {
     teams: teams.data ?? [],
     tasks: tasks.data ?? [],
     submissions: subs.data ?? [],
+    // A clock read failure hides the star; it must never hide the map.
+    startMarker: gs.status === 'ok' && gs.startMarker
+      ? { lat: gs.startMarker.lat, lng: gs.startMarker.lng }
+      : null,
   }
 }
 
@@ -33,7 +47,8 @@ export function asCoord(v: string | number | null | undefined): number | null {
 }
 
 // Check-ins = submissions with GPS, in created_at order. Rejected submissions
-// don't count as check-ins (status stays display-only — still no geo-fence).
+// don't count as check-ins. GPS is display data everywhere except the return
+// task, whose status (not its coordinates) is decided server-side.
 function isCheckIn(s: SubmissionRow): boolean {
   return s.status === 'approved' || s.status === 'flagged'
 }

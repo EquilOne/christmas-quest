@@ -13,7 +13,7 @@
   import { onDestroy, tick, type Component } from 'svelte'
   import type { SVGAttributes } from 'svelte/elements'
   import { MediaQuery } from 'svelte/reactivity'
-  import { DEFAULT_LIMITS, elapsedMinutes } from '../lib/game'
+  import { DEFAULT_LIMITS, elapsedMinutes, type GameLimits } from '../lib/game'
   import type { BonusRow, ScoreboardData, SubmissionRow } from '../lib/scoring'
   import { startNarratorWatcher } from '../lib/narrator'
   import CaptainBadgeDarkIcon from '../lib/icons/CaptainBadgeDarkIcon.svelte'
@@ -72,7 +72,7 @@
     gameStart: number | null
     clockError: boolean
     ended: boolean
-    limits: { soft: number; hard: number } | null
+    limits: GameLimits | null
     onChanged: () => void | Promise<void>
   } = $props()
 
@@ -375,7 +375,7 @@
   {:else if section === 'tasks'}
     <TasksSection {supabase} {tasks} {categories} reloadSetup={loadSetup} {...sectionProps} />
   {:else if section === 'bonuses'}
-    <BonusesSection {supabase} {teams} {people} {submissions} {tasks} {bonuses} {scoreboard} {clockError} {...sectionProps} />
+    <BonusesSection {supabase} {teams} {people} {submissions} {tasks} {bonuses} {...sectionProps} />
   {:else if section === 'bugs'}
     <SectionShell title="🐞 Bug reports" {backLabel} onback={goBack}>
       <BugReportQueue {supabase} teamLabel={(id) => teamLabel(id)} taskLabel={(id) => taskTitle(id)} />

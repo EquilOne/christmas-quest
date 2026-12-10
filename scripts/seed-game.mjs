@@ -38,6 +38,28 @@ export async function seedGame(definition, { baseUrl, apiKey, force = false, tra
       },
     }
   }
+  // P-1528: first_team bonus rows are retired — first-mover is a per-task
+  // toggle (tasks.first_team), not a bonus row. Reject before the RPC; the
+  // DB CHECK is the backstop for direct RPC callers.
+  if (Array.isArray(definition.bonuses)) {
+    const retired = definition.bonuses.find(
+      (b) =>
+        b != null &&
+        typeof b === 'object' &&
+        (b.ruleType === 'first_team' || b.rule_type === 'first_team'),
+    )
+    if (retired) {
+      return {
+        ok: false,
+        error: {
+          message:
+            `Bonus "${retired.name ?? ''}" uses ruleType "first_team", which is retired — ` +
+            'first-mover is a per-task toggle (tasks.first_team), not a bonus row. ' +
+            'Set the task flag instead. Nothing was reset.',
+        },
+      }
+    }
+  }
   const post = transport ?? (async (path, headers, body) =>
     fetch(`${baseUrl.replace(/\/$/, '')}${path}`, {
       method: 'POST',

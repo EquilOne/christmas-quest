@@ -39,6 +39,47 @@ node tests/browser/map-pills.browser.mjs
 node tests/browser/map-pills.browser.mjs --browser chromium
 ```
 
+# Feed engagement (P-1515)
+
+`feed-engagement.browser.mjs` covers the feed's per-submission Vote/Like row
+and comment threads on the same fixture build: Vote only when an open,
+non-judged vote bonus targets the task and the submission is approved from a
+rival team (own team, pending, judged, inactive, and no-bonus rows fall back
+to Like); keyboard voting and focus returning to Vote/Like after the busy
+state; optimistic like toggle with server reconcile and a 429 revert that
+keeps the retry hint; the bonus close (no winner) and reopen flipping
+Vote↔Like live; comments loaded lazily into an inline thread (oldest first,
+author + relative time, empty state, comment added while closed appears on
+reopen, a comment arriving mid-refresh is not lost), the 1–500 code point
+composer with a visible label and trimmed counter, author-only delete behind
+a confirm, and a persistent aria-live region per thread plus one per row for
+failures; like/comment/direct-delete realtime updates reach the open feed;
+44px targets, `aria-expanded`/`aria-pressed`, accessible names that include
+the visible Vote/Like label, focus moving into the thread and back, and
+320/360 at 32px text in light and dark with no horizontal overflow. The IME
+composition guard is static (unit-visible code only) — the suite does not
+drive a real IME.
+
+```sh
+node tests/browser/feed-engagement.browser.mjs
+node tests/browser/feed-engagement.browser.mjs --browser chromium
+```
+
+# Scoring mechanic (P-1527)
+
+`scoring.browser.mjs` covers the scoring UI on the same fixture build:
+first-mover and return-to-start badges, the live return penalty on the
+scoreboard (row badge, champion note, breakdown), the return task's 150 m +
+team-selfie instructions, and the host clock start with a mocked geolocation
+failure (blocked, actionable message, no host-op call) and success (the
+marker coordinates ride `scoring-start`). 320/360 px at 32px text, light and
+dark; no horizontal overflow on any screen it opens.
+
+```sh
+node tests/browser/scoring.browser.mjs
+node tests/browser/scoring.browser.mjs --browser chromium
+```
+
 ## Requirements
 
 - The fixture build and a Playwright module resolvable by the harness.

@@ -1,10 +1,9 @@
 import { preciseTimestamp } from './game'
-import type { FirstTeamResult, SweepResult, TeamScore } from './scoring'
+import type { SweepResult, TeamScore } from './scoring'
 
 export interface ResultsScoreboard {
   teams: TeamScore[]
   sweeps: SweepResult[]
-  firstTeams: FirstTeamResult[]
 }
 
 export interface ResultsExport {

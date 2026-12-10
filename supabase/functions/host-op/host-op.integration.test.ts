@@ -55,7 +55,22 @@ let onboardingPhase = 'idle'
 
 // Whether the mock reports a live game clock (locks team mutations).
 let onboardingClockRunning = false
+// P-1527 restart: the RPC error to surface (P17IX guard matrix) and ids.
+let restartError: { message: string; code: string } | null = null
+const RETURN_TASK_ID = '44444444-4444-4444-4444-444444444444'
+const RETURN_SUB_ID = '55555555-5555-5555-5555-555555555555'
+const OTHER_SUB_ID = '66666666-6666-6666-6666-666666666666'
 let shrinkArtifact: 'submissions' | 'bonus_awards' | null = null
+
+// P-1514 feed engagement state: one like per (submission, person), plus a
+// switchable failure for comment deletion and a switchable rate-limit denial.
+const reactions = new Set<string>()
+let commentDeleteError: { message: string; code: string } | null = null
+let deniedLimitKey: string | null = null
+let personArtifact: 'reactions' | 'comments' | null = null
+const COMMENT_ID = '44444444-4444-4444-4444-444444444444'
+// Sentinel the mock answers with P0002 so edge → 404 mapping is exercised.
+const UNKNOWN = '00000000-0000-0000-0000-000000000000'
 
 function json(v: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } })
@@ -65,7 +80,40 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   const url = new URL(req.url)
   const prefer = req.headers.get('prefer') ?? ''
   const record = (kind: string, body: unknown) => captured.push({ kind, body })
-  if (url.pathname === '/rest/v1/rpc/consume_rate_limit') return json(true)
+  if (url.pathname === '/rest/v1/rpc/consume_rate_limit') {
+    const key = req.body ? (await req.json())?.p_key : null
+    return json(key !== deniedLimitKey)
+  }
+  if (url.pathname === '/rest/v1/rpc/toggle_submission_like') {
+    const payload = req.body ? await req.json() : {}
+    record('toggle_submission_like', payload)
+    if (payload.p_person === UNKNOWN) return json({ message: 'Person not found', code: 'P0002' }, 400)
+    if (payload.p_submission === UNKNOWN) return json({ message: 'Submission not found', code: 'P0002' }, 400)
+    const key = `${payload.p_submission}:${payload.p_person}`
+    const liked = !reactions.has(key)
+    if (liked) reactions.add(key)
+    else reactions.delete(key)
+    const count = [...reactions].filter((k) => k.startsWith(`${payload.p_submission}:`)).length
+    return json({ liked, count })
+  }
+  if (url.pathname === '/rest/v1/rpc/add_submission_comment') {
+    const payload = req.body ? await req.json() : {}
+    record('add_submission_comment', payload)
+    if (payload.p_person === UNKNOWN) return json({ message: 'Person not found', code: 'P0002' }, 400)
+    if (payload.p_submission === UNKNOWN) return json({ message: 'Submission not found', code: 'P0002' }, 400)
+    return json({
+      id: COMMENT_ID,
+      submission_id: payload.p_submission,
+      person_id: payload.p_person,
+      body: payload.p_body,
+      created_at: '2026-12-23T20:00:00.000000+00:00',
+    })
+  }
+  if (url.pathname === '/rest/v1/rpc/delete_submission_comment') {
+    record('delete_submission_comment', req.body ? await req.json() : null)
+    if (commentDeleteError) return json(commentDeleteError, 400)
+    return json({ commentId: COMMENT_ID })
+  }
   if (url.pathname === '/rest/v1/rpc/record_host_failure') return json(false)
   if (url.pathname === '/rest/v1/rpc/clear_host_failures') return json(null)
   if (url.pathname === '/rest/v1/rpc/join_person') {
@@ -79,6 +127,18 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/rpc/rename_person') {
     record('rename_person', req.body ? await req.json() : null)
     return new Response(null, { status: 204 })
+  }
+  if (url.pathname === '/rest/v1/rpc/replace_tasks') {
+    record('replace_tasks', req.body ? await req.json() : null)
+    return json({ inserted: 1, updated: 0, removed: 0 })
+  }
+  if (url.pathname === '/rest/v1/rpc/host_game_restart') {
+    record('host_game_restart', req.body ? await req.json() : null)
+    if (restartError) return json(restartError, 400)
+    return json({
+      game_start: '2026-12-24T12:05:00Z', soft_limit_minutes: 45, hard_limit_minutes: 75,
+      max_penalty: 25, start_lat: 32.78, start_lng: -96.8, start_accuracy: 8,
+    })
   }
   if (url.pathname === '/rest/v1/rpc/host_clock_reset') {
     record('host_clock_reset', req.body ? await req.json() : null)
@@ -229,6 +289,32 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/people' && ['PATCH', 'DELETE'].includes(req.method)) {
     if (draftError) return json(draftError, 400)
     return json([{ id: UUID, small_team: true }])
+  }
+  if (url.pathname === '/rest/v1/tasks' && req.method === 'GET' && !url.searchParams.has('id')) {
+    // replace-tasks' frozen pre-check reads the existing list (empty here).
+    return json([])
+  }
+  if (url.pathname === '/rest/v1/tasks' && req.method === 'GET' && url.searchParams.has('id')) {
+    const id = url.searchParams.get('id')?.replace(/^eq\./, '') ?? UUID
+    const row = { id, is_return: id === RETURN_TASK_ID, first_team: false }
+    return (req.headers.get('accept') ?? '').includes('vnd.pgrst.object') ? json(row) : json([row])
+  }
+  if (url.pathname === '/rest/v1/submissions' && req.method === 'GET' && url.searchParams.has('id')) {
+    const id = url.searchParams.get('id')?.replace(/^eq\./, '') ?? OTHER_SUB_ID
+    const row = {
+      id, task_id: id === RETURN_SUB_ID ? RETURN_TASK_ID : UUID, status: 'approved',
+    }
+    return (req.headers.get('accept') ?? '').includes('vnd.pgrst.object') ? json(row) : json([row])
+  }
+  if (url.pathname === '/rest/v1/submissions' && req.method === 'PATCH') {
+    const id = url.searchParams.get('id')?.replace(/^eq\./, '')
+    return json(id === RETURN_SUB_ID ? [] : [{ id }])
+  }
+  if (url.pathname === '/rest/v1/submission_reactions') {
+    return json(personArtifact === 'reactions' ? [{ id: UUID }] : [])
+  }
+  if (url.pathname === '/rest/v1/submission_comments') {
+    return json(personArtifact === 'comments' ? [{ id: UUID }] : [])
   }
   if (['/rest/v1/submissions', '/rest/v1/bonus_votes'].includes(url.pathname)) return json([])
   return json({ message: `unexpected mock path ${url.pathname}` }, 500)
@@ -1220,6 +1306,327 @@ Deno.test('host-op acknowledge-results-export: host-code gated, fingerprint-chec
     } finally {
       ackError = null
     }
+  })
+})
+
+Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => {
+  await waitForEdge()
+  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-scoring' }
+
+  await t.step('scoring-start without a host code → 401', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'scoring-start', startLat: 32.78, startLng: -96.8,
+    }))
+    eq(status, 401)
+    eq(body.error, 'Invalid host code')
+  })
+
+  await t.step('scoring-start requires the start marker coordinates', async () => {
+    const { status, body } = await post(JSON.stringify({ action: 'scoring-start' }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('startLat'))
+  })
+
+  await t.step('scoring-start rejects out-of-range coordinates before any write', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'scoring-start', startLat: 91, startLng: -96.8,
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('startLat'))
+  })
+
+  await t.step('scoring-start rejects a soft limit at/above hard', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'scoring-start', startLat: 32.78, startLng: -96.8,
+      softLimitMinutes: 90, hardLimitMinutes: 90,
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('strictly less'))
+  })
+
+  await t.step('set-scoring-settings caps maxPenalty at 1000', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'set-scoring-settings', softLimitMinutes: 60, hardLimitMinutes: 90, maxPenalty: 1001,
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('maxPenalty'))
+  })
+
+  await t.step('set-scoring-settings requires all three values', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'set-scoring-settings', softLimitMinutes: 60, hardLimitMinutes: 90,
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('maxPenalty'))
+  })
+
+  await t.step('set-task-flags needs at least one boolean flag', async () => {
+    const { status, body } = await post(JSON.stringify({ action: 'set-task-flags', taskId: UUID }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('At least one flag'))
+  })
+
+  await t.step('set-task-flags validates the task id and flag types', async () => {
+    const bad = await post(JSON.stringify({ action: 'set-task-flags', taskId: 'nope', isReturn: true }), host)
+    eq(bad.status, 400)
+    ok(String(bad.body.error).includes('taskId'))
+    const badType = await post(JSON.stringify({ action: 'set-task-flags', taskId: UUID, firstTeam: 'yes' }), host)
+    eq(badType.status, 400)
+    ok(String(badType.body.error).includes('firstTeam'))
+  })
+
+  await t.step('set-task-flags refuses a task that would be both roles', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'set-task-flags', taskId: UUID, isReturn: true, firstTeam: true,
+    }), host)
+    eq(status, 409)
+    ok(String(body.error).includes('cannot be both'))
+  })
+
+  await t.step('flag: an ordinary submission is player-flaggable', async () => {
+    const { status, body } = await post(JSON.stringify({ action: 'flag', submissionId: OTHER_SUB_ID }))
+    eq(status, 200)
+    eq(body.status, 'flagged')
+  })
+
+  await t.step('flag: the return task cannot be player-flagged (penalty clock)', async () => {
+    const { status, body } = await post(JSON.stringify({ action: 'flag', submissionId: RETURN_SUB_ID }))
+    eq(status, 409)
+    ok(String(body.error).includes('cannot be player-flagged'))
+  })
+
+  await t.step('clock-start force restart is refused (restart = wipe)', async () => {
+    const { status, body } = await post(JSON.stringify({ action: 'clock-start', force: true }), host)
+    eq(status, 409)
+    ok(String(body.error).includes('scoring-start'))
+  })
+
+  await t.step('replace-tasks forwards the task flags (C1)', async () => {
+    captured.length = 0
+    const { status } = await post(JSON.stringify({
+      action: 'replace-tasks',
+      tasks: [{
+        title: 'Back to base', category: 'challenges', difficulty: 'easy', points: 10,
+        is_return: true,
+      }],
+    }), host)
+    eq(status, 200)
+    const call = captured.find((c) => c.kind === 'replace_tasks')
+    ok(call != null)
+    const row = (call.body as { p_tasks: Record<string, unknown>[] }).p_tasks[0]
+    eq(row.is_return, true)
+    eq(row.first_team, null)
+  })
+
+  await t.step('replace-tasks refuses a payload that is both roles', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'replace-tasks',
+      tasks: [{
+        title: 'Back to base', category: 'challenges', difficulty: 'easy', points: 10,
+        is_return: true, first_team: true,
+      }],
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('cannot be both'))
+  })
+
+  await t.step('scoring-start restart maps the export guard to 409', async () => {
+    captured.length = 0
+    restartError = { message: 'Results were not exported after the game ended — export first, or restart with force', code: 'P17IX' }
+    try {
+      const { status, body } = await post(JSON.stringify({
+        action: 'scoring-start', force: true, startLat: 32.78, startLng: -96.8,
+      }), host)
+      eq(status, 409)
+      eq(body.code, 'results_not_exported')
+      ok(String(body.error).includes('export first'))
+      const call = captured.find((c) => c.kind === 'host_game_restart')
+      ok(call != null)
+      eq((call.body as { p_force: boolean }).p_force, false)
+    } finally {
+      restartError = null
+    }
+  })
+
+  await t.step('insert-bonus rejects first_team rows (P-1528: retired)', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'insert-bonus', name: 'First', points: 5, ruleType: 'first_team', config: {},
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('per-task toggle'))
+  })
+
+  await t.step('update-bonus rejects moving a bonus to first_team (P-1528)', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'update-bonus', bonusId: UUID, patch: { rule_type: 'first_team' },
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('per-task toggle'))
+  })
+
+  await t.step('insert-bonus still rejects unknown rule types', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'insert-bonus', name: 'Weird', points: 5, ruleType: 'nope', config: {},
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('ruleType'))
+  })
+
+  await t.step('scoring-start restart with the explicit bypass wipes through the RPC', async () => {
+    captured.length = 0
+    const { status, body } = await post(JSON.stringify({
+      action: 'scoring-start', force: true, bypassExportGuard: true,
+      startLat: 32.7801, startLng: -96.8001, startAccuracy: 9,
+      softLimitMinutes: 45, hardLimitMinutes: 75, maxPenalty: 25,
+    }), host)
+    eq(status, 200)
+    eq(body.wiped, true)
+    const call = captured.find((c) => c.kind === 'host_game_restart')
+    ok(call != null)
+    deq(call.body, {
+      p_force: true, p_start_lat: 32.7801, p_start_lng: -96.8001,
+      p_start_accuracy: 9, p_soft: 45, p_hard: 75, p_max_penalty: 25,
+    })
+  })
+})
+
+Deno.test('host-op feed engagement: player write paths, validation, toggle semantics (P-1514)', async (t) => {
+  await waitForEdge()
+  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-e' }
+  const target = { personId: UUID, submissionId: UUID }
+
+  await t.step('toggle-like: no host code, toggles off on the second call, count follows', async () => {
+    captured.length = 0
+    reactions.clear()
+    const first = await post(JSON.stringify({ action: 'toggle-like', ...target }))
+    eq(first.status, 200)
+    eq(first.body.ok, true)
+    eq(first.body.liked, true)
+    eq(first.body.count, 1)
+    eq(captured.filter((c) => c.kind === 'toggle_submission_like').length, 1)
+
+    const second = await post(JSON.stringify({ action: 'toggle-like', ...target }))
+    eq(second.status, 200)
+    eq(second.body.liked, false)
+    eq(second.body.count, 0)
+  })
+
+  await t.step('toggle-like/add-comment: malformed ids never reach the RPC', async () => {
+    captured.length = 0
+    for (const action of ['toggle-like', 'add-comment']) {
+      const { status, body } = await post(JSON.stringify({
+        action, personId: 'nope', submissionId: UUID, body: 'hello',
+      }))
+      eq(status, 400, action)
+      ok(String(body.error).includes('uuid'), action)
+    }
+    eq(captured.length, 0)
+  })
+
+  await t.step('add-comment: trims the body, returns the row, rejects 0/501 before the RPC', async () => {
+    captured.length = 0
+    const okBody = await post(JSON.stringify({
+      action: 'add-comment', ...target, body: '  Nice one!  ',
+    }))
+    eq(okBody.status, 200)
+    eq(okBody.body.ok, true)
+    eq(okBody.body.comment.id, COMMENT_ID)
+    eq(okBody.body.comment.body, 'Nice one!')
+    const sent = captured.find((c) => c.kind === 'add_submission_comment')
+    deq(sent?.body, { p_person: UUID, p_submission: UUID, p_body: 'Nice one!' })
+
+    for (const body of ['', '   ', 'x'.repeat(501)]) {
+      const { status, body: res } = await post(JSON.stringify({ action: 'add-comment', ...target, body }))
+      eq(status, 400)
+      ok(String(res.error).includes('1–500'))
+    }
+    eq(captured.filter((c) => c.kind === 'add_submission_comment').length, 1)
+  })
+
+  await t.step('delete-comment: own comment succeeds; another author is 403; missing is 404', async () => {
+    captured.length = 0
+    commentDeleteError = null
+    const own = await post(JSON.stringify({ action: 'delete-comment', personId: UUID, commentId: COMMENT_ID }))
+    eq(own.status, 200)
+    eq(own.body.commentId, COMMENT_ID)
+    deq(captured.find((c) => c.kind === 'delete_submission_comment')?.body,
+      { p_person: UUID, p_comment: COMMENT_ID })
+
+    commentDeleteError = { message: 'You can only delete your own comments', code: 'P17AU' }
+    const foreign = await post(JSON.stringify({ action: 'delete-comment', personId: UUID, commentId: COMMENT_ID }))
+    eq(foreign.status, 403)
+    ok(String(foreign.body.error).includes('own comments'))
+
+    commentDeleteError = { message: 'Comment not found', code: 'P0002' }
+    const missing = await post(JSON.stringify({ action: 'delete-comment', personId: UUID, commentId: COMMENT_ID }))
+    eq(missing.status, 404)
+    commentDeleteError = null
+  })
+
+  await t.step('rate limits: the denied bucket is a 429 and no write reaches the RPC', async () => {
+    captured.length = 0
+    deniedLimitKey = `add-comment:${UUID}`
+    try {
+      const { status, body } = await post(JSON.stringify({
+        action: 'add-comment', ...target, body: 'Spam',
+      }))
+      eq(status, 429)
+      ok(String(body.error).includes('Too many comments'))
+      eq(captured.length, 0)
+    } finally {
+      deniedLimitKey = null
+    }
+  })
+
+  await t.step('unknown person/submission is a 404 (P0002), not a raw 400', async () => {
+    for (const [action, extra] of [
+      ['toggle-like', {}],
+      ['add-comment', { body: 'hello' }],
+    ] as const) {
+      const badPerson = await post(JSON.stringify({
+        action, personId: UNKNOWN, submissionId: UUID, ...extra,
+      }))
+      eq(badPerson.status, 404, `${action} unknown person`)
+      ok(String(badPerson.body.error).includes('Person not found'), action)
+      const badSubmission = await post(JSON.stringify({
+        action, personId: UUID, submissionId: UNKNOWN, ...extra,
+      }))
+      eq(badSubmission.status, 404, `${action} unknown submission`)
+      ok(String(badSubmission.body.error).includes('Submission not found'), action)
+    }
+  })
+
+  await t.step('add-comment counts code points, not UTF-16 units (300 emoji pass, 501 fail)', async () => {
+    captured.length = 0
+    const accepted = await post(JSON.stringify({
+      action: 'add-comment', ...target, body: '😀'.repeat(300),
+    }))
+    eq(accepted.status, 200)
+    const sent = captured.find((c) => c.kind === 'add_submission_comment')
+    eq([...(sent!.body as { p_body: string }).p_body].length, 300)
+    const rejected = await post(JSON.stringify({
+      action: 'add-comment', ...target, body: '😀'.repeat(501),
+    }))
+    eq(rejected.status, 400)
+    ok(String(rejected.body.error).includes('1–500'))
+  })
+
+  await t.step('delete-person: a like or comment is an artifact and blocks the delete (409)', async () => {
+    for (const artifact of ['reactions', 'comments'] as const) {
+      personArtifact = artifact
+      try {
+        const { status, body } = await post(
+          JSON.stringify({ action: 'delete-person', personId: UUID }),
+          host,
+        )
+        eq(status, 409, artifact)
+        ok(String(body.error).includes('likes, or comments'), artifact)
+      } finally {
+        personArtifact = null
+      }
+    }
+    const clear = await post(JSON.stringify({ action: 'delete-person', personId: UUID }), host)
+    eq(clear.status, 200)
   })
 })
 

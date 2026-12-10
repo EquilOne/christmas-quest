@@ -42,7 +42,8 @@ Player actions (no host code): `flag` (feed button; only flips an **approved**
 submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
 `join-person`, `submit-bug-report`, and the P-1519 trivia actions
 `trivia-questions`, `submit-trivia`, and `respond-captain-offer`, plus the
-P-1521 draft action `draft-pick`.
+P-1521 draft action `draft-pick`, and the P-1514 feed actions `toggle-like`,
+`add-comment`, and `delete-comment` (see below).
 
 Captain-or-host actions (P-1523): `update-team-identity` and `pickup-free-agent`.
 Without an `x-host-code` header they are player actions authorized by the
@@ -51,10 +52,10 @@ host code they take the host path (no captain check; `pickup-free-agent` takes a
 optional `teamId`, else the team with the fewest members that has a seat).
 
 Host actions (host code required): `ping`, `reject-submission`,
-`set-captain`, `rename-team`, `clock-start` (`force` restarts; M21 narrator
-claims are keyed per `game_start`, so a restart never collides with old
-claims; may carry new `softLimitMinutes`/`hardLimitMinutes` applied atomically
-with the fresh `game_start`), `clock-stop`, `clock-reset` (`wipe=true` also
+`set-captain`, `rename-team`, `clock-start` (marker-less first start only —
+`force` is refused because a restart WIPES and must go through
+`scoring-start`; M21 narrator claims are keyed per `game_start`, so a restart
+never collides with old claims), `clock-stop`, `clock-reset` (`wipe=true` also
 deletes per-game scoring data and narrator posts; `force=true` overrides the
 P-1526 export guard; see below), `export-results` and
 `acknowledge-results-export` (P-1526; see below),
@@ -69,7 +70,8 @@ REFUSED while the onboarding phase is `offers`/`draft` unless `force=true`),
 `rename-person`, `delete-person`, `set-small-team` (P-1520: flips one
 person's `people.small_team` flag — shapes the draft's 4-max/5-max sizing),
 `create-category`, `update-category`, `delete-category`, `create-task`,
-`update-task`, `delete-task`, `replace-tasks`, the P-1519 trivia actions
+`update-task`, `delete-task`, `replace-tasks`, the P-1527 scoring actions
+`scoring-start`, `set-scoring-settings`, `set-task-flags`, the P-1519 trivia actions
 `start-trivia`, `close-trivia`, `restart-captains`, `issue-captain-offers`
 (optional `teamCount`, advisory — the captainless teams in the DB are the
 truth), `expire-captain-offers`, `skip-current-offer` (`personId`, expires
@@ -210,12 +212,23 @@ auto-pick to handle stalls. Revisit a timeout after the event.
 - Seating (P-1518 cutover): `claim-player` is gone. `people.team_id` is set
   by the host's seating/draft surface under the service role; the join flow
   never writes it.
+- Feed engagement (P-1514): `toggle-like { personId, submissionId }` returns
+  `{ liked, count }` and flips the caller's like (one per person per
+  submission; the submission row is locked so concurrent toggles serialize).
+  Use the returned `liked` — a toggle is not idempotent, so a retried request
+  flips it back.
+  `add-comment { personId, submissionId, body }` trims the body, requires
+  1–500 characters, and returns the stored comment row.
+  `delete-comment { personId, commentId }` deletes only the caller's own
+  comment (`403` otherwise; `404` when missing). Likes and comments bind to
+  `person_id`, never a name, and never affect scoring. Limits are per person:
+  60 likes/min, 20 comments/min, 60 comment deletes/min.
 
 ### Host validation contracts
 
-- `clock-start { force?, softLimitMinutes?, hardLimitMinutes? }` (P-1503):
-  starts the clock (requires `game_start` null) or force-restarts an ended
-  game. Optional limits are validated exactly like `set-limits` (pair must be
+- `clock-start { softLimitMinutes?, hardLimitMinutes? }` (P-1503):
+  starts the clock (requires `game_start` null). `force` is refused with 409:
+  restarts wipe and live only in `scoring-start` (P-1527). Optional limits are validated exactly like `set-limits` (pair must be
   provided together) and applied in the **same atomic update** as the fresh
   `game_start` — a restart **carries limits** (P-1503 host decision): the DB
   trigger permits limit changes only when `game_start` itself changes, is
@@ -255,7 +268,7 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   while `game_state.game_start` is null — the update is filtered on
   `game_start IS NULL`, so a started clock returns **409** ("Time limits are
   locked once the game starts"). To change limits mid-cycle, restart via
-  `clock-start` with the new limits. A `BEFORE UPDATE` trigger on
+  `scoring-start` with the new limits. A `BEFORE UPDATE` trigger on
   `game_state` (`lock_time_limits_once_started`, migration 20261224000001) is
   the backstop for writes that bypass these actions, and a second trigger
   (migration 20261224000002) blocks deleting (or truncating) the `game_state`
@@ -298,6 +311,53 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   SQL function — **one transaction**; any failure rolls back the whole call.
   Frozen tasks (with submissions) must be included verbatim; changing or
   omitting one is a clean 409.
+
+### Scoring mechanic (P-1527)
+
+- `scoring-start { force?, bypassExportGuard?, softLimitMinutes?,
+  hardLimitMinutes?, maxPenalty?, startLat, startLng, startAccuracy? }` — the
+  clock start **with the start marker**: `startLat`/`startLng` are required
+  (the host phone's position, captured client-side before the call; a failed
+  capture blocks the start in the host UI, so the server never invents a
+  marker). Optional limits and `maxPenalty` apply in the same atomic update as
+  the fresh `game_start`. Valid ranges: lat ±90, lng ±180, accuracy 0–50000,
+  soft/hard integers with soft < hard ≤ 600, maxPenalty 0–1000. A stale clock
+  returns 409. `clock-start` remains for marker-less callers but **refuses**
+  `force`: every restart goes through this action.
+- **Restart = wipe (owner decision, H1)**: `force: true` starts a NEW game.
+  One se-definer call (`host_game_restart`) checks the P-1526 export guard,
+  deletes submissions + media rows, bonus votes/awards, vote decisions,
+  narrator posts, and pending evidence reservations, then sets the fresh
+  clock/marker/settings and clears `results_exported_at`/fingerprint — all in
+  one transaction. The previous game survives only in the exported archive,
+  so an ended, unexported (or changed-since-export) game returns
+  **409 / `results_not_exported`** unless the host explicitly sends
+  `bypassExportGuard: true` (the UI offers that only after naming what is
+  lost). Setup data (teams, roster, tasks, bonuses) is never touched.
+- `set-scoring-settings { softLimitMinutes, hardLimitMinutes, maxPenalty }` —
+  the same validation, allowed only while `game_start` is null (409 once the
+  game starts; the same `lock_time_limits_once_started` trigger covers
+  `max_penalty`).
+- `set-task-flags { taskId, isReturn?, firstTeam? }` — flips `tasks.is_return`
+  (the return-to-start task) and/or `tasks.first_team` (20% first-approved
+  award). The two roles are mutually exclusive (409, plus a DB CHECK). Refused
+  with 409 once the task has submissions, like any other edit.
+  `create-task` accepts both flags in its task shape; `replace-tasks` carries
+  them too — an explicit value wins and an omitted flag keeps the row's
+  current value, so a legacy bulk payload never clears the roles. `is_return` makes `link_uploaded_evidence` validate the submission
+  GPS against the start marker (150 m, `haversine_m`); a mismatch, missing
+  GPS, or missing marker lands the submission as `flagged` — never rejected
+  silently, so the host's flag review is the escape hatch. `first_team` is
+  scored live from the earliest APPROVED submission (never stored) whose
+  decayed value is still above 0. Players cannot `flag` a return-task
+  submission (409) — it is the penalty clock, so it is host-reviewed only.
+  The return task's own `tasks.lat`/`tasks.lng` are informational; validation
+  always uses `game_state.start_lat`/`start_lng` (the host phone at start).
+- **Export (P-1526)**: `results_archive()` carries `max_penalty` and the
+  start marker in its `game` object, and task rows ride `to_jsonb` (so
+  `is_return`/`first_team` are included). The recomputed `scoreboard` adds
+  each task line's decayed points/minutes and each team's `latePenalty`;
+  a pre-P-1527 dump without `max_penalty` scores with the seeded default 50.
 
 ## Deploying secrets
 

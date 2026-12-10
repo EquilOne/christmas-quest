@@ -47,7 +47,6 @@ select public.reset_game('{
             {"title": "Mistletoe", "category": "fetch", "difficulty": "medium", "points": 25},
             {"title": "Reindeer", "category": "sightings", "difficulty": "hard", "points": 50}],
   "bonuses": [{"name": "Fetch sweep", "points": 0, "ruleType": "sweep_category", "config": {"category": "fetch"}},
-              {"name": "First in", "points": 5, "ruleType": "first_team", "config": {"n": 1}},
               {"name": "Best sighting", "points": 20, "ruleType": "vote",
                "config": {"taskTitle": "Reindeer", "tiebreak": "latest"}},
               {"name": "Good catch", "points": 15, "ruleType": "manual", "config": {}}]
@@ -117,10 +116,6 @@ from public.game_state g, (values
   ('50000000-0000-0000-0000-000000000009', 10)) as v(id, mins)
 where g.id = 1 and s.id = v.id::uuid;
 
-select public.record_awards(jsonb_build_array(jsonb_build_object(
-  'bonusId', (select id from public.bonuses where name = 'First in'),
-  'teamId', (select id from public.teams where join_code = 'RED1'),
-  'submissionId', '50000000-0000-0000-0000-000000000001')), true);
 select public.record_awards(jsonb_build_array(
   jsonb_build_object('bonusId', (select id from public.bonuses where name = 'Good catch'),
     'teamId', (select id from public.teams where join_code = 'RED1'),
@@ -172,7 +167,7 @@ select p1517_fails('P17IX', 'export first, or call reset with force',
 select p1517_fails('P17IX', 'export first, or reset with force',
   $f$select public.host_clock_reset(false, false)$f$);
 select p1517_assert((select count(*) from public.submissions) = 9
-  and (select count(*) from public.bonus_awards) = 5,
+  and (select count(*) from public.bonus_awards) = 4,
   'refused resets leave the fixture intact');
 
 -- Document.
@@ -220,11 +215,10 @@ select p1517_assert((select b -> 'config' from jsonb_array_elements(:'doc'::json
   and (select b -> 'config' ->> 'task_id' from jsonb_array_elements(:'doc'::jsonb -> 'bonuses') b where b ->> 'name' = 'Best sighting')
     = (select id::text from public.tasks where title = 'Reindeer')
   and (select b -> 'config' ->> 'tiebreak' from jsonb_array_elements(:'doc'::jsonb -> 'bonuses') b where b ->> 'name' = 'Best sighting') = 'latest'
-  and (select b -> 'config' from jsonb_array_elements(:'doc'::jsonb -> 'bonuses') b where b ->> 'name' = 'First in') = '{"n": 1}'::jsonb
   and (select b -> 'config' from jsonb_array_elements(:'doc'::jsonb -> 'bonuses') b where b ->> 'name' = 'Good catch') = '{}'::jsonb,
   'bonuses.config is exported verbatim, with the vote task resolved');
 select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'tasks') = 3
-  and jsonb_array_length(:'doc'::jsonb -> 'bonuses') = 4
+  and jsonb_array_length(:'doc'::jsonb -> 'bonuses') = 3
   and jsonb_array_length(:'doc'::jsonb -> 'categories') = 2,
   'categories, tasks, and bonuses are complete');
 select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'submissions') = 9
@@ -251,11 +245,11 @@ select p1517_assert((select count(*) from jsonb_array_elements(:'doc'::jsonb -> 
     jsonb_array_elements(s -> 'media') m
   where (m ->> 'created_at')::timestamptz = (select mm.created_at from public.media mm where mm.id = (m ->> 'id')::uuid)) = 2,
   'media.created_at is exported verbatim');
-select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'bonus_awards') = 5
+select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'bonus_awards') = 4
   and (select count(*) from jsonb_array_elements(:'doc'::jsonb -> 'bonus_awards') a
     where a ->> 'superseded_at' is not null) = 1
   and (select count(*) from jsonb_array_elements(:'doc'::jsonb -> 'bonus_awards') a
-    where a ->> 'bonus_name' is not null and a ->> 'team_name' is not null) = 5,
+    where a ->> 'bonus_name' is not null and a ->> 'team_name' is not null) = 4,
   'bonus awards keep their supersession history with names');
 select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'bonus_votes') = 4
   and (select count(*) from jsonb_array_elements(:'doc'::jsonb -> 'bonus_votes') v
