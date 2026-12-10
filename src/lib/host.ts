@@ -405,3 +405,62 @@ export async function replaceTasks(supabase: Supabase, tasks: TaskInput[]): Prom
     removed: Number(res.removed ?? 0),
   }
 }
+
+// -------------------------------------------------------------------------
+// P-1527 scoring mechanic. One appended block: the start marker is
+// captured at clock start (the host phone's position), scoring settings
+// carry maxPenalty alongside the pre-game locked limits, and the
+// is_return / first_team task flags ride their own action (create-task
+// and update-task predate the flags and stay untouched).
+// -------------------------------------------------------------------------
+
+export interface StartMarkerInput {
+  lat: number
+  lng: number
+  accuracy?: number | null
+}
+
+// Clock start WITH the start marker (P-1527): the caller captures the
+// host phone's lowest-effort position BEFORE calling; a failed capture
+// never reaches here (the host UI blocks the start instead). Optional
+// limits + maxPenalty apply atomically with the fresh game_start, the
+// same restart-carry rule as clock-start set-limits. Server contract:
+// host-op action `scoring-start`.
+export async function startGameClockWithMarker(
+  supabase: Supabase,
+  input: { force?: boolean; limits?: { soft: number; hard: number }; maxPenalty?: number; marker: StartMarkerInput },
+): Promise<void> {
+  await invoke(supabase, 'scoring-start', {
+    force: input.force === true,
+    ...(input.limits ? { softLimitMinutes: input.limits.soft, hardLimitMinutes: input.limits.hard } : {}),
+    ...(input.maxPenalty != null ? { maxPenalty: input.maxPenalty } : {}),
+    startLat: input.marker.lat,
+    startLng: input.marker.lng,
+    ...(input.marker.accuracy != null ? { startAccuracy: input.marker.accuracy } : {}),
+  })
+}
+
+// Pre-game scoring settings (P-1527): soft/hard/maxPenalty under the same
+// lock as set-limits — editable only before the clock starts.
+export async function setScoringSettings(
+  supabase: Supabase,
+  settings: { soft: number; hard: number; maxPenalty: number },
+): Promise<void> {
+  await invoke(supabase, 'set-scoring-settings', {
+    softLimitMinutes: settings.soft,
+    hardLimitMinutes: settings.hard,
+    maxPenalty: settings.maxPenalty,
+  })
+}
+
+// Per-task flags (P-1527): is_return marks the return-to-start task
+// (150 m GPS validation, flagged on mismatch) and first_team enables the
+// 20% first-approved-submission award. Refused once the task has
+// submissions (frozen, same rule as update-task).
+export async function setTaskFlags(
+  supabase: Supabase,
+  taskId: string,
+  flags: { isReturn?: boolean; firstTeam?: boolean },
+): Promise<void> {
+  await invoke(supabase, 'set-task-flags', { taskId, ...flags })
+}

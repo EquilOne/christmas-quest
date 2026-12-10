@@ -1,7 +1,14 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
-  import { startGameClock, stopGameClock, setLimits, resetGame, HostOpError } from '../../lib/host'
+  import {
+    startGameClockWithMarker,
+    stopGameClock,
+    setScoringSettings,
+    resetGame,
+    HostOpError,
+  } from '../../lib/host'
+  import { captureStartPosition } from '../../lib/media'
   import { DEFAULT_LIMITS } from '../../lib/game'
   import ClockDarkIcon from '../../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../../lib/icons/ClockLightIcon.svelte'
@@ -34,7 +41,7 @@
     gameStart: number | null
     clockError: boolean
     ended: boolean
-    limits: { soft: number; hard: number } | null
+    limits: { soft: number; hard: number; maxPenalty: number } | null
     onChanged: () => void | Promise<void>
     ctx: HostCtx
     wrap: HostOps['wrap']
@@ -67,41 +74,67 @@
   const doStartClock = wrapOp(async () => {
     if (clockError) return
     const restart = ended
-    // Restart-carries-limits (P-1503): the optional fields below are prefilled
-    // with the current values; sending them only when changed. Empty/unchanged
-    // keeps the current limits; the server stays authoritative.
+    // Restart-carries-limits (P-1503): the optional fields below are
+    // prefilled with the current values; sending them only when changed.
+    // Empty/unchanged keeps the current values; the server stays
+    // authoritative. maxPenalty follows the same one-shot rule.
+    // P-1527: the start marker is load-bearing (the return task validates
+    // against it) — it is captured below and blocks the start on failure.
     let limits: { soft: number; hard: number } | undefined
-    if (restart && (!restartLimitEmpty(restartSoft) || !restartLimitEmpty(restartHard))) {
-      if (restartLimitEmpty(restartSoft) || restartLimitEmpty(restartHard)) {
+    let maxPenalty: number | undefined
+    if (restart) {
+      const softEmpty = restartLimitEmpty(restartSoft)
+      const hardEmpty = restartLimitEmpty(restartHard)
+      const penaltyEmpty = restartLimitEmpty(restartMaxPenalty)
+      if ((!softEmpty && hardEmpty) || (softEmpty && !hardEmpty)) {
         fail('Set both limits, or clear both to keep the current values.')
         return
       }
-      const soft = Number(restartSoft)
-      const hard = Number(restartHard)
-      if (soft !== activeLimits.soft || hard !== activeLimits.hard) {
-        if (!Number.isInteger(soft) || soft < 1 || !Number.isInteger(hard) || hard < 1) {
-          fail('Limits must be whole minutes, at least 1.')
-          return
+      if (!softEmpty && !hardEmpty) {
+        const soft = Number(restartSoft)
+        const hard = Number(restartHard)
+        if (soft !== activeLimits.soft || hard !== activeLimits.hard) {
+          if (!Number.isInteger(soft) || soft < 1 || !Number.isInteger(hard) || hard < 1) {
+            fail('Limits must be whole minutes, at least 1.')
+            return
+          }
+          if (hard > 600) {
+            fail('Hard limit capped at 600 minutes.')
+            return
+          }
+          if (soft >= hard) {
+            fail('Soft limit must be less than the hard limit.')
+            return
+          }
+          limits = { soft, hard }
         }
-        if (hard > 600) {
-          fail('Hard limit capped at 600 minutes.')
-          return
+      }
+      if (!penaltyEmpty) {
+        const pen = Number(restartMaxPenalty)
+        if (pen !== activeLimits.maxPenalty) {
+          if (!Number.isInteger(pen) || pen < 0 || pen > 1000) {
+            fail('Max penalty must be a whole number between 0 and 1000.')
+            return
+          }
+          maxPenalty = pen
         }
-        if (soft >= hard) {
-          fail('Soft limit must be less than the hard limit.')
-          return
-        }
-        limits = { soft, hard }
       }
     }
     if (
       !confirm(
-        `${restart ? 'Restart' : 'Start'} the game clock now? This sets fresh ${restartPreview.soft}/${restartPreview.hard}-minute timers.`,
+        `${restart ? 'Restart' : 'Start'} the game clock now? This sets fresh ${restartPreview.soft}/${restartPreview.hard}-minute timers and captures this phone's location as the start marker.`,
       )
     ) {
       return
     }
-    await startGameClock(supabase, restart, limits)
+    let marker: { lat: number; lng: number; accuracy: number | null }
+    try {
+      marker = await captureStartPosition()
+    } catch (e) {
+      fail(e instanceof Error ? e.message : 'Location capture failed — enable location and try again.')
+      return
+    }
+    await startGameClockWithMarker(supabase, { force: restart, limits, maxPenalty, marker })
     await onChanged()
     done(
       limits
@@ -118,25 +151,28 @@
     done('Game ended.')
   })
 
-  // Time limits — inputs seeded from the live row; typing takes precedence so
-  // frequent realtime refreshes don't wipe in-progress edits.
+  // Time limits + max penalty — inputs seeded from the live row; typing
+  // takes precedence so frequent realtime refreshes don't wipe edits.
   let limitsSoft = $state<number | ''>('')
   let limitsHard = $state<number | ''>('')
+  let limitsPenalty = $state<number | ''>('')
   let limitsDirty = false
   $effect(() => {
     if (!limitsDirty && limits) {
       limitsSoft = limits.soft
       limitsHard = limits.hard
+      limitsPenalty = limits.maxPenalty
     }
   })
 
   const doSetLimits = wrapOp(async () => {
     if (gameStart != null) {
-      fail('Time limits are locked once the game starts.')
+      fail('Scoring settings are locked once the game starts.')
       return
     }
     const soft = Number(limitsSoft)
     const hard = Number(limitsHard)
+    const maxPenalty = Number(limitsPenalty)
     if (!Number.isInteger(soft) || soft < 1 || !Number.isInteger(hard) || hard < 1) {
       fail('Limits must be whole minutes, at least 1.')
       return
@@ -149,17 +185,21 @@
       fail('Soft limit must be less than the hard limit.')
       return
     }
+    if (!Number.isInteger(maxPenalty) || maxPenalty < 0 || maxPenalty > 1000) {
+      fail('Max penalty must be a whole number between 0 and 1000.')
+      return
+    }
     if (
       !confirm(
-        `Set time limits to soft ${soft} min / hard ${hard} min?\nThis locks once the game clock starts.`,
+        `Set scoring settings to soft ${soft} min / hard ${hard} min / max penalty ${maxPenalty}?\nThis locks once the game clock starts.`,
       )
     ) {
       return
     }
-    await setLimits(supabase, soft, hard)
+    await setScoringSettings(supabase, { soft, hard, maxPenalty })
     limitsDirty = false
     await onChanged()
-    done(`Time limits updated: ${soft}/${hard} min.`)
+    done(`Scoring settings updated: ${soft}/${hard} min, max penalty ${maxPenalty}.`)
   })
 
   // F4: if the clock starts while unsaved limit edits exist, drop them and
@@ -171,6 +211,7 @@
     if (limits) {
       limitsSoft = limits.soft
       limitsHard = limits.hard
+      limitsPenalty = limits.maxPenalty
     }
   })
 
@@ -179,12 +220,13 @@
   // Svelte binds cleared number inputs as null, so empty means '' or null.
   let restartSoft = $state<number | ''>('')
   let restartHard = $state<number | ''>('')
+  let restartMaxPenalty = $state<number | ''>('')
   let restartLimitsTouched = false
   const restartLimitEmpty = (v: number | '' | null | undefined): boolean => v === '' || v == null
   const restartPreview = $derived(
     restartLimitEmpty(restartSoft) || restartLimitEmpty(restartHard)
       ? activeLimits
-      : { soft: Number(restartSoft), hard: Number(restartHard) },
+      : { soft: Number(restartSoft), hard: Number(restartHard), maxPenalty: activeLimits.maxPenalty },
   )
   $effect(() => {
     if (!ended) {
@@ -194,6 +236,7 @@
     if (!restartLimitsTouched) {
       restartSoft = activeLimits.soft
       restartHard = activeLimits.hard
+      restartMaxPenalty = activeLimits.maxPenalty
     }
   })
 
@@ -264,7 +307,7 @@
            atomically with the fresh game_start; as-is keeps current. -->
       <p class="muted tiny">
         New limits for the restarted game (optional — leave as-is to keep
-        {activeLimits.soft}/{activeLimits.hard}):
+        {activeLimits.soft}/{activeLimits.hard}, max penalty {activeLimits.maxPenalty}):
       </p>
       <div class="two-col">
         <label class="limit-field">
@@ -276,11 +319,18 @@
           <input type="number" min="2" max="600" bind:value={restartHard} oninput={() => (restartLimitsTouched = true)} disabled={ctx.busy} />
         </label>
       </div>
+      <div class="two-col">
+        <label class="limit-field">
+          <span class="muted tiny">Max late penalty</span>
+          <input type="number" min="0" max="1000" bind:value={restartMaxPenalty} oninput={() => (restartLimitsTouched = true)} disabled={ctx.busy} />
+        </label>
+      </div>
       <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={doStartClock}>
         Restart clock (fresh {restartPreview.soft}/{restartPreview.hard})
       </button>
     {:else if gameStart == null}
       <p class="muted">Not started. Full points until the clock runs.</p>
+      <p class="muted tiny">Starting captures this phone's location as the start marker.</p>
       <button class="btn btn-sm btn-primary" type="button" disabled={ctx.busy} onclick={doStartClock}>
         ▶ Start game
       </button>

@@ -1289,6 +1289,141 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: body.action, personId, smallTeam: data[0].small_team })
       }
 
+      // -------------------------------------------------------------
+      // P-1527 scoring mechanic (appended block): the start marker
+      // rides the clock start (the host phone's position captured
+      // client-side before this call), the pre-game settings triad
+      // (soft/hard/maxPenalty) shares set-limits' lock, and the
+      // is_return/first_team task flags ride their own action —
+      // create-task/update-task predate the flags and stay untouched.
+      // -------------------------------------------------------------
+      case 'scoring-start': {
+        const force = (body as { force?: unknown }).force === true
+        const now = new Date().toISOString()
+        const { softLimitMinutes, hardLimitMinutes, maxPenalty, startLat, startLng, startAccuracy } =
+          body as {
+            softLimitMinutes?: unknown
+            hardLimitMinutes?: unknown
+            maxPenalty?: unknown
+            startLat?: unknown
+            startLng?: unknown
+            startAccuracy?: unknown
+          }
+        if (!isNum(startLat, -90, 90)) return fail('startLat must be between -90 and 90')
+        if (!isNum(startLng, -180, 180)) return fail('startLng must be between -180 and 180')
+        if (startAccuracy != null && !isNum(startAccuracy, 0, 50000)) {
+          return fail('startAccuracy must be between 0 and 50000')
+        }
+        const patch: Record<string, unknown> = {
+          game_start: now,
+          ended_at: null,
+          start_lat: startLat as number,
+          start_lng: startLng as number,
+          start_accuracy: startAccuracy != null ? (startAccuracy as number) : null,
+        }
+        if (softLimitMinutes !== undefined || hardLimitMinutes !== undefined) {
+          if (!isInt(softLimitMinutes, 1)) return fail('softLimitMinutes must be an integer ≥ 1')
+          if (!isInt(hardLimitMinutes, 1)) return fail('hardLimitMinutes must be an integer ≥ 1')
+          if ((hardLimitMinutes as number) > 600) return fail('hardLimitMinutes capped at 600')
+          if ((softLimitMinutes as number) >= (hardLimitMinutes as number)) {
+            return fail('softLimitMinutes must be strictly less than hardLimitMinutes')
+          }
+          patch.soft_limit_minutes = softLimitMinutes
+          patch.hard_limit_minutes = hardLimitMinutes
+        }
+        if (maxPenalty !== undefined) {
+          if (!isInt(maxPenalty, 0)) return fail('maxPenalty must be an integer ≥ 0')
+          if ((maxPenalty as number) > 1000) return fail('maxPenalty capped at 1000')
+          patch.max_penalty = maxPenalty
+        }
+        const q = admin.from('game_state').update(patch).eq('id', 1)
+        const { data, error } = await (force
+          ? q.not('ended_at', 'is', null)
+          : q.is('game_start', null)
+        ).select('id, soft_limit_minutes, hard_limit_minutes, max_penalty, start_lat, start_lng, start_accuracy')
+        if (error) return fail(error.message, 400)
+        if (!data.length) return fail('Clock state changed — refresh before starting', 409)
+        return json({
+          ok: true,
+          action: 'scoring-start',
+          game_start: now,
+          restarted: force,
+          soft_limit_minutes: data?.[0]?.soft_limit_minutes,
+          hard_limit_minutes: data?.[0]?.hard_limit_minutes,
+          max_penalty: data?.[0]?.max_penalty,
+          start_lat: data?.[0]?.start_lat,
+          start_lng: data?.[0]?.start_lng,
+          start_accuracy: data?.[0]?.start_accuracy,
+        })
+      }
+
+      case 'set-scoring-settings': {
+        const { softLimitMinutes, hardLimitMinutes, maxPenalty } = body as {
+          softLimitMinutes?: unknown
+          hardLimitMinutes?: unknown
+          maxPenalty?: unknown
+        }
+        if (!isInt(softLimitMinutes, 1)) return fail('softLimitMinutes must be an integer ≥ 1')
+        if (!isInt(hardLimitMinutes, 1)) return fail('hardLimitMinutes must be an integer ≥ 1')
+        if ((hardLimitMinutes as number) > 600) return fail('hardLimitMinutes capped at 600')
+        if ((softLimitMinutes as number) >= (hardLimitMinutes as number)) {
+          return fail('softLimitMinutes must be strictly less than hardLimitMinutes')
+        }
+        if (!isInt(maxPenalty, 0)) return fail('maxPenalty must be an integer ≥ 0')
+        if ((maxPenalty as number) > 1000) return fail('maxPenalty capped at 1000')
+        const { error, data } = await admin
+          .from('game_state')
+          .update({
+            soft_limit_minutes: softLimitMinutes as number,
+            hard_limit_minutes: hardLimitMinutes as number,
+            max_penalty: maxPenalty as number,
+          })
+          .eq('id', 1)
+          .is('game_start', null)
+          .select('soft_limit_minutes, hard_limit_minutes, max_penalty')
+        if (error) return fail(error.message, 400)
+        if (!data.length) return fail('Scoring settings are locked once the game starts', 409)
+        return json({
+          ok: true,
+          action: 'set-scoring-settings',
+          soft_limit_minutes: data?.[0]?.soft_limit_minutes,
+          hard_limit_minutes: data?.[0]?.hard_limit_minutes,
+          max_penalty: data?.[0]?.max_penalty,
+        })
+      }
+
+      case 'set-task-flags': {
+        const { taskId, isReturn, firstTeam: firstTeamFlag } = body as {
+          taskId?: unknown
+          isReturn?: unknown
+          firstTeam?: unknown
+        }
+        if (!isUuid(taskId)) return fail('taskId must be a uuid')
+        if (isReturn == null && firstTeamFlag == null) {
+          return fail('At least one flag is required: isReturn and/or firstTeam')
+        }
+        if (isReturn != null && typeof isReturn !== 'boolean') return fail('isReturn must be a boolean')
+        if (firstTeamFlag != null && typeof firstTeamFlag !== 'boolean') {
+          return fail('firstTeam must be a boolean')
+        }
+        const update: Record<string, unknown> = {}
+        if (isReturn != null) update.is_return = isReturn
+        if (firstTeamFlag != null) update.first_team = firstTeamFlag
+        const { data: task } = await admin.from('tasks').select('id').eq('id', taskId!).maybeSingle()
+        if (!task) return fail('Task not found', 404)
+        const { data: frozen } = await admin
+          .from('submissions')
+          .select('id')
+          .eq('task_id', taskId!)
+          .limit(1)
+        if (frozen?.length) {
+          return fail('Task has submissions — it is frozen and cannot be modified', 409)
+        }
+        const { error } = await admin.from('tasks').update(update).eq('id', taskId!).select('id')
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: 'set-task-flags', taskId })
+      }
+
       default:
         return fail(`Unknown action: ${String(body.action)}`)
     }

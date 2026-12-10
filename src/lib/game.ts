@@ -9,13 +9,21 @@ import type { Supabase } from './supabase'
 
 export const DECAY_START_MIN = 60
 export const HARD_STOP_MIN = 90
+export const DEFAULT_MAX_PENALTY = 50
 
 export interface GameLimits {
   soft: number
   hard: number
+  maxPenalty: number
 }
 
-export const DEFAULT_LIMITS: GameLimits = { soft: DECAY_START_MIN, hard: HARD_STOP_MIN }
+export interface StartMarker {
+  lat: number
+  lng: number
+  accuracy: number | null
+}
+
+export const DEFAULT_LIMITS: GameLimits = { soft: DECAY_START_MIN, hard: HARD_STOP_MIN, maxPenalty: DEFAULT_MAX_PENALTY }
 
 export function preciseTimestamp(value: string): number {
   const tail = value.match(/\.\d{3}(\d{1,3})(?:Z|[+-])/i)?.[1]
@@ -27,6 +35,8 @@ export interface GameState {
   /** Game end timestamp (host pressed "End game"); ms epoch, null while running. */
   endedAt: number | null
   limits: GameLimits
+  /** Host phone position captured at clock start (the return-task anchor). */
+  startMarker: StartMarker | null
   status: 'ok' | 'error'
 }
 
@@ -34,25 +44,35 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
   try {
     const { data, error } = await supabase
       .from('game_state')
-      .select('game_start, ended_at, soft_limit_minutes, hard_limit_minutes')
+      .select('game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty, start_lat, start_lng, start_accuracy')
       .limit(1)
       .maybeSingle()
-    if (error || !data) return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, status: 'error' }
+    if (error || !data) return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, startMarker: null, status: 'error' }
     const start = data.game_start ? preciseTimestamp(data.game_start) : NaN
     const end = data.ended_at ? preciseTimestamp(data.ended_at) : NaN
     const soft = Number(data?.soft_limit_minutes)
     const hard = Number(data?.hard_limit_minutes)
+    const maxPenalty = Number(data?.max_penalty)
+    const markerLat = Number(data?.start_lat)
+    const markerLng = Number(data?.start_lng)
+    const markerAccuracy = Number(data?.start_accuracy)
     return {
       gameStart: Number.isFinite(start) ? start : null,
       endedAt: Number.isFinite(end) ? end : null,
       limits:
-        Number.isFinite(soft) && soft >= 1 && Number.isFinite(hard) && hard >= soft
-          ? { soft, hard }
+        Number.isFinite(soft) && soft >= 1 && Number.isFinite(hard) && hard >= soft &&
+        Number.isFinite(maxPenalty) && maxPenalty >= 0 && maxPenalty <= 1000
+          ? { soft, hard, maxPenalty }
           : DEFAULT_LIMITS,
+      startMarker:
+        data?.start_lat != null && data?.start_lng != null &&
+        Number.isFinite(markerLat) && Number.isFinite(markerLng)
+          ? { lat: markerLat, lng: markerLng, accuracy: Number.isFinite(markerAccuracy) ? markerAccuracy : null }
+          : null,
       status: 'ok',
     }
   } catch {
-    return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, status: 'error' }
+    return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, startMarker: null, status: 'error' }
   }
 }
 
@@ -107,6 +127,22 @@ export function decayedPoints(
   if (minutes >= hard) return 0
   const span = hard - soft
   return Math.max(0, Math.round((full * (hard - minutes)) / span))
+}
+
+// Return-to-start penalty (P-1527): quadratic in the fraction of the
+// decay window elapsed past soft, flat at maxPenalty from hard onward.
+// 0 at soft, maxPenalty at hard; a team that has returned stops the clock
+// at its return minute (the caller picks the evaluation minute).
+export function teamLatePenalty(
+  minutes: number,
+  limits: GameLimits = DEFAULT_LIMITS,
+): number {
+  const { soft, hard, maxPenalty } = limits
+  if (minutes <= soft || maxPenalty <= 0) return 0
+  if (minutes >= hard) return maxPenalty
+  const span = hard - soft
+  const fraction = (minutes - soft) / span
+  return Math.min(maxPenalty, Math.round(maxPenalty * fraction * fraction))
 }
 
 export function fmtCountdown(minutes: number, hard: number = HARD_STOP_MIN): string {

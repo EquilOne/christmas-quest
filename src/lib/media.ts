@@ -167,6 +167,53 @@ export function getPosition(deadlineMs = 12000): Promise<GeoPosition | null> {
   })
 }
 
+export interface StartPosition extends GeoPosition {
+  accuracy: number | null
+}
+
+// P-1527: the host phone's start marker. UNLIKE the submit-path GPS above
+// this MUST resolve (or throw an actionable error) — starting the clock
+// without a marker silently breaks return-task validation, so the host UI
+// blocks Start until this succeeds. The permission prompt is the browser's;
+// the thrown messages name the fix (enable location, retry).
+export function captureStartPosition(deadlineMs = 15000): Promise<StartPosition> {
+  return new Promise((resolve, reject) => {
+    if (!('geolocation' in navigator)) {
+      reject(new Error("This phone can't share its location — the start marker can't be captured."))
+      return
+    }
+    let settled = false
+    const done = (value: StartPosition | Error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(deadline)
+      if (value instanceof Error) reject(value)
+      else resolve(value)
+    }
+    const deadline = setTimeout(
+      () => done(new Error("Location timed out — move somewhere with a signal and tap Start again.")),
+      deadlineMs,
+    )
+    navigator.geolocation.getCurrentPosition(
+      (pos) =>
+        done({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+        }),
+      (err) =>
+        done(
+          new Error(
+            err.code === err.PERMISSION_DENIED
+              ? 'Location is off for this site — allow location for the start marker, then tap Start again.'
+              : "This phone couldn't get a location fix — try again somewhere with better signal.",
+          ),
+        ),
+      { enableHighAccuracy: true, timeout: deadlineMs, maximumAge: 30000 },
+    )
+  })
+}
+
 interface Evidence {
   personId: string
   taskId: string

@@ -104,6 +104,7 @@ interface GameStateLite {
   ended_at: string | null
   soft_limit_minutes: number | null
   hard_limit_minutes: number | null
+  max_penalty?: number | null
 }
 
 async function computeStandings(
@@ -132,6 +133,7 @@ async function computeStandings(
     limits: {
       soft: Number(gs.soft_limit_minutes) || 60,
       hard: Number(gs.hard_limit_minutes) || 90,
+      maxPenalty: Number(gs.max_penalty) || 50,
     },
   })
 
