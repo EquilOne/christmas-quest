@@ -263,7 +263,9 @@ Deno.serve(async (req) => {
   try {
     // Player actions need no host code; everything else does.
     const isPlayerAction = body.action === 'flag' || body.action === 'join-person' ||
-      body.action === 'cast-vote' || body.action === 'claim-player' || body.action === 'submit-bug-report'
+      body.action === 'cast-vote' || body.action === 'claim-player' || body.action === 'submit-bug-report' ||
+      body.action === 'trivia-questions' || body.action === 'submit-trivia' ||
+      body.action === 'respond-captain-offer'
     const requiresHostCode = !isPlayerAction
     if (requiresHostCode) {
       if (HOST_CODE.trim().length < 12) return fail('Server misconfigured: HOST_CODE must be at least 12 characters', 500)
@@ -1188,6 +1190,84 @@ Deno.serve(async (req) => {
         if (error) return fail(error.message, 400)
         const counts = data as { inserted: number; updated: number; removed: number }
         return json({ ok: true, action: 'replace-tasks', ...counts })
+      }
+
+      // -------------------------------------------------------------
+      // P-1519: trivia scoring + captain offers. Player actions run
+      // without a host code (service-role RPCs, same trust shape as
+      // cast-vote). The offer chain advances LAZILY inside the SQL
+      // functions — every onboarding call expires overdue offers and
+      // issues the next ranked candidates first, so no scheduler exists.
+      // P17TC = onboarding state conflict (wrong phase, stale/expired
+      // offer) → 409.
+      // -------------------------------------------------------------
+      case 'trivia-questions': {
+        const { personId } = body as { personId?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!(await consumeLimit(admin, 'trivia-questions', 60, 60))) {
+          return fail('Too many trivia fetches — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('get_trivia_questions', { p_person: personId })
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        const questions = (data as { cycle: number; questions: unknown[] }) ?? { questions: [] }
+        return json({ ok: true, action: 'trivia-questions', personId, ...questions })
+      }
+
+      case 'submit-trivia': {
+        const { personId, answers } = body as { personId?: unknown; answers?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (typeof answers !== 'object' || answers === null || Array.isArray(answers)) {
+          return fail('answers must be an object of question id → option text')
+        }
+        if (!(await consumeLimit(admin, 'submit-trivia', 30, 60))) {
+          return fail('Too many submissions — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('submit_trivia', {
+          p_person: personId,
+          p_answers: answers,
+        })
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'submit-trivia', personId, ...(data as object) })
+      }
+
+      case 'respond-captain-offer': {
+        const { personId, accept } = body as { personId?: unknown; accept?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (typeof accept !== 'boolean') return fail('accept must be a boolean')
+        if (!(await consumeLimit(admin, 'respond-captain-offer', 60, 60))) {
+          return fail('Too many responses — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('respond_captain_offer', {
+          p_person: personId,
+          p_accept: accept,
+        })
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'respond-captain-offer', personId, ...(data as object) })
+      }
+
+      case 'start-trivia': {
+        const { data, error } = await admin.rpc('start_trivia')
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'start-trivia', ...(data as object) })
+      }
+
+      case 'close-trivia': {
+        const { data, error } = await admin.rpc('close_trivia')
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'close-trivia', ...(data as object) })
+      }
+
+      case 'issue-captain-offers':
+      case 'expire-captain-offers': {
+        const { teamCount } = body as { teamCount?: unknown }
+        if (teamCount != null && (!isInt(teamCount, 1) || (teamCount as number) > 16)) {
+          return fail('teamCount must be an integer between 1 and 16')
+        }
+        const { data, error } = body.action === 'issue-captain-offers'
+          ? await admin.rpc('issue_captain_offers', { p_team_count: (teamCount as number) ?? null })
+          : await admin.rpc('expire_captain_offers')
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: body.action, ...(data as object) })
       }
 
       default:

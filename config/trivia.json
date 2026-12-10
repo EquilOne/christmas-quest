@@ -1,0 +1,52 @@
+{
+  "questions": [
+    {
+      "ordinal": 1,
+      "prompt": "What color is Santa's suit?",
+      "options": ["Red", "Blue", "Green", "Purple"],
+      "answer": "Red"
+    },
+    {
+      "ordinal": 2,
+      "prompt": "How many reindeer pull Santa's sleigh in 'Twas the Night Before Christmas'?",
+      "options": ["Six", "Seven", "Eight", "Nine"],
+      "answer": "Eight"
+    },
+    {
+      "ordinal": 3,
+      "prompt": "Which spiced holiday cookie is often baked in the shape of little people?",
+      "options": ["Gingerbread", "Snickerdoodle", "Macaron", "Biscotti"],
+      "answer": "Gingerbread"
+    },
+    {
+      "ordinal": 4,
+      "prompt": "Under which plant are people traditionally kissed at Christmas?",
+      "options": ["Mistletoe", "Holly", "Poinsettia", "Ivy"],
+      "answer": "Mistletoe"
+    },
+    {
+      "ordinal": 5,
+      "prompt": "In the famous song, what was the name of the snowman who came to life?",
+      "options": ["Frosty", "Snowy", "Chilly", "Flurry"],
+      "answer": "Frosty"
+    },
+    {
+      "ordinal": 6,
+      "prompt": "Which country is credited with starting the Christmas tree tradition?",
+      "options": ["Germany", "Norway", "Italy", "France"],
+      "answer": "Germany"
+    },
+    {
+      "ordinal": 7,
+      "prompt": "What is the day after Christmas called in the UK and Commonwealth?",
+      "options": ["Boxing Day", "Feast Day", "Second Christmas", "Saint Steven's Day"],
+      "answer": "Boxing Day"
+    },
+    {
+      "ordinal": 8,
+      "prompt": "In 'Home Alone', where is Kevin's family flying when they leave him behind?",
+      "options": ["Paris", "London", "New York", "Chicago"],
+      "answer": "Paris"
+    }
+  ]
+}

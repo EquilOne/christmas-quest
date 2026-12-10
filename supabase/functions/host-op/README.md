@@ -40,7 +40,8 @@ contains either — the host panel authenticates by sending the host code in the
 
 Player actions (no host code): `flag` (feed button; only flips an **approved**
 submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
-`claim-player`, `join-person`, and `submit-bug-report`.
+`claim-player`, `join-person`, `submit-bug-report`, `trivia-questions`,
+`submit-trivia`, and `respond-captain-offer` (P-1519).
 
 Host actions (host code required): `ping`, `reject-submission`,
 `set-captain`, `rename-team`, `clock-start` (`force` restarts; M21 narrator
@@ -56,9 +57,42 @@ unused palette colors; shrinking removes the newest teams first, all-or-nothing
 under the same occupied-team guard), `rename-person`, `delete-person`,
 `create-pair`, `delete-pair`,
 `create-category`, `update-category`, `delete-category`, `create-task`,
-`update-task`, `delete-task`, `replace-tasks`, and the bug-report triage
+`update-task`, `delete-task`, `replace-tasks`, the P-1519 trivia actions
+`start-trivia`, `close-trivia`, `issue-captain-offers` (optional
+`teamCount`, advisory — the captainless teams in the DB are the truth),
+`expire-captain-offers`, and the bug-report triage
 actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and
 `retry-bug-report-github`.
+
+### Trivia + captain offers (P-1519)
+
+The onboarding chain is fully server-side and needs **no scheduler**:
+`advance_offers()` (private SQL) expires overdue 30-second pending offers and
+issues the next ranked candidates, and it runs at the top of every onboarding
+call — `get_onboarding_state` (the one anon RPC), `respond_captain_offer`,
+`close_trivia`, and both host kick actions. Any poll advances the chain.
+
+- `trivia-questions { personId }` → starts the person's attempt idempotently
+  (server `started_at`, recorded once on first fetch) and serves the 8
+  questions without ever touching the answer key.
+- `submit-trivia { personId, answers }` → one attempt per person per cycle;
+  scoring happens INSIDE SQL against the private key
+  (`trivia_answer_key`: RLS deny-all, no anon grant, not in the realtime
+  publication). Identical resubmissions are idempotent; changed answers →
+  409. No per-question feedback before the host closes the round.
+- `respond-captain-offer { personId, accept }` → transactional accept (seats
+  the captain on the lowest-seated captainless team; paired partners
+  auto-seat via the existing pairing propagation) or pass (next ranked
+  candidate is offered immediately). P17TC state conflicts → 409.
+- `close-trivia` → deterministic ranking (score desc, elapsed asc,
+  submitted asc, person_id) persists into `trivia_attempts.rank`; unsubmitted
+  players are never ranked or offered. When the last team gets a captain the
+  phase advances to `draft` and `draft_order` is materialized in
+  captain-rank order (snake draft, P-1520).
+- Seeding: `scripts/seed-trivia.mjs` posts `config/trivia.json` to
+  `rpc/reset_trivia` — answers travel in the checked-in file (accepted
+  spoiler risk for a family party) but never leave SQL at runtime.
+  `reset_game` wipes the whole trivia/draft chain (seed = reset).
 
 ### Player-facing contracts
 
