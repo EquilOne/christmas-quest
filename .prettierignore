@@ -1,0 +1,11 @@
+dist/
+node_modules/
+public/
+supabase/functions/_shared/database.types.ts
+src/lib/database.types.ts
+.agents/
+skills-lock.json
+pnpm-lock.yaml
+supabase/migrations/*.sql
+tests/*.sql
+docs/
