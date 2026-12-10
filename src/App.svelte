@@ -368,10 +368,11 @@
       env(safe-area-inset-left, 0px);
   }
 
-  /* Same inset treatment as the shell bars — the setup view replaces them. */
+  /* Same inset treatment as the shell bars — the setup view replaces them.
+     Insets flow through the :root tokens (app.css), so fixtures can fake a
+     notch by overriding --inset-*. */
   .setup-bar {
-    padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 12px
-      max(16px, env(safe-area-inset-left));
+    padding: max(12px, var(--inset-top)) max(16px, var(--inset-right)) 12px max(16px, var(--inset-left));
   }
 
   .report-button {

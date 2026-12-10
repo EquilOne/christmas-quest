@@ -97,7 +97,11 @@ test('shell caps at 36rem with no wide desktop tier', () => {
   assert.match(appBlock[0], /max-width: 36rem;/)
   // rem-based, so the cap tracks 200% text instead of pixel-locking.
   assert.doesNotMatch(appBlock[0], /max-width: [^;]*px/)
-  assert.doesNotMatch(appCss, /max-width:\s*72rem|@media \(min-width: 960px\)/)
+  // The obsolete tier is the 72rem re-widen inside a 960px media query — only
+  // that combination is dead; unrelated 960px queries stay allowed.
+  assert.doesNotMatch(appCss, /max-width:\s*72rem/)
+  const tier960 = appCss.match(/@media \(min-width: 960px\) \{([\s\S]*?)\n\}/)
+  assert.ok(!tier960 || !/max-width:/.test(tier960[1]), 'a 960px tier must not re-widen the shell cap')
 })
 
 // P-1513: proof media runs edge-to-edge inside the post card; the head and
@@ -131,24 +135,38 @@ test('scoreboard shows the champion profile without expansion', () => {
   const list = scoreboard.indexOf('{#each ranked')
   assert.ok(profile !== -1 && list !== -1 && profile < list, 'profile renders before the ranked list, outside expansion')
   // Mascot icons are lazy-loaded per champion (one webp-backed icon), never
-  // imported eagerly — 16 icons in the entry bundle cost ~234 kB gzip.
+  // imported eagerly — 16 icons in the entry bundle cost ~234 kB gzip. A
+  // failed import is caught: the stale icon is dropped, then retried on a
+  // bounded timer and on connectivity recovery; a theme change re-imports
+  // the other pair's key instead of keeping a stale icon.
   assert.match(scoreboard, /import\.meta\.glob/)
   assert.match(scoreboard, /mascotKey\(teamId\)/)
   for (const mascot of ['Santa', 'Reindeer', 'Snowman', 'Elf', 'Penguin', 'PolarBear', 'Gingerbread', 'Nutcracker']) {
     assert.doesNotMatch(scoreboard, new RegExp(`import ${mascot}(Dark|Light)Icon`))
   }
+  assert.match(scoreboard, /load\(\)\.then\(\s*\(m\) => \{[\s\S]*?\},\s*\(\) => \{/)
+  assert.match(scoreboard, /MascotIcon = null/)
+  assert.match(scoreboard, /mascotFailures\+\+/)
+  assert.match(scoreboard, /setTimeout\(\(\) => mascotRetryToken\+\+/)
+  assert.match(scoreboard, /addEventListener\('online', retry\)/)
   assert.match(scoreboard, /membersByTeam\.get\(champTeam\.id\)/)
-  // Reflow: the metadata spans the full card on its own grid row; the score
-  // digits cap via cqi instead of squeezing the metadata column away.
+  // Reflow: a wrapping flex row — avatar and score share the first line when
+  // they fit (score pushed right), the metadata takes the full card width on
+  // its own line when there is no room for a 12rem column, and an extreme
+  // score wraps onto its own line instead of squeezing anything.
   const champBlock = scoreboard.match(/\.champ-profile \{([^}]*)\}/)
   assert.ok(champBlock, '.champ-profile block')
-  assert.match(champBlock[1], /display: grid;/)
+  assert.match(champBlock[1], /display: flex;/)
+  assert.match(champBlock[1], /flex-wrap: wrap;/)
   const metaBlock = scoreboard.match(/\.champ-meta \{([^}]*)\}/)
   assert.ok(metaBlock, '.champ-meta block')
-  assert.match(metaBlock[1], /grid-column: 1 \/ -1;/)
+  assert.match(metaBlock[1], /flex: 1 1 12rem;/)
   const totalBlock = scoreboard.match(/\.champ-total \{([^}]*)\}/)
   assert.ok(totalBlock, '.champ-total block')
   assert.match(totalBlock[1], /font-size: clamp\(/)
+  assert.match(totalBlock[1], /font-variant-numeric: tabular-nums;/)
+  // A wide members line wraps instead of overflowing.
+  assert.match(scoreboard, /\.champ-members \{[^}]*overflow-wrap: break-word;/)
   // Ranking + expandable breakdown kept for every team, first place included.
   assert.match(scoreboard, /expanded\.has\(score\.teamId\)/)
   assert.doesNotMatch(scoreboard, /min-width:\s*44rem/)
@@ -164,9 +182,12 @@ test('joined top bar reaches host setup', () => {
   assert.match(app, /bind:this=\{hostSetupButton\}\s*onclick=\{openHostSetup\}/)
   // Exiting still clears the in-memory host code.
   assert.match(app, /function exitHostSetup[\s\S]*?clearHostCode\(\)/)
-  // The setup bar carries the same safe-area insets as the shell bars.
+  // The setup bar carries the same safe-area insets as the shell bars, via
+  // overridable :root tokens (env() cannot be faked; tests override the
+  // tokens to fake a notch).
   assert.match(app, /class="setup-bar"/)
-  assert.match(app, /\.setup-bar \{[^}]*env\(safe-area-inset-top\)/)
+  assert.match(app, /\.setup-bar \{[^}]*var\(--inset-top\)/)
+  assert.match(appCss, /--inset-top: env\(safe-area-inset-top, 0px\)/)
   // Shell bars unmounting must not leave stale scroll-padding behind.
   assert.match(app, /if \(!showShell \|\| hostSetup\) return/)
 })

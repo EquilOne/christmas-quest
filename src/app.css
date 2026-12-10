@@ -73,6 +73,12 @@ body {
 html {
   scroll-padding-top: calc(var(--top-bar-height, 0px) + 5px);
   scroll-padding-bottom: calc(var(--bottom-nav-height, 0px) + 5px);
+  /* Notch insets behind tokens so tests can override them — env() itself
+     cannot be faked; desktop UAs always resolve it to 0. */
+  --inset-top: env(safe-area-inset-top, 0px);
+  --inset-right: env(safe-area-inset-right, 0px);
+  --inset-bottom: env(safe-area-inset-bottom, 0px);
+  --inset-left: env(safe-area-inset-left, 0px);
   /* Respect OS text scaling; rem-based layout follows the user's setting. */
   -webkit-text-size-adjust: 100%;
 }

@@ -1,18 +1,26 @@
 // Browser regression for the P-1513 restyle lane, reusing the shell harness
 // patterns (tests/browser/shell-touch-regression.mjs, read-only): fixture
 // build + mocked Supabase REST/storage/realtime. Checks what the static
-// suite cannot: computed 36rem shell geometry at each viewport, zero
-// horizontal overflow, feed media truly edge-to-edge inside its card, the
-// champion profile rendered without expansion (metadata reflows under the
-// avatar row — verified with 100-point and 1000-point champions via
-// --champ-points), the joined host-setup action round trip with focus
-// management, fresh scroll-padding while the shell bars are unmounted, and
-// keyboard reachability of the host action. Also asserts exactly one mascot
-// icon chunk is fetched at runtime (lazy import.meta.glob, no eager icons).
+// suite cannot: computed 36rem shell geometry at each viewport (with a root
+// font-size readback — a scenario that silently ran at 16px instead of 32px
+// fails), zero horizontal overflow measured against the configured viewport
+// width (innerWidth can grow with the overflow itself), feed media truly
+// edge-to-edge inside its card, the champion profile rendered without
+// expansion — wrapping flex reflow verified with 100-point, 1000-point and
+// (via --champ-points N) six-digit champions — the joined host-setup action
+// round trip with focus management, fresh scroll-padding while the shell
+// bars are unmounted, keyboard operability, and the safe-area token floors
+// AND a faked 44px notch (the app reads insets through overridable --inset-*
+// custom properties; env() itself cannot be emulated, so the fixture
+// overrides the tokens — see app.css). Also asserts exactly one mascot icon
+// chunk is fetched at runtime (lazy import.meta.glob, no eager icons) and
+// that a failed chunk import clears the stale icon and recovers via the
+// bounded retry timer / connectivity event.
 //
 // Run (after the fixture build from tests/browser/README.md):
 //   node tests/browser/restyle.browser.mjs
 //   node tests/browser/restyle.browser.mjs --browser chromium|firefox
+//   node tests/browser/restyle.browser.mjs --champ-points 100000
 import { createServer } from 'node:http'
 import { readFile, realpath } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -33,6 +41,12 @@ const args = process.argv.slice(2)
 const browserFilter = args.includes('--browser') ? args[args.indexOf('--browser') + 1] : null
 if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) {
   console.error('--browser requires chromium or firefox')
+  process.exit(1)
+}
+const champFlagIndex = args.indexOf('--champ-points')
+const champPointsFlag = champFlagIndex !== -1 ? Number(args[champFlagIndex + 1]) : null
+if (champFlagIndex !== -1 && (!Number.isInteger(champPointsFlag) || champPointsFlag < 0)) {
+  console.error('--champ-points requires a non-negative integer')
   process.exit(1)
 }
 
@@ -182,7 +196,7 @@ function check(name, value) {
   if (!value) throw new Error(name)
 }
 
-async function openRestyle(browserType, browser, width, rootFont, colorScheme, forcedColors = false, points = 20) {
+async function openRestyle(browserType, browser, width, rootFont, colorScheme, forcedColors = false, points = 20, block = { mascots: false }) {
   const tables = buildTables(points)
   const context = await browser.newContext({
     viewport: { width, height: 760 },
@@ -196,6 +210,11 @@ async function openRestyle(browserType, browser, width, rootFont, colorScheme, f
     const req = route.request()
     const u = new URL(req.url())
     if (u.origin === origin) {
+      // Mascot-chunk blocker for the failed-import recovery scenario.
+      if (block.mascots && /Icon-[A-Za-z0-9_-]+\.js$/.test(u.pathname) &&
+        /Santa|Reindeer|Snowman|Elf|Penguin|PolarBear|Gingerbread|Nutcracker/.test(u.pathname)) {
+        return route.abort()
+      }
       assetRequests.push(u.pathname)
       return route.continue()
     }
@@ -267,14 +286,18 @@ async function shellCheck(page, width, rootFont, theme, label) {
     max: parseFloat(getComputedStyle(document.querySelector('#app')).maxWidth),
     root: parseFloat(getComputedStyle(document.documentElement).fontSize),
     scroll: document.documentElement.scrollWidth,
-    inner: innerWidth,
   }))
   const tag = `${label} ${width}px ${rootFont}px ${theme}`
+  // The scenario must actually run at the requested root size — a 200% pass
+  // that silently renders at 16px proves nothing.
+  check(`${tag}: root font is ${rootFont}px (${m.root})`, Math.abs(m.root - rootFont) < 0.5)
   check(`${tag}: #app max-width is 36rem (${m.max})`, Math.abs(m.max - 36 * m.root) < 0.5)
-  check(`${tag}: no horizontal overflow (${m.scroll} > ${m.inner})`, m.scroll <= m.inner)
+  // Overflow is measured against the CONFIGURED viewport width: innerWidth
+  // grows with the overflow itself, so it can never catch one.
+  check(`${tag}: no horizontal overflow (${m.scroll} > viewport ${width})`, m.scroll <= width)
 }
 
-async function feedCheck(page, width, theme, label) {
+async function feedCheck(page, width, theme, label, rootFont = 16) {
   await page.getByRole('button', { name: 'Feed', exact: true }).click()
   await page.locator('.thread').first().waitFor()
   const tag = `${label} feed ${width}px ${theme}`
@@ -331,10 +354,10 @@ async function feedCheck(page, width, theme, label) {
   await page.locator('dialog.viewer[open]').waitFor()
   await page.locator('.viewer-close').click()
   await page.locator('dialog.viewer[open]').waitFor({ state: 'detached' })
-  await shellCheck(page, width, 16, theme, label)
+  await shellCheck(page, width, rootFont, theme, label)
 }
 
-async function championCheck(page, width, theme, label, expectedPoints) {
+async function championCheck(page, width, theme, label, expectedPoints, rootFont = 16) {
   await page.getByRole('button', { name: 'Scoreboard', exact: true }).click()
   const region = page.getByRole('region', { name: 'First place' })
   await region.waitFor()
@@ -377,7 +400,7 @@ async function championCheck(page, width, theme, label, expectedPoints) {
   check(`${tag}: metadata column non-zero (${s.meta.w}×${s.meta.h})`, s.meta.w >= 100 && s.meta.h > 0)
   check(`${tag}: name does not letter-stack (${s.nameLines.toFixed(1)} lines)`, s.nameLines <= 2.2)
   check(`${tag}: score inside the card`, s.scoreRight <= s.cardRight + 1 && s.scoreVisible)
-  await shellCheck(page, width, 16, theme, label)
+  await shellCheck(page, width, rootFont, theme, label)
   return s
 }
 
@@ -392,15 +415,28 @@ async function hostActionCheck(page, label, width, rootFont, theme) {
   await page.getByRole('heading', { name: 'Host panel' }).waitFor()
   const tag = `${label} host ${width}px ${rootFont}px ${theme}`
 
-  // The setup bar carries the same safe-area floor as the shell bars
-  // (max(12px, inset-top) / max(16px, inset-sides) — env() itself cannot be
-  // emulated, so the no-inset floor is the assertion).
+  // The setup bar carries the same safe-area treatment as the shell bars
+  // (max(12px, inset-top) / max(16px, inset-sides)). env() itself cannot be
+  // emulated, so the app reads insets through overridable :root tokens
+  // (app.css): the floor is asserted first, then a faked 44px notch must
+  // flow through to the computed padding — 44px, not the 12px floor.
   const pad = await page.evaluate(() => {
     const cs = getComputedStyle(document.querySelector('.setup-bar'))
-    return { top: cs.paddingTop, left: cs.paddingLeft, scrollPadTop: getComputedStyle(document.documentElement).scrollPaddingTop, scrollPadBottom: getComputedStyle(document.documentElement).scrollPaddingBottom }
+    return { top: cs.paddingTop, left: cs.paddingLeft, bottom: cs.paddingBottom, scrollPadTop: getComputedStyle(document.documentElement).scrollPaddingTop, scrollPadBottom: getComputedStyle(document.documentElement).scrollPaddingBottom }
   })
   check(`${tag}: setup bar has side padding (${pad.left})`, parseFloat(pad.left) >= 16)
   check(`${tag}: setup bar has top padding (${pad.top})`, parseFloat(pad.top) >= 12)
+  const notch = await page.evaluate(() => {
+    const style = document.createElement('style')
+    style.textContent = ':root { --inset-top: 44px !important; --inset-left: 44px !important; --inset-right: 44px !important; }'
+    document.head.appendChild(style)
+    const cs = getComputedStyle(document.querySelector('.setup-bar'))
+    const r = { top: cs.paddingTop, left: cs.paddingLeft }
+    style.remove()
+    return r
+  })
+  check(`${tag}: faked 44px notch reaches the setup bar top (${notch.top})`, Math.abs(parseFloat(notch.top) - 44) < 0.5)
+  check(`${tag}: faked 44px notch reaches the setup bar side (${notch.left})`, Math.abs(parseFloat(notch.left) - 44) < 0.5)
   // Shell bars are unmounted — their scroll-padding reservation must be gone.
   check(`${tag}: scroll-padding cleared (${pad.scrollPadTop})`, Math.abs(parseFloat(pad.scrollPadTop) - 5) < 1)
   check(`${tag}: scroll-padding-bottom cleared (${pad.scrollPadBottom})`, Math.abs(parseFloat(pad.scrollPadBottom) - 5) < 1)
@@ -445,8 +481,10 @@ for (const w of [320, 1280]) {
 }
 const firefoxMatrix = [320, 393, 1280].map((w) => ({ w, font: 16, theme: 'light', forced: false }))
 // P-1513 review: champion reflow at 320px with 200% text under both a normal
-// and an extreme score, on every engine.
-const bigScoreMatrix = [100, 1000].map((points) => ({ points, w: 320, font: 32, theme: 'light' }))
+// and an extreme score, on every engine. --champ-points N replaces the pair
+// with a single N-point scenario.
+const bigPoints = champPointsFlag === null ? [100, 1000] : [champPointsFlag]
+const bigScoreMatrix = bigPoints.map((points) => ({ points, w: 320, font: 32, theme: 'light' }))
 
 let failures = 0
 const launchers = [
@@ -473,8 +511,8 @@ try {
         const { context, page, assetRequests } = await openRestyle(type, browser, w, font, theme, forced, points)
         try {
           await shellCheck(page, w, font, theme, label)
-          await feedCheck(page, w, theme, label)
-          await championCheck(page, w, theme, label, points)
+          await feedCheck(page, w, theme, label, font)
+          await championCheck(page, w, theme, label, points, font)
           await hostActionCheck(page, label, w, font, theme)
           // The champion's mascot is lazy — exactly one icon chunk is fetched.
           const mascots = await mascotChunkCount(assetRequests)
@@ -491,13 +529,50 @@ try {
         const label = `${type} champ-${points}`
         const { context, page, assetRequests } = await openRestyle(type, browser, w, font, theme, false, points)
         try {
-          await championCheck(page, w, theme, label, points)
+          await championCheck(page, w, theme, label, points, font)
           const mascots = await mascotChunkCount(assetRequests)
           check(`${label}: one mascot chunk fetched, got ${mascots}`, mascots === 1)
           console.log(`ok ${label} ${w}px ${font}px ${theme}`)
         } catch (error) {
           failures++
           console.error(`FAIL ${label} ${w}px ${font}px ${theme}: ${error.message}`)
+        } finally {
+          await context.close()
+        }
+      }
+      // Failed-import recovery: a blocked mascot chunk must clear the stale
+      // icon (never keep it through a failed theme change), retry when
+      // connectivity "recovers", and self-heal via the bounded timer once
+      // the chunk is reachable again. One pass per engine (393px light).
+      {
+        const label = `${type} mascot-recovery`
+        const block = { mascots: false }
+        const { context, page } = await openRestyle(type, browser, 393, 16, 'light', false, 20, block)
+        try {
+          await page.getByRole('button', { name: 'Scoreboard', exact: true }).click()
+          await page.locator('.champ-avatar svg image').first().waitFor()
+          const avatarHasIcon = () => page.evaluate(() => document.querySelectorAll('.champ-avatar svg image').length)
+          // 1. Block the chunks and flip the theme: the fresh import for the
+          //    other pair fails — the stale light icon must be dropped.
+          block.mascots = true
+          await page.emulateMedia({ colorScheme: 'dark' })
+          await page.waitForFunction(() => document.querySelectorAll('.champ-avatar svg image').length === 0, null, { timeout: 8_000 })
+          check(`${label}: failed theme re-import clears the stale icon`, true)
+          check(`${label}: no broken alt-box in the avatar`, (await page.evaluate(() => document.querySelectorAll('.champ-avatar img').length)) === 0)
+          // 2. Connectivity "recovers" while the chunk is still blocked:
+          //    the online-event retry runs, fails again, and leaves no icon.
+          await page.evaluate(() => window.dispatchEvent(new Event('online')))
+          await page.waitForTimeout(300)
+          check(`${label}: online retry against a blocked chunk leaves no icon`, (await avatarHasIcon()) === 0)
+          // 3. Unblock: the bounded timer retries within ~5s and the avatar
+          //    self-heals with the dark pair.
+          block.mascots = false
+          await page.locator('.champ-avatar svg image').waitFor({ timeout: 12_000 })
+          check(`${label}: bounded timer retry restores the avatar`, true)
+          console.log(`ok ${label}`)
+        } catch (error) {
+          failures++
+          console.error(`FAIL ${label}: ${error.message}`)
         } finally {
           await context.close()
         }

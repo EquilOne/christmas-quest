@@ -204,8 +204,18 @@
   let MascotIcon = $state<Component | null>(null)
   const champTeamId = $derived(ranked[0]?.teamId ?? null)
 
+  // A failed import() (offline, partial deploy) must not leave a stale icon
+  // or a silent empty ring: clear the state, then retry on a bounded timer
+  // and whenever connectivity recovers. A theme change re-runs the effect
+  // with the other pair's key — a fresh import(), not a cached failure.
+  const MASCOT_RETRY_MS = 5_000
+  const MASCOT_MAX_TIMER_RETRIES = 6
+  let mascotFailures = 0
+  let mascotRetryToken = $state(0)
+
   $effect(() => {
     const teamId = champTeamId
+    const retryToken = mascotRetryToken
     if (!teamId) {
       MascotIcon = null
       return
@@ -217,11 +227,31 @@
       return
     }
     let stale = false
-    load().then((m) => {
-      if (!stale) MascotIcon = m.default
-    })
+    let timer: ReturnType<typeof setTimeout> | null = null
+    load().then(
+      (m) => {
+        if (stale) return
+        mascotFailures = 0
+        MascotIcon = m.default
+      },
+      () => {
+        if (stale) return
+        MascotIcon = null
+        mascotFailures++
+        if (mascotFailures <= MASCOT_MAX_TIMER_RETRIES) {
+          timer = setTimeout(() => mascotRetryToken++, MASCOT_RETRY_MS)
+        }
+      },
+    )
+    const retry = () => {
+      mascotFailures = 0
+      mascotRetryToken++
+    }
+    window.addEventListener('online', retry)
     return () => {
       stale = true
+      if (timer) clearTimeout(timer)
+      window.removeEventListener('online', retry)
     }
   })
 </script>
@@ -411,12 +441,15 @@
     overflow: hidden;
   }
 
-  /* Champion profile — first place shown without expanding anything. The
-     metadata always reflows under the avatar row so a wide score can never
-     squeeze it to zero width; the score digits cap via cqi instead. */
+  /* Champion profile — first place shown without expanding anything. A
+     wrapping flex row: the avatar and score share the first line whenever
+     they fit (score pushed to the edge); the metadata takes the full card
+     width when there isn't room for a 12rem column beside them. An extreme
+     score wraps onto its own line instead of squeezing anything — points are
+     a host-configurable SUM, so no digit count is "too many". */
   .champ-profile {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px 14px;
     border-color: var(--gold);
@@ -424,11 +457,10 @@
   }
 
   .champ-avatar {
-    grid-row: 1;
-    grid-column: 1;
     width: 56px;
     height: 56px;
     border-radius: 50%;
+    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -439,8 +471,10 @@
   }
 
   .champ-meta {
-    grid-row: 2;
-    grid-column: 1 / -1;
+    /* Visual order: avatar, score, then the metadata (name + members) —
+       reading order in the DOM stays name-first for screen readers. */
+    order: 1;
+    flex: 1 1 12rem;
     min-inline-size: 0;
     display: flex;
     flex-direction: column;
@@ -469,12 +503,12 @@
     margin: 2px 0 0;
     font-size: 0.85rem;
     text-wrap: pretty;
+    overflow-wrap: break-word;
   }
 
   .champ-score {
-    grid-row: 1;
-    grid-column: 3;
-    justify-self: end;
+    margin-inline-start: auto;
+    flex-shrink: 0;
     display: flex;
     align-items: baseline;
     gap: 4px;
