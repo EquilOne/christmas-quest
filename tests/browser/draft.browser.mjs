@@ -91,6 +91,7 @@ function newWorld({ started = true, pool = [SAM, AVERY, LONG] } = {}) {
     ],
     gameState: { id: 1, game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null },
     nextError: null,
+    onboarding: null,
     quiet: false,
     holds: new Map(),
     links: new Set(),
@@ -120,6 +121,7 @@ function record(w, team_id, person_id, action, actor) {
 function startDraft(w) {
   const s = w.state
   w.pool = snapshot(w)
+  if (w.onboarding) w.onboarding = { ...w.onboarding, phase: 'draft', offer: null }
   s.started_at = startTime
   s.phase = 'draft'
   s.current_pick_index = 0
@@ -132,8 +134,9 @@ function startDraft(w) {
   }
 }
 
-function restart(w) {
+function restart(w, onboarding = { phase: 'offers', offer: null }) {
   w.state = { cycle: 1, phase: 'idle', started_at: null, turn_seq: w.state.turn_seq + 5, version: 0, current_team_id: null, current_pick_index: 0 }
+  w.onboarding = onboarding
   w.order = [{ team_id: BLUE, ordinal: 1 }, { team_id: RED, ordinal: 2 }]
   w.pool = []
   w.log = w.log.slice(0, 2)
@@ -149,6 +152,9 @@ function act(w, body) {
     startDraft(w)
     publish(w, DRAFT_TABLES)
     return { status: 200, body: { ok: true, action: body.action, status: s.phase === 'complete' ? 'complete' : 'started' } }
+  }
+  if (!['draft-pick', 'draft-skip', 'draft-auto-pick'].includes(body.action)) {
+    return { status: 400, body: { ok: false, error: `Unknown action: ${body.action}` } }
   }
   if (body.turnSeq !== s.turn_seq) {
     return { status: 409, body: { ok: false, code: 'stale_turn', error: 'stale_turn: the turn changed — refresh before trying again' } }
@@ -192,15 +198,41 @@ function publish(w, tables) {
 }
 
 function notify(link, table) {
-  const binding = link.bindings.find((b) => b.table === table)
-  if (!binding || !link.topic) return
-  try {
-    link.ws.send(JSON.stringify([link.joinRef, null, link.topic, 'postgres_changes', {
-      ids: [binding.id],
-      data: { schema: 'public', table, type: 'UPDATE', columns: [], record: {}, old_record: {}, commit_timestamp: new Date().toISOString(), errors: null },
-    }]))
-  } catch {
-    // The page closed the socket; its link is removed on close.
+  for (const [topic, channel] of link.channels) {
+    const binding = channel.bindings.find((b) => b.table === table)
+    if (!binding) continue
+    try {
+      link.ws.send(JSON.stringify([channel.joinRef, null, topic, 'postgres_changes', {
+        ids: [binding.id],
+        data: { schema: 'public', table, type: 'UPDATE', columns: [], record: {}, old_record: {}, commit_timestamp: new Date().toISOString(), errors: null },
+      }]))
+    } catch {
+      // The page closed the socket; its link is removed on close.
+    }
+  }
+}
+
+function pendingOffer() {
+  return {
+    status: 'pending',
+    teamId: null,
+    offeredAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 120_000).toISOString(),
+  }
+}
+
+function onboardingPayload(w) {
+  return {
+    cycle: 1,
+    phase: w.onboarding.phase,
+    version: 1,
+    teamCount: 2,
+    currentPickIndex: 0,
+    serverTime: new Date().toISOString(),
+    clockRunning: false,
+    attempt: null,
+    offer: w.onboarding.offer,
+    candidatesExhausted: false,
   }
 }
 
@@ -267,6 +299,9 @@ async function open(browser, w, { who = null, width = 393, scheme = 'light', mot
         const result = act(w, body)
         return send(result.body, result.status)
       }
+      if (url.pathname.endsWith('/rpc/get_onboarding_state')) {
+        return send(w.onboarding ? onboardingPayload(w) : null)
+      }
       const table = url.pathname.split('/').at(-1)
       if (w.holds.has(table)) await w.holds.get(table).promise
       const id = url.searchParams.get('id')?.slice(3)
@@ -277,7 +312,7 @@ async function open(browser, w, { who = null, width = 393, scheme = 'light', mot
     }
   })
   await context.routeWebSocket(`${sb.replace('http:', 'ws:')}/realtime/v1/websocket*`, (ws) => {
-    const link = { ws, topic: null, joinRef: null, bindings: [] }
+    const link = { ws, channels: new Map() }
     w.links.add(link)
     h.links.add(link)
     ws.onClose(() => {
@@ -290,11 +325,9 @@ async function open(browser, w, { who = null, width = 393, scheme = 'light', mot
         ? message
         : [message.join_ref, message.ref, message.topic, message.event, message.payload]
       const changes = (payload?.config?.postgres_changes ?? []).map((filter, i) => ({ id: i + 1, ...filter }))
-      if (event === 'phx_join' && channel?.startsWith('realtime:draft:')) {
-        link.topic = channel
-        link.joinRef = joined
-        link.bindings = changes
-        h.joins++
+      if (event === 'phx_join' && channel) {
+        link.channels.set(channel, { joinRef: joined, bindings: changes })
+        if (channel.startsWith('realtime:draft:')) h.joins++
       }
       const reply = { status: 'ok', response: event === 'phx_join' ? { postgres_changes: changes } : {} }
       ws.send(JSON.stringify(Array.isArray(message)
@@ -697,6 +730,44 @@ async function memberRealtime(browser) {
   }
 }
 
+async function pendingOfferBeatsStaleDraft(browser) {
+  const w = newWorld()
+  w.onboarding = { phase: 'draft', offer: null }
+  const avery = await open(browser, w, { who: AVERY, width: 393 })
+  const page = avery.page
+  try {
+    await liveHeading(page).waitFor()
+    hold(w, 'draft_state')
+    restart(w, { phase: 'offers', offer: pendingOffer() })
+    await page.getByRole('heading', { name: 'Be a captain?', exact: true }).waitFor({ timeout: 8_000 })
+    assert.equal(await liveHeading(page).count(), 0)
+    release(w, 'draft_state')
+    await page.getByRole('heading', { name: 'Be a captain?', exact: true }).waitFor()
+    assert.equal(await liveHeading(page).count(), 0)
+    console.log('  pending offer beats a stale live draft: the offer shows while draft reads are stalled')
+  } finally {
+    release(w, 'draft_state')
+    await avery.dispose()
+  }
+}
+
+async function restartIssuesOffer(browser) {
+  const w = newWorld()
+  w.onboarding = { phase: 'draft', offer: null }
+  const avery = await open(browser, w, { who: AVERY, width: 360 })
+  const page = avery.page
+  try {
+    await liveHeading(page).waitFor()
+    restart(w, { phase: 'offers', offer: pendingOffer() })
+    await page.getByRole('heading', { name: 'Be a captain?', exact: true }).waitFor({ timeout: 8_000 })
+    assert.equal(await liveHeading(page).count(), 0)
+    await fit(page, 360)
+    console.log('  draft, restart, offer reappears: the offer screen replaces the draft route')
+  } finally {
+    await avery.dispose()
+  }
+}
+
 const scenarios = [
   ['host setup drives the whole draft', hostDrivesDraft],
   ['captain pick errors stay visible at 320px', captainErrorsAt320],
@@ -710,6 +781,8 @@ const scenarios = [
   ['restart routes back to the pool', restartReturnsToPool],
   ['session switch while a read is delayed', sessionSwitch],
   ['member realtime, poll, and reconnect', memberRealtime],
+  ['pending offer beats a stale live draft', pendingOfferBeatsStaleDraft],
+  ['restart issues an offer after the draft', restartIssuesOffer],
 ]
 
 const requested = process.argv.slice(2)

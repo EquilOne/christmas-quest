@@ -401,6 +401,7 @@
   })
 
   const offerToShow = $derived(onboarding?.offer ?? withdrawnOffer)
+  const pendingOffer = $derived(!session.teamId && onboarding?.offer?.status === 'pending')
 
   const waitingCopy = $derived.by(() => {
     switch (onboarding?.phase) {
@@ -597,7 +598,7 @@
   <Join onjoined={handleJoined} notice={leftNotice} />
   <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
   <div class="report-footer">{@render reportButton('join')}</div>
-{:else if draftMode && draft}
+{:else if draftMode && draft && !pendingOffer}
   {#key draft}
     <Draft supabase={supabase!} store={draft} personId={session.personId!} seatReady={draftSeatReady}
       oncontinue={finishDraft} onleave={leaveGame} onhostsetup={openHostSetup} />
