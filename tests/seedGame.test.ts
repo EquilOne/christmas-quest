@@ -1,7 +1,7 @@
 // seed-game.mjs (P-1517): seed = reset. The script posts the game definition
 // to rpc/reset_game — no uuidv5, no two-phase merge, no roster logic. The
-// suite pins the wire contract: payload passthrough (taskTitle stays in the
-// payload — reset_game resolves it in SQL), force flag, and
+// suite pins the wire contract: team mascot defaults, taskTitle passthrough
+// (reset_game resolves it in SQL), force flag, and
 // message/detail/hint error propagation with a nonzero exit path.
 //
 // Runs via scripts/run-tests.mjs (esbuild + node's built-in test runner).
@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import gameJson from '../config/game.json'
 import { seedGame } from '../scripts/seed-game.mjs'
-import { isTeamColor } from '../supabase/functions/_shared/team-identity.ts'
+import { isTeamColor, isTeamMascot, TEAM_MASCOTS } from '../supabase/functions/_shared/team-identity.ts'
 
 const definition = {
   teams: [
@@ -37,7 +37,7 @@ test('configured teams have four distinct, valid palette colors', () => {
   assert.ok(colors.every(isTeamColor))
 })
 
-test('seed posts the WHOLE definition to reset_game (taskTitle resolved in SQL, not here)', async () => {
+test('seed posts the whole definition and supplies team mascots (taskTitle is resolved in SQL)', async () => {
   calls.length = 0
   const result = await seedGame(definition, {
     baseUrl: 'http://mock',
@@ -49,8 +49,39 @@ test('seed posts the WHOLE definition to reset_game (taskTitle resolved in SQL, 
   assert.equal(calls.length, 1)
   assert.equal(calls[0].path, '/rest/v1/rpc/reset_game')
   assert.equal(calls[0].payload.p_force, false)
-  // Passthrough — the payload is NOT rewritten client-side.
-  assert.deepEqual(calls[0].payload.p_setup, definition)
+  const { teams, ...setup } = calls[0].payload.p_setup
+  const { teams: originalTeams, ...originalSetup } = definition
+  assert.deepEqual(setup, originalSetup)
+  assert.ok(teams.every((team) => isTeamMascot(team.mascot_key)))
+  assert.deepEqual(
+    teams.map(({ mascot_key, ...team }) => team),
+    originalTeams
+  )
+})
+
+test('each seed draws fresh mascot defaults with replacement and preserves a configured mascot', async (t) => {
+  const draws = [0, 0, 0.999, 0.999]
+  const random = t.mock.method(Math, 'random', () => draws.shift())
+  const seeded = {
+    ...definition,
+    teams: [...definition.teams, { join_code: 'CCCC', color: '#a67c00', mascot: 'Snowman' }],
+  }
+  calls.length = 0
+  for (let i = 0; i < 2; i++) {
+    const result = await seedGame(seeded, { transport: transportOf(200, {}) })
+    assert.equal(result.ok, true)
+  }
+  assert.equal(random.mock.callCount(), 4)
+  const first = TEAM_MASCOTS[0]
+  const last = TEAM_MASCOTS.at(-1)
+  assert.deepEqual(
+    calls.map(({ payload }) => payload.p_setup.teams.map((team) => team.mascot_key)),
+    [
+      [first, first, 'Snowman'],
+      [last, last, 'Snowman'],
+    ]
+  )
+  assert.ok(seeded.teams.every((team) => !('mascot_key' in team)))
 })
 
 test('GAME_RESET_FORCE / force flag passes p_force to the export guard', async () => {

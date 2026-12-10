@@ -3,8 +3,11 @@ import { bugReportAction, readHostBody, REPORT_BODY_LIMIT, HOST_BODY_LIMIT } fro
 import { normalizePersonName, personNameKey } from '../_shared/person-name.ts'
 import {
   isTeamColor,
+  isTeamMascot,
   normalizeTeamName,
+  randomTeamMascot,
   TEAM_COLORS,
+  TEAM_MASCOTS,
   TEAM_NAME_MAX,
   validateTeamIdentity,
 } from '../_shared/team-identity.ts'
@@ -795,13 +798,17 @@ Deno.serve(async (req) => {
       // Setup actions (P-1452). Host code required.
       // ---------------------------------------------------------------
       case 'create-team': {
-        const { color, name, force } = body as {
+        const { color, name, mascotKey, force } = body as {
           color?: unknown
           name?: unknown
+          mascotKey?: unknown
           force?: unknown
         }
         const hex = typeof color === 'string' ? color.toLowerCase() : color
         if (!isTeamColor(hex)) return fail(`color must be one of: ${TEAM_COLORS.join(', ')}`)
+        if (mascotKey != null && !isTeamMascot(mascotKey)) {
+          return fail(`mascotKey must be one of: ${TEAM_MASCOTS.join(', ')}`)
+        }
         const teamName = name == null || name === '' ? null : normalizeTeamName(name)
         if (name != null && name !== '' && teamName === null) {
           return fail(`name must be 1–${TEAM_NAME_MAX} characters`)
@@ -815,6 +822,7 @@ Deno.serve(async (req) => {
             join_code: joinCode,
             color: hex,
             name: teamName,
+            mascot_key: mascotKey ?? randomTeamMascot(),
           })
           .select('id, join_code')
           .single()
@@ -920,7 +928,7 @@ Deno.serve(async (req) => {
             usedColors.add(color)
             const { data, error: insertError } = await admin
               .from('teams')
-              .insert({ join_code: joinCode, color, name: null })
+              .insert({ join_code: joinCode, color, name: null, mascot_key: randomTeamMascot() })
               .select('join_code')
               .single()
             if (insertError?.code === 'P17TC') return teamCountLocked(insertError.message)

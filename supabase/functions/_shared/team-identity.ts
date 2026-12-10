@@ -62,6 +62,10 @@ export function isTeamMascot(value: unknown): value is TeamMascot {
   return typeof value === 'string' && (TEAM_MASCOTS as readonly string[]).includes(value)
 }
 
+export function randomTeamMascot(): TeamMascot {
+  return TEAM_MASCOTS[Math.floor(Math.random() * TEAM_MASCOTS.length)]
+}
+
 export function isTeamColor(value: unknown): value is TeamColor {
   return typeof value === 'string' && (TEAM_COLORS as readonly string[]).includes(value)
 }

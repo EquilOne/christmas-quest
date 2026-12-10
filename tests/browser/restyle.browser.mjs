@@ -12,8 +12,8 @@
 // bars are unmounted, keyboard operability, and the safe-area token floors
 // AND a faked 44px notch (the app reads insets through overridable --inset-*
 // custom properties; env() itself cannot be emulated, so the fixture
-// overrides the tokens — see app.css). Also asserts exactly one mascot icon
-// chunk is fetched at runtime (lazy import.meta.glob, no eager icons) and
+// overrides the tokens — see app.css). Also asserts only the displayed mascot
+// chunks are fetched at runtime (lazy import.meta.glob, no eager icons) and
 // that a failed chunk import clears the stale icon and recovers via the
 // bounded retry timer / connectivity event.
 //
@@ -84,12 +84,14 @@ const team = {
   name: 'Fixture Team',
   color: '#14532d',
   join_code: 'DEMO',
+  mascot_key: 'Reindeer',
 }
 const otherTeam = {
   id: '22222222-1111-4111-8111-111111111112',
   name: 'Rival Team',
   color: '#7f1d1d',
   join_code: 'RIVAL',
+  mascot_key: 'Santa',
 }
 const people = [
   { id: '33333333-3333-4333-8333-333333333301', name: 'Fixture Player', name_key: 'fixture player', team_id: team.id, small_team: false },
@@ -380,6 +382,16 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
   const region = page.getByRole('region', { name: 'First place' })
   await region.waitFor()
   await page.locator('.champ-avatar svg image').first().waitFor()
+  await page.waitForFunction(() => document.querySelectorAll('.row-avatar svg image').length === 2)
+  const medal = region.locator('img')
+  check('champion has the theme-matched medal', (await medal.getAttribute('src')).includes(`medal-1-${theme}-`))
+  check('champion medal is decorative', (await medal.getAttribute('alt')) === '')
+  const ranks = await page.locator('.team-row .rank img').evaluateAll((imgs) => imgs.map((img) => img.alt))
+  check('row medals expose the ranks', ranks.join(', ') === '1st place, 2nd place')
+  const cardBorders = await page.locator('.champ-profile, .team-card').evaluateAll((cards) =>
+    cards.map((card) => [getComputedStyle(card).borderColor, getComputedStyle(card).boxShadow].join(';')),
+  )
+  check('leader cards use the standard perimeter', cardBorders.length === 3 && new Set(cardBorders).size === 1)
   await region.evaluate((el) => el.scrollIntoView({ block: 'nearest' }))
   await page.waitForTimeout(100)
   const tag = `${label} champion ${width}px ${theme}`
@@ -554,10 +566,9 @@ try {
           await feedCheck(page, w, theme, label, font)
           await championCheck(page, w, theme, label, points, font)
           await hostActionCheck(page, label, w, font, theme, cdp)
-          // The champion's mascot is lazy — exactly one icon chunk, and only
-          // once the scoreboard needs it.
+          // The profile and rows share the same imports (one chunk per visible mascot).
           const mascots = await mascotChunkCount(assetRequests)
-          check(`${label}: one mascot chunk fetched after opening the scoreboard, got ${mascots} (before: ${mascotsBefore})`, mascots === 1 && mascotsBefore === 0)
+          check(`${label}: two mascot chunks fetched after opening the scoreboard, got ${mascots} (before: ${mascotsBefore})`, mascots === 2 && mascotsBefore === 0)
           console.log(`ok ${label} ${w}px ${font}px ${theme}`)
         } catch (error) {
           failures++
@@ -572,7 +583,7 @@ try {
         try {
           await championCheck(page, w, theme, label, points, font)
           const mascots = await mascotChunkCount(assetRequests)
-          check(`${label}: one mascot chunk fetched, got ${mascots}`, mascots === 1)
+          check(`${label}: two mascot chunks fetched, got ${mascots}`, mascots === 2)
           console.log(`ok ${label} ${w}px ${font}px ${theme}`)
         } catch (error) {
           failures++

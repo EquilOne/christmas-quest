@@ -16,6 +16,13 @@ select p1517_assert(has_column_privilege('anon', 'public.teams', 'mascot_key', '
 select p1517_assert((select pg_get_constraintdef(oid) like '%''team''%' from pg_constraint
   where conname = 'bug_reports_screen_check'), 'bug reports accept the team screen');
 
+select public.reset_game('{"teams":[{"join_code":"REDA","mascot_key":"Santa"},{"join_code":"REDB","mascot_key":"Santa"}]}', true);
+select p1517_assert((select array_agg(mascot_key order by join_code) from public.teams)
+  = array['Santa', 'Santa'], 'reset_game stores seeded mascot keys and permits duplicates');
+select public.reset_game('{"teams":[{"join_code":"REDA","mascot_key":"Penguin"},{"join_code":"REDB","mascot_key":"Elf"}]}', true);
+select p1517_assert((select array_agg(mascot_key order by join_code) from public.teams)
+  = array['Penguin', 'Elf'], 'reseed stores the new mascot keys');
+
 create function pg_temp.pid(n int) returns uuid language sql immutable as $$
   select ('ee000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid
 $$;

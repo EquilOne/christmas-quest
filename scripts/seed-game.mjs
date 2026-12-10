@@ -21,6 +21,7 @@
 // message, detail, and hint, then exit 1.
 
 import { readFileSync } from 'node:fs'
+import { randomTeamMascot } from '../supabase/functions/_shared/team-identity.ts'
 
 export async function seedGame(definition, { baseUrl, apiKey, force = false, transport } = {}) {
   // reset_game wipes everything it is given and seeds from the payload — a
@@ -67,7 +68,13 @@ export async function seedGame(definition, { baseUrl, apiKey, force = false, tra
       body: JSON.stringify(body),
     }))
   const res = await post('/rest/v1/rpc/reset_game', undefined, {
-    p_setup: definition,
+    p_setup: {
+      ...definition,
+      teams: definition.teams.map(({ mascot, ...team }) => ({
+        ...team,
+        mascot_key: mascot ?? randomTeamMascot(),
+      })),
+    },
     p_force: force,
   })
   const text = await res.text()
