@@ -71,7 +71,7 @@ test('shell views and standalone host setup have one main and one banner', async
     /\{:else if hostSetup\}\s*<header class="setup-bar">\s*<button class="btn btn-secondary"[\s\S]*?<\/header>\s*<main class="screen-body">\s*<Scoreboard supabase=\{supabase!\} setup \/>\s*<\/main>\s*<div class="report-footer">\{@render reportButton\('scoreboard'\)\}<\/div>\s*\{:else if !joined\}/,
   )
   const wrappers = [...app.matchAll(/<(section|main|div)\s+class="screen-body/g)]
-  assert.equal(wrappers.length, 5)
+  assert.equal(wrappers.length, 6)
   assert.ok(wrappers.every(([, el]) => el === 'main'), 'every screen body must be the shell <main>')
   assert.equal([...app.matchAll(/<section\s+class="screen-body/g)].length, 0)
   // The shell main hosts the screens' own content shells, which are <div>s

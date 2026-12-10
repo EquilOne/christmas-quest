@@ -2,6 +2,9 @@
   import { untrack } from 'svelte'
   import type { Supabase } from '../../lib/supabase'
   import { colorHex, colorName, type TeamRow } from '../../lib/config'
+  import { getOnboardingState } from '../../lib/trivia'
+  import { assignFreeAgentAsHost } from '../../lib/teamIdentity'
+  import TeamIdentityForm from '../TeamIdentityForm.svelte'
   import {
     setCaptain,
     createTeam,
@@ -138,6 +141,29 @@
       done('Team deleted.')
     })
 
+  // Free agents (P-1523)
+  let phase = $state<string | null>(null)
+  let freeAgentTeam = $state<Record<string, string>>({})
+  const freeAgents = $derived(people.filter((p) => !p.team_id).sort((a, b) => a.name.localeCompare(b.name)))
+
+  $effect(() => {
+    void teams
+    void people
+    void getOnboardingState(supabase).then((state) => {
+      phase = state?.phase ?? null
+    })
+  })
+
+  const doAssignFreeAgent = (personId: string) =>
+    wrap(async () => {
+      const teamId = freeAgentTeam[personId]
+      if (!teamId) return
+      await assignFreeAgentAsHost(supabase, personId, teamId)
+      freeAgentTeam = { ...freeAgentTeam, [personId]: '' }
+      onChanged()
+      done(`Free agent assigned to ${ctx.teamLabel(teamId)}.`)
+    })
+
   const doGrowTeams = wrapOp(async () => {
     await setTeamCount(supabase, teams.length + 1)
     onChanged()
@@ -200,6 +226,10 @@
         <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doSaveTeam(team.id)}>Save</button>
         <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} aria-label={`Delete team ${colorName(team)}`} onclick={doDeleteTeam(team.id)}><CloseIcon /></button>
       </div>
+      <details class="team-identity">
+        <summary>Identity: {colorName(team)}</summary>
+        <TeamIdentityForm {supabase} {team} onsaved={() => onChanged()} />
+      </details>
     {/each}
     <div class="setup-row">
       <input class="color-input" type="color" bind:value={newTeamColor} aria-label="New team color" />
@@ -240,5 +270,44 @@
         {/if}
       </div>
     {/each}
+    {#if phase === 'complete' && freeAgents.length > 0}
+      <h3 class="sub">Free agents</h3>
+      {#each freeAgents as agent (agent.id)}
+        <div class="setup-row">
+          <span class="team-name">{agent.name}</span>
+          <label class="select-field">
+            <span>Team for {agent.name}</span>
+            <select bind:value={freeAgentTeam[agent.id]}>
+              <option value="">Pick team…</option>
+              {#each teams as t (t.id)}
+                <option value={t.id}>{colorName(t)}</option>
+              {/each}
+            </select>
+          </label>
+          <button
+            class="btn btn-sm btn-secondary"
+            type="button"
+            disabled={ctx.busy || !freeAgentTeam[agent.id]}
+            onclick={doAssignFreeAgent(agent.id)}
+          >
+            Assign
+          </button>
+        </div>
+      {/each}
+    {/if}
   </div>
 </SectionShell>
+
+<style>
+  .team-identity {
+    margin: 0 0 0.75rem;
+  }
+
+  .team-identity summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+</style>

@@ -565,6 +565,7 @@ export type Database = {
           created_at: string;
           id: string;
           join_code: string;
+          mascot_key: string | null;
           name: string | null;
         };
         ComputedFields: never;
@@ -574,6 +575,7 @@ export type Database = {
           created_at?: string;
           id?: string;
           join_code: string;
+          mascot_key?: string | null;
           name?: string | null;
         };
         Update: {
@@ -582,6 +584,7 @@ export type Database = {
           created_at?: string;
           id?: string;
           join_code?: string;
+          mascot_key?: string | null;
           name?: string | null;
         };
         Relationships: [
