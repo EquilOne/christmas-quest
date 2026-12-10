@@ -49,6 +49,7 @@ SQL
 
 for m in supabase/migrations/*.sql; do psqlq -f "$m" >/dev/null; done
 psqlq -f tests/identity.sql
+psqlq -f tests/trivia.sql
 
 # Concurrent joins with the same identity key converge on ONE person row:
 # exactly one caller reports created = true. The scratch file lives under the
@@ -130,4 +131,4 @@ if [[ "$survivors" != 0 ]]; then
   exit 1
 fi
 
-echo "identity SQL suite: passed (migrations + identity.sql + concurrent join race + reset/prepare race)"
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + concurrent join race + reset/prepare race)"

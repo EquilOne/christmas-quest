@@ -37,6 +37,9 @@ const captured: { kind: string; body: unknown }[] = []
 // body (used to pin the P17IX → 409 mapping).
 let clockResetError: { message: string; code: string } | null = null
 
+// Same pattern for the P-1519 trivia/offer RPCs (P17TC → 409 mapping).
+let triviaError: { message: string; code: string } | null = null
+
 function json(v: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } })
 }
@@ -64,6 +67,39 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('host_clock_reset', req.body ? await req.json() : null)
     if (clockResetError) return json(clockResetError, 400)
     return new Response(null, { status: 204 })
+  }
+  if (url.pathname === '/rest/v1/rpc/get_trivia_questions') {
+    record('get_trivia_questions', req.body ? await req.json() : null)
+    if (triviaError) return json(triviaError, 400)
+    return json({ cycle: 1, questions: [{ id: UUID, ordinal: 1, prompt: 'P', options: ['A', 'B'] }] })
+  }
+  if (url.pathname === '/rest/v1/rpc/submit_trivia') {
+    record('submit_trivia', req.body ? await req.json() : null)
+    if (triviaError) return json(triviaError, 400)
+    return json({ score: 1, elapsedMs: 42000, submittedAt: '2026-12-24T12:00:00Z', duplicate: false })
+  }
+  if (url.pathname === '/rest/v1/rpc/respond_captain_offer') {
+    record('respond_captain_offer', req.body ? await req.json() : null)
+    if (triviaError) return json(triviaError, 400)
+    return json({ status: 'accepted', teamId: UUID, phase: 'draft', version: 3 })
+  }
+  if (url.pathname === '/rest/v1/rpc/start_trivia') {
+    record('start_trivia', null)
+    if (triviaError) return json(triviaError, 400)
+    return json({ cycle: 1, phase: 'idle', teamCount: 4 })
+  }
+  if (url.pathname === '/rest/v1/rpc/close_trivia') {
+    record('close_trivia', null)
+    if (triviaError) return json(triviaError, 400)
+    return json({ cycle: 1, ranked: 12, phase: 'offers' })
+  }
+  if (url.pathname === '/rest/v1/rpc/issue_captain_offers') {
+    record('issue_captain_offers', req.body ? await req.json() : null)
+    return json({ expired: 0, offered: 4, pending: 4, captainless: 4, phase: 'offers', candidatesExhausted: false })
+  }
+  if (url.pathname === '/rest/v1/rpc/expire_captain_offers') {
+    record('expire_captain_offers', null)
+    return json({ expired: 1, offered: 1, pending: 4, captainless: 4, phase: 'offers', candidatesExhausted: false })
   }
   if (url.pathname === '/rest/v1/bug_reports') {
     // countNew() issues a HEAD with Prefer: count=exact; count comes from content-range.
@@ -300,6 +336,132 @@ Deno.test('host-op identity actions bind to person ids and shared normalization 
       ok(String(guarded.body.error).includes('export first'))
     } finally {
       clockResetError = null
+    }
+  })
+})
+
+Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions gated, P17TC → 409 (P-1519)', async (t) => {
+  await waitForEdge()
+
+  await t.step('trivia-questions: player action, no host code, payload passthrough', async () => {
+    captured.length = 0
+    const { status, body } = await post(JSON.stringify({ action: 'trivia-questions', personId: UUID }))
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(captured.length, 1)
+    eq(captured[0].kind, 'get_trivia_questions')
+    deq(captured[0].body, { p_person: UUID })
+    ok(Array.isArray(body.questions))
+  })
+
+  await t.step('trivia-questions: bad personId → 400 before the RPC', async () => {
+    captured.length = 0
+    const { status } = await post(JSON.stringify({ action: 'trivia-questions', personId: 'nope' }))
+    eq(status, 400)
+    eq(captured.length, 0)
+  })
+
+  await t.step('submit-trivia: answers must be an object; passthrough to submit_trivia', async () => {
+    captured.length = 0
+    const bad = await post(JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: [1] }))
+    eq(bad.status, 400)
+    eq(captured.length, 0)
+    const { status, body } = await post(
+      JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: { q1: 'Alpha' } }),
+    )
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.score, 1)
+    eq(captured.length, 1)
+    eq(captured[0].kind, 'submit_trivia')
+    deq(captured[0].body, { p_person: UUID, p_answers: { q1: 'Alpha' } })
+  })
+
+  await t.step('respond-captain-offer: accept must be a boolean', async () => {
+    captured.length = 0
+    const bad = await post(JSON.stringify({ action: 'respond-captain-offer', personId: UUID, accept: 'yes' }))
+    eq(bad.status, 400)
+    eq(captured.length, 0)
+    const { status, body } = await post(
+      JSON.stringify({ action: 'respond-captain-offer', personId: UUID, accept: true }),
+    )
+    eq(status, 200)
+    eq(body.status, 'accepted')
+    eq(captured[0].kind, 'respond_captain_offer')
+    deq(captured[0].body, { p_person: UUID, p_accept: true })
+  })
+
+  await t.step('host actions still refuse without a host code', async () => {
+    const denied = await post(JSON.stringify({ action: 'start-trivia' }))
+    eq(denied.status, 401)
+    const deniedClose = await post(JSON.stringify({ action: 'close-trivia' }))
+    eq(deniedClose.status, 401)
+    const deniedIssue = await post(JSON.stringify({ action: 'issue-captain-offers', teamCount: 4 }))
+    eq(deniedIssue.status, 401)
+    const deniedExpire = await post(JSON.stringify({ action: 'expire-captain-offers' }))
+    eq(deniedExpire.status, 401)
+  })
+
+  await t.step('start-trivia / close-trivia: host-gated RPCs', async () => {
+    captured.length = 0
+    const { status, body } = await post(JSON.stringify({ action: 'start-trivia' }), {
+      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
+    })
+    eq(status, 200)
+    eq(body.teamCount, 4)
+    ok(captured.some((c) => c.kind === 'start_trivia'))
+    const closed = await post(JSON.stringify({ action: 'close-trivia' }), {
+      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
+    })
+    eq(closed.status, 200)
+    eq(closed.body.ranked, 12)
+  })
+
+  await t.step('issue/expire-captain-offers: teamCount validation and routing', async () => {
+    captured.length = 0
+    const bad = await post(JSON.stringify({ action: 'issue-captain-offers', teamCount: 99 }), {
+      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
+    })
+    eq(bad.status, 400)
+    eq(captured.length, 0)
+    const issued = await post(JSON.stringify({ action: 'issue-captain-offers', teamCount: 4 }), {
+      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
+    })
+    eq(issued.status, 200)
+    eq(issued.body.offered, 4)
+    eq(captured[0].kind, 'issue_captain_offers')
+    deq(captured[0].body, { p_team_count: 4 })
+    const expired = await post(JSON.stringify({ action: 'expire-captain-offers' }), {
+      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
+    })
+    eq(expired.status, 200)
+    eq(expired.body.expired, 1)
+    eq(captured[1].kind, 'expire_captain_offers')
+  })
+
+  await t.step('P17TC state conflicts map to 409, validation stays 400', async () => {
+    triviaError = { message: 'Trivia is closed (phase: offers)', code: 'P17TC' }
+    try {
+      const { status, body } = await post(
+        JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: {} }),
+      )
+      eq(status, 409)
+      ok(String(body.error).includes('closed'))
+      const startConflict = await post(JSON.stringify({ action: 'start-trivia' }), {
+        'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
+      })
+      eq(startConflict.status, 409)
+    } finally {
+      triviaError = null
+    }
+    triviaError = { message: 'Answers include an unknown question id', code: 'P0001' }
+    try {
+      const plainError = await post(
+        JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: {} }),
+      )
+      eq(plainError.status, 400)
+    } finally {
+      triviaError = null
     }
   })
 })
