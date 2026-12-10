@@ -14,6 +14,8 @@
     {#await load() then icon}
       {@const Icon = icon.default}
       <Icon />
+    {:catch}
+      <span aria-hidden="true"></span>
     {/await}
   {/if}
 </span>

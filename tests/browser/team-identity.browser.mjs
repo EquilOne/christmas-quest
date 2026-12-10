@@ -140,6 +140,14 @@ function hostOp(body, headers) {
     emitter?.('teams', 'UPDATE', team)
     return [200, { ok: true, action: body.action, teamId: team.id, name, mascotKey: body.mascotKey, color: team.color }]
   }
+  if (body.action === 'update-team') {
+    const team = state.teams.find((t) => t.id === body.teamId)
+    if (!team) return [404, { ok: false, error: 'Team not found' }]
+    if (body.patch.color !== undefined) team.color = body.patch.color
+    if (body.patch.name !== undefined) team.name = body.patch.name
+    emitter?.('teams', 'UPDATE', team)
+    return [200, { ok: true, action: body.action, teamId: team.id, update: body.patch }]
+  }
   if (body.action === 'pickup-free-agent') {
     const person = state.people.find((p) => p.id === body.personId)
     const team = hostPath
@@ -267,11 +275,27 @@ async function openAs(browser, width, theme, personId, teamId, personName) {
 }
 
 async function noOverflow(page, tag) {
-  const { scroll, client } = await page.evaluate(() => ({
-    scroll: document.documentElement.scrollWidth,
-    client: document.documentElement.clientWidth,
-  }))
-  check(`${tag}: horizontal overflow ${scroll} > ${client}`, scroll <= client + 1)
+  const { scroll, client, wide } = await page.evaluate(() => {
+    const limit = document.documentElement.clientWidth
+    return {
+      scroll: document.documentElement.scrollWidth,
+      client: limit,
+      wide: [...document.querySelectorAll('body *')]
+        .filter((el) => el.getBoundingClientRect().right > limit + 1)
+        .slice(0, 4)
+        .map((el) => `${el.tagName}.${String(el.className).slice(0, 30)}:${(el.textContent || '').trim().slice(0, 16)}`),
+    }
+  })
+  check(`${tag}: horizontal overflow ${scroll} > ${client} at ${wide.join(' / ')}`, scroll <= client + 1)
+}
+
+async function measureTargets(page, tag, selector) {
+  const boxes = await page.evaluate((sel) => [...document.querySelectorAll(sel)].map((el) => {
+    const r = el.getBoundingClientRect()
+    return { w: r.width, h: r.height, label: (el.getAttribute('aria-label') || el.textContent || el.tagName).trim().slice(0, 24) }
+  }), selector)
+  const small = boxes.filter((b) => b.w < 44 || b.h < 44)
+  check(`${tag}: ${boxes.length} targets, under 44px: ${JSON.stringify(small.slice(0, 3))}`, boxes.length > 0 && small.length === 0)
 }
 
 async function openMyTeam(page) {
@@ -331,12 +355,80 @@ const SCENARIOS = {
     await page.getByText('(you)', { exact: true }).waitFor()
     await noOverflow(page, `${env.tag} member`)
   },
+
+
+  async 'host edits a team through palette swatches and the identity form'(env) {
+    const { page } = await openAs(env.browser, env.width, env.theme, CAPTAIN, TEAM_A, 'Ada Captain')
+    await page.getByRole('button', { name: 'Host setup' }).click()
+    await page.getByRole('textbox', { name: 'Host code' }).fill(HOST_CODE)
+    await page.getByRole('button', { name: 'Unlock' }).click()
+    await page.getByRole('button', { name: /Teams & captains/ }).click()
+    const row = page.locator('.team-edit', { has: page.getByRole('group', { name: 'Color for Blue Team' }) })
+    await row.waitFor()
+    check('the host teams section has no free color inputs', (await page.locator('input[type="color"]').count()) === 0)
+    await row.getByRole('button', { name: 'Green', exact: true }).click()
+    await row.getByRole('button', { name: 'Save', exact: true }).click()
+    await page.getByText('Team updated.', { exact: true }).waitFor()
+    const rowCall = hostCalls.findLast((c) => c.body.action === 'update-team')
+    check('row save sends a palette color and the name, under the host code',
+      rowCall.headers['x-host-code'] === HOST_CODE && rowCall.body.patch.color === '#2a9d8f' && rowCall.body.patch.name === 'Blue Team')
+    const form = page.locator('details.team-identity', { hasText: 'Identity: Blue Team' })
+    await form.locator('summary').click()
+    await form.getByLabel('Team name').fill('Host Crew')
+    await form.getByRole('button', { name: 'Elf' }).click()
+    await form.getByRole('button', { name: 'Purple', exact: true }).click()
+    await form.getByRole('button', { name: 'Save team' }).click()
+    await page.getByText('Team saved.', { exact: true }).waitFor()
+    const call = hostCalls.findLast((c) => c.body.action === 'update-team-identity')
+    check('identity save uses the host path: code header, no captain id', call.headers['x-host-code'] === HOST_CODE && !('personId' in call.body))
+    check('identity save carries the palette payload', call.body.name === 'Host Crew' && call.body.mascotKey === 'Elf' && call.body.color === '#7c3aed')
+    await page.locator('summary', { hasText: 'Identity: Host Crew' }).waitFor()
+    await measureTargets(page, `${env.tag} host`, '.team-edit .swatch, details.team-identity[open] form.identity button, details.team-identity[open] form.identity input')
+    await noOverflow(page, `${env.tag} host`)
+  },
+
+  async 'identity form is keyboard operable with 44px targets'(env) {
+    const { page } = await openAs(env.browser, env.width, env.theme, CAPTAIN, TEAM_A, 'Ada Captain')
+    await openMyTeam(page)
+    await page.locator('#identity-heading').waitFor()
+    const focused = () => page.evaluate(() => {
+      const el = document.activeElement
+      return el ? (el.getAttribute('aria-label') || el.textContent || '').trim() : null
+    })
+    await page.getByLabel('Team name').focus()
+    await page.keyboard.press('Control+A')
+    await page.keyboard.type('Keyboard Crew')
+    await page.keyboard.press('Tab')
+    check('Tab from the name reaches the first mascot', (await focused()) === 'Santa')
+    await page.keyboard.press('Space')
+    check('Space selects a mascot', (await page.getByRole('button', { name: 'Santa' }).getAttribute('aria-pressed')) === 'true')
+    for (let i = 0; i < 7; i++) await page.keyboard.press('Tab')
+    check('Tab walks the mascots to the last one', (await focused()) === 'Nutcracker')
+    await page.keyboard.press('Space')
+    check('Space selects the last mascot', (await page.getByRole('button', { name: 'Nutcracker' }).getAttribute('aria-pressed')) === 'true')
+    await page.keyboard.press('Tab')
+    check('Tab from the last mascot reaches the first color swatch', (await focused()) === 'Red')
+    await page.keyboard.press('Enter')
+    check('Enter selects a color', (await page.getByRole('button', { name: 'Red', exact: true }).getAttribute('aria-pressed')) === 'true')
+    for (let i = 0; i < 8; i++) await page.keyboard.press('Tab')
+    check('Tab reaches Save team', (await focused()) === 'Save team')
+    const outline = await page.evaluate(() => getComputedStyle(document.activeElement).outlineWidth)
+    check(`keyboard focus ring is visible (${outline})`, parseFloat(outline) >= 2)
+    await page.keyboard.press('Enter')
+    await page.getByText('Team saved.', { exact: true }).waitFor()
+    const call = hostCalls.findLast((c) => c.body.action === 'update-team-identity')
+    check('keyboard save sends the captain session and the chosen values',
+      call.body.personId === CAPTAIN && call.body.color === '#e63946' && call.body.mascotKey === 'Nutcracker' && call.body.name === 'Keyboard Crew')
+    await measureTargets(page, `${env.tag} keyboard`, 'form.identity button, form.identity input')
+    await noOverflow(page, `${env.tag} keyboard`)
+  },
 }
 
 let failed = 0
 const browser = await chromium.launch({ executablePath: '/usr/bin/chromium' })
 try {
   for (const [name, fn] of Object.entries(SCENARIOS)) {
+    if (process.env.TEAM_SCENARIO && !name.includes(process.env.TEAM_SCENARIO)) continue
     for (const width of [320, 360, 393]) {
       for (const theme of ['light', 'dark']) {
         const tag = `chromium ${width}px ${theme} ${name}`
@@ -347,7 +439,8 @@ try {
           console.log(`ok ${tag}`)
         } catch (e) {
           failed++
-          console.error(`FAIL ${tag}: ${e.message.split('\n')[0]}`)
+          const detail = e.message.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 3).join(' | ')
+          console.error(`FAIL ${tag}: ${detail.slice(0, 400)}`)
         }
       }
     }

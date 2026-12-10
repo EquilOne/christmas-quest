@@ -262,14 +262,20 @@
 
   .team-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.9rem;
   }
 
   .head-text {
     display: grid;
+    flex: 1 1 12rem;
     gap: 0.25rem;
     min-width: 0;
+  }
+
+  .team-card h1 {
+    overflow-wrap: anywhere;
   }
 
   .captain-line {
