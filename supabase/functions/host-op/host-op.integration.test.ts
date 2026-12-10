@@ -189,6 +189,9 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/people' && req.method === 'PATCH') {
     const patch = req.body ? await req.json() : {}
     record('people.update', patch)
+    // P17TC from the small-team guard surfaces as a 400 from PostgREST; the
+    // edge maps it to 409 (same path as set-captain/delete-person).
+    if (draftError) return json(draftError, 400)
     // A "missing" person id exercises the empty-update → 404 path.
     if (url.searchParams.get('id') === 'eq.00000000-0000-0000-0000-000000000000') return json([])
     return json([{ id: UUID, small_team: patch.small_team === true }])
