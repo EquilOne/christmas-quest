@@ -7,9 +7,18 @@
 // Runs via scripts/run-tests.mjs (esbuild + node's built-in test runner).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { promisify } from 'node:util'
 import gameJson from '../config/game.json'
+import triviaJson from '../config/trivia.json'
 import { seedGame } from '../scripts/seed-game.mjs'
-import { isTeamColor, isTeamMascot, TEAM_MASCOTS } from '../supabase/functions/_shared/team-identity.ts'
+import {
+  isTeamColor,
+  isTeamMascot,
+  TEAM_MASCOTS,
+} from '../supabase/functions/_shared/team-identity.ts'
 
 const definition = {
   teams: [
@@ -27,7 +36,10 @@ const definition = {
 const calls = []
 const transportOf = (status, body) => async (path, _headers, payload) => {
   calls.push({ path, payload })
-  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
 }
 
 test('configured teams have four distinct, valid palette colors', () => {
@@ -84,9 +96,107 @@ test('each seed draws fresh mascot defaults with replacement and preserves a con
   assert.ok(seeded.teams.every((team) => !('mascot_key' in team)))
 })
 
+const execFileAsync = promisify(execFile)
+const gameCounts = { teams: 4, categories: 4, tasks: 10, bonuses: 1 }
+
+async function runSeedCli(t, replies) {
+  const requests = []
+  const server = createServer(async (request, response) => {
+    let payload = ''
+    for await (const chunk of request) payload += chunk
+    const [status, body] = replies[requests.length] ?? [500, { message: 'Unexpected RPC' }]
+    requests.push({ path: request.url, payload: JSON.parse(payload) })
+    response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+  })
+  await once(server.listen(0, '127.0.0.1'), 'listening')
+  t.after(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()))
+      })
+  )
+  const result = await execFileAsync(process.execPath, ['scripts/seed-game.mjs'], {
+    cwd: import.meta.env.TEST_REPO_ROOT,
+    env: {
+      SUPABASE_URL: `http://127.0.0.1:${server.address().port}`,
+      SUPABASE_SERVICE_ROLE_KEY: 'k',
+    },
+    timeout: 5000,
+  }).catch((error) => {
+    if (typeof error.code !== 'number') throw error
+    return error
+  })
+  return { ...result, requests }
+}
+
+test('game seed CLI posts checked-in trivia after reset_game and reports the question count', async (t) => {
+  const {
+    requests,
+    code = 0,
+    stdout,
+    stderr,
+  } = await runSeedCli(t, [
+    [200, gameCounts],
+    [200, { questions: 8 }],
+  ])
+  assert.equal(code, 0, stderr)
+  assert.equal(requests[0].path, '/rest/v1/rpc/reset_game')
+  const { teams: seededTeams, ...seededSetup } = requests[0].payload.p_setup
+  assert.deepEqual(
+    seededSetup,
+    Object.fromEntries(Object.entries(gameJson).filter(([key]) => key !== 'teams'))
+  )
+  assert.ok(seededTeams.every((team) => isTeamMascot(team.mascot_key)))
+  assert.deepEqual(
+    seededTeams.map(({ mascot_key, ...team }) => team),
+    gameJson.teams
+  )
+  assert.equal(requests[1].path, '/rest/v1/rpc/reset_trivia')
+  assert.deepEqual(requests[1].payload, { p_questions: triviaJson })
+  assert.match(stdout, /trivia: 8 questions/)
+})
+
+test('game seed CLI stops without reseeding trivia if reset_game fails', async (t) => {
+  const { requests, code, stdout, stderr } = await runSeedCli(t, [
+    [400, { message: 'Export results first' }],
+  ])
+  assert.deepEqual(
+    requests.map(({ path }) => path),
+    ['/rest/v1/rpc/reset_game']
+  )
+  assert.equal(code, 1)
+  assert.equal(stdout, '')
+  assert.match(stderr, /Export results first/)
+})
+
+test('game seed CLI reports partial failure and tells the host how to retry trivia alone', async (t) => {
+  const { code, stdout, stderr } = await runSeedCli(t, [
+    [200, gameCounts],
+    [
+      400,
+      {
+        message: 'Invalid trivia',
+        details: 'Question 8 has no answer',
+        hint: 'Check the questions array.',
+      },
+    ],
+  ])
+  assert.equal(code, 1)
+  assert.equal(stdout, '')
+  assert.match(stderr, /Game reset succeeded, but trivia seeding failed: Invalid trivia/)
+  assert.match(stderr, /DETAIL: Question 8 has no answer/)
+  assert.match(stderr, /HINT: Check the questions array/)
+  assert.match(stderr, /node scripts\/seed-trivia\.mjs/)
+})
+
 test('GAME_RESET_FORCE / force flag passes p_force to the export guard', async () => {
   calls.length = 0
-  await seedGame(definition, { baseUrl: 'http://mock', apiKey: 'k', force: true, transport: transportOf(200, {}) })
+  await seedGame(definition, {
+    baseUrl: 'http://mock',
+    apiKey: 'k',
+    force: true,
+    transport: transportOf(200, {}),
+  })
   assert.equal(calls[0].payload.p_force, true)
 })
 
@@ -95,7 +205,8 @@ test('Postgres message/detail/hint propagate to the returned error', async () =>
     baseUrl: 'http://mock',
     apiKey: 'k',
     transport: transportOf(400, {
-      message: 'Results were not exported after the game ended — export first, or call reset with force',
+      message:
+        'Results were not exported after the game ended — export first, or call reset with force',
       details: null,
       hint: 'Export results or pass force',
       code: 'P17IX',
