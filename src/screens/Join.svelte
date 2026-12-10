@@ -156,7 +156,10 @@
   <form class="card welcome" onsubmit={submitName}>
     <img class="logo" src="{import.meta.env.BASE_URL}cq_logo.webp" width="88" height="88" alt="" />
     <h1 bind:this={heading} tabindex="-1">Christmas Quest</h1>
-    <p class="muted">A family photo hunt on December 23 — one phone per person, join by name.</p>
+    <div class="lede">
+      <p class="muted">The spirit of Christmas is out there. Will you find it?</p>
+      <p class="muted tiny">December 23 · one phone per person</p>
+    </div>
 
     {#if notice}
       <p class="notice-box" role="status">{notice}</p>
@@ -260,6 +263,18 @@
     outline: none;
   }
 
+  /* Tagline, with the date/one-phone fact kept as a subordinate line. */
+  .lede {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .lede p {
+    margin: 0;
+    text-wrap: pretty;
+  }
+
   .sub {
     margin: 0 0 0.5rem;
     font-size: 1rem;
@@ -350,5 +365,6 @@
 
   .muted.tiny {
     margin: 0;
+    font-size: 0.8rem;
   }
 </style>
