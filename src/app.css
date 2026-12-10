@@ -73,8 +73,9 @@ body {
 html {
   scroll-padding-top: calc(var(--top-bar-height, 0px) + 5px);
   scroll-padding-bottom: calc(var(--bottom-nav-height, 0px) + 5px);
-  /* Notch insets behind tokens so tests can override them — env() itself
-     cannot be faked; desktop UAs always resolve it to 0. */
+  /* Notch insets behind tokens so tests can override them engine-neutrally:
+     Chromium's experimental CDP Emulation.setSafeAreaInsetsOverride can
+     override env() directly, but Firefox has no such lever. */
   --inset-top: env(safe-area-inset-top, 0px);
   --inset-right: env(safe-area-inset-right, 0px);
   --inset-bottom: env(safe-area-inset-bottom, 0px);

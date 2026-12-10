@@ -128,21 +128,32 @@ const sub2 = sub(2, team.id, task(2).id, 'flagged')
 const sub3 = sub(3, team.id, task(3).id, 'approved')
 const sub4 = sub(4, otherTeam.id, task(1).id, 'approved')
 
-// Fixture for a champion worth `points`: 20 base (tasks 1+3) plus a manual
-// bonus award tops it up — 100 and 1000 force the champion profile to
-// survive both a normal and a very wide score at 320px with 200% text.
+// Fixture for a champion worth exactly `points`: 20 base from approved tasks
+// 1+3 (10 from task 1 alone, 0 with neither), topped up by a manual bonus
+// award. Big totals (100, 1000, 100000000) force the champion profile to
+// survive wide scores at 320px with 200% text; small ones (0) keep the score
+// assertion honest. Only the full-submission variant keeps the four-thread
+// inventory the feed checks count on.
 function buildTables(points) {
-  const bonusPoints = points > 20 ? points - 20 : null
+  const base = points >= 20 ? 20 : points >= 10 ? 10 : 0
+  const submissions = base === 20 ? [sub1, sub2, sub3, sub4] : base === 10 ? [sub1, sub2] : [sub2]
+  const mediaRows =
+    base === 20
+      ? [media(1, sub1.id), media(2, sub1.id), media(3, sub3.id), media(4, sub4.id)]
+      : base === 10
+        ? [media(1, sub1.id), media(2, sub1.id)]
+        : []
+  const bonusPoints = points - base
   return {
     teams: [team, otherTeam],
     people,
     tasks: [task(1), task(2), task(3)],
     // Threads are one per (team, task): two photos, no photos, one photo, one photo.
-    submissions: [sub1, sub2, sub3, sub4],
-    media: [media(1, sub1.id), media(2, sub1.id), media(3, sub3.id), media(4, sub4.id)],
+    submissions,
+    media: mediaRows,
     categories: [{ name: 'sightings', display_order: 1 }],
     game_state: [{ game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90 }],
-    bonuses: bonusPoints === null ? [] : [{
+    bonuses: bonusPoints > 0 ? [{
       id: '44444444-9999-4999-8999-999999999999',
       name: 'Host bonus',
       description: '',
@@ -151,8 +162,8 @@ function buildTables(points) {
       active: true,
       config: {},
       vote_round: 0,
-    }],
-    bonus_awards: bonusPoints === null ? [] : [{
+    }] : [],
+    bonus_awards: bonusPoints > 0 ? [{
       id: '44444444-8888-4888-8888-888888888888',
       bonus_id: '44444444-9999-4999-8999-999999999999',
       team_id: team.id,
@@ -160,7 +171,7 @@ function buildTables(points) {
       submission_id: null,
       superseded_at: null,
       awarded_at: minutesAgo(10),
-    }],
+    }] : [],
   }
 }
 // Valid 1×1 opaque pixel (Firefox rejects PNGs with bad CRCs — Chromium
@@ -265,6 +276,7 @@ async function openRestyle(browserType, browser, width, rootFont, colorScheme, f
   })
 
   const page = await context.newPage()
+  const cdp = browserType === 'chromium' ? await context.newCDPSession(page) : null
   await page.addInitScript(({ team: t, rootFont: font, forcedColors: forced }) => {
     localStorage.setItem('csh-session', JSON.stringify({ teamId: t.id, teamCode: t.join_code, personName: 'Fixture Player' }))
     document.addEventListener('DOMContentLoaded', () => {
@@ -276,7 +288,7 @@ async function openRestyle(browserType, browser, width, rootFont, colorScheme, f
   }
   await page.goto(origin)
   await page.locator('.task-open').last().waitFor()
-  return { context, page, assetRequests }
+  return { context, page, assetRequests, cdp }
 }
 
 // The 36rem cap is rem-based: at 200% root text the computed max-width is
@@ -375,6 +387,10 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
     const scoreBox = score.getBoundingClientRect()
     return {
       text: el.textContent,
+      // Exact displayed total: parse the digits out of the total element
+      // (a substring match makes "0 pts" pass inside "20 pts").
+      total: Number((el.querySelector('.champ-total')?.textContent ?? '').replace(/\D/g, '')),
+      totalCapped: /\+/.test(el.querySelector('.champ-total')?.textContent ?? ''),
       mascot: Boolean(el.querySelector('svg image')),
       colorRing: /border-color:\s*rgb/.test(el.querySelector('.champ-avatar').getAttribute('style')),
       visible: cardBox.width > 0 && cardBox.height > 0,
@@ -387,10 +403,11 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
   })
   check(`${tag}: profile visible`, s.visible)
   check(`${tag}: team name shown`, s.text.includes('Fixture Team'))
-  if (!s.text.replace(/\s+/g, ' ').includes(`${expectedPoints} pts`)) {
-    console.error('REGION TEXT:', s.text.replace(/\s+/g, ' ').slice(0, 300))
-  }
-  check(`${tag}: score shown`, s.text.replace(/\s+/g, ' ').includes(`${expectedPoints} pts`))
+  // Totals beyond the app's display bound render capped ("999999+"); within
+  // it the displayed score must equal the requested one exactly.
+  const expectCapped = expectedPoints > 999_999
+  check(`${tag}: score shown exactly (${s.total} vs ${expectedPoints})`, expectCapped ? s.total === 999_999 && s.totalCapped : s.total === expectedPoints)
+  check(`${tag}: pts unit shown`, s.text.replace(/\s+/g, ' ').includes('pts'))
   check(`${tag}: mascot avatar`, s.mascot)
   check(`${tag}: team-color ring`, s.colorRing)
   check(`${tag}: member names shown`, s.text.includes('Fixture Player') && s.text.includes('Second Player'))
@@ -404,7 +421,7 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
   return s
 }
 
-async function hostActionCheck(page, label, width, rootFont, theme) {
+async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) {
   // Keyboard operability: focus the host action (native button — one Tab for
   // a real user) and activate it with Enter. Firefox's sequential focus
   // navigation won't advance from a body-focus reset in a scripted context,
@@ -431,12 +448,26 @@ async function hostActionCheck(page, label, width, rootFont, theme) {
     style.textContent = ':root { --inset-top: 44px !important; --inset-left: 44px !important; --inset-right: 44px !important; }'
     document.head.appendChild(style)
     const cs = getComputedStyle(document.querySelector('.setup-bar'))
-    const r = { top: cs.paddingTop, left: cs.paddingLeft }
+    const r = { top: cs.paddingTop, left: cs.paddingLeft, right: cs.paddingRight }
     style.remove()
     return r
   })
   check(`${tag}: faked 44px notch reaches the setup bar top (${notch.top})`, Math.abs(parseFloat(notch.top) - 44) < 0.5)
   check(`${tag}: faked 44px notch reaches the setup bar side (${notch.left})`, Math.abs(parseFloat(notch.left) - 44) < 0.5)
+  check(`${tag}: faked 44px notch reaches the setup bar right (${notch.right})`, Math.abs(parseFloat(notch.right) - 44) < 0.5)
+  // Chromium only: the real env() path — CDP overrides env(safe-area-inset-*)
+  // and the :root tokens must pass it straight through to the padding.
+  if (cdp) {
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 44, left: 44, right: 44, bottom: 0 } })
+    const env = await page.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('.setup-bar'))
+      return { top: cs.paddingTop, left: cs.paddingLeft, right: cs.paddingRight }
+    })
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} })
+    check(`${tag}: CDP env() notch reaches the setup bar top (${env.top})`, Math.abs(parseFloat(env.top) - 44) < 0.5)
+    check(`${tag}: CDP env() notch reaches the setup bar left (${env.left})`, Math.abs(parseFloat(env.left) - 44) < 0.5)
+    check(`${tag}: CDP env() notch reaches the setup bar right (${env.right})`, Math.abs(parseFloat(env.right) - 44) < 0.5)
+  }
   // Shell bars are unmounted — their scroll-padding reservation must be gone.
   check(`${tag}: scroll-padding cleared (${pad.scrollPadTop})`, Math.abs(parseFloat(pad.scrollPadTop) - 5) < 1)
   check(`${tag}: scroll-padding-bottom cleared (${pad.scrollPadBottom})`, Math.abs(parseFloat(pad.scrollPadBottom) - 5) < 1)
@@ -508,15 +539,19 @@ try {
       for (const { w, font, theme, forced } of matrix) {
         const label = `${type}${forced ? ' forced-colors' : ''}`
         const points = 20
-        const { context, page, assetRequests } = await openRestyle(type, browser, w, font, theme, forced, points)
+        const { context, page, assetRequests, cdp } = await openRestyle(type, browser, w, font, theme, forced, points)
         try {
           await shellCheck(page, w, font, theme, label)
+          // Laziness proof point: no mascot chunk may arrive before the
+          // scoreboard is opened (an eager import rides the entry bundle).
+          const mascotsBefore = await mascotChunkCount(assetRequests)
           await feedCheck(page, w, theme, label, font)
           await championCheck(page, w, theme, label, points, font)
-          await hostActionCheck(page, label, w, font, theme)
-          // The champion's mascot is lazy — exactly one icon chunk is fetched.
+          await hostActionCheck(page, label, w, font, theme, cdp)
+          // The champion's mascot is lazy — exactly one icon chunk, and only
+          // once the scoreboard needs it.
           const mascots = await mascotChunkCount(assetRequests)
-          check(`${label}: one mascot chunk fetched, got ${mascots}`, mascots === 1)
+          check(`${label}: one mascot chunk fetched after opening the scoreboard, got ${mascots} (before: ${mascotsBefore})`, mascots === 1 && mascotsBefore === 0)
           console.log(`ok ${label} ${w}px ${font}px ${theme}`)
         } catch (error) {
           failures++

@@ -98,10 +98,14 @@ test('shell caps at 36rem with no wide desktop tier', () => {
   // rem-based, so the cap tracks 200% text instead of pixel-locking.
   assert.doesNotMatch(appBlock[0], /max-width: [^;]*px/)
   // The obsolete tier is the 72rem re-widen inside a 960px media query — only
-  // that combination is dead; unrelated 960px queries stay allowed.
+  // that is dead: an unrelated 960px rule with a small max-width is fine.
   assert.doesNotMatch(appCss, /max-width:\s*72rem/)
   const tier960 = appCss.match(/@media \(min-width: 960px\) \{([\s\S]*?)\n\}/)
-  assert.ok(!tier960 || !/max-width:/.test(tier960[1]), 'a 960px tier must not re-widen the shell cap')
+  const rewidens = (tier960?.[1]?.match(/max-width:\s*[\d.]+(rem|px)/g) ?? []).filter((m) => {
+    const [value, unit] = m.replace(/^max-width:\s*/, '').split(/(?=rem|px)/)
+    return unit === 'rem' ? parseFloat(value) >= 36 : parseFloat(value) >= 576
+  })
+  assert.equal(rewidens.length, 0, 'a 960px tier must not re-widen the shell cap (36rem)')
 })
 
 // P-1513: proof media runs edge-to-edge inside the post card; the head and
@@ -145,6 +149,13 @@ test('scoreboard shows the champion profile without expansion', () => {
     assert.doesNotMatch(scoreboard, new RegExp(`import ${mascot}(Dark|Light)Icon`))
   }
   assert.match(scoreboard, /load\(\)\.then\(\s*\(m\) => \{[\s\S]*?\},\s*\(\) => \{/)
+  // A key change (new leader, theme flip) drops the previous icon before the
+  // replacement import resolves.
+  assert.match(scoreboard, /if \(shownMascotKey !== name\) \{\s*MascotIcon = null/)
+  // Totals beyond the realistic bound render capped, never reflowed away.
+  assert.match(scoreboard, /const MAX_DISPLAYED_SCORE = 999_999/)
+  assert.match(scoreboard, /champScoreLabel\(champ\.total\)/)
+  assert.match(scoreboard, /\.champ-total \{[^}]*overflow-wrap: anywhere;/)
   assert.match(scoreboard, /MascotIcon = null/)
   assert.match(scoreboard, /mascotFailures\+\+/)
   assert.match(scoreboard, /setTimeout\(\(\) => mascotRetryToken\+\+/)

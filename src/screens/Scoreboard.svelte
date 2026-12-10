@@ -201,6 +201,16 @@
     return MASCOT_KEYS[Math.abs(h) % MASCOT_KEYS.length]
   }
 
+  // A total is a host-configured SUM (task points plus extensible bonuses),
+  // so it has no hard ceiling — but any real game stays far below six digits
+  // (task values top out in the hundreds and there are tens of tasks). Above
+  // MAX_DISPLAYED_SCORE the number is shown capped ("999999+"); the layout
+  // must still survive any width (see .champ-score/.champ-total).
+  const MAX_DISPLAYED_SCORE = 999_999
+  function champScoreLabel(total: number): string {
+    return total > MAX_DISPLAYED_SCORE ? `${MAX_DISPLAYED_SCORE}+` : `${total}`
+  }
+
   let MascotIcon = $state<Component | null>(null)
   const champTeamId = $derived(ranked[0]?.teamId ?? null)
 
@@ -212,18 +222,28 @@
   const MASCOT_MAX_TIMER_RETRIES = 6
   let mascotFailures = 0
   let mascotRetryToken = $state(0)
+  // Which icon is on screen (null = none). A key change (new leader, theme
+  // flip) clears the element BEFORE the replacement import resolves — the
+  // previous leader's mascot must never represent the new one.
+  let shownMascotKey: string | null = null
 
   $effect(() => {
     const teamId = champTeamId
     const retryToken = mascotRetryToken
     if (!teamId) {
       MascotIcon = null
+      shownMascotKey = null
       return
     }
     const name = `${mascotKey(teamId)}${darkScheme.current ? 'Dark' : 'Light'}Icon`
+    if (shownMascotKey !== name) {
+      MascotIcon = null
+      shownMascotKey = null
+    }
     const load = mascotLoaders[`../lib/icons/${name}.svelte`]
     if (!load) {
       MascotIcon = null
+      shownMascotKey = null
       return
     }
     let stale = false
@@ -233,10 +253,12 @@
         if (stale) return
         mascotFailures = 0
         MascotIcon = m.default
+        shownMascotKey = name
       },
       () => {
         if (stale) return
         MascotIcon = null
+        shownMascotKey = null
         mascotFailures++
         if (mascotFailures <= MASCOT_MAX_TIMER_RETRIES) {
           timer = setTimeout(() => mascotRetryToken++, MASCOT_RETRY_MS)
@@ -335,7 +357,7 @@
         {/if}
       </div>
       <span class="champ-score">
-        <span class="champ-total">{champ.total}</span>
+        <span class="champ-total">{champScoreLabel(champ.total)}</span>
         <span class="pts">pts</span>
       </span>
     </section>
@@ -507,8 +529,13 @@
   }
 
   .champ-score {
+    /* Anything wider than the line drops to its own full-width row
+       (flex-wrap above); min/max bounds keep pathological widths inside the
+       card, and the capped digits may wrap rather than overflow. */
     margin-inline-start: auto;
     flex-shrink: 0;
+    min-inline-size: 0;
+    max-inline-size: 100%;
     display: flex;
     align-items: baseline;
     gap: 4px;
@@ -519,6 +546,7 @@
     font-weight: 800;
     font-variant-numeric: tabular-nums;
     line-height: 1;
+    overflow-wrap: anywhere;
   }
 
   .champ-score .pts {
