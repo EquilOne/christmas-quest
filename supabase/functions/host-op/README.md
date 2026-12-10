@@ -40,7 +40,7 @@ contains either — the host panel authenticates by sending the host code in the
 
 Player actions (no host code): `flag` (feed button; only flips an **approved**
 submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
-`claim-player`, `join-person`, and `submit-bug-report`.
+`join-person`, and `submit-bug-report`.
 
 Host actions (host code required): `ping`, `reject-submission`,
 `set-captain`, `rename-team`, `clock-start` (`force` restarts; M21 narrator
@@ -54,7 +54,6 @@ P-1526 export guard; see below), `set-limits`, `insert-bonus`, `update-bonus`,
 (resize the team roster to 1–8: growing adds teams with fresh 4-letter codes and
 unused palette colors; shrinking removes the newest teams first, all-or-nothing
 under the same occupied-team guard), `rename-person`, `delete-person`,
-`create-pair`, `delete-pair`,
 `create-category`, `update-category`, `delete-category`, `create-task`,
 `update-task`, `delete-task`, `replace-tasks`, and the bug-report triage
 actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and
@@ -67,7 +66,8 @@ actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and
   1–40 code points, allowlist — rejected shapes never reach the DB), then
   `join_person(p_name, p_name_key)` returns `{ personId, name, teamId,
   created }` — `teamId` is the person's current team (null for a fresh
-  join); seating uses `claim-player`.
+  join: pool players wait for the host draft; P-1518 removed the
+  claim-player seating bridge).
 - `cast-vote { bonusId, submissionId, personId }` (C2): the only write path
   onto `bonus_votes` (anon has no grants there). Validates the
   bonus is a **vote** bonus and still **active** (closed → 409), the
@@ -75,13 +75,9 @@ actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and
   submission's team. Upsert on `(bonus_id, person_id)` — changing your vote
   replaces it, recorded at server `now()`; `voter_name` is a display
   snapshot of `people.name`, never read back for identity.
-- `claim-player { personId, teamId, joinCode? }` (C3): the only write path to
-  `people.team_id` (anon column grant revoked). Atomic claim: the UPDATE
-  requires `team_id IS NULL`, so races resolve to one winner (loser gets 409).
-  Kept as the seating bridge until P-1518.
-  Resume (same person + same team) returns `resumed: true`. A seated person
-  can only be moved by a host via the host panel (service role). `joinCode`
-  is optional but validated against the team when present.
+- Seating (P-1518 cutover): `claim-player` is gone. `people.team_id` is set
+  by the host's seating/draft surface under the service role; the join flow
+  never writes it.
 
 ### Host validation contracts
 

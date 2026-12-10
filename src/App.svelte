@@ -49,6 +49,16 @@
   let team = $state<TeamInfo | null>(null)
   let teamLoadFailed = $state(false)
   let reportDialog = $state<ReturnType<typeof BugReportDialog>>()
+  // Shown on the welcome screen after a server-side removal/reset signs the
+  // player out locally (roster DELETE event or a vanished person row).
+  let leftNotice = $state<string | null>(null)
+  let poolHeading = $state<HTMLHeadingElement>()
+
+  // The pool card's heading takes focus when it appears (joining, or a team
+  // unseat) so the view change never strands the focus on <body>.
+  $effect(() => {
+    poolHeading?.focus()
+  })
   let viewportHeight = $state(0)
   let topBarHeight = $state(0)
   let bottomNavHeight = $state(0)
@@ -57,7 +67,10 @@
   let hostSetupButton = $state<HTMLButtonElement>()
   let exitHostSetupButton = $state<HTMLButtonElement>()
 
-  const joined = $derived(Boolean(session.teamId && session.personId))
+  // P-1518: joining stores {personId, personName} with no team yet — pool
+  // players wait on the welcome flow's pool card until the host draft seats
+  // them (people.team_id).
+  const joined = $derived(Boolean(session.personId))
   const showShell = $derived(joined && team !== null && screen !== 'detail')
   const pinNav = $derived(bottomNavHeight > 0 && bottomNavHeight <= viewportHeight * 0.4)
   const pinHeader = $derived(
@@ -78,6 +91,7 @@
   })
 
   $effect(() => {
+    if (ENV_MISSING || !supabase) return
     if (!session.teamId || team || teamLoadFailed) return
     const teamId = session.teamId
     fetchTeam(teamId).then((r) => {
@@ -88,17 +102,240 @@
     })
   })
 
-  function handleJoined(t: TeamInfo, person: { id: string; name: string }) {
-    team = t
+  // ---------------------------------------------------------------------------
+  // People sync — ONE state machine for the session, the realtime feed, and
+  // snapshot reconciliation. people carries no version column (the trivia
+  // lane's draft_state.version is the future upgrade path), so ordering is
+  // enforced here:
+  //
+  //   sessionEpoch   bumped on EVERY session change (join/leave/switch); the
+  //                  buffer and any pending snapshot are cleared on the spot
+  //                  and events/stale snapshots from another epoch are dropped
+  //                  — nothing can cross sessions (the Pat/Chase leak).
+  //   fields         {name, team_id} as last applied, with per-field
+  //   fieldVersion   monotonic counters: every event application bumps them.
+  //   pendingSnapshot {epoch, startedAt} while a reconciliation fetch runs;
+  //                  on arrival it may write ONLY fields whose version has
+  //                  not advanced since startedAt — a stale snapshot can never
+  //                  overwrite a newer event.
+  //   buffer         events that arrived while a snapshot was in flight. The
+  //                  handler applies every event IMMEDIATELY; the buffer is a
+  //                  safety net replayed after a snapshot lands (events can be
+  //                  delivered before the handler attaches), never a data
+  //                  source of its own.
+  //
+  // The subscription starts FIRST; the handler feeds both the live path and
+  // the buffer. Snapshot fetch: 1 + 2 retries with a small backoff; a person
+  // that is still missing after a recheck signs out with a notice (never
+  // silent); final failure surfaces a retryable error state and keeps the
+  // buffer for the next reconcile.
+  // ---------------------------------------------------------------------------
+  let personLoadFailed = $state(false)
+  const machine = {
+    epoch: 0,
+    personId: null as string | null,
+    fields: { name: '', team_id: null as string | null },
+    fieldVersion: { name: 0, team_id: 0 },
+    pendingSnapshot: null as { epoch: number; startedAt: { name: number; team_id: number } } | null,
+    buffer: [] as { name: string; team_id: string | null }[],
+  }
+
+  function bumpSessionEpoch() {
+    machine.epoch++
+    machine.buffer = []
+    machine.pendingSnapshot = null
+  }
+
+  function syncPerson(personName: string, teamId: string | null) {
+    const teamChanged = teamId !== session.teamId
+    setSession({ personName, teamId })
+    if (teamChanged) {
+      // A team change re-enters the team fetch path — a failed earlier fetch
+      // must not stick once the person is (re)seated.
+      team = null
+      teamLoadFailed = false
+      currentTask = null
+      if (teamId === null) screen = 'list'
+    }
+  }
+
+  function applyEvent(e: { name: string; team_id: string | null }) {
+    machine.fields.name = e.name
+    machine.fieldVersion.name++
+    machine.fields.team_id = e.team_id
+    machine.fieldVersion.team_id++
+    syncPerson(e.name, e.team_id)
+  }
+
+  function applySnapshot(
+    person: { name: string; team_id: string | null },
+    startedAt: { name: number; team_id: number },
+  ) {
+    let applied = false
+    if (machine.fieldVersion.name === startedAt.name) {
+      machine.fields.name = person.name
+      machine.fieldVersion.name++
+      applied = true
+    }
+    if (machine.fieldVersion.team_id === startedAt.team_id) {
+      machine.fields.team_id = person.team_id
+      machine.fieldVersion.team_id++
+      applied = true
+    }
+    if (applied) syncPerson(machine.fields.name, machine.fields.team_id)
+  }
+
+  const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+  function signOutWithNotice(message: string) {
+    bumpSessionEpoch()
+    clearSession()
+    team = null
+    teamLoadFailed = false
+    currentTask = null
+    screen = 'list'
+    // Lock the host panel with the session: a removed host must re-enter the
+    // host code, not act through a panel whose code just evaporated.
+    hostSetup = false
+    leftNotice = message
+  }
+
+  async function reconcilePerson(pid: string) {
+    if (machine.pendingSnapshot || machine.personId !== pid) return
+    const epoch = machine.epoch
+    const startedAt = { ...machine.fieldVersion }
+    machine.pendingSnapshot = { epoch, startedAt }
+    let person: { name: string; team_id: string | null } | null = null
+    let failed = false
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await delay(300 * attempt)
+      if (machine.epoch !== epoch) return
+      const { data, error } = await supabase!
+        .from('people')
+        .select('name, team_id')
+        .eq('id', pid)
+        .maybeSingle()
+      if (machine.epoch !== epoch) return
+      if (error) {
+        failed = true
+        continue
+      }
+      failed = false
+      person = data
+      break
+    }
+    machine.pendingSnapshot = null
+    if (machine.epoch !== epoch) return
+    if (failed) {
+      // Surface a retryable error; events keep flowing and the buffer is
+      // kept for the next reconcile (its replay is idempotent).
+      personLoadFailed = true
+      return
+    }
+    personLoadFailed = false
+    if (!person) {
+      // A missing row can be a read racing a reset — recheck once before
+      // signing out, and never do it silently.
+      await delay(400)
+      if (machine.epoch !== epoch) return
+      const recheck = await supabase!.from('people').select('name, team_id').eq('id', pid).maybeSingle()
+      if (machine.epoch !== epoch) return
+      if (recheck.error || !recheck.data) {
+        signOutWithNotice('Your person is no longer in the game — join again with your name to wait in the pool.')
+        return
+      }
+      person = recheck.data
+    }
+    applySnapshot(person, startedAt)
+    // Safety-net replay: events may be delivered before the handler attaches.
+    // Every one of them was already applied live; replay is idempotent.
+    const pending = machine.buffer
+    machine.buffer = []
+    for (const e of pending) applyEvent(e)
+  }
+
+  function retryPerson() {
+    personLoadFailed = false
+    const pid = session.personId
+    if (pid) void reconcilePerson(pid)
+  }
+
+  $effect(() => {
+    const pid = session.personId
+    if (!pid || ENV_MISSING || !supabase) return
+    if (machine.personId !== pid) {
+      // New session context: bump the epoch and drop everything in flight —
+      // no buffer, snapshot, or straggler event can cross sessions.
+      bumpSessionEpoch()
+      machine.personId = pid
+      machine.fields = { name: session.personName ?? '', team_id: session.teamId }
+      machine.fieldVersion = { name: 1, team_id: 1 }
+    }
+    const myEpoch = machine.epoch
+    const channel = supabase!
+      .channel(`pool:${pid}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'people', filter: `id=eq.${pid}` },
+        (payload) => {
+          // One handler for every event: drop stale epochs/sessions first.
+          if (machine.epoch !== myEpoch || session.personId !== pid) return
+          if (payload.eventType === 'DELETE') {
+            // A reset/delete wiped the roster — the stored session points at
+            // a person who no longer exists.
+            signOutWithNotice('Your person was removed from the game — join again with your name to wait in the pool.')
+            return
+          }
+          const p = payload.new as { name?: unknown; team_id?: unknown } | null
+          if (!p || typeof p.name !== 'string') return
+          const e = { name: p.name, team_id: typeof p.team_id === 'string' ? p.team_id : null }
+          applyEvent(e)
+          // Buffered AND applied: the buffer only guards events that could
+          // land before the handler attached / between snapshot and replay.
+          if (machine.pendingSnapshot) machine.buffer.push(e)
+        },
+      )
+      .subscribe((status) => {
+        if (status !== 'SUBSCRIBED' || machine.epoch !== myEpoch) return
+        // An ack while a snapshot is in flight is NOT a discard: the in-flight
+        // snapshot completes behind the version guard; only reconcile when
+        // none is running. Reconnects re-ack and refetch through this path.
+        void reconcilePerson(pid)
+      })
+    // A fetch also runs unconditionally so a stored session resyncs even when
+    // realtime never connects.
+    void reconcilePerson(pid)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && machine.epoch === myEpoch) void reconcilePerson(pid)
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      void supabase!.removeChannel(channel)
+    }
+  })
+
+  function handleJoined(person: { personId: string; personName: string; teamId: string | null }) {
+    leftNotice = null
+    // Invalidate everything from the previous session before the person (and
+    // the effect re-run) changes — straggler events drop on the epoch.
+    bumpSessionEpoch()
     setSession({
-      teamCode: t.join_code,
-      teamId: t.id,
-      personId: person.id,
-      personName: person.name,
+      teamCode: null,
+      teamId: person.teamId,
+      personId: person.personId,
+      personName: person.personName,
     })
   }
 
-  function signOut() {
+  // Leaving signs out LOCALLY: the person row stays — pool players remain
+  // draftable and teamed players keep their seat; signing back in with the
+  // same name resumes it.
+  function leaveGame() {
+    if (!confirm('Leave the game on this device? Your person stays in the game — sign back in with your name to resume.')) {
+      return
+    }
+    bumpSessionEpoch()
     clearSession()
     team = null
     teamLoadFailed = false
@@ -202,7 +439,7 @@
         bind:this={hostSetupButton} onclick={openHostSetup}>
         <CaptainBadgeIcon />
       </button>
-      <button class="top-action" type="button" onclick={signOut}>Switch team</button>
+      <button class="top-action" type="button" onclick={leaveGame}>Leave game</button>
     </div>
   </header>
 {/if}
@@ -229,9 +466,26 @@
   </main>
   <div class="report-footer">{@render reportButton('scoreboard')}</div>
 {:else if !joined}
-  <Join supabase={supabase!} onjoined={handleJoined} />
+  <Join onjoined={handleJoined} notice={leftNotice} />
   <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
   <div class="report-footer">{@render reportButton('join')}</div>
+{:else if !session.teamId}
+  <main class="screen">
+    <div class="card center">
+      <h1 bind:this={poolHeading} tabindex="-1"><HourglassIcon /> You're in the pool, {session.personName}!</h1>
+      <p class="muted">
+        The host drafts teams once everyone has joined — this screen updates on its
+        own when you're picked.
+      </p>
+      {#if personLoadFailed}
+        <p class="error-box" role="alert">Can't reach the game — showing the last known state.</p>
+        <button class="btn btn-secondary" type="button" onclick={retryPerson}>Retry</button>
+      {/if}
+      <button class="btn btn-secondary" type="button" onclick={leaveGame}>Leave game</button>
+      {@render reportButton('join')}
+    </div>
+  </main>
+  <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
 {:else if !team}
   <main class="screen">
     <div class="card center">
@@ -241,6 +495,10 @@
         <button class="btn btn-secondary" type="button" onclick={() => (teamLoadFailed = false)}>
           Retry
         </button>
+      {:else if personLoadFailed}
+        <h1><WarningIcon /> Connection trouble</h1>
+        <p class="muted">Couldn't load your seat. Check your connection and try again.</p>
+        <button class="btn btn-secondary" type="button" onclick={retryPerson}>Retry</button>
       {:else}
         <h1><HourglassIcon /> One moment…</h1>
         <p class="muted">Loading your team…</p>
@@ -285,7 +543,7 @@
       savedTaskId={savedListTaskId}
       onrestored={restoreDone}
       onopen={openTask}
-      onsignout={signOut}
+      onsignout={leaveGame}
     />
   </main>
 {/if}

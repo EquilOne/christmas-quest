@@ -267,6 +267,28 @@ Deno.test('host-op identity actions bind to person ids and shared normalization 
     }
   })
 
+  await t.step('P-1518 cutover: claim-player and the pair actions are unknown', async () => {
+    // claim-player used to be a player action — without a host code it now
+    // falls off the player surface entirely (401, not the switch's 400).
+    const unauthenticated = await post(
+      JSON.stringify({ action: 'claim-player', personId: UUID, teamId: UUID }),
+    )
+    eq(unauthenticated.status, 401)
+    eq(unauthenticated.body.error, 'Invalid host code')
+    for (const [action, payload] of [
+      ['claim-player', { personId: UUID, teamId: UUID }],
+      ['create-pair', { personA: UUID, personB: UUID }],
+      ['delete-pair', { pairId: UUID }],
+    ] as const) {
+      const { status, body } = await post(JSON.stringify({ action, ...payload }), {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-c',
+      })
+      eq(status, 400, action)
+      ok(String(body.error).includes('Unknown action'), action)
+    }
+  })
+
   await t.step('clock-reset: wipe + force go to host_clock_reset; P17IX maps to 409', async () => {
     captured.length = 0
     clockResetError = null

@@ -115,7 +115,7 @@
     await createTeam(supabase, { color: newTeamColor, name: newTeamName.trim() || null })
     newTeamName = ''
     onChanged()
-    done('Team added with a fresh 4-letter code.')
+    done('Team added.')
   })
 
   const doSaveTeam = (teamId: string) =>
@@ -139,9 +139,9 @@
     })
 
   const doGrowTeams = wrapOp(async () => {
-    const result = await setTeamCount(supabase, teams.length + 1)
+    await setTeamCount(supabase, teams.length + 1)
     onChanged()
-    done(`Team added — join code ${result.joinCodes.join(', ')}.`)
+    done('Team added.')
   })
 
   const doShrinkTeams = wrapOp(async () => {
@@ -153,12 +153,11 @@
     ) {
       return
     }
-    const result = await setTeamCount(supabase, target)
+    await setTeamCount(supabase, target)
     onChanged()
-    done(`Team removed — join code ${result.removedCodes.join(', ')}.`)
+    done('Team removed.')
   })
 </script>
-
 <SectionShell title="Teams & captains" {backLabel} {onback}>
   {#snippet icon()}
     <CaptainBadgeIcon />
@@ -197,7 +196,7 @@
           aria-label="Team color"
         />
         <input type="text" placeholder="Team name" maxlength="40" bind:value={teamEdits[team.id].name} />
-        <span class="muted tiny code-chip">{team.join_code}</span>
+        <span class="muted tiny">{colorName(team)}{team.name ? ` · ${team.name}` : ''}</span>
         <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doSaveTeam(team.id)}>Save</button>
         <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} aria-label={`Delete team ${colorName(team)}`} onclick={doDeleteTeam(team.id)}><CloseIcon /></button>
       </div>

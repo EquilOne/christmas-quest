@@ -136,19 +136,22 @@ function nextTeamColor(usedColors: Set<string>): string {
 // members, submissions, or bonus awards participates in scoring/history and
 // cannot be dropped (evidence_intents cascades, bug_reports null out).
 // Returns a message naming the first blocking team, or null when all clear.
+// Teams are referenced by NAME (color fallback) — never by join code, which
+// is host setup data that must not leak into player-visible error strings.
 async function teamRemovalBlocker(
   admin: SupabaseClient,
-  teams: { id: string; join_code: string }[],
+  teams: { id: string; name: string | null; color: string }[],
 ): Promise<string | null> {
+  const label = (t: { name: string | null; color: string }) => t.name ?? `the ${t.color} team`
   for (const team of teams) {
     const [{ data: members }, { data: subs }, { data: awards }] = await Promise.all([
       admin.from('people').select('id').eq('team_id', team.id).limit(1).throwOnError(),
       admin.from('submissions').select('id').eq('team_id', team.id).limit(1).throwOnError(),
       admin.from('bonus_awards').select('id').eq('team_id', team.id).limit(1).throwOnError(),
     ])
-    if (members?.length) return `${team.join_code} still has members — move or remove them first`
-    if (subs?.length) return `${team.join_code} has submissions — they must be preserved for scoring`
-    if (awards?.length) return `${team.join_code} has bonus awards — they must be preserved for scoring`
+    if (members?.length) return `${label(team)} still has members — move or remove them first`
+    if (subs?.length) return `${label(team)} has submissions — they must be preserved for scoring`
+    if (awards?.length) return `${label(team)} has bonus awards — they must be preserved for scoring`
   }
   return null
 }
@@ -263,7 +266,7 @@ Deno.serve(async (req) => {
   try {
     // Player actions need no host code; everything else does.
     const isPlayerAction = body.action === 'flag' || body.action === 'join-person' ||
-      body.action === 'cast-vote' || body.action === 'claim-player' || body.action === 'submit-bug-report'
+      body.action === 'cast-vote' || body.action === 'submit-bug-report'
     const requiresHostCode = !isPlayerAction
     if (requiresHostCode) {
       if (HOST_CODE.trim().length < 12) return fail('Server misconfigured: HOST_CODE must be at least 12 characters', 500)
@@ -360,9 +363,9 @@ Deno.serve(async (req) => {
       // P-1517: joining = resume-or-create on the identity key. No roster,
       // no join code, no free-name flag — the caller sends a name, the
       // shared normalization module shapes it, and the SQL function
-      // converges concurrent joins onto one person row. The person's team
-      // (if any) comes back for the resume flow; claiming the seat stays
-      // with claim-player (P-1518 bridge).
+      // converges concurrent joins onto one person row. team_id comes back
+      // null for pool players; the host draft sets it (P-1518 removed the
+      // claim-player seating bridge).
       // -------------------------------------------------------------
       case 'join-person': {
         const name = (body as { name?: unknown }).name
@@ -384,65 +387,6 @@ Deno.serve(async (req) => {
           teamId: person.team_id,
           created: person.created,
         })
-      }
-
-      // -------------------------------------------------------------
-      // C3: joining a team moved here. Anon has no UPDATE on people;
-      // claims are atomic (team_id must still be null), resuming your own
-      // seat is allowed, and moving a seated person is a host action.
-      // -------------------------------------------------------------
-      case 'claim-player': {
-        const { personId, teamId, joinCode } = body as {
-          personId?: unknown
-          teamId?: unknown
-          joinCode?: unknown
-        }
-        if (!isUuid(personId)) return fail('personId must be a uuid')
-        if (!isUuid(teamId)) return fail('teamId must be a uuid')
-
-        if (!(await consumeLimit(admin, 'claim-player', 60, 60))) {
-          return fail('Too many claims — try again in a minute.', 429)
-        }
-
-        const { data: team } = await admin
-          .from('teams')
-          .select('id, join_code')
-          .eq('id', teamId!)
-          .maybeSingle()
-        if (!team) return fail('Team not found', 404)
-        // Optional but enforced when present: proves knowledge of the join code.
-        if (joinCode != null) {
-          if (typeof joinCode !== 'string' || joinCode.toUpperCase() !== team.join_code) {
-            return fail('Invalid join code for that team', 403)
-          }
-        }
-
-        const { data: person } = await admin
-          .from('people')
-          .select('id, team_id')
-          .eq('id', personId!)
-          .maybeSingle()
-        if (!person) return fail('Person not found', 404)
-        if (person.team_id === teamId) {
-          return json({ ok: true, action: 'claim-player', personId, teamId, resumed: true })
-        }
-        if (person.team_id != null) {
-          return fail('That person is already on a team — the host can move them', 409)
-        }
-
-        // Atomic claim: only succeeds while the seat is still empty. The
-        // pairing trigger propagates to paired people under the service role.
-        const { data: claimed, error } = await admin
-          .from('people')
-          .update({ team_id: teamId })
-          .eq('id', personId!)
-          .is('team_id', null)
-          .select('id')
-        if (error) return fail(error.message, 400)
-        if (!claimed?.length) {
-          return fail('That person was just claimed by someone else', 409)
-        }
-        return json({ ok: true, action: 'claim-player', personId, teamId, resumed: false })
       }
 
       // -------------------------------------------------------------
@@ -794,7 +738,7 @@ Deno.serve(async (req) => {
         if (!isUuid(teamId)) return fail('teamId must be a uuid')
         const { data: team, error: fetchError } = await admin
           .from('teams')
-          .select('id, join_code')
+          .select('id, name, color')
           .eq('id', teamId!)
           .maybeSingle()
         if (fetchError) return fail(fetchError.message, 400)
@@ -817,7 +761,7 @@ Deno.serve(async (req) => {
         // created_at; the join_code tie-break keeps the order deterministic.
         const { data: rows, error: fetchError } = await admin
           .from('teams')
-          .select('id, join_code, color')
+          .select('id, name, join_code, color')
           .order('created_at', { ascending: false })
           .order('join_code', { ascending: false })
         if (fetchError) return fail(fetchError.message, 400)
@@ -923,46 +867,6 @@ Deno.serve(async (req) => {
         }
         if (!data?.length) return fail('Person not found', 404)
         return json({ ok: true, action: 'delete-person', personId })
-      }
-
-      case 'create-pair': {
-        const { personA, personB, label } = body as {
-          personA?: unknown
-          personB?: unknown
-          label?: unknown
-        }
-        if (!isUuid(personA) || !isUuid(personB)) return fail('personA/personB must be uuids')
-        if (personA === personB) return fail('A pair needs two different people')
-        if (label != null && !isStr(label, 0, 40)) return fail('label must be ≤40 characters')
-        const { data: existing } = await admin
-          .from('player_pairs')
-          .select('id, person_a, person_b')
-        const clash = (existing ?? []).find(
-          (p) =>
-            (p.person_a === personA && p.person_b === personB) ||
-            (p.person_a === personB && p.person_b === personA),
-        )
-        if (clash) return fail('Those two people are already paired', 409)
-        const { data, error } = await admin
-          .from('player_pairs')
-          .insert({
-            person_a: personA as string,
-            person_b: personB as string,
-            label: typeof label === 'string' && label.trim() ? label.trim() : null,
-          })
-          .select('id')
-          .single()
-        if (error) return fail(error.message, 400)
-        return json({ ok: true, action: 'create-pair', pairId: data!.id })
-      }
-
-      case 'delete-pair': {
-        const { pairId } = body as { pairId?: unknown }
-        if (!isUuid(pairId)) return fail('pairId must be a uuid')
-        const { data, error } = await admin.from('player_pairs').delete().eq('id', pairId!).select('id')
-        if (error) return fail(error.message, 400)
-        if (!data?.length) return fail('Pair not found', 404)
-        return json({ ok: true, action: 'delete-pair', pairId })
       }
 
       case 'create-category': {

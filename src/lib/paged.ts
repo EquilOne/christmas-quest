@@ -38,7 +38,6 @@ export const TABLE_ORDER: Record<string, OrderCol[]> = {
   bonuses: [{ column: 'name' }, { column: 'id' }],
   bonus_awards: [{ column: 'awarded_at' }, { column: 'id' }],
   bonus_votes: [{ column: 'created_at' }, { column: 'id' }],
-  player_pairs: [{ column: 'created_at' }, { column: 'id' }],
   narrator_posts: [{ column: 'created_at' }, { column: 'id' }],
 }
 

@@ -1,106 +1,340 @@
 <script lang="ts">
-  import type { TeamInfo } from '../lib/config'
-  import { joinTeam, validateTeamCode } from '../lib/join'
-  import { normalizePersonName } from '../../supabase/functions/_shared/person-name.ts'
-  import type { Supabase } from '../lib/supabase'
+  import { renderSVG } from 'uqr'
+  import { HostOpError, joinPerson } from '../lib/host'
+  import { supabase } from '../lib/supabase'
+  import { normalizePersonName, PERSON_NAME_MAX } from '../../supabase/functions/_shared/person-name.ts'
 
-  let { supabase, onjoined }: { supabase: Supabase; onjoined: (team: TeamInfo, person: { id: string; name: string }) => void } = $props()
+  let {
+    onjoined,
+    notice = null,
+  }: {
+    onjoined: (person: { personId: string; personName: string; teamId: string | null }) => void
+    notice?: string | null
+  } = $props()
 
-  let step = $state<'code' | 'name'>('code')
-  let code = $state('')
+  // Relative Vite bases ('./') and nested Pages bases ('/quest/') both
+  // resolve against the CURRENT DOCUMENT, not the bare origin: new URL('./',
+  // 'https://host/quest/') lands on 'https://host/quest/'. The QR encodes
+  // exactly the string that is displayed.
+  const shareUrl = new URL(import.meta.env.BASE_URL, location.href).href
+  // Spec quiet zone: 4 modules of margin on every side.
+  const qrSvg = renderSVG(shareUrl, { ecc: 'M', border: 4 })
+
+  const NAME_RULE = `Names are 1–${PERSON_NAME_MAX} letters, numbers, spaces, or ' . - — nothing else.`
+
   let name = $state('')
   let busy = $state(false)
   let error = $state<string | null>(null)
+  // A name that is already in the game: join_person converges onto that
+  // identity, so the screen pauses and asks before signing in as them.
+  // Contract: duplicates are ALWAYS 200 + created=false convergence — there
+  // is deliberately no 409 (a shared device signs the next person in by
+  // name; the previous person recovers by re-entering their name). A 409 is
+  // handled defensively anyway: it shows the same recovery affordance, and
+  // confirming re-runs the join, which converges.
+  let resume = $state<{
+    personId: string | null
+    personName: string
+    teamId: string | null
+    detail: string | null
+  } | null>(null)
+  // IME guard: a native submit that fires mid-composition (Safari submits
+  // before compositionend) is held until the composition ends.
+  let composing = $state(false)
+  let copyState = $state<'idle' | 'ok' | 'fail'>('idle')
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined
+  let heading = $state<HTMLHeadingElement>()
 
-  // Local shape check (same shared rule the edge applies) — fast feedback
-  // only; the edge re-normalizes authoritatively.
+  // Fast feedback only — the edge re-normalizes authoritatively (one shared
+  // module; codepoints, not HTML maxlength).
   const nameProblem = $derived.by(() => {
     if (!name.trim()) return null
-    return normalizePersonName(name) ? null : "Names are 1–40 letters, numbers, spaces, or ' . - — nothing else."
+    return normalizePersonName(name) ? null : NAME_RULE
   })
 
-  async function submitCode(e: SubmitEvent) {
-    e.preventDefault()
-    if (busy) return
-    error = null
+  const describedBy = $derived.by(() => {
+    // name-rule is always mounted (a live region must exist before its text
+    // changes to be announced).
+    const ids = ['name-hint', 'name-rule']
+    if (error) ids.push('name-error')
+    return ids.join(' ')
+  })
+
+  // The view heading takes focus so arriving here (boot, leave, removal
+  // notice) never strands the focus on <body>.
+  $effect(() => {
+    heading?.focus()
+  })
+
+  function clearResume() {
+    resume = null
+  }
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      copyState = 'ok'
+    } catch {
+      copyState = 'fail'
+    }
+    clearTimeout(copiedTimer)
+    copiedTimer = setTimeout(() => (copyState = 'idle'), 2500)
+  }
+
+  function signIn(personId: string, personName: string, teamId: string | null) {
+    resume = null
+    onjoined({ personId, personName, teamId })
+  }
+
+  async function doJoin(rawName: string): Promise<boolean> {
+    const normalized = normalizePersonName(rawName)
+    if (!normalized) return false
     busy = true
-    const result = await validateTeamCode(code)
-    busy = false
-    if (!result.ok) {
-      error = result.message
+    try {
+      const joined = await joinPerson(supabase!, normalized)
+      if (joined.created) {
+        signIn(joined.personId, joined.name, joined.teamId)
+      } else {
+        resume = { personId: joined.personId, personName: joined.name, teamId: joined.teamId, detail: null }
+      }
+      return true
+    } catch (e) {
+      if (e instanceof HostOpError && e.status === 429) {
+        error = 'Too many people are joining right now — wait a minute and try again.'
+      } else if (e instanceof HostOpError && e.status === 409) {
+        // Defensive: join_person converges, so a 409 should not fire — but if
+        // one ever does, it gets the same recovery affordance as a converged
+        // duplicate (confirming re-runs the join, which converges).
+        resume = { personId: null, personName: normalized, teamId: null, detail: e.message }
+      } else if (e instanceof HostOpError && e.status !== undefined && e.status < 500) {
+        error = e.message
+      } else {
+        error = "Can't reach the game right now. Check your connection and try again."
+      }
+      return false
+    } finally {
+      busy = false
+    }
+  }
+
+  function confirmSignIn() {
+    if (!resume || busy) return
+    if (resume.personId) {
+      signIn(resume.personId, resume.personName, resume.teamId)
       return
     }
-    code = result.team.join_code
-    step = 'name'
+    // No person id (409 path): re-run the join — convergence returns the
+    // existing person, which signs straight in.
+    const expected = resume.personName
+    resume = null
+    void (async () => {
+      if (!(await doJoin(name))) return
+      // doJoin may have repopulated resume with the converged person.
+      const r = resume as { personId: string; personName: string; teamId: string | null } | null
+      if (r?.personId && r.personName === expected) {
+        resume = null
+        signIn(r.personId, r.personName, r.teamId)
+      }
+    })()
   }
 
   async function submitName(e: SubmitEvent) {
     e.preventDefault()
-    if (busy) return
+    if (busy || composing) return
     error = null
-    busy = true
-    const result = await joinTeam(code, name)
-    busy = false
-    if (result.ok) {
-      onjoined(result.team, { id: result.personId, name: result.personName })
-    } else {
-      error = result.message
-      if (/No team with code/.test(result.message)) step = 'code'
+    if (!name.trim()) {
+      // `required` handles the empty case natively (browser-announced); this
+      // is the fallback for engines that deliver the submit anyway.
+      error = 'Enter your name to join.'
+      return
     }
-  }
-
-  function back() {
-    error = null
-    step = 'code'
+    await doJoin(name)
   }
 </script>
 
 <main class="screen">
-  {#if step === 'code'}
-    <form class="card hero" onsubmit={submitCode}>
-      <img class="hero-logo" src="{import.meta.env.BASE_URL}cq_logo.webp" width="96" height="96" alt="" />
-      <h1>Christmas Quest</h1>
-      <p class="muted">Enter your team's 4-letter code to join.</p>
-      <label class="code-label" for="team-code">Team code</label>
-      <input
-        id="team-code"
-        class="code-input"
-        type="text"
-        autocomplete="off"
-        autocapitalize="characters"
-        inputmode="text"
-        maxlength="4"
-        aria-describedby={error ? 'code-error' : undefined}
-        disabled={busy}
-        placeholder="e.g. XMAS"
-        bind:value={code}
-        oninput={() => (code = code.toUpperCase())}
-      />
-      {#if error}<p class="error-box" id="code-error" role="alert">{error}</p>{/if}
-      <button class="btn btn-primary" type="submit" disabled={busy}>{busy ? 'Checking…' : 'Next'}</button>
-    </form>
-  {:else}
-    <form class="card" onsubmit={submitName}>
-      <button class="back" type="button" disabled={busy} onclick={back}>← {code}</button>
-      <h1>Who are you?</h1>
-      <p class="muted">Enter your name to join this team.</p>
-      <label class="visually-hidden" for="person-name">Your name</label>
+  <form class="card welcome" onsubmit={submitName}>
+    <img class="logo" src="{import.meta.env.BASE_URL}cq_logo.webp" width="88" height="88" alt="" />
+    <h1 bind:this={heading} tabindex="-1">Christmas Quest</h1>
+    <p class="muted">A family photo hunt on December 23 — one phone per person, join by name.</p>
+
+    {#if notice}
+      <p class="notice-box" role="status">{notice}</p>
+    {/if}
+
+    <section class="share" aria-label="Invite link">
+      <h2 class="sub">Invite the family</h2>
+      <div class="qr" aria-hidden="true">{@html qrSvg}</div>
+      <div class="link-row">
+        <code class="link">{shareUrl}</code>
+        <button class="btn btn-sm btn-secondary" type="button" onclick={copyLink}>
+          {copyState === 'ok' ? 'Copied!' : copyState === 'fail' ? 'Copy failed' : 'Copy link'}
+        </button>
+      </div>
+      {#if copyState === 'fail'}
+        <p class="muted tiny" role="status">Copy failed — long-press the link above to copy it.</p>
+      {/if}
+      <p class="muted tiny">Others scan the code or type this address into their browser.</p>
+    </section>
+
+    <div class="join">
+      <label class="name-label" for="person-name">Your name</label>
       <input
         id="person-name"
-        class="code-input"
+        class="name-input"
         type="text"
-        maxlength="60"
-        autocomplete="off"
-        aria-describedby={error ? 'name-error' : undefined}
+        autocomplete="name"
+        enterkeyhint="go"
+        spellcheck="false"
+        required
+        aria-required="true"
+        aria-describedby={describedBy}
         disabled={busy}
         placeholder="e.g. Chase K."
         bind:value={name}
+        oninput={clearResume}
+        oncompositionstart={() => (composing = true)}
+        oncompositionend={() => (composing = false)}
       />
-      {#if nameProblem}<p class="muted tiny">{nameProblem}</p>{/if}
-      {#if error}<p class="error-box" id="name-error" role="alert">{error}</p>{/if}
-      <button class="btn btn-primary" type="submit" disabled={busy || !name.trim() || nameProblem !== null}>
+      <p id="name-hint" class="muted tiny">
+        Already joined? Enter the same name to find yourself again.
+      </p>
+      <p id="name-rule" class="muted tiny live-rule" aria-live="polite">{nameProblem ?? ''}</p>
+
+      {#if resume}
+        <p class="error-box" role="alert">
+          “{resume.personName}” {resume.detail ?? 'is already in the game.'}
+        </p>
+        <button class="btn btn-secondary" type="button" disabled={busy} onclick={confirmSignIn}>
+          That's me — sign in
+        </button>
+        <p class="muted tiny">Not you? Change the name above.</p>
+      {:else if error}
+        <p class="error-box" id="name-error" role="alert">{error}</p>
+      {/if}
+
+      <button class="btn btn-primary" type="submit" disabled={busy || nameProblem !== null}>
         {busy ? 'Joining…' : 'Join'}
       </button>
-    </form>
-  {/if}
+    </div>
+  </form>
 </main>
+
+<style>
+  .welcome {
+    width: min(100%, 24rem);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .logo {
+    margin-inline: auto;
+    display: block;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 1.6rem;
+  }
+
+  /* Programmatic focus lands here on every view change — keep the indicator
+     visible instead of suppressing it. */
+  h1:focus {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 4px;
+    border-radius: 4px;
+  }
+
+  .sub {
+    margin: 0 0 0.5rem;
+    font-size: 1rem;
+  }
+
+  .notice-box {
+    background: var(--card-soft);
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    padding: 0.875rem 1rem;
+    font-weight: 500;
+    text-wrap: pretty;
+  }
+
+  .share {
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    padding-block: 1rem;
+  }
+
+  .qr {
+    width: min(11rem, 60vw);
+    margin: 0 auto 0.75rem;
+    background: #fff;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    padding: 6px;
+  }
+
+  .qr :global(svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .link-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .link {
+    font-size: 0.8rem;
+    word-break: break-all;
+    overflow-wrap: anywhere;
+  }
+
+  .join {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    text-align: start;
+  }
+
+  .name-label {
+    font-weight: 650;
+  }
+
+  .name-input {
+    width: 100%;
+    min-height: var(--target-size);
+    padding: 0.6rem 0.9rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+    color: var(--text);
+    font-size: 1.05rem;
+  }
+
+  .name-input:disabled {
+    opacity: 0.6;
+  }
+
+  /* The persistent live validation region: mounted before its text changes,
+     collapsed to nothing while empty. */
+  .live-rule {
+    margin: 0;
+    min-height: 0;
+  }
+
+  .live-rule:empty {
+    margin-block: 0;
+  }
+
+  .muted.tiny {
+    margin: 0;
+  }
+</style>

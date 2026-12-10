@@ -2,7 +2,6 @@
   import './host/host.css'
   import { colorName, type CategoryRow, type TeamRow, type TaskRow } from '../lib/config'
   import type { Supabase } from '../lib/supabase'
-  import type { Database } from '../lib/database.types'
   import { session } from '../lib/session.svelte'
   import {
     verifyHostCode,
@@ -182,19 +181,14 @@
   }
 
   // -------------------------------------------------------------------------
-  // Setup (P-1452) data that several sections share: categories and pairs.
+  // Setup (P-1452) data that several sections share: categories.
   // Teams/people/tasks flow in via props and refresh through onChanged().
   // -------------------------------------------------------------------------
   let categories = $state<CategoryRow[]>([])
-  let pairs = $state<Database['public']['Tables']['player_pairs']['Row'][]>([])
 
   async function loadSetup() {
-    const [catsRes, pairsRes] = await Promise.all([
-      supabase.from('categories').select('*').order('display_order'),
-      supabase.from('player_pairs').select('*').order('created_at'),
-    ])
+    const catsRes = await supabase.from('categories').select('*').order('display_order')
     categories = (catsRes.data ?? []) as CategoryRow[]
-    pairs = pairsRes.data ?? []
   }
 
   $effect(() => {
@@ -244,8 +238,8 @@
     const entries: MenuEntry[] = [
       { id: 'clock', icon: ClockIcon, title: 'Game clock', blurb: 'Start & stop, time limits, new game', chip: clockChip },
       { id: 'flagged', icon: FlaggedIcon, title: 'Flagged for review', blurb: 'Approve or reject flagged submissions', ...(flaggedCount > 0 ? { chip: `${flaggedCount} flagged` } : {}) },
-      { id: 'teams', icon: MedalIcon, title: 'Teams & captains', blurb: 'Teams, join codes, and captains' },
-      { id: 'roster', icon: RosterIcon, title: 'Roster & pairs', blurb: 'Join names and mom/kid pairs' },
+      { id: 'teams', icon: MedalIcon, title: 'Teams & captains', blurb: 'Teams and captains' },
+      { id: 'roster', icon: RosterIcon, title: 'Roster', blurb: 'Join names' },
       { id: 'tasks', icon: darkScheme.current ? TasksDarkIcon : TasksLightIcon, title: 'Tasks & categories', blurb: 'Task list, points, and categories' },
       { id: 'bonuses', icon: StarIcon, title: 'Bonuses & awards', blurb: 'Add bonuses, voting, and awards' },
       { id: 'bugs', icon: '🐞', title: 'Bug reports', blurb: 'Player-submitted bug reports' },
@@ -255,7 +249,7 @@
         id: 'captain',
         icon: CaptainBadgeIcon,
         title: 'Captain tools',
-        blurb: 'Rename team, assign, submit for teammates',
+        blurb: 'Rename team, submit for teammates',
         chip: captainTeam.name || teamLabel(captainTeam.id),
       })
     }
@@ -319,7 +313,6 @@
           {teams}
           {people}
           {tasks}
-          {pairs}
           {gameStart}
           {clockError}
           {ended}
@@ -332,7 +325,7 @@
               <CaptainBadgeIcon class="menu-icon" />
               <span class="menu-text">
                 <span class="menu-title">Captain tools</span>
-                <span class="menu-blurb">Rename team, assign, submit for teammates</span>
+                <span class="menu-blurb">Rename team, submit for teammates</span>
               </span>
               <span class="menu-chevron" aria-hidden="true">›</span>
             </button>
@@ -369,7 +362,7 @@
   {:else if section === 'teams'}
     <TeamsSection {supabase} {teams} {people} {...sectionProps} />
   {:else if section === 'roster'}
-    <RosterSection {supabase} {people} {pairs} reloadSetup={loadSetup} {...sectionProps} />
+    <RosterSection {supabase} {people} reloadSetup={loadSetup} {...sectionProps} />
   {:else if section === 'tasks'}
     <TasksSection {supabase} {tasks} {categories} reloadSetup={loadSetup} {...sectionProps} />
   {:else if section === 'bonuses'}
@@ -384,7 +377,6 @@
       {teams}
       {people}
       {tasks}
-      {pairs}
       {gameStart}
       {clockError}
       {ended}
