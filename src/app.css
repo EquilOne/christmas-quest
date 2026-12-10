@@ -480,18 +480,6 @@ html:has(dialog[open]) {
   line-height: 1.2;
 }
 
-.brand-badge {
-  font-size: 0.72rem;
-  font-weight: 800;
-  line-height: 1.2;
-  letter-spacing: 0.04em;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--card-soft);
-  color: var(--muted);
-}
-
 .top-action {
   max-inline-size: 100%;
   min-width: var(--target-size);

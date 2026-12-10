@@ -899,7 +899,6 @@
         <img class="brand-mark" src="{import.meta.env.BASE_URL}cq_logo.webp" width="30" height="30" alt="" />
         <span class="brand-name">Christmas Quest</span>
       </div>
-      <span class="brand-badge">Dec 23</span>
     </div>
     <div class="top-actions">
       <button class="top-action" type="button" aria-label="My team" title="My team" onclick={toTeam}>
