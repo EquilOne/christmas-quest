@@ -222,11 +222,22 @@ async function openInner(browserType, browser, width, rootFont, colorScheme, cli
       if (body.action === 'ping') {
         return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify({ ok: true, action: 'ping' }) })
       }
-      if (body.action === 'clock-start') {
-        gameState = { ...gameState, game_start: new Date().toISOString(), ended_at: null }
+      if (body.action === 'scoring-start') {
+        gameState = {
+          ...gameState,
+          game_start: new Date().toISOString(),
+          ended_at: null,
+          start_lat: body.startLat,
+          start_lng: body.startLng,
+        }
         return route.fulfill({
           status: 200, headers: h, contentType: 'application/json',
-          body: JSON.stringify({ ok: true, action: 'clock-start', game_start: gameState.game_start, restarted: body.force === true, soft_limit_minutes: gameState.soft_limit_minutes, hard_limit_minutes: gameState.hard_limit_minutes }),
+          body: JSON.stringify({
+            ok: true, action: 'scoring-start', game_start: gameState.game_start,
+            restarted: body.force === true, soft_limit_minutes: gameState.soft_limit_minutes,
+            hard_limit_minutes: gameState.hard_limit_minutes,
+            max_penalty: gameState.max_penalty, start_lat: body.startLat, start_lng: body.startLng,
+          }),
         })
       }
       if (body.action === 'clock-stop') {
@@ -316,6 +327,20 @@ async function openInner(browserType, browser, width, rootFont, colorScheme, cli
     }
     document.addEventListener('DOMContentLoaded', () => {
       document.documentElement.style.fontSize = `${font}px`
+    })
+    // The host start captures this phone's position (P-1527). Headless has no
+    // real geolocation, so answer with a fixed fix.
+    const position = {
+      coords: { latitude: 32.78, longitude: -96.8, accuracy: 8 },
+      timestamp: Date.now(),
+    }
+    Object.defineProperty(Navigator.prototype, 'geolocation', {
+      configurable: true,
+      get: () => ({
+        getCurrentPosition: (ok) => ok(position),
+        watchPosition: () => 1,
+        clearWatch: () => {},
+      }),
     })
   }, { font: rootFont })
   await page.goto(appUrl)

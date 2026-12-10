@@ -295,7 +295,10 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
       if (view === 'Map') await page.locator('.map-canvas.leaflet-container').waitFor()
       await audit(view, view === 'Map' ? null : view)
     }
-    await page.getByRole('button', { name: 'Switch team', exact: true }).click()
+    // P-1518 removed the team-code "Switch team" control; leaving the game is
+    // the local sign-out path that returns to the Join screen.
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.getByRole('button', { name: 'Leave game', exact: true }).first().click()
     await audit('Join', 'Christmas Quest', 0)
     await page.getByRole('button', { name: 'Host setup', exact: true }).click()
     await audit('Host Setup', 'Scoreboard')

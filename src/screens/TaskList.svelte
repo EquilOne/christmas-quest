@@ -2,6 +2,7 @@
   import { MediaQuery } from 'svelte/reactivity'
   import { colorName, colorHex, type SubmissionRow, type TaskRow, type TeamInfo } from '../lib/config'
   import { categoryLabel, earliestApproved } from '../lib/bonuses'
+  import { firstMoverPoints } from '../lib/scoring'
   import { categoryIcon } from '../lib/category-icons'
   import { flagSubmission, type FlagResult } from '../lib/feed'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
@@ -267,6 +268,12 @@
             </span>
             <span class="task-bottom">
               <span class={badgeClass(task.difficulty)}>{task.points} pts</span>
+              {#if task.first_team}
+                <span class="badge badge-first">First team +{firstMoverPoints(task.points)}</span>
+              {/if}
+              {#if task.is_return}
+                <span class="badge badge-return">Return to start</span>
+              {/if}
               {#if taskPastLimit(task)}
                 <span class="badge badge-hard">0 pts (past the limit)</span>
               {:else if taskApproved(task)}

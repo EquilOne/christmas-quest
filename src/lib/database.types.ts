@@ -146,9 +146,13 @@ export type Database = {
           game_start: string | null;
           hard_limit_minutes: number;
           id: number;
+          max_penalty: number;
           results_exported_at: string | null;
           results_fingerprint: string | null;
           soft_limit_minutes: number;
+          start_accuracy: number | null;
+          start_lat: number | null;
+          start_lng: number | null;
         };
         ComputedFields: never;
         Insert: {
@@ -156,18 +160,26 @@ export type Database = {
           game_start?: string | null;
           hard_limit_minutes?: number;
           id?: number;
+          max_penalty?: number;
           results_exported_at?: string | null;
           results_fingerprint?: string | null;
           soft_limit_minutes?: number;
+          start_accuracy?: number | null;
+          start_lat?: number | null;
+          start_lng?: number | null;
         };
         Update: {
           ended_at?: string | null;
           game_start?: string | null;
           hard_limit_minutes?: number;
           id?: number;
+          max_penalty?: number;
           results_exported_at?: string | null;
           results_fingerprint?: string | null;
           soft_limit_minutes?: number;
+          start_accuracy?: number | null;
+          start_lat?: number | null;
+          start_lng?: number | null;
         };
         Relationships: [];
       };
@@ -522,7 +534,9 @@ export type Database = {
           created_at: string;
           description: string;
           difficulty: string;
+          first_team: boolean;
           id: string;
+          is_return: boolean;
           lat: number | null;
           lng: number | null;
           points: number;
@@ -534,7 +548,9 @@ export type Database = {
           created_at?: string;
           description?: string;
           difficulty: string;
+          first_team?: boolean;
           id?: string;
+          is_return?: boolean;
           lat?: number | null;
           lng?: number | null;
           points: number;
@@ -545,7 +561,9 @@ export type Database = {
           created_at?: string;
           description?: string;
           difficulty?: string;
+          first_team?: boolean;
           id?: string;
+          is_return?: boolean;
           lat?: number | null;
           lng?: number | null;
           points?: number;

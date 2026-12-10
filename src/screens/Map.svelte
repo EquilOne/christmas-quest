@@ -63,6 +63,7 @@
   let tileLayer: L.TileLayer | null = null
   let pathLayer: L.LayerGroup | null = null
   let pillLayer: L.LayerGroup | null = null
+  let startLayer: L.LayerGroup | null = null
   const pills = new Map<string, Pill>()
   let userLayer: L.LayerGroup | null = null
   let geoWatchId: number | null = null
@@ -114,6 +115,7 @@
   })
 
   const teamPaths = $derived(snap ? buildTeamPaths(snap) : [])
+  const startMarker = $derived(snap?.startMarker ?? null)
   const checkIns = $derived(snap ? buildCheckIns(snap) : [])
   const hasCheckIns = $derived(checkIns.length > 0)
   const newestFirst = $derived([...checkIns].reverse())
@@ -130,6 +132,8 @@
     if (!map || didFitBounds || (snap === null && !loadError)) return
     map.invalidateSize({ animate: false })
     const pts: [number, number][] = checkIns.map((c) => [c.lat, c.lng])
+    // The start marker is part of the frame: it is the return-task anchor.
+    if (startMarker) pts.push([startMarker.lat, startMarker.lng])
     if (pts.length) {
       didFitBounds = true
       if (userPos) pts.push(userPos)
@@ -145,6 +149,34 @@
     pathLayer.clearLayers()
     for (const path of teamPaths) addTeamPath(path)
     fitOnce()
+  }
+
+  // P-1527 start marker (additive): the host phone's clock-start position.
+  // A star, not a team path — it is the return-task anchor and the finish
+  // line, and it never participates in check-in geometry.
+  function renderStartMarker(): void {
+    if (!map) return
+    startLayer?.remove()
+    startLayer = null
+    if (!startMarker) return
+    startLayer = L.layerGroup()
+    const pos: [number, number] = [startMarker.lat, startMarker.lng]
+    const icon = L.divIcon({
+      className: 'map-pin-icon',
+      html: '<div class="start-marker" role="img" aria-label="Start">★</div>',
+      iconSize: [30, 30],
+      iconAnchor: [15, 15],
+      popupAnchor: [0, -16],
+    })
+    L.marker(pos, { icon, title: 'Start' })
+      .bindPopup(
+        `<div class="map-popup">
+          <strong>Start / finish</strong>
+          <span class="map-popup-meta">Return here to stop the late penalty.</span>
+        </div>`,
+      )
+      .addTo(startLayer)
+    startLayer.addTo(map)
   }
 
   function addTeamPath(path: TeamPath): void {
@@ -368,6 +400,7 @@
     tileLayer.addTo(map)
     pathLayer = L.layerGroup().addTo(map)
     pillLayer = L.layerGroup().addTo(map)
+    renderStartMarker()
     syncPaths()
     syncPills()
     startGeolocation()
@@ -380,6 +413,7 @@
       userLayer = null
       pathLayer = null
       pillLayer = null
+      startLayer = null
       map?.remove()
       map = null
       didFitBounds = false
@@ -392,6 +426,11 @@
   $effect(() => {
     teamPaths
     if (map) syncPaths()
+  })
+
+  $effect(() => {
+    startMarker
+    if (map) renderStartMarker()
   })
 
   $effect(() => {
@@ -673,6 +712,21 @@
     border: 2px solid #fff;
     font-size: 0.85rem;
     font-weight: 800;
+  }
+
+  :global(.start-marker) {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--card, #fff);
+    border: 2px solid var(--text, #111);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+    color: var(--text, #111);
+    font-size: 18px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
 
   :global(.map-popup) {
