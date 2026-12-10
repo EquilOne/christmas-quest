@@ -1003,7 +1003,10 @@
   {:else}
     <main class="screen">
       <div class="card center">
-        <h1 bind:this={poolHeading} tabindex="-1"><HourglassIcon /> You're in the pool, {session.personName}!</h1>
+        <h1 bind:this={poolHeading} tabindex="-1">You're in the pool, {session.personName}!</h1>
+        <div class="pool-hourglass">
+          <HourglassIcon width="64" height="64" />
+        </div>
         <p class="muted">{waitingCopy}</p>
         {#if personLoadFailed}
           <p class="error-box" role="alert">Can't reach the game. Showing the last known state.</p>
@@ -1178,6 +1181,15 @@
 
   .center h1 {
     margin-bottom: 8px;
+  }
+
+  .pool-hourglass {
+    display: grid;
+    place-items: center;
+  }
+
+  .pool-hourglass + p {
+    margin-block-start: 8px;
   }
 
   .screen-body {
