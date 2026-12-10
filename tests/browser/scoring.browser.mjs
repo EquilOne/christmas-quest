@@ -196,7 +196,7 @@ function hostOp(body, fulfill) {
       gameState.game_start = new Date().toISOString()
       gameState.start_lat = body.startLat
       gameState.start_lng = body.startLng
-      gameState.start_accuracy = body.startAccuracy ?? null
+      gameState.start_accuracy = body.startAccuracy <= 50000 ? body.startAccuracy : null
       return fulfill({ ok: true, action: body.action })
     default:
       return fulfill({ ok: true, action: body.action })
@@ -205,7 +205,7 @@ function hostOp(body, fulfill) {
 
 // --- Harness ---------------------------------------------------------------
 
-async function openFixture(browserType, browser, width, colorScheme) {
+async function openFixture(browserType, browser, width, colorScheme, accuracy = 8) {
   const context = await browser.newContext({
     viewport: { width, height: 900 },
     isMobile: browserType === 'chromium',
@@ -272,7 +272,7 @@ async function openFixture(browserType, browser, width, colorScheme) {
   })
 
   const page = await context.newPage()
-  await page.addInitScript(({ person }) => {
+  await page.addInitScript(({ person, accuracy }) => {
     localStorage.setItem('csh-session', JSON.stringify({
       teamCode: 'FIXT',
       teamId: person.team_id,
@@ -286,7 +286,7 @@ async function openFixture(browserType, browser, width, colorScheme) {
     // 'ok' (resolve with the fixture position) or 'deny' (permission error).
     window.__geoMode = 'deny'
     const position = {
-      coords: { latitude: 32.78, longitude: -96.8, accuracy: 8 },
+      coords: { latitude: 32.78, longitude: -96.8, accuracy },
       timestamp: Date.now(),
     }
     const geoMock = {
@@ -306,7 +306,7 @@ async function openFixture(browserType, browser, width, colorScheme) {
       configurable: true,
       get: () => geoMock,
     })
-  }, { person: PERSON })
+  }, { person: PERSON, accuracy })
   await page.goto(appUrl)
   return { context, page }
 }
@@ -405,9 +405,9 @@ async function scenarioRestartCopy(env) {
   }
 }
 
-async function scenarioClockStart(env) {
+async function scenarioClockStart(env, accuracy) {
   resetFixture({ started: false })
-  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme)
+  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme, accuracy)
   const tag = `${env.type}/${env.width}/${env.theme}`
   page.on('dialog', (d) => void d.accept())
   page.on('pageerror', (e) => console.log('PAGEERROR:', e.message))
@@ -435,16 +435,16 @@ async function scenarioClockStart(env) {
       capturedOps.every((o) => o.action !== 'scoring-start'))
     check(`${tag}: the failure names the fix`, (await page.getByText(/tap Start again/i).count()) >= 1)
 
-    // Success path: the marker coordinates ride the start.
     await page.evaluate(() => { window.__geoMode = 'ok' })
     const startBtn = page.locator('button', { hasText: 'Start game' })
     await startBtn.first().click()
-    for (let i = 0; i < 60 && !capturedOps.some((o) => o.action === 'scoring-start'); i++) {
-      await new Promise((r) => setTimeout(r, 100))
-    }
+    await page.getByText(/Running —/).waitFor()
+    const warning = page.getByText('Location is coarse — the start marker may be off', { exact: true })
+    check(`${tag}: accuracy ${accuracy} m warns only above 150 m`, await warning.isVisible() === (accuracy > 150))
     const start = capturedOps.find((o) => o.action === 'scoring-start')
     check(`${tag}: starting captures the host position`,
-      start != null && start.body.startLat === 32.78 && start.body.startLng === -96.8,
+      start != null && start.body.startLat === 32.78 && start.body.startLng === -96.8
+        && (start.body.startAccuracy ?? null) === accuracy,
       start ? JSON.stringify(start.body) : `no scoring-start call; ops=${JSON.stringify(capturedOps.map((o) => o.action))} text=${(await page.locator('body').innerText()).slice(0, 500)}`)
     check(`${tag}: clock start does not overflow horizontally`, await noHorizontalOverflow(page))
   } finally {
@@ -467,7 +467,9 @@ for (const env of envs) {
   })
   try {
     await scenarioBadgesAndPenalty(env)
-    await scenarioClockStart(env)
+    await scenarioClockStart(env, 120000)
+    await scenarioClockStart(env, 151)
+    await scenarioClockStart(env, null)
     await scenarioRestartCopy(env)
   } finally {
     await env.browser.close()

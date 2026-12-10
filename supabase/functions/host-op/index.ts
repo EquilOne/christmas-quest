@@ -1502,15 +1502,16 @@ Deno.serve(async (req) => {
           }
         if (!isNum(startLat, -90, 90)) return fail('startLat must be between -90 and 90')
         if (!isNum(startLng, -180, 180)) return fail('startLng must be between -180 and 180')
-        if (startAccuracy != null && !isNum(startAccuracy, 0, 50000)) {
-          return fail('startAccuracy must be between 0 and 50000')
+        if (startAccuracy != null && !isNum(startAccuracy, 0, Number.MAX_VALUE)) {
+          return fail('startAccuracy must be a finite number ≥ 0')
         }
+        const accuracy = startAccuracy != null && startAccuracy <= 50000 ? startAccuracy : null
         const patch: Record<string, unknown> = {
           game_start: now,
           ended_at: null,
           start_lat: startLat as number,
           start_lng: startLng as number,
-          start_accuracy: startAccuracy != null ? (startAccuracy as number) : null,
+          start_accuracy: accuracy,
         }
         if (softLimitMinutes !== undefined || hardLimitMinutes !== undefined) {
           if (!isInt(softLimitMinutes, 1)) return fail('softLimitMinutes must be an integer ≥ 1')
@@ -1535,7 +1536,7 @@ Deno.serve(async (req) => {
             p_force: bypassExportGuard,
             p_start_lat: startLat as number,
             p_start_lng: startLng as number,
-            p_start_accuracy: startAccuracy != null ? (startAccuracy as number) : null,
+            p_start_accuracy: accuracy,
             p_soft: (softLimitMinutes as number | undefined) ?? null,
             p_hard: (hardLimitMinutes as number | undefined) ?? null,
             p_max_penalty: (maxPenalty as number | undefined) ?? null,

@@ -47,7 +47,8 @@ select p1517_assert((select count(*) from pg_publication_tables
 -- submissions can be crafted to exact scores. Q1→Alpha, Q2→Bravo, Q3→Charlie,
 -- Q4→Delta, Q5→Alpha, Q6→Bravo, Q7→Charlie, Q8→Delta.
 -- ---------------------------------------------------------------------------
-select p1517_assert((public.reset_trivia('{"questions": [
+select p1517_fails('P17TC', 'has not started', 'select public.start_trivia_attempt(null::uuid)');
+select '{"questions": [
   {"ordinal":1,"prompt":"P1","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
   {"ordinal":2,"prompt":"P2","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
   {"ordinal":3,"prompt":"P3","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
@@ -56,7 +57,16 @@ select p1517_assert((public.reset_trivia('{"questions": [
   {"ordinal":6,"prompt":"P6","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
   {"ordinal":7,"prompt":"P7","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
   {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}
- ]}') ->> 'questions') = '8', 'reset_trivia returns the count');
+ ]}' as trivia_seed \gset
+
+select p1517_assert((public.reset_trivia(:'trivia_seed') ->> 'questions') = '8',
+  'reset_trivia returns the count');
+select p1517_assert((select count(*) = 1 and bool_and(
+    cycle = 1 and phase = 'idle' and team_count = 3 and current_pick_index = 0)
+  from public.draft_state), 'the initial seed opens exactly one idle round');
+select public.reset_trivia(:'trivia_seed');
+select p1517_assert((select count(*) = 1 and bool_and(phase = 'idle')
+  from public.draft_state), 'seeding twice still leaves one idle round');
 
 select p1517_assert((select count(*) from public.trivia_questions) = 8, '8 questions seeded');
 select p1517_assert((select count(*) from public.trivia_answer_key) = 8, '8 answer keys seeded');
@@ -154,20 +164,16 @@ select p1517_fails('42501', '', 'select * from public.trivia_answer_key');
 select p1517_fails('42501', '', 'select * from public.trivia_attempts');
 select p1517_assert((select count(*) from public.trivia_questions) = 8,
   'anon can read the questions');
-select p1517_assert((select count(*) from public.draft_state) = 0, 'anon can read draft_state');
-select p1517_assert(public.get_onboarding_state(null) ->> 'phase' = 'none',
-  'anon onboarding state before trivia starts');
+select p1517_assert((select count(*) from public.draft_state) = 1, 'anon can read draft_state');
+select p1517_assert(public.get_onboarding_state(null) ->> 'phase' = 'idle',
+  'anon sees trivia open after seeding without host action');
 reset role;
 
 -- ---------------------------------------------------------------------------
 -- Lifecycle: start → attempts → submissions.
 -- ---------------------------------------------------------------------------
-select p1517_fails('P17TC', 'has not started', 'select public.start_trivia_attempt(null::uuid)');
-select p1517_assert((public.start_trivia() ->> 'status') = 'created'
-  and (public.start_trivia() is not null), 'start_trivia opens the idle phase');
 select p1517_assert((public.start_trivia() ->> 'status') = 'already_started',
-  'a second start is idempotent (no raw unique violation)');
-select p1517_assert((select team_count from public.draft_state) = 3, 'team_count snapshot');
+  'host start after seeding is idempotent');
 
 -- Question fetch starts the attempt idempotently (started_at recorded once).
 select public.get_trivia_questions('aaaaaaaa-0000-0000-0000-000000000001'::uuid);
@@ -473,12 +479,12 @@ select p1517_assert((select count(*) from public.people where team_id is not nul
   'reset_trivia returns players to the pool');
 select p1517_assert((select count(*) from public.trivia_attempts) = 0
   and (select count(*) from public.captain_offers) = 0
-  and (select count(*) from public.draft_state) = 0
+  and (select phase from public.draft_state) = 'idle'
   and (select count(*) from public.draft_order) = 0
   and (select count(*) from public.draft_log) = 0
   and (select count(*) from public.teams where join_code in ('TRVA', 'TRVB', 'TRVC')) = 3
   and (select count(*) from public.people where id::text like 'aaaaaaaa-%') = 6,
-  'reset_trivia wipes the chain and keeps teams/people');
+  'reset_trivia wipes the chain, reopens trivia and keeps teams/people');
 select p1517_assert((select count(*) from public.trivia_questions) = 8,
   'reset_trivia re-seeded the questions');
 
@@ -669,17 +675,10 @@ insert into public.people (id, name, name_key)
 -- attempt pinned into the future so elapsed clamps to 0 (never negative),
 -- submitted, round left OPEN for close_trivia under lock contention.
 -- ---------------------------------------------------------------------------
-select p1517_assert((public.reset_trivia('{"questions": [
-  {"ordinal":1,"prompt":"P1","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
-  {"ordinal":2,"prompt":"P2","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
-  {"ordinal":3,"prompt":"P3","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
-  {"ordinal":4,"prompt":"P4","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"},
-  {"ordinal":5,"prompt":"P5","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
-  {"ordinal":6,"prompt":"P6","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
-  {"ordinal":7,"prompt":"P7","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
-  {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}
- ]}') ->> 'questions') = '8', 'standard round re-seeded');
-select public.start_trivia();
+select p1517_assert((public.reset_trivia(:'trivia_seed') ->> 'questions') = '8',
+  'standard round re-seeded');
+select p1517_assert(public.get_onboarding_state('aaaaaaaa-0000-0000-0000-000000000001') ->> 'phase' = 'idle',
+  'reset_game followed by reset_trivia opens trivia for a new player');
 select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000001'::uuid);
 create temp table _f as select id, ordinal, correct_option, options from public.trivia_questions q
   join public.trivia_answer_key k on k.question_id = q.id where q.cycle = 1;

@@ -70,6 +70,7 @@
 
   const minutes = $derived(ctx.minutes)
   const activeLimits = $derived(limits ?? DEFAULT_LIMITS)
+  let coarseStartLocation = $state(false)
 
   // -------------------------------------------------------------------------
   // Game clock.
@@ -132,6 +133,7 @@
     ) {
       return
     }
+    coarseStartLocation = false
     let marker: { lat: number; lng: number; accuracy: number | null }
     try {
       marker = await captureStartPosition()
@@ -139,6 +141,7 @@
       fail(e instanceof Error ? e.message : 'Location capture failed — enable location and try again.')
       return
     }
+    coarseStartLocation = marker.accuracy != null && marker.accuracy > 150
     const start = (bypass: boolean) =>
       startGameClockWithMarker(supabase, {
         force: restart,
@@ -346,6 +349,7 @@
         }
         throw e
       }
+      coarseStartLocation = false
       resetDialog?.close()
       await onChanged()
       done(
@@ -416,6 +420,9 @@
       <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={doStopClock}>
         <StopIcon /> End game
       </button>
+    {/if}
+    {#if coarseStartLocation}
+      <p class="muted tiny" role="status">Location is coarse — the start marker may be off</p>
     {/if}
 
     <!-- Time limits + max penalty: host-configurable until the clock starts;
