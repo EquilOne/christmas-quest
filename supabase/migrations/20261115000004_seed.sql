@@ -6,10 +6,10 @@
 
 insert into public.teams (join_code, color)
 values
-  ('XMAS', '#e63946'),
-  ('SNOW', '#457b9d'),
-  ('JING', '#2a9d8f'),
-  ('BELL', '#e9c46a')
+  ('XMAS', '#a61b1b'),
+  ('SNOW', '#1e4e36'),
+  ('JING', '#1d3a63'),
+  ('BELL', '#a67c00')
 on conflict (join_code) do nothing;
 
 insert into public.people (name)

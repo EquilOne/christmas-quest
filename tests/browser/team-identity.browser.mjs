@@ -100,8 +100,8 @@ function resetState() {
   state = {
     phase: 'complete',
     teams: [
-      { id: TEAM_A, join_code: 'ABCD', color: '#2563eb', name: 'Blue Team', captain_person_id: CAPTAIN, mascot_key: null, created_at: '2026-12-01T00:00:00Z' },
-      { id: TEAM_B, join_code: 'EFGH', color: '#e63946', name: 'Red Team', captain_person_id: RIVAL_CAPTAIN, mascot_key: 'Santa', created_at: '2026-12-01T00:00:01Z' },
+      { id: TEAM_A, join_code: 'ABCD', color: '#1d3a63', name: 'Blue Team', captain_person_id: CAPTAIN, mascot_key: null, created_at: '2026-12-01T00:00:00Z' },
+      { id: TEAM_B, join_code: 'EFGH', color: '#a61b1b', name: 'Red Team', captain_person_id: RIVAL_CAPTAIN, mascot_key: 'Santa', created_at: '2026-12-01T00:00:01Z' },
     ],
     people: [
       { id: CAPTAIN, name: 'Ada Captain', team_id: TEAM_A, small_team: false, created_at: '2026-12-01T10:00:00Z' },
@@ -115,7 +115,18 @@ function resetState() {
 resetState()
 
 const MASCOTS = ['Santa', 'Reindeer', 'Snowman', 'Elf', 'Penguin', 'PolarBear', 'Gingerbread', 'Nutcracker']
-const COLORS = ['#e63946', '#457b9d', '#2a9d8f', '#e9c46a', '#7c3aed', '#ea580c', '#db2777', '#2563eb']
+const COLORS = {
+  Holly: '#a61b1b',
+  Cranberry: '#7e1f2e',
+  Pine: '#1e4e36',
+  Evergreen: '#2f6b4f',
+  Mistletoe: '#5e7f2e',
+  Gold: '#a67c00',
+  Eggnog: '#e9d8a6',
+  Icicle: '#9cc5dc',
+  Midnight: '#1d3a63',
+  Sugarplum: '#5b2e7e',
+}
 const hostCalls = []
 let emitter = null
 
@@ -133,7 +144,7 @@ function hostOp(body, headers) {
       return [403, { ok: false, error: "Only this team's captain can change its identity" }]
     }
     const name = String(body.name ?? '').trim()
-    if (!name || name.length > 40 || !MASCOTS.includes(body.mascotKey) || !COLORS.includes(String(body.color).toLowerCase())) {
+    if (!name || name.length > 40 || !MASCOTS.includes(body.mascotKey) || !Object.values(COLORS).includes(String(body.color).toLowerCase())) {
       return [400, { ok: false, error: 'invalid identity' }]
     }
     Object.assign(team, { name, mascot_key: body.mascotKey, color: String(body.color).toLowerCase() })
@@ -310,12 +321,18 @@ const SCENARIOS = {
     await page.locator('#identity-heading').waitFor()
     await page.getByLabel('Team name').fill('Rudolph Crew')
     await page.getByRole('button', { name: 'Reindeer' }).click()
-    await page.getByRole('button', { name: 'Green', exact: true }).click()
+    const swatches = page.getByRole('group', { name: 'Team color', exact: true }).getByRole('button')
+    const palette = await swatches.evaluateAll((buttons) => buttons.map((button) => {
+      const rgb = getComputedStyle(button).backgroundColor.match(/\d+/g).map(Number)
+      return [button.getAttribute('aria-label'), '#' + rgb.map((channel) => channel.toString(16).padStart(2, '0')).join('')]
+    }))
+    check('all ten palette swatches have the expected labels and colors', JSON.stringify(palette) === JSON.stringify(Object.entries(COLORS)))
+    await page.getByRole('button', { name: 'Pine', exact: true }).click()
     await page.getByRole('button', { name: 'Save team' }).click()
     await page.getByText('Team saved.', { exact: true }).waitFor()
     const call = hostCalls.findLast((c) => c.body.action === 'update-team-identity')
     check('identity call carries the captain session, not a host code', call && call.body.personId === CAPTAIN && !call.headers['x-host-code'])
-    check('identity call sends the normalized payload', call.body.name === 'Rudolph Crew' && call.body.mascotKey === 'Reindeer' && call.body.color === '#2a9d8f')
+    check('identity call sends the normalized payload', call.body.name === 'Rudolph Crew' && call.body.mascotKey === 'Reindeer' && call.body.color === COLORS.Pine)
     await page.locator('#team-card-heading').filter({ hasText: 'Rudolph Crew' }).waitFor()
     await page.getByRole('button', { name: 'Full scoreboard' }).click()
     await page.getByText('Rudolph Crew', { exact: false }).first().waitFor()
@@ -366,22 +383,22 @@ const SCENARIOS = {
     const row = page.locator('.team-edit', { has: page.getByRole('group', { name: 'Color for Blue Team' }) })
     await row.waitFor()
     check('the host teams section has no free color inputs', (await page.locator('input[type="color"]').count()) === 0)
-    await row.getByRole('button', { name: 'Green', exact: true }).click()
+    await row.getByRole('button', { name: 'Pine', exact: true }).click()
     await row.getByRole('button', { name: 'Save', exact: true }).click()
     await page.getByText('Team updated.', { exact: true }).waitFor()
     const rowCall = hostCalls.findLast((c) => c.body.action === 'update-team')
     check('row save sends a palette color and the name, under the host code',
-      rowCall.headers['x-host-code'] === HOST_CODE && rowCall.body.patch.color === '#2a9d8f' && rowCall.body.patch.name === 'Blue Team')
+      rowCall.headers['x-host-code'] === HOST_CODE && rowCall.body.patch.color === COLORS.Pine && rowCall.body.patch.name === 'Blue Team')
     const form = page.locator('details.team-identity', { hasText: 'Identity: Blue Team' })
     await form.locator('summary').click()
     await form.getByLabel('Team name').fill('Host Crew')
     await form.getByRole('button', { name: 'Elf' }).click()
-    await form.getByRole('button', { name: 'Purple', exact: true }).click()
+    await form.getByRole('button', { name: 'Sugarplum', exact: true }).click()
     await form.getByRole('button', { name: 'Save team' }).click()
     await page.getByText('Team saved.', { exact: true }).waitFor()
     const call = hostCalls.findLast((c) => c.body.action === 'update-team-identity')
     check('identity save uses the host path: code header, no captain id', call.headers['x-host-code'] === HOST_CODE && !('personId' in call.body))
-    check('identity save carries the palette payload', call.body.name === 'Host Crew' && call.body.mascotKey === 'Elf' && call.body.color === '#7c3aed')
+    check('identity save carries the palette payload', call.body.name === 'Host Crew' && call.body.mascotKey === 'Elf' && call.body.color === COLORS.Sugarplum)
     await page.locator('summary', { hasText: 'Identity: Host Crew' }).waitFor()
     await measureTargets(page, `${env.tag} host`, '.team-edit .swatch, details.team-identity[open] form.identity button, details.team-identity[open] form.identity input')
     await noOverflow(page, `${env.tag} host`)
@@ -395,6 +412,7 @@ const SCENARIOS = {
       const el = document.activeElement
       return el ? (el.getAttribute('aria-label') || el.textContent || '').trim() : null
     })
+    await page.waitForTimeout(100)
     await page.getByLabel('Team name').focus()
     await page.keyboard.press('Control+A')
     await page.keyboard.type('Keyboard Crew')
@@ -407,10 +425,10 @@ const SCENARIOS = {
     await page.keyboard.press('Space')
     check('Space selects the last mascot', (await page.getByRole('button', { name: 'Nutcracker' }).getAttribute('aria-pressed')) === 'true')
     await page.keyboard.press('Tab')
-    check('Tab from the last mascot reaches the first color swatch', (await focused()) === 'Red')
+    check('Tab from the last mascot reaches the first color swatch', (await focused()) === 'Holly')
     await page.keyboard.press('Enter')
-    check('Enter selects a color', (await page.getByRole('button', { name: 'Red', exact: true }).getAttribute('aria-pressed')) === 'true')
-    for (let i = 0; i < 8; i++) await page.keyboard.press('Tab')
+    check('Enter selects a color', (await page.getByRole('button', { name: 'Holly', exact: true }).getAttribute('aria-pressed')) === 'true')
+    for (let i = 0; i < Object.keys(COLORS).length; i++) await page.keyboard.press('Tab')
     check('Tab reaches Save team', (await focused()) === 'Save team')
     const outline = await page.evaluate(() => getComputedStyle(document.activeElement).outlineWidth)
     check(`keyboard focus ring is visible (${outline})`, parseFloat(outline) >= 2)
@@ -418,7 +436,7 @@ const SCENARIOS = {
     await page.getByText('Team saved.', { exact: true }).waitFor()
     const call = hostCalls.findLast((c) => c.body.action === 'update-team-identity')
     check('keyboard save sends the captain session and the chosen values',
-      call.body.personId === CAPTAIN && call.body.color === '#e63946' && call.body.mascotKey === 'Nutcracker' && call.body.name === 'Keyboard Crew')
+      call.body.personId === CAPTAIN && call.body.color === COLORS.Holly && call.body.mascotKey === 'Nutcracker' && call.body.name === 'Keyboard Crew')
     await measureTargets(page, `${env.tag} keyboard`, 'form.identity button, form.identity input')
     await noOverflow(page, `${env.tag} keyboard`)
   },

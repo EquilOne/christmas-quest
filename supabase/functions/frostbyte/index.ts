@@ -30,6 +30,7 @@ import { computeScoreboard, rankScores } from '../_shared/scoring.ts'
 import type { BonusAwardRow, BonusRow, SubmissionRow, TaskRow, TeamRow } from '../_shared/scoring.ts'
 import { pagedAll, tableOrder } from '../_shared/paged.ts'
 import { preciseTimestamp, limitsFromRow } from '../_shared/game.ts'
+import { isTeamColor, TEAM_COLOR_NAMES } from '../_shared/team-identity.ts'
 
 const OPENROUTER_API_KEY = Deno.env.get('OPENROUTER_API_KEY') ?? ''
 const OPENROUTER_MODEL = Deno.env.get('OPENROUTER_MODEL') ?? 'google/gemini-3.8-flash'
@@ -85,18 +86,11 @@ interface Standing {
   lastActivityMin: number | null
 }
 
-const HEX_NAMES: Record<string, string> = {
-  '#e63946': 'Red',
-  '#457b9d': 'Snow',
-  '#2a9d8f': 'Green',
-  '#e9c46a': 'Gold',
-}
-
 function teamName(t: TeamRow): string {
   if (t.name) return t.name
   const c = (t.color ?? '').trim()
-  const label = HEX_NAMES[c.toLowerCase()]
-  return label ? `Team ${label}` : `Team ${c}`
+  const hex = c.toLowerCase()
+  return `Team ${isTeamColor(hex) ? TEAM_COLOR_NAMES[hex] : c}`
 }
 
 interface GameStateLite {

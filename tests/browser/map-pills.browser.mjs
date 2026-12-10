@@ -56,9 +56,9 @@ const SUPABASE_ORIGIN = 'http://127.0.0.1:46150' // baked into the fixture build
 const PERSON_ID = '33333333-3333-4333-8333-333333333333'
 const MAP_TOPIC = 'realtime:map'
 
-const RED = { id: '11111111-1111-4111-8111-111111111111', name: null, color: '#e63946', join_code: 'RED1', captain_person_id: null, created_at: '2026-12-01T00:00:00Z' }
-const SNOW = { id: '22222222-2222-4222-8222-222222222222', name: 'Snow Owls', color: '#457b9d', join_code: 'SNW1', captain_person_id: null, created_at: '2026-12-01T00:00:00Z' }
-const GREEN = { id: '44444444-4444-4444-8444-444444444444', name: null, color: '#2a9d8f', join_code: 'GRN1', captain_person_id: null, created_at: '2026-12-01T00:00:00Z' }
+const RED = { id: '11111111-1111-4111-8111-111111111111', name: null, color: '#a61b1b', join_code: 'RED1', captain_person_id: null, created_at: '2026-12-01T00:00:00Z' }
+const SNOW = { id: '22222222-2222-4222-8222-222222222222', name: 'Snow Owls', color: '#1d3a63', join_code: 'SNW1', captain_person_id: null, created_at: '2026-12-01T00:00:00Z' }
+const EGGNOG = { id: '44444444-4444-4444-8444-444444444444', name: null, color: '#e9d8a6', join_code: 'EGG1', captain_person_id: null, created_at: '2026-12-01T00:00:00Z' }
 
 const TREE = { id: 'aaaaaaaa-0000-4000-8000-000000000001', title: 'Find a tree', category: 'sightings', difficulty: 'easy', points: 10, description: '', lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' }
 const SLED = { id: 'aaaaaaaa-0000-4000-8000-000000000002', title: 'Hunt the sled', category: 'fetch', difficulty: 'medium', points: 25, description: '', lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' }
@@ -70,7 +70,7 @@ const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString()
 function buildTables() {
   return {
     people: [{ id: PERSON_ID, name: 'Fixture Player', name_key: 'fixture player', team_id: RED.id, small_team: false, created_at: '2026-12-01T00:00:00Z' }],
-    teams: [RED, SNOW, GREEN].map((t) => ({ ...t })),
+    teams: [RED, SNOW, EGGNOG].map((t) => ({ ...t })),
     tasks: [TREE, SLED, DANCE, MYSTERY].map((t) => ({ ...t })),
     categories: [
       { id: 'c-1', name: 'fetch', display_order: 1 },
@@ -82,7 +82,7 @@ function buildTables() {
       { id: 'sub-a', team_id: RED.id, task_id: TREE.id, person_id: PERSON_ID, person_name: 'Ada', status: 'approved', lat: 47.6062, lng: -122.3321, created_at: minutesAgo(40), revision: 1 },
       { id: 'sub-c', team_id: RED.id, task_id: SLED.id, person_id: PERSON_ID, person_name: 'Grace', status: 'approved', lat: 47.6062, lng: -122.3321, created_at: minutesAgo(30), revision: 1 },
       { id: 'sub-b', team_id: SNOW.id, task_id: DANCE.id, person_id: PERSON_ID, person_name: 'Linus', status: 'flagged', lat: 47.608, lng: -122.329, created_at: minutesAgo(20), revision: 2 },
-      { id: 'sub-f', team_id: GREEN.id, task_id: MYSTERY.id, person_id: PERSON_ID, person_name: 'Mabel', status: 'approved', lat: 47.604, lng: -122.336, created_at: minutesAgo(10), revision: 1 },
+      { id: 'sub-f', team_id: EGGNOG.id, task_id: MYSTERY.id, person_id: PERSON_ID, person_name: 'Mabel', status: 'approved', lat: 47.604, lng: -122.336, created_at: minutesAgo(10), revision: 1 },
       { id: 'sub-d', team_id: SNOW.id, task_id: TREE.id, person_id: PERSON_ID, person_name: 'Rita', status: 'rejected', lat: 47.61, lng: -122.34, created_at: minutesAgo(5), revision: 1 },
       { id: 'sub-e', team_id: SNOW.id, task_id: SLED.id, person_id: PERSON_ID, person_name: 'Nick', status: 'approved', lat: null, lng: null, created_at: minutesAgo(4), revision: 1 },
     ],
@@ -268,6 +268,18 @@ async function auditRender(page, width, label) {
   check(`${label}: list items do not overflow`, !overflow.list)
   const items = await page.locator('.check-in-item').count()
   check(`${label}: list lists every eligible check-in (${items})`, items === CHECK_IN_IDS.length)
+  for (const [id, initial, ink, background] of [
+    ['sub-f', 'E', 'rgb(28, 25, 23)', 'rgb(233, 216, 166)'],
+    ['sub-b', 'S', 'rgb(255, 255, 255)', 'rgb(29, 58, 99)'],
+  ]) {
+    for (const badge of [pill(page, id).locator('.map-pill-team'), listItem(page, id).locator('.ci-team')]) {
+      const actual = await badge.evaluate((el) => {
+        const style = getComputedStyle(el)
+        return { initial: el.textContent, ink: style.color, background: style.backgroundColor }
+      })
+      check(`${label}: ${id} team badge renders the intended ink`, actual.initial === initial && actual.ink === ink && actual.background === background)
+    }
+  }
   return pills
 }
 
@@ -422,8 +434,8 @@ async function runRealtime(browserType, browser) {
     check(`${label}: list drops the rejected check-in`, (await listItem(page, 'sub-b').count()) === 0)
 
     await pill(page, 'sub-f').focus()
-    tables.teams.find((t) => t.id === GREEN.id).name = 'Pine Pals'
-    pushMapChange(1, { type: 'UPDATE', table: 'teams', record: { id: GREEN.id }, old_record: { id: GREEN.id } })
+    tables.teams.find((t) => t.id === EGGNOG.id).name = 'Pine Pals'
+    pushMapChange(1, { type: 'UPDATE', table: 'teams', record: { id: EGGNOG.id }, old_record: { id: EGGNOG.id } })
     await waitUntil(page, 'pill relabels with the new team name', () =>
       document.querySelector('.map-pill[data-check-in="sub-f"]')?.getAttribute('aria-label') === 'Pine Pals: Mystery task')
     check(`${label}: focused pill keeps focus after a relabel`, await page.evaluate(() => document.activeElement?.dataset.checkIn === 'sub-f'))

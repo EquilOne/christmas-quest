@@ -98,7 +98,7 @@ const STARTED_MIN_AGO = 75
 const TEAM = {
   id: TEAM_ID,
   join_code: 'FIXT',
-  color: '#e63946',
+  color: '#a61b1b',
   name: 'Fixture Team',
   captain_person_id: null,
   created_at: '2026-12-09T00:00:00Z',
@@ -393,7 +393,7 @@ async function scenarioRestartCopy(env) {
   page.on('console', (m) => { if (m.type() === 'error') console.log('CONSOLE:', m.text()) })
   try {
     await page.getByRole('button', { name: 'Host setup' }).first().click()
-    await page.getByLabel('Host code').fill(HOST_CODE)
+    await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
     await page.getByRole('button', { name: 'Unlock' }).click()
     await page.getByRole('button', { name: /Game clock/ }).click()
     await page.getByText(/are WIPED/).waitFor()
@@ -416,7 +416,7 @@ async function scenarioClockStart(env) {
     await page.getByRole('button', { name: 'Host setup' }).first().click()
     // The host code lives in memory only: unlock through the gate so the
     // clock section renders (host-op 'ping' is mocked).
-    await page.getByLabel('Host code').fill(HOST_CODE)
+    await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
     await page.getByRole('button', { name: 'Unlock' }).click()
     await page.getByRole('button', { name: /Game clock/ }).click().catch(async (e) => {
       console.log('PAGE TEXT:', (await page.locator('body').innerText()).slice(0, 1200))

@@ -44,7 +44,10 @@ begin
   if p_mascot is null or p_mascot not in ('Santa', 'Reindeer', 'Snowman', 'Elf', 'Penguin', 'PolarBear', 'Gingerbread', 'Nutcracker') then
     raise exception 'Unknown team mascot' using errcode = '22023';
   end if;
-  if v_color is null or v_color not in ('#e63946', '#457b9d', '#2a9d8f', '#e9c46a', '#7c3aed', '#ea580c', '#db2777', '#2563eb') then
+  if v_color is null or v_color not in (
+    '#a61b1b', '#7e1f2e', '#1e4e36', '#2f6b4f', '#5e7f2e',
+    '#a67c00', '#e9d8a6', '#9cc5dc', '#1d3a63', '#5b2e7e'
+  ) then
     raise exception 'Unknown team color' using errcode = '22023';
   end if;
   update public.teams set name = v_name, mascot_key = p_mascot, color = v_color where id = p_team;

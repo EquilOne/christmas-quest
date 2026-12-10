@@ -7,12 +7,14 @@
 // Runs via scripts/run-tests.mjs (esbuild + node's built-in test runner).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import gameJson from '../config/game.json'
 import { seedGame } from '../scripts/seed-game.mjs'
+import { isTeamColor } from '../supabase/functions/_shared/team-identity.ts'
 
 const definition = {
   teams: [
-    { join_code: 'AAAA', color: '#ff0000', name: 'Red' },
-    { join_code: 'BBBB', color: '#00ff00', name: null },
+    { join_code: 'AAAA', color: '#a61b1b', name: 'Red' },
+    { join_code: 'BBBB', color: '#1e4e36', name: null },
   ],
   categories: ['sightings', 'challenges'],
   difficultyPoints: { easy: 10, medium: 25, hard: 50 },
@@ -27,6 +29,13 @@ const transportOf = (status, body) => async (path, _headers, payload) => {
   calls.push({ path, payload })
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
+
+test('configured teams have four distinct, valid palette colors', () => {
+  const colors = gameJson.teams.map((team) => team.color)
+  assert.equal(colors.length, 4)
+  assert.equal(new Set(colors).size, 4)
+  assert.ok(colors.every(isTeamColor))
+})
 
 test('seed posts the WHOLE definition to reset_game (taskTitle resolved in SQL, not here)', async () => {
   calls.length = 0

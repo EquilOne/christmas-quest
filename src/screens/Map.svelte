@@ -6,6 +6,7 @@
   import type { Supabase } from '../lib/supabase'
   import { categoryLabel } from '../lib/bonuses'
   import { categoryIcon } from '../lib/category-icons'
+  import { teamInk } from '../lib/config'
   import { fmtFeedTime } from '../lib/feed'
   import { serializeRefresh } from '../lib/refresh'
   import CloseDarkIcon from '../lib/icons/CloseDarkIcon.svelte'
@@ -546,7 +547,7 @@
             aria-current={c.id === selectedId ? 'true' : undefined}
             onclick={() => openCheckIn(c.id)}
           >
-            <span class="ci-team" style="--c:{c.teamHex}" aria-hidden="true">{c.teamInitial}</span>
+            <span class="ci-team" style="--c:{c.teamHex};--team-ink:{teamInk(c.teamHex)}" aria-hidden="true">{c.teamInitial}</span>
             <span class="ci-body">
               <span class="ci-task"><Icon /> {c.taskTitle}</span>
               <span class="ci-meta">{c.teamName} | {c.personName} | <time datetime={c.createdAt}>{fmtFeedTime(c.createdAt, now)}</time></span>
@@ -708,7 +709,7 @@
     height: 28px;
     border-radius: 50%;
     background: var(--team, #374151);
-    color: #fff;
+    color: var(--team-ink, #fff);
     border: 2px solid #fff;
     font-size: 0.85rem;
     font-weight: 800;
@@ -865,7 +866,7 @@
     height: 28px;
     border-radius: 50%;
     background: var(--c, #374151);
-    color: #fff;
+    color: var(--team-ink, #fff);
     font-size: 0.85rem;
     font-weight: 800;
   }

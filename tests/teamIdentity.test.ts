@@ -1,4 +1,4 @@
-// P-1523 team identity: the shared catalog must agree with the icon loader, SQL, and host-op palette.
+// P-1523 team identity: the shared catalog must agree with the icon loader and SQL.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -12,6 +12,7 @@ import {
   normalizeTeamName,
   validateTeamIdentity,
 } from '../supabase/functions/_shared/team-identity.ts'
+import { colorName, teamInk } from '../src/lib/config'
 
 const repoRoot = (() => {
   let dir = dirname(fileURLToPath(import.meta.url))
@@ -21,11 +22,11 @@ const repoRoot = (() => {
 
 const read = (rel: string) => readFileSync(join(repoRoot, rel), 'utf8')
 
-const valid = { name: '  Rudolph  ', mascotKey: 'Reindeer', color: '#E63946' }
+const valid = { name: '  Rudolph  ', mascotKey: 'Reindeer', color: '#A61B1B' }
 
 test('valid identity is trimmed, catalog-checked, and lowercased', () => {
   assert.deepEqual(validateTeamIdentity(valid), {
-    value: { name: 'Rudolph', mascotKey: 'Reindeer', color: '#e63946' },
+    value: { name: 'Rudolph', mascotKey: 'Reindeer', color: '#a61b1b' },
   })
 })
 
@@ -37,7 +38,7 @@ test('identity refuses names outside 1–40 code points and unknown catalog valu
   assert.equal(normalizeTeamName(undefined), null)
   assert.equal(validateTeamIdentity({ ...valid, mascotKey: 'Dragon' }).value, undefined)
   assert.equal(validateTeamIdentity({ ...valid, color: '#000000' }).value, undefined)
-  assert.equal(validateTeamIdentity({ ...valid, color: 'e63946' }).value, undefined)
+  assert.equal(validateTeamIdentity({ ...valid, color: 'a61b1b' }).value, undefined)
 })
 
 test('every catalog mascot has a light and a dark icon on disk', () => {
@@ -63,21 +64,30 @@ test('client icon glob lists exactly the catalog mascots', () => {
 
 test('SQL catalogs match the shared mascot and palette lists', () => {
   const sql = read('supabase/migrations/20261231000001_team_identity.sql')
-  const lists = [...sql.matchAll(/\(('[^)]+)\)/g)].map((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]))
+  const lists = [...sql.matchAll(/\(\s*('[^)]+)\)/g)].map((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]))
   const mascotLists = lists.filter((l) => l.includes('Santa'))
   assert.ok(mascotLists.length >= 2, 'mascot list in the column check and in update_team_identity')
   for (const list of mascotLists) assert.deepEqual([...list].sort(), [...TEAM_MASCOTS].sort())
-  const colorLists = lists.filter((l) => l.includes('#e63946'))
+  const colorLists = lists.filter((l) => l.some((value) => /^#[0-9a-f]{6}$/.test(value)))
   assert.equal(colorLists.length, 1, 'palette list in update_team_identity')
   assert.deepEqual([...colorLists[0]].sort(), [...TEAM_COLORS].sort())
 })
 
-test('host-op team palette is a subset of the identity palette, with names for each color', () => {
-  const hostOp = read('supabase/functions/host-op/index.ts')
-  const palette = hostOp.match(/const TEAM_PALETTE = \[([^\]]+)\]/)
-  assert.ok(palette, 'TEAM_PALETTE')
-  for (const hex of [...palette[1].matchAll(/'(#[0-9a-f]{6})'/g)].map((m) => m[1])) {
-    assert.ok((TEAM_COLORS as readonly string[]).includes(hex), `${hex} is an identity color`)
-  }
+test('the palette has ten distinct colors and ten distinct names', () => {
+  assert.equal(TEAM_COLORS.length, 10)
+  assert.equal(new Set(TEAM_COLORS).size, 10)
+  assert.equal(new Set(Object.values(TEAM_COLOR_NAMES)).size, 10)
   assert.deepEqual(Object.keys(TEAM_COLOR_NAMES).sort(), [...TEAM_COLORS].sort())
+})
+
+test('unnamed teams use the palette name or the original color fallback', () => {
+  assert.equal(colorName({ color: '#E9D8A6' }), 'Team Eggnog')
+  assert.equal(colorName({ color: '#123456' }), 'Team #123456')
+  assert.equal(colorName({ color: '#E9D8A6', name: 'Vixen Squad' }), 'Vixen Squad')
+})
+
+test('team ink maximizes contrast against both light and dark colors', () => {
+  assert.equal(teamInk('#E9D8A6'), '#1c1917')
+  assert.equal(teamInk('#A67C00'), '#1c1917')
+  assert.equal(teamInk('#1D3A63'), '#ffffff')
 })
