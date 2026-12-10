@@ -372,6 +372,34 @@ async function scenarioBadgesAndPenalty(env) {
       (await page.getByText(/team selfie/).count()) >= 1)
     check(`${tag}: task detail does not overflow horizontally`, await noHorizontalOverflow(page),
       await overflowReport(page))
+
+    // The start marker is drawn on the map (the return-task anchor).
+    await page.getByRole('button', { name: /Back to tasks/ }).click()
+    await page.getByRole('button', { name: 'Map' }).click()
+    await page.locator('.start-marker').waitFor()
+    check(`${tag}: the map shows the start marker`, (await page.locator('.start-marker').count()) === 1)
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioRestartCopy(env) {
+  resetFixture({ started: true })
+  gameState.ended_at = new Date().toISOString()
+  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme)
+  const tag = `${env.type}/${env.width}/${env.theme}`
+  page.on('dialog', (d) => void d.accept())
+  page.on('pageerror', (e) => console.log('PAGEERROR:', e.message))
+  page.on('console', (m) => { if (m.type() === 'error') console.log('CONSOLE:', m.text()) })
+  try {
+    await page.getByRole('button', { name: 'Host setup' }).first().click()
+    await page.getByLabel('Host code').fill(HOST_CODE)
+    await page.getByRole('button', { name: 'Unlock' }).click()
+    await page.getByRole('button', { name: /Game clock/ }).click()
+    await page.getByText(/are WIPED/).waitFor()
+    check(`${tag}: restart copy states the wipe`, (await page.getByText(/are WIPED/).count()) >= 1)
+    check(`${tag}: the restart control names the wipe`,
+      (await page.getByRole('button', { name: /Restart as a new game/ }).count()) === 1)
   } finally {
     await context.close()
   }
@@ -382,6 +410,8 @@ async function scenarioClockStart(env) {
   const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme)
   const tag = `${env.type}/${env.width}/${env.theme}`
   page.on('dialog', (d) => void d.accept())
+  page.on('pageerror', (e) => console.log('PAGEERROR:', e.message))
+  page.on('console', (m) => { if (m.type() === 'error') console.log('CONSOLE:', m.text()) })
   try {
     await page.getByRole('button', { name: 'Host setup' }).first().click()
     // The host code lives in memory only: unlock through the gate so the
@@ -390,6 +420,10 @@ async function scenarioClockStart(env) {
     await page.getByRole('button', { name: 'Unlock' }).click()
     await page.getByRole('button', { name: /Game clock/ }).click().catch(async (e) => {
       console.log('PAGE TEXT:', (await page.locator('body').innerText()).slice(0, 1200))
+      console.log('HAS WIPES NODE:', await page.getByText(/WIPES/).count())
+      const html = await page.locator('section.host-panel').innerHTML()
+      console.log('HAS RESTART BTN:', html.includes('Restart as a new game'), 'HAS WIPES:', html.includes('WIPES'), 'LEN:', html.length)
+      console.log('ERROR BOXES:', await page.locator('.error-box').count(), JSON.stringify(await page.locator('.error-box').allInnerTexts()))
       throw e
     })
 
@@ -434,6 +468,7 @@ for (const env of envs) {
   try {
     await scenarioBadgesAndPenalty(env)
     await scenarioClockStart(env)
+    await scenarioRestartCopy(env)
   } finally {
     await env.browser.close()
   }

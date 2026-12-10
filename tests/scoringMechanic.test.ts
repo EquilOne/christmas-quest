@@ -4,7 +4,12 @@
 // the approved return). Run via scripts/run-tests.mjs.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decayedPoints, teamLatePenalty, DEFAULT_LIMITS } from '../src/lib/game'
+import {
+  decayedPoints,
+  teamLatePenalty,
+  limitsFromRow,
+  DEFAULT_LIMITS,
+} from '../src/lib/game'
 import { computeScoreboard, firstMoverPoints } from '../src/lib/scoring'
 import type { TaskRow, TeamRow, SubmissionRow } from '../src/lib/scoring'
 
@@ -133,6 +138,31 @@ test('first-mover award is 20% of the task points, rounded', () => {
   assert.equal(firstMoverPoints(0), 0)
 })
 
+// --- Settings from a game_state row (Frostbyte parity) ----------------------
+
+test('limitsFromRow: a 0 maxPenalty stays 0 (it disables the penalty)', () => {
+  const limits = limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90, max_penalty: 0 })
+  assert.deepEqual(limits, { soft: 60, hard: 90, maxPenalty: 0 })
+  assert.equal(teamLatePenalty(120, limits), 0)
+})
+
+test('limitsFromRow: 50 and a missing/null penalty both read as the default', () => {
+  assert.equal(limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90, max_penalty: 50 }).maxPenalty, 50)
+  assert.equal(limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90 }).maxPenalty, 50)
+  assert.equal(limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90, max_penalty: null }).maxPenalty, 50)
+})
+
+test('limitsFromRow: invalid values fall back to the whole default set', () => {
+  assert.deepEqual(
+    limitsFromRow({ soft_limit_minutes: 90, hard_limit_minutes: 60, max_penalty: 50 }),
+    DEFAULT_LIMITS,
+  )
+  assert.deepEqual(
+    limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90, max_penalty: 1001 }),
+    DEFAULT_LIMITS,
+  )
+})
+
 // --- Scoreboard wiring ------------------------------------------------------
 
 const scoresFor = (
@@ -194,12 +224,14 @@ test('scoreboard: a flagged return does not stop the penalty (approved only)', (
 
 test('scoreboard: the penalty freezes at ended_at', () => {
   const tasks = [task('t1', 10), task('ret', 10, { is_return: true })]
+  // Ended at 75 (15 min late → 13); evaluated at 300. With the clamp removed
+  // this would read 50, so 13 proves the freeze.
   const scores = scoresFor(tasks, [], {
     now: START + 300 * MIN,
-    endedAt: START + 90 * MIN,
+    endedAt: START + 75 * MIN,
   })
   const a = scores.find((s) => s.teamId === 'a')!
-  assert.equal(a.latePenalty, 50)
+  assert.equal(a.latePenalty, 13)
 })
 
 test('scoreboard: first-mover goes to the first APPROVED submission only', () => {
@@ -223,6 +255,28 @@ test('scoreboard: no return task means no penalty', () => {
   })
   const a = scores.find((s) => s.teamId === 'a')!
   assert.equal(a.latePenalty, 0)
+})
+
+test('scoreboard: no first-mover award when the first submission is worth 0', () => {
+  // Approved at minute 90 (hard stop): the decayed value is 0, so it cannot
+  // win the first-mover award even though it is the first approved.
+  const tasks = [task('t1', 50, { first_team: true })]
+  const submissions = [submission('s1', 't1', 'a', 90)]
+  const scores = scoresFor(tasks, submissions, { now: START + 91 * MIN })
+  const a = scores.find((s) => s.teamId === 'a')!
+  assert.equal(a.bonusLines.filter((l) => l.source === 'first_mover').length, 0)
+  // At the hard stop the submission earns nothing at all (no task line).
+  assert.equal(a.base, 0)
+  assert.equal(a.taskLines.length, 0)
+})
+
+test('scoreboard: first-mover still awards a partially decayed submission', () => {
+  const tasks = [task('t1', 50, { first_team: true })]
+  const submissions = [submission('s1', 't1', 'a', 89)]
+  const scores = scoresFor(tasks, submissions, { now: START + 90 * MIN })
+  const a = scores.find((s) => s.teamId === 'a')!
+  assert.equal(a.bonusLines.filter((l) => l.source === 'first_mover').length, 1)
+  assert.ok(a.taskLines[0].points > 0)
 })
 
 test('scoreboard: no first-mover award when the toggle is off', () => {
