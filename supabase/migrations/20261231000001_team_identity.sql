@@ -117,4 +117,9 @@ grant execute on function
   public.pickup_free_agent(uuid, uuid, uuid)
   to service_role;
 
-alter publication supabase_realtime add table public.teams;
+do $$
+begin
+  alter publication supabase_realtime add table public.teams;
+exception
+  when duplicate_object then null;
+end $$;
