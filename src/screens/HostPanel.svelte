@@ -29,6 +29,8 @@
   import MedalLightIcon from '../lib/icons/MedalLightIcon.svelte'
   import RosterDarkIcon from '../lib/icons/RosterDarkIcon.svelte'
   import RosterLightIcon from '../lib/icons/RosterLightIcon.svelte'
+  import ElfDarkIcon from '../lib/icons/ElfDarkIcon.svelte'
+  import ElfLightIcon from '../lib/icons/ElfLightIcon.svelte'
   import StarDarkIcon from '../lib/icons/StarDarkIcon.svelte'
   import StarLightIcon from '../lib/icons/StarLightIcon.svelte'
   import TasksDarkIcon from '../lib/icons/TasksDarkIcon.svelte'
@@ -43,6 +45,7 @@
   import TasksSection from './host/TasksSection.svelte'
   import BonusesSection from './host/BonusesSection.svelte'
   import CaptainSection from './host/CaptainSection.svelte'
+  import OnboardingSection from './host/OnboardingSection.svelte'
 
   let {
     supabase,
@@ -211,7 +214,7 @@
   // Nested menu (issue #7): the panel is a list of sections; each drills into
   // a focused sub-screen with its own header and back control.
   // -------------------------------------------------------------------------
-  type SectionId = 'clock' | 'flagged' | 'teams' | 'roster' | 'tasks' | 'bonuses' | 'bugs' | 'captain'
+  type SectionId = 'clock' | 'flagged' | 'teams' | 'roster' | 'onboarding' | 'tasks' | 'bonuses' | 'bugs' | 'captain'
 
   interface MenuEntry {
     id: SectionId
@@ -228,6 +231,7 @@
   const LockWithKeyIcon = $derived(darkScheme.current ? LockWithKeyDarkIcon : LockWithKeyLightIcon)
   const MedalIcon = $derived(darkScheme.current ? MedalDarkIcon : MedalLightIcon)
   const RosterIcon = $derived(darkScheme.current ? RosterDarkIcon : RosterLightIcon)
+  const ElfIcon = $derived(darkScheme.current ? ElfDarkIcon : ElfLightIcon)
   const StarIcon = $derived(darkScheme.current ? StarDarkIcon : StarLightIcon)
 
   const clockChip = $derived(
@@ -240,6 +244,7 @@
       { id: 'flagged', icon: FlaggedIcon, title: 'Flagged for review', blurb: 'Approve or reject flagged submissions', ...(flaggedCount > 0 ? { chip: `${flaggedCount} flagged` } : {}) },
       { id: 'teams', icon: MedalIcon, title: 'Teams & captains', blurb: 'Teams and captains' },
       { id: 'roster', icon: RosterIcon, title: 'Roster', blurb: 'Join names' },
+      { id: 'onboarding', icon: ElfIcon, title: 'Trivia & captains', blurb: 'Open trivia, offers, pool, small-team flags' },
       { id: 'tasks', icon: darkScheme.current ? TasksDarkIcon : TasksLightIcon, title: 'Tasks & categories', blurb: 'Task list, points, and categories' },
       { id: 'bonuses', icon: StarIcon, title: 'Bonuses & awards', blurb: 'Add bonuses, voting, and awards' },
       { id: 'bugs', icon: '🐞', title: 'Bug reports', blurb: 'Player-submitted bug reports' },
@@ -363,6 +368,8 @@
     <TeamsSection {supabase} {teams} {people} {...sectionProps} />
   {:else if section === 'roster'}
     <RosterSection {supabase} {people} reloadSetup={loadSetup} {...sectionProps} />
+  {:else if section === 'onboarding'}
+    <OnboardingSection {supabase} {teams} {people} {...sectionProps} />
   {:else if section === 'tasks'}
     <TasksSection {supabase} {tasks} {categories} reloadSetup={loadSetup} {...sectionProps} />
   {:else if section === 'bonuses'}

@@ -138,6 +138,13 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     }
     return json([])
   }
+  if (url.pathname === '/rest/v1/people' && req.method === 'PATCH') {
+    const patch = req.body ? await req.json() : {}
+    record('people.update', patch)
+    // A "missing" person id exercises the empty-update → 404 path.
+    if (url.searchParams.get('id') === 'eq.00000000-0000-0000-0000-000000000000') return json([])
+    return json([{ id: UUID, small_team: patch.small_team === true }])
+  }
   return json({ message: `unexpected mock path ${url.pathname}` }, 500)
 })
 
@@ -531,6 +538,45 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     eq(body.status, 'restarted')
     eq(captured.length, 1)
     eq(captured[0].kind, 'restart_captains')
+  })
+
+  await t.step('set-small-team: host-gated people.small_team flip', async () => {
+    // No host code → 401 like every other host action.
+    const denied = await post(JSON.stringify({ action: 'set-small-team', personId: UUID, small: true }))
+    eq(denied.status, 401)
+
+    // Validation before any write.
+    const badId = await post(
+      JSON.stringify({ action: 'set-small-team', personId: 'nope', small: true }),
+      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
+    )
+    eq(badId.status, 400)
+    const badFlag = await post(
+      JSON.stringify({ action: 'set-small-team', personId: UUID, small: 'yes' }),
+      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
+    )
+    eq(badFlag.status, 400)
+
+    captured.length = 0
+    const happy = await post(
+      JSON.stringify({ action: 'set-small-team', personId: UUID, small: true }),
+      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
+    )
+    eq(happy.status, 200)
+    eq(happy.body.action, 'set-small-team')
+    eq(happy.body.personId, UUID)
+    eq(happy.body.smallTeam, true)
+    eq(captured.length, 1)
+    eq(captured[0].kind, 'people.update')
+    deq(captured[0].body, { small_team: true })
+
+    // Unknown person: the update matches nothing → 404, never a silent 200.
+    const missing = await post(
+      JSON.stringify({ action: 'set-small-team', personId: '00000000-0000-0000-0000-000000000000', small: false }),
+      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
+    )
+    eq(missing.status, 404)
+    eq(missing.body.error, 'Person not found')
   })
 
   await t.step('team mutations lock during offers/draft; force clears the chain first', async () => {

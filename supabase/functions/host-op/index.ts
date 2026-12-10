@@ -1228,6 +1228,30 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: body.action, ...(data as object) })
       }
 
+      // -------------------------------------------------------------
+      // P-1520: the small-team flag shapes the draft's team-size math
+      // (4-max vs 5-max). Host-only flip of people.small_team for one
+      // person — safe any time, it constrains the draft, not live scoring.
+      // -------------------------------------------------------------
+      case 'set-small-team': {
+        const { personId, small } = body as { personId?: unknown; small?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (typeof small !== 'boolean') return fail('small must be a boolean')
+        const { data, error } = await admin
+          .from('people')
+          .update({ small_team: small })
+          .eq('id', personId)
+          .select('id, small_team')
+        if (error) return fail(error.message, 400)
+        if (!data?.length) return fail('Person not found', 404)
+        return json({
+          ok: true,
+          action: 'set-small-team',
+          personId,
+          smallTeam: (data[0] as { small_team: boolean }).small_team,
+        })
+      }
+
       default:
         return fail(`Unknown action: ${String(body.action)}`)
     }
