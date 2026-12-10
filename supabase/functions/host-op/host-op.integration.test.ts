@@ -40,6 +40,10 @@ let clockResetError: { message: string; code: string } | null = null
 // Same pattern for the P-1519 trivia/offer RPCs (P17TC → 409 mapping).
 let triviaError: { message: string; code: string } | null = null
 
+// The onboarding phase the mock's get_onboarding_state reports (drives the
+// team-mutation guard tests).
+let onboardingPhase = 'idle'
+
 function json(v: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } })
 }
@@ -76,7 +80,28 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/rpc/submit_trivia') {
     record('submit_trivia', req.body ? await req.json() : null)
     if (triviaError) return json(triviaError, 400)
-    return json({ score: 1, elapsedMs: 42000, submittedAt: '2026-12-24T12:00:00Z', duplicate: false })
+    return json({ status: 'submitted', submittedAt: '2026-12-24T12:00:00Z' })
+  }
+  if (url.pathname === '/rest/v1/rpc/get_onboarding_state') {
+    record('get_onboarding_state', null)
+    return json({
+      cycle: 1, phase: onboardingPhase, version: 1, teamCount: 4, currentPickIndex: 0,
+      serverTime: '2026-12-24T12:00:00Z', attempt: null, offer: null, candidatesExhausted: false,
+    })
+  }
+  if (url.pathname === '/rest/v1/rpc/clear_onboarding_for_team_change') {
+    record('clear_onboarding_for_team_change', null)
+    return json({ cleared: true })
+  }
+  if (url.pathname === '/rest/v1/rpc/restart_captains') {
+    record('restart_captains', null)
+    if (triviaError) return json(triviaError, 400)
+    return json({ status: 'restarted', cycle: 1, phase: 'idle', teamCount: 4 })
+  }
+  if (url.pathname === '/rest/v1/rpc/start_trivia') {
+    record('start_trivia', null)
+    if (triviaError) return json(triviaError, 400)
+    return json({ status: 'created', cycle: 1, phase: 'idle', teamCount: 4 })
   }
   if (url.pathname === '/rest/v1/rpc/respond_captain_offer') {
     record('respond_captain_offer', req.body ? await req.json() : null)
@@ -106,7 +131,14 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     if (prefer.includes('count=exact')) return new Response(null, { headers: { 'content-range': '*/0' } })
     return json([])
   }
-  if (url.pathname === '/rest/v1/teams') return json([])
+  if (url.pathname === '/rest/v1/teams') {
+    const accept = req.headers.get('accept') ?? ''
+    if (req.method === 'POST') {
+      const row = { id: UUID, join_code: 'NEWA' }
+      return accept.includes('vnd.pgrst.object') ? json(row) : json([row])
+    }
+    return json([])
+  }
   return json({ message: `unexpected mock path ${url.pathname}` }, 500)
 })
 
@@ -361,7 +393,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     eq(captured.length, 0)
   })
 
-  await t.step('submit-trivia: answers must be an object; passthrough to submit_trivia', async () => {
+  await t.step('submit-trivia: answers must be an object; opaque status response', async () => {
     captured.length = 0
     const bad = await post(JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: [1] }))
     eq(bad.status, 400)
@@ -371,7 +403,9 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     )
     eq(status, 200)
     eq(body.ok, true)
-    eq(body.score, 1)
+    eq(body.status, 'submitted')
+    eq(body.submittedAt, '2026-12-24T12:00:00Z')
+    eq(body.score, undefined, 'submit must not leak a score')
     eq(captured.length, 1)
     eq(captured[0].kind, 'submit_trivia')
     deq(captured[0].body, { p_person: UUID, p_answers: { q1: 'Alpha' } })
@@ -463,6 +497,63 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     } finally {
       triviaError = null
     }
+  })
+
+  await t.step('restart-captains: host-gated recovery action', async () => {
+    const denied = await post(JSON.stringify({ action: 'restart-captains' }))
+    eq(denied.status, 401)
+    captured.length = 0
+    const { status, body } = await post(JSON.stringify({ action: 'restart-captains' }), {
+      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
+    })
+    eq(status, 200)
+    eq(body.status, 'restarted')
+    eq(captured.length, 1)
+    eq(captured[0].kind, 'restart_captains')
+  })
+
+  await t.step('team mutations lock during offers/draft; force clears the chain first', async () => {
+    // Idle: create-team runs its pre-flight (get_onboarding_state) and inserts.
+    captured.length = 0
+    const happy = await post(
+      JSON.stringify({ action: 'create-team', color: '#123123' }),
+      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
+    )
+    eq(happy.status, 200)
+    eq(happy.body.joinCode, 'NEWA')
+    ok(captured.some((c) => c.kind === 'get_onboarding_state'))
+
+    // Offers phase, no force: clean 409 BEFORE any teams write.
+    onboardingPhase = 'offers'
+    captured.length = 0
+    const locked = await post(
+      JSON.stringify({ action: 'create-team', color: '#123123' }),
+      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
+    )
+    eq(locked.status, 409)
+    ok(String(locked.body.error).includes('Teams are locked'))
+    ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+
+    // force=true: the clear RPC runs first, then the mutation proceeds.
+    const forced = await post(
+      JSON.stringify({ action: 'create-team', color: '#123123', force: true }),
+      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
+    )
+    eq(forced.status, 200)
+    ok(captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+
+    // The same guard covers delete-team and set-team-count.
+    const lockedDelete = await post(
+      JSON.stringify({ action: 'delete-team', teamId: UUID }),
+      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
+    )
+    eq(lockedDelete.status, 409)
+    const lockedCount = await post(
+      JSON.stringify({ action: 'set-team-count', count: 3 }),
+      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
+    )
+    eq(lockedCount.status, 409)
+    onboardingPhase = 'idle'
   })
 })
 

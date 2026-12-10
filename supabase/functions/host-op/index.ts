@@ -242,6 +242,25 @@ async function clearHostFailures(admin: SupabaseClient, key: string): Promise<vo
   if (error) throw new Error(error.message)
 }
 
+// P-1519: team inserts/deletes are refused by the SQL guard while the
+// onboarding phase is 'offers' or 'draft' (the captainless-team count drives
+// the offer chain). This pre-flight surfaces a clean 409 and runs the
+// documented force path: force=true first clears the onboarding chain
+// (captains/seats/offers/draft; questions kept) via the SQL function, then
+// the mutation proceeds and the host reopens the round with start-trivia.
+async function teamChangeGuard(admin: SupabaseClient, force: boolean): Promise<Response | null> {
+  const { data, error } = await admin.rpc('get_onboarding_state')
+  if (error) return fail(error.message, 400)
+  const phase = (data as { phase?: string })?.phase
+  if (phase !== 'offers' && phase !== 'draft') return null
+  if (!force) {
+    return fail('Teams are locked while captain offers or the draft are running — use restart-captains or force', 409)
+  }
+  const { error: clearError } = await admin.rpc('clear_onboarding_for_team_change')
+  if (clearError) return fail(clearError.message, 409)
+  return null
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (req.method !== 'POST') return fail('POST only', 405)
@@ -739,11 +758,17 @@ Deno.serve(async (req) => {
       // Setup actions (P-1452). Host code required.
       // ---------------------------------------------------------------
       case 'create-team': {
-        const { color, name } = body as { color?: unknown; name?: unknown }
+        const { color, name, force } = body as {
+          color?: unknown
+          name?: unknown
+          force?: unknown
+        }
         if (!isHexColor(color)) return fail('color must be a hex value like #e63946')
         if (name != null && name !== '' && !isStr(name, 1, 40)) {
           return fail('name must be 1–40 characters')
         }
+        const guard = await teamChangeGuard(admin, force === true)
+        if (guard) return guard
         const joinCode = await generateJoinCode(admin)
         const { data, error } = await admin
           .from('teams')
@@ -754,7 +779,10 @@ Deno.serve(async (req) => {
           })
           .select('id, join_code')
           .single()
-        if (error) return fail(error.message, 400)
+        if (error) {
+          if (error.code === 'P17TC') return fail(error.message, 409)
+          return fail(error.message, 400)
+        }
         return json({ ok: true, action: 'create-team', teamId: data!.id, joinCode: data!.join_code })
       }
 
@@ -792,8 +820,10 @@ Deno.serve(async (req) => {
       }
 
       case 'delete-team': {
-        const { teamId } = body as { teamId?: unknown }
+        const { teamId, force } = body as { teamId?: unknown; force?: unknown }
         if (!isUuid(teamId)) return fail('teamId must be a uuid')
+        const guard = await teamChangeGuard(admin, force === true)
+        if (guard) return guard
         const { data: team, error: fetchError } = await admin
           .from('teams')
           .select('id, join_code')
@@ -804,16 +834,21 @@ Deno.serve(async (req) => {
         const blocked = await teamRemovalBlocker(admin, [team])
         if (blocked) return fail(blocked, 409)
         const { error: deleteError } = await admin.from('teams').delete().eq('id', teamId!)
-        if (deleteError) return fail(deleteError.message, 400)
+        if (deleteError) {
+          if (deleteError.code === 'P17TC') return fail(deleteError.message, 409)
+          return fail(deleteError.message, 400)
+        }
         return json({ ok: true, action: 'delete-team', teamId })
       }
 
       case 'set-team-count': {
-        const { count } = body as { count?: unknown }
+        const { count, force } = body as { count?: unknown; force?: unknown }
         if (!isInt(count, 1) || (count as number) > MAX_TEAMS) {
           return fail(`count must be an integer between 1 and ${MAX_TEAMS}`)
         }
         const target = count as number
+        const guard = await teamChangeGuard(admin, force === true)
+        if (guard) return guard
         // Newest-first: shrinking drops the most recently added teams, so
         // seeded/renamed teams survive auto-resizing. Seeded teams share one
         // created_at; the join_code tie-break keeps the order deterministic.
@@ -1217,7 +1252,7 @@ Deno.serve(async (req) => {
         const { personId, answers } = body as { personId?: unknown; answers?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
         if (typeof answers !== 'object' || answers === null || Array.isArray(answers)) {
-          return fail('answers must be an object of question id → option text')
+          return fail('answers must be an object of question id → option value')
         }
         if (!(await consumeLimit(admin, 'submit-trivia', 30, 60))) {
           return fail('Too many submissions — try again in a minute.', 429)
@@ -1249,6 +1284,15 @@ Deno.serve(async (req) => {
         const { data, error } = await admin.rpc('start_trivia')
         if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
         return json({ ok: true, action: 'start-trivia', ...(data as object) })
+      }
+
+      // Recovery: candidatesExhausted in the onboarding state (fewer ranked
+      // players than captainless teams) or a botched draft — clears seats,
+      // offers, and attempts (questions kept) and reopens trivia.
+      case 'restart-captains': {
+        const { data, error } = await admin.rpc('restart_captains')
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'restart-captains', ...(data as object) })
       }
 
       case 'close-trivia': {

@@ -24,9 +24,23 @@
 -- realtime publication, never returned by any function.
 --
 -- Cycle model: one trivia round per seed. reset_trivia() seeds exactly 8
--- questions (cycle 1) and wipes the whole onboarding chain; start_trivia()
--- refuses a second cycle — re-running onboarding means re-seeding
--- (seed = reset). The cycle column keeps attempts/offers scoped per round.
+-- questions (cycle 1), clears the whole onboarding chain INCLUDING seats
+-- (captains → null, people back to the pool), and refuses a partial payload;
+-- start_trivia() refuses a second cycle — re-running onboarding means
+-- re-seeding (seed = reset). The cycle column keeps attempts/offers scoped
+-- per round.
+--
+-- LOCK ORDER (every writer, no exceptions): game_state → draft_state →
+-- trivia_attempts → captain_offers → teams → people. Resets take game_state
+-- first (or truncate draft_state first when they don't need it); onboarding
+-- functions follow the chain above — reset-vs-poll contention BLOCKS, it
+-- never deadlocks (regression-tested in tests/trivia.sql).
+--
+-- Team changes (insert/delete) are REFUSED while the phase is 'offers' or
+-- 'draft' (guard_teams_onboarding). The sanctioned ways out: host action
+-- `restart-captains` (clear the chain, reopen trivia) or a team-mutating
+-- host action with force=true, which runs clear_onboarding_for_team_change
+-- first — the same clear reset_trivia performs, keeping questions.
 
 -- ---------------------------------------------------------------------------
 -- (a) Tables.
@@ -134,7 +148,8 @@ language plpgsql
 set search_path = ''
 as $$
 declare
-  opt text;
+  opt jsonb;
+  opt_text text;
   seen text[] := '{}';
 begin
   if char_length(new.prompt) not between 1 and 200 then
@@ -145,16 +160,22 @@ begin
   end if;
   if jsonb_typeof(new.options) is distinct from 'array'
     or jsonb_array_length(new.options) not between 2 and 6 then
-    raise exception 'Question options must be an array of 2–6 strings';
+    raise exception 'Question options must be an array of 2–6 strings or numbers';
   end if;
-  for opt in select o from jsonb_array_elements_text(new.options) as t(o) loop
-    if opt is null or char_length(opt) not between 1 and 80 then
-      raise exception 'Each option must be 1–80 characters';
+  -- Options are strings or numbers; comparison happens on their text form,
+  -- so a number and its string twin count as the same option.
+  for opt in select o from jsonb_array_elements(new.options) as t(o) loop
+    if jsonb_typeof(opt) not in ('string', 'number') then
+      raise exception 'Each option must be a string or number (1–120 characters)';
     end if;
-    if opt = any(seen) then
+    opt_text := opt #>> '{}';
+    if char_length(opt_text) not between 1 and 120 then
+      raise exception 'Each option must be 1–120 characters';
+    end if;
+    if opt_text = any(seen) then
       raise exception 'Options must not repeat';
     end if;
-    seen := seen || opt;
+    seen := seen || opt_text;
   end loop;
   return new;
 end;
@@ -262,6 +283,7 @@ declare
   next_rank int;
   expired int := 0;
   offered int := 0;
+  ts timestamptz;
 begin
   select * into ds from public.draft_state order by cycle desc limit 1 for update;
   if not found or ds.phase is distinct from 'offers' then
@@ -269,12 +291,17 @@ begin
       'captainless', 0, 'phase', coalesce(ds.phase, 'none'), 'candidatesExhausted', false);
   end if;
 
-  -- Expire overdue pendings and log each as a system auto-skip. The seq
-  -- subquery reads the pre-statement max, so the window numbers cleanly.
+  -- Wall-clock AFTER the lock: transaction-start now() would shrink every
+  -- 30-second offer window by however long this txn waited on the lock.
+  ts := clock_timestamp();
+
+  -- Expire overdue pendings (inclusive: at expires_at the offer is gone) and
+  -- log each as a system auto-skip. The seq subquery reads the pre-statement
+  -- max, so the window numbers cleanly.
   with gone as (
     update public.captain_offers
       set status = 'expired'
-      where cycle = ds.cycle and status = 'pending' and expires_at < now()
+      where cycle = ds.cycle and status = 'pending' and expires_at <= ts
       returning person_id
   )
   insert into public.draft_log (cycle, seq, team_id, person_id, action, actor)
@@ -303,7 +330,7 @@ begin
       limit 1;
     exit when next_person is null;
     insert into public.captain_offers (cycle, person_id, rank, status, offered_at, expires_at)
-      values (ds.cycle, next_person, next_rank, 'pending', now(), now() + interval '30 seconds');
+      values (ds.cycle, next_person, next_rank, 'pending', ts, ts + interval '30 seconds');
     offered := offered + 1;
   end loop;
 
@@ -344,11 +371,18 @@ begin
 end;
 $$;
 
--- Transactional accept/pass. Accept seats the captain on the lowest-seated
+-- Transactional accept/pass. The expiry-advance runs FIRST and, because the
+-- whole chain is one transaction and state conflicts RETURN instead of raise,
+-- an expired response PERSISTS the expiry and the next candidate's offer
+-- (nothing rolls back). Accept seats the captain on the lowest-seated
 -- captainless team (created_at, id order) — concurrent accepts serialize on
 -- the draft_state lock. The last acceptance materializes draft_order in
 -- captain-rank order and advances the phase to 'draft'. Pass rolls to the
 -- next ranked candidate immediately.
+--
+-- Status contract (never raises for onboarding state): none (no offer row),
+-- expired (window passed — inclusive boundary), accepted, passed, full
+-- (accept raced the last empty team away). Validation errors still raise.
 create function public.respond_captain_offer(p_person uuid, p_accept boolean)
 returns jsonb
 language plpgsql
@@ -367,23 +401,37 @@ begin
   perform public.advance_offers();
   select * into ds from public.draft_state order by cycle desc limit 1 for update;
   if not found then
-    raise exception 'No trivia round is running' using errcode = 'P17TC';
+    return jsonb_build_object('status', 'none');
   end if;
   select * into offer from public.captain_offers
     where cycle = ds.cycle and person_id = p_person for update;
   if not found then
-    raise exception 'No captain offer for that person' using errcode = 'P17TC';
+    return jsonb_build_object('status', 'none');
   end if;
   if offer.status = 'accepted' then
     return jsonb_build_object('status', 'accepted', 'teamId', offer.team_id, 'phase', ds.phase);
   end if;
+  if offer.status = 'passed' then
+    return jsonb_build_object('status', 'passed');
+  end if;
   if offer.status is distinct from 'pending' then
-    raise exception 'That captain offer is no longer open (%)', offer.status
-      using errcode = 'P17TC';
+    return jsonb_build_object('status', offer.status);
+  end if;
+  -- Inclusive expiry boundary: an accept landing exactly at expires_at is
+  -- deterministically an expiry, never a last-instant accept.
+  if clock_timestamp() >= offer.expires_at then
+    update public.captain_offers set status = 'expired'
+      where cycle = ds.cycle and person_id = p_person;
+    insert into public.draft_log (cycle, seq, team_id, person_id, action, actor)
+      values (ds.cycle,
+        (select coalesce(max(l.seq), 0) from public.draft_log l where l.cycle = ds.cycle) + 1,
+        null, p_person, 'auto', 'expired');
+    perform public.advance_offers();
+    return jsonb_build_object('status', 'expired');
   end if;
   select * into who from public.people where id = p_person;
   if not found then
-    raise exception 'Person not found';
+    return jsonb_build_object('status', 'none');
   end if;
 
   if p_accept then
@@ -393,7 +441,7 @@ begin
       limit 1
       for update;
     if v_team_id is null then
-      raise exception 'All teams already have captains' using errcode = 'P17TC';
+      return jsonb_build_object('status', 'full');
     end if;
     update public.captain_offers set status = 'accepted', team_id = v_team_id
       where cycle = ds.cycle and person_id = p_person;
@@ -439,11 +487,17 @@ security definer
 set search_path = ''
 as $$
 declare
+  ds public.draft_state;
+  v_cycle int;
   team_count int;
 begin
-  if exists (select 1 from public.draft_state) then
-    raise exception 'Trivia already started — re-seed the trivia questions to run it again'
-      using errcode = 'P17TC';
+  -- Idempotent under concurrency: two simultaneous starts serialize on the
+  -- row (or the unique index), and the loser reports the standing round
+  -- instead of a raw unique violation.
+  select * into ds from public.draft_state order by cycle desc limit 1 for update;
+  if found then
+    return jsonb_build_object('status', 'already_started', 'cycle', ds.cycle,
+      'phase', ds.phase, 'teamCount', ds.team_count);
   end if;
   if not exists (select 1 from public.trivia_questions where cycle = 1 and active) then
     raise exception 'No trivia questions — run the trivia seed first';
@@ -453,13 +507,25 @@ begin
     raise exception 'Create the teams before starting trivia';
   end if;
   insert into public.draft_state (cycle, phase, team_count, current_pick_index)
-    values (1, 'idle', team_count, 0);
-  return jsonb_build_object('cycle', 1, 'phase', 'idle', 'teamCount', team_count);
+    values (1, 'idle', team_count, 0)
+    on conflict (cycle) do nothing
+    returning cycle into v_cycle;
+  if v_cycle is null then
+    select * into ds from public.draft_state order by cycle desc limit 1;
+    return jsonb_build_object('status', 'already_started', 'cycle', ds.cycle,
+      'phase', ds.phase, 'teamCount', ds.team_count);
+  end if;
+  return jsonb_build_object('status', 'created', 'cycle', 1, 'phase', 'idle',
+    'teamCount', team_count);
 end;
 $$;
 
 -- Idempotent attempt start: records started_at exactly once, on the first
--- question fetch. Server clock only — the client never supplies times.
+-- question fetch. The phase row is locked FOR SHARE and re-checked before
+-- the insert, so a fetch racing the close can never create a post-close
+-- (unranked) attempt, and a submit can never observe a half-created attempt
+-- (attempt creation and submission serialize on draft_state). Wall-clock
+-- started_at — transaction-start now() would distort elapsed_ms.
 create function public.start_trivia_attempt(p_person uuid)
 returns jsonb
 language plpgsql
@@ -470,7 +536,7 @@ declare
   ds public.draft_state;
   a public.trivia_attempts;
 begin
-  select * into ds from public.draft_state order by cycle desc limit 1;
+  select * into ds from public.draft_state order by cycle desc limit 1 for share;
   if not found then
     raise exception 'Trivia has not started yet' using errcode = 'P17TC';
   end if;
@@ -481,11 +547,11 @@ begin
     raise exception 'Person not found';
   end if;
   insert into public.trivia_attempts (cycle, person_id, started_at)
-    values (ds.cycle, p_person, now())
+    values (ds.cycle, p_person, clock_timestamp())
     on conflict (cycle, person_id) do nothing;
   select * into a from public.trivia_attempts where cycle = ds.cycle and person_id = p_person;
   return jsonb_build_object('cycle', ds.cycle, 'startedAt', a.started_at,
-    'submitted', a.submitted_at is not null, 'score', a.score);
+    'submitted', a.submitted_at is not null);
 end;
 $$;
 
@@ -499,30 +565,30 @@ security definer
 set search_path = ''
 as $$
 declare
-  ds public.draft_state;
+  v_cycle int;
   attempt jsonb;
 begin
-  select * into ds from public.draft_state order by cycle desc limit 1;
-  if not found then
-    raise exception 'Trivia has not started yet' using errcode = 'P17TC';
-  end if;
   attempt := public.start_trivia_attempt(p_person);
+  v_cycle := (attempt->>'cycle')::int;
   if (attempt->>'submitted')::boolean then
     raise exception 'Trivia already submitted — one attempt per person' using errcode = 'P17TC';
   end if;
-  return jsonb_build_object('cycle', ds.cycle, 'questions', coalesce((
+  return jsonb_build_object('cycle', v_cycle, 'questions', coalesce((
     select jsonb_agg(jsonb_build_object(
         'id', q.id, 'ordinal', q.ordinal, 'prompt', q.prompt, 'options', q.options)
       order by q.ordinal)
     from public.trivia_questions q
-    where q.cycle = ds.cycle and q.active), '[]'::jsonb));
+    where q.cycle = v_cycle and q.active), '[]'::jsonb));
 end;
 $$;
 
 -- One attempt per person per cycle: score is computed INSIDE SQL against
--- the private key, timestamps are server-side, and identical retries are
--- idempotent while changed answers are refused. No per-question feedback —
--- the aggregate score only, and ranks exist only after close_trivia.
+-- the private key, timestamps are server wall-clock. The response is
+-- deliberately opaque — {status:'submitted', submittedAt} — a one-answer
+-- submission must never reveal correctness: scores surface only through
+-- get_onboarding_state once the host closes the round. An existing identical
+-- submission is recognized BEFORE any phase rejection (identical retries
+-- stay idempotent after close; changed answers are refused always).
 create function public.submit_trivia(p_person uuid, p_answers jsonb)
 returns jsonb
 language plpgsql
@@ -538,29 +604,31 @@ declare
   v jsonb;
   v_score int;
   elapsed bigint;
+  v_submitted_at timestamptz;
 begin
   select * into ds from public.draft_state order by cycle desc limit 1 for update;
   if not found then
     raise exception 'Trivia has not started yet' using errcode = 'P17TC';
-  end if;
-  if ds.phase is distinct from 'idle' then
-    raise exception 'Trivia is closed (phase: %)', ds.phase using errcode = 'P17TC';
   end if;
   select * into a from public.trivia_attempts
     where cycle = ds.cycle and person_id = p_person for update;
   if not found then
     raise exception 'Fetch the questions before submitting' using errcode = 'P17TC';
   end if;
-  if jsonb_typeof(p_answers) is distinct from 'object' then
-    raise exception 'Answers must be an object of question id → option text';
-  end if;
+  -- Idempotent FIRST, before the phase check: an identical retry after the
+  -- host closed the round still returns the persisted submission.
   if a.submitted_at is not null then
     if a.answers is not distinct from p_answers then
-      return jsonb_build_object('score', a.score, 'elapsedMs', a.elapsed_ms,
-        'submittedAt', a.submitted_at, 'duplicate', true);
+      return jsonb_build_object('status', 'submitted', 'submittedAt', a.submitted_at);
     end if;
     raise exception 'Trivia answers already submitted — one attempt per person'
       using errcode = 'P17TC';
+  end if;
+  if ds.phase is distinct from 'idle' then
+    raise exception 'Trivia is closed (phase: %)', ds.phase using errcode = 'P17TC';
+  end if;
+  if jsonb_typeof(p_answers) is distinct from 'object' then
+    raise exception 'Answers must be an object of question id → option value';
   end if;
 
   select count(*) into n_keys from jsonb_each(p_answers) e;
@@ -571,12 +639,20 @@ begin
   if n_keys <> n_known then
     raise exception 'Answers include an unknown question id';
   end if;
+  -- Options may be strings OR numbers; submission values are compared by
+  -- their text form against the options' text forms.
   for k, v in select e.key, e.value from jsonb_each(p_answers) e loop
-    if jsonb_typeof(v) is distinct from 'string' then
-      raise exception 'Each answer must be the option text';
+    if jsonb_typeof(v) not in ('string', 'number') then
+      raise exception 'Each answer must be an option value (string or number)';
     end if;
-    if not exists (select 1 from public.trivia_questions q
-        where q.id::text = k and q.cycle = ds.cycle and q.active and q.options @> v) then
+    if char_length(v #>> '{}') not between 1 and 120 then
+      raise exception 'Each answer must be 1–120 characters';
+    end if;
+    if not exists (
+      select 1 from public.trivia_questions q
+      where q.id::text = k and q.cycle = ds.cycle and q.active
+        and exists (select 1 from jsonb_array_elements(q.options) as t(o)
+                    where (o #>> '{}') = (v #>> '{}'))) then
       raise exception 'Answer for % is not one of the options', k;
     end if;
   end loop;
@@ -587,19 +663,25 @@ begin
       on q.cycle = ds.cycle and q.active and q.id::text = e.key
     join public.trivia_answer_key ak on ak.question_id = q.id
     where (e.value #>> '{}') = ak.correct_option;
-  elapsed := (extract(epoch from (now() - a.started_at)) * 1000)::bigint;
+  -- Wall clock, never negative: a lock wait can make transaction-start
+  -- now() precede started_at; clamp to zero and measure with
+  -- clock_timestamp().
+  elapsed := greatest(0,
+    extract(epoch from (clock_timestamp() - a.started_at)) * 1000)::bigint;
   update public.trivia_attempts
-    set answers = p_answers, submitted_at = now(), score = v_score, elapsed_ms = elapsed
-    where cycle = ds.cycle and person_id = p_person;
-  return jsonb_build_object('score', v_score, 'elapsedMs', elapsed,
-    'submittedAt', clock_timestamp(), 'duplicate', false);
+    set answers = p_answers, submitted_at = clock_timestamp(),
+        score = v_score, elapsed_ms = elapsed
+    where cycle = ds.cycle and person_id = p_person
+    returning submitted_at into v_submitted_at;
+  return jsonb_build_object('status', 'submitted', 'submittedAt', v_submitted_at);
 end;
 $$;
 
 -- Host closes the round: deterministic ranking (score desc, elapsed asc,
 -- submitted asc, person_id) persists into trivia_attempts.rank; unsubmitted
--- attempts stay unranked and are never offered captaincies. The first offer
--- batch rolls immediately via the lazy chain.
+-- attempts stay unranked and are never offered captaincies. The phase flips
+-- to 'offers' and the first offer batch rolls BEFORE the function returns —
+-- the close is the moment the leaderboard becomes public.
 create function public.close_trivia()
 returns jsonb
 language plpgsql
@@ -682,9 +764,14 @@ begin
     'teamCount', ds.team_count,
     'currentPickIndex', ds.current_pick_index,
     'serverTime', clock_timestamp(),
-    'attempt', case when a.id is null then null else jsonb_build_object(
-      'startedAt', a.started_at, 'submittedAt', a.submitted_at,
-      'score', a.score, 'rank', a.rank) end,
+    -- Scores and ranks exist for the client only AFTER the round closes: a
+    -- submission must never leak correctness through the polling read.
+    'attempt', case when a.id is null then null
+      when ds.phase = 'idle' then jsonb_build_object(
+        'startedAt', a.started_at, 'submittedAt', a.submitted_at)
+      else jsonb_build_object(
+        'startedAt', a.started_at, 'submittedAt', a.submitted_at,
+        'score', a.score, 'rank', a.rank) end,
     'offer', case when o.id is null then null else jsonb_build_object(
       'status', o.status, 'teamId', o.team_id,
       'offeredAt', o.offered_at, 'expiresAt', o.expires_at) end,
@@ -695,10 +782,12 @@ $$;
 -- ---------------------------------------------------------------------------
 -- (f) reset_trivia(p_questions): seed = reset for the onboarding chain.
 --     Validates the WHOLE payload before touching anything (a bad payload
---     never wipes the standing round), then replaces questions + answer
---     keys and wipes attempts/offers/draft in one transaction. Answers live
---     in config/trivia.json (checked in — accepted spoiler risk for a
---     family party) but NEVER leave SQL at runtime.
+--     never wipes the standing round), then clears the chain INCLUDING
+--     onboarding seats (captains → null, people back to the pool — teams/
+--     tasks/game state stay) and replaces questions + answer keys in one
+--     transaction. Options may be strings or numbers (compared by text).
+--     Answers live in config/trivia.json (checked in — accepted spoiler
+--     risk for a family party) but NEVER leave SQL at runtime.
 -- ---------------------------------------------------------------------------
 create function public.reset_trivia(p_questions jsonb)
 returns jsonb
@@ -711,8 +800,9 @@ declare
   n int := 0;
   prompt text;
   opts jsonb;
-  answer text;
-  opt text;
+  answer jsonb;
+  opt jsonb;
+  opt_text text;
   seen text[];
 begin
   if jsonb_typeof(coalesce(p_questions->'questions', 'null'::jsonb)) is distinct from 'array' then
@@ -723,7 +813,7 @@ begin
     n := n + 1;
     prompt := q->>'prompt';
     opts := q->'options';
-    answer := q->>'answer';
+    answer := q->'answer';
     if (q->>'ordinal')::int is distinct from n then
       raise exception 'Questions must be ordinals 1..8 in order (position % has ordinal %)',
         n, q->>'ordinal';
@@ -733,20 +823,27 @@ begin
     end if;
     if jsonb_typeof(opts) is distinct from 'array'
       or jsonb_array_length(opts) not between 2 and 6 then
-      raise exception 'Question options must be an array of 2–6 strings';
+      raise exception 'Question options must be an array of 2–6 strings or numbers';
     end if;
     seen := '{}';
-    for opt in select o from jsonb_array_elements_text(opts) as t(o) loop
-      if opt is null or char_length(opt) not between 1 and 80 then
-        raise exception 'Each option must be 1–80 characters';
+    for opt in select o from jsonb_array_elements(opts) as t(o) loop
+      if jsonb_typeof(opt) not in ('string', 'number') then
+        raise exception 'Each option must be a string or number (1–120 characters)'
+          using detail = 'Question ' || n::text || ' has an option of type '
+            || coalesce(jsonb_typeof(opt), 'null');
       end if;
-      if opt = any(seen) then
+      opt_text := opt #>> '{}';
+      if char_length(opt_text) not between 1 and 120 then
+        raise exception 'Each option must be 1–120 characters';
+      end if;
+      if opt_text = any(seen) then
         raise exception 'Options must not repeat';
       end if;
-      seen := seen || opt;
+      seen := seen || opt_text;
     end loop;
-    if answer is null or not exists (
-      select 1 from jsonb_array_elements_text(opts) as t(o) where o = answer) then
+    if jsonb_typeof(answer) not in ('string', 'number') or not exists (
+      select 1 from jsonb_array_elements(opts) as t(o)
+      where (o #>> '{}') = (answer #>> '{}')) then
       raise exception 'Answer must be one of the options (question %)', n;
     end if;
   end loop;
@@ -754,8 +851,7 @@ begin
     raise exception 'Exactly 8 questions are required (got %)', n;
   end if;
 
-  truncate public.trivia_attempts, public.captain_offers, public.draft_log,
-    public.draft_order, public.draft_state;
+  perform public.clear_onboarding_chain();
   delete from public.trivia_questions;
   with ins as (
     insert into public.trivia_questions (cycle, ordinal, prompt, options, active)
@@ -771,6 +867,112 @@ begin
   return jsonb_build_object('questions', n);
 end;
 $$;
+
+-- ---------------------------------------------------------------------------
+-- (f2) Recovery (P-1519 review): the onboarding chain can stall in 'offers'
+--      (candidates exhausted — fewer ranked players than teams) or the host
+--      needs to reshape teams mid-offers. One clear primitive backs both:
+--      captains and seats go back to the pool, offers/draft/attempts are
+--      wiped, questions are KEPT (no re-seed needed). Lock order: teams →
+--      people updates happen after the draft_state truncate, matching the
+--      global order.
+-- ---------------------------------------------------------------------------
+create function public.clear_onboarding_chain()
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.teams set captain_person_id = null;
+  update public.people set team_id = null;
+  truncate public.trivia_attempts, public.captain_offers, public.draft_log,
+    public.draft_order, public.draft_state;
+end;
+$$;
+
+-- Host action `restart-captains`: explicit recovery for candidatesExhausted
+-- (and any post-close state). Everyone replays the trivia round over the
+-- kept questions; ranks and offers are recomputed from scratch.
+create function public.restart_captains()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  existing text;
+  team_count int;
+begin
+  select phase into existing from public.draft_state order by cycle desc limit 1;
+  if existing is null then
+    raise exception 'No trivia round to restart' using errcode = 'P17TC';
+  end if;
+  if existing = 'idle' then
+    raise exception 'Trivia is already open — nothing to restart' using errcode = 'P17TC';
+  end if;
+  if not exists (select 1 from public.trivia_questions where cycle = 1 and active) then
+    raise exception 'No trivia questions — run the trivia seed first';
+  end if;
+  select count(*) into team_count from public.teams;
+  if team_count = 0 then
+    raise exception 'Create the teams before restarting captains';
+  end if;
+  perform public.clear_onboarding_chain();
+  insert into public.draft_state (cycle, phase, team_count, current_pick_index)
+    values (1, 'idle', team_count, 0);
+  return jsonb_build_object('status', 'restarted', 'cycle', 1, 'phase', 'idle',
+    'teamCount', team_count);
+end;
+$$;
+
+-- The force path for host team changes: when the phase is 'offers'/'draft'
+-- the teams guard refuses inserts/deletes; the host-op actions with
+-- force=true call this FIRST (no-op while trivia is still open in 'idle'),
+-- then perform their team mutation, and reopen the round via start-trivia.
+create function public.clear_onboarding_for_team_change()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not exists (
+    select 1 from public.draft_state where phase in ('offers', 'draft')) then
+    return jsonb_build_object('cleared', false);
+  end if;
+  perform public.clear_onboarding_chain();
+  return jsonb_build_object('cleared', true);
+end;
+$$;
+
+-- Team inserts/deletes are refused while captain offers or the draft are
+-- running: the captainless-team count drives the offer chain, and a team
+-- change mid-offers stalls it. The sanctioned paths clear the chain first
+-- (restart_captains / clear_onboarding_for_team_change).
+create function public.guard_teams_onboarding()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if exists (select 1 from public.draft_state where phase in ('offers', 'draft')) then
+    raise exception 'Teams are locked while captain offers or the draft are running — use restart-captains or force'
+      using errcode = 'P17TC';
+  end if;
+  return null;
+end;
+$$;
+
+create trigger guard_teams_insert
+  before insert on public.teams
+  for each statement
+  execute function public.guard_teams_onboarding();
+
+create trigger guard_teams_delete
+  before delete on public.teams
+  for each statement
+  execute function public.guard_teams_onboarding();
 
 -- ---------------------------------------------------------------------------
 -- (g) Seed = reset: reset_game wipes the whole onboarding chain too (fresh
@@ -942,7 +1144,10 @@ revoke all on function
   public.respond_captain_offer(uuid, boolean),
   public.expire_captain_offers(),
   public.reset_trivia(jsonb),
-  public.advance_offers()
+  public.restart_captains(),
+  public.clear_onboarding_for_team_change(),
+  public.advance_offers(),
+  public.clear_onboarding_chain()
   from public, anon, authenticated;
 grant execute on function
   public.start_trivia(),
@@ -953,7 +1158,9 @@ grant execute on function
   public.issue_captain_offers(int),
   public.respond_captain_offer(uuid, boolean),
   public.expire_captain_offers(),
-  public.reset_trivia(jsonb)
+  public.reset_trivia(jsonb),
+  public.restart_captains(),
+  public.clear_onboarding_for_team_change()
   to service_role;
 -- The one anon surface: a public read that also advances the lazy chain.
 grant execute on function public.get_onboarding_state(uuid) to anon;

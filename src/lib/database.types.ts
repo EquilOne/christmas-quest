@@ -937,6 +937,10 @@ export type Database = {
         Args: Record<string, never>;
         Returns: Json;
       };
+      clear_onboarding_for_team_change: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
       expire_captain_offers: {
         Args: Record<string, never>;
         Returns: Json;
@@ -959,6 +963,10 @@ export type Database = {
       };
       reset_trivia: {
         Args: { p_questions: Json };
+        Returns: Json;
+      };
+      restart_captains: {
+        Args: Record<string, never>;
         Returns: Json;
       };
       start_trivia: {

@@ -50,17 +50,19 @@ claims; may carry new `softLimitMinutes`/`hardLimitMinutes` applied atomically
 with the fresh `game_start`), `clock-stop`, `clock-reset` (`wipe=true` also
 deletes per-game scoring data and narrator posts; `force=true` overrides the
 P-1526 export guard; see below), `set-limits`, `insert-bonus`, `update-bonus`,
-`award-bonus`, `award-computed`, `close-vote`, `reopen-vote`, `create-team`, `update-team`,
-`delete-team` (blocked with members, submissions, or bonus awards), `set-team-count`
-(resize the team roster to 1–8: growing adds teams with fresh 4-letter codes and
-unused palette colors; shrinking removes the newest teams first, all-or-nothing
-under the same occupied-team guard), `rename-person`, `delete-person`,
-`create-pair`, `delete-pair`,
+`award-bonus`, `award-computed`, `close-vote`, `reopen-vote`, `create-team`,
+`update-team`, `delete-team` (blocked with members, submissions, or bonus
+awards; `force=true` clears the onboarding chain first — see P-1519 below),
+`set-team-count` (resize the team roster to 1–8: growing adds teams with fresh
+4-letter codes and unused palette colors; shrinking removes the newest teams
+first, all-or-nothing under the same occupied-team guard; both directions are
+REFUSED while the onboarding phase is `offers`/`draft` unless `force=true`),
+`rename-person`, `delete-person`, `create-pair`, `delete-pair`,
 `create-category`, `update-category`, `delete-category`, `create-task`,
 `update-task`, `delete-task`, `replace-tasks`, the P-1519 trivia actions
-`start-trivia`, `close-trivia`, `issue-captain-offers` (optional
-`teamCount`, advisory — the captainless teams in the DB are the truth),
-`expire-captain-offers`, and the bug-report triage
+`start-trivia`, `close-trivia`, `restart-captains`, `issue-captain-offers`
+(optional `teamCount`, advisory — the captainless teams in the DB are the
+truth), `expire-captain-offers`, and the bug-report triage
 actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and
 `retry-bug-report-github`.
 
@@ -71,27 +73,50 @@ The onboarding chain is fully server-side and needs **no scheduler**:
 issues the next ranked candidates, and it runs at the top of every onboarding
 call — `get_onboarding_state` (the one anon RPC), `respond_captain_offer`,
 `close_trivia`, and both host kick actions. Any poll advances the chain.
+Global lock order (all writers): game_state → draft_state → trivia_attempts →
+captain_offers → teams → people — resets and polls block, never deadlock.
 
 - `trivia-questions { personId }` → starts the person's attempt idempotently
-  (server `started_at`, recorded once on first fetch) and serves the 8
-  questions without ever touching the answer key.
+  (server wall-clock `started_at`, recorded once on first fetch, serialized
+  against the close via a shared phase lock) and serves the 8 questions
+  without ever touching the answer key.
 - `submit-trivia { personId, answers }` → one attempt per person per cycle;
   scoring happens INSIDE SQL against the private key
   (`trivia_answer_key`: RLS deny-all, no anon grant, not in the realtime
-  publication). Identical resubmissions are idempotent; changed answers →
-  409. No per-question feedback before the host closes the round.
+  publication). The response is deliberately opaque —
+  `{status:'submitted', submittedAt}` (persisted timestamp, no score, no
+  per-answer feedback); identical resubmissions are recognized first and stay
+  idempotent even after the host closes, changed answers → 409. Scores and
+  ranks appear ONLY through `get_onboarding_state` once the phase leaves
+  `idle`. Options may be strings or numbers; values are compared by text.
 - `respond-captain-offer { personId, accept }` → transactional accept (seats
   the captain on the lowest-seated captainless team) or pass (next ranked
-  candidate is offered immediately). P17TC state conflicts → 409.
+  candidate is offered immediately). Returns a STATUS object, never raises
+  for onboarding state: `none` (no offer), `expired` (inclusive 30 s
+  boundary — the expiry and the next offer stay committed), `accepted`,
+  `passed`, `full` (accept raced the last empty team away).
 - `close-trivia` → deterministic ranking (score desc, elapsed asc,
   submitted asc, person_id) persists into `trivia_attempts.rank`; unsubmitted
-  players are never ranked or offered. When the last team gets a captain the
-  phase advances to `draft` and `draft_order` is materialized in
-  captain-rank order (snake draft, P-1520).
+  players are never ranked or offered; the offer batch rolls BEFORE the call
+  returns. When the last team gets a captain the phase advances to `draft`
+  and `draft_order` is materialized in captain-rank order (snake draft,
+  P-1520).
+- `restart-captains` → explicit recovery for `candidatesExhausted` (fewer
+  ranked players than captainless teams — surfaced in
+  `get_onboarding_state`) or a botched draft: seats, offers, and attempts
+  are cleared (questions kept) and trivia reopens in `idle` — everyone
+  replays the round.
+- Team create/delete/count changes are refused by an SQL guard while the
+  phase is `offers`/`draft`; `force=true` on those actions runs
+  `clear_onboarding_for_team_change` first (the same clear as
+  `reset_trivia`, minus the question replacement), then the mutation
+  proceeds — the host reopens the round with `start-trivia`.
 - Seeding: `scripts/seed-trivia.mjs` posts `config/trivia.json` to
   `rpc/reset_trivia` — answers travel in the checked-in file (accepted
   spoiler risk for a family party) but never leave SQL at runtime.
-  `reset_game` wipes the whole trivia/draft chain (seed = reset).
+  `reset_trivia` clears onboarding seats too (captains → null, players back
+  to the pool); `reset_game` wipes the whole trivia/draft chain (seed =
+  reset).
 
 ### Player-facing contracts
 
