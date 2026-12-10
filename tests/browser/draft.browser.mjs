@@ -1,14 +1,5 @@
-// Browser regression for the P-1522 live draft: the player draft screen, the
-// host draft card in host setup, and the draft route transitions. Mocks the
-// REST tables, host-op, and the realtime websocket on one shared world, so a
-// draft can be watched from several pages at once.
-//
-// Fixture build (the harness intercepts this URL):
-//   VITE_SUPABASE_URL=http://127.0.0.1:46150 \
-//   VITE_SUPABASE_PUBLISHABLE_KEY=fixture-anon-key \
-//   pnpm build
-// Run (default: chromium, then firefox):
-//   PLAYWRIGHT_PATH=/path/to/playwright/index.mjs node tests/browser/draft.browser.mjs [chromium|firefox]
+// Fixture build: VITE_SUPABASE_URL=http://127.0.0.1:46150 VITE_SUPABASE_PUBLISHABLE_KEY=fixture-anon-key pnpm build
+// Run: PLAYWRIGHT_PATH=/path/to/playwright/index.mjs node tests/browser/draft.browser.mjs [chromium|firefox]
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -206,9 +197,7 @@ function notify(link, table) {
         ids: [binding.id],
         data: { schema: 'public', table, type: 'UPDATE', columns: [], record: {}, old_record: {}, commit_timestamp: new Date().toISOString(), errors: null },
       }]))
-    } catch {
-      // The page closed the socket; its link is removed on close.
-    }
+    } catch {}
   }
 }
 
@@ -307,9 +296,7 @@ async function open(browser, w, { who = null, width = 393, scheme = 'light', mot
       const id = url.searchParams.get('id')?.slice(3)
       const rows = tableRows(w, table).filter((row) => !id || row.id === id)
       return send(req.headers().accept?.includes('vnd.pgrst.object') ? rows[0] ?? null : rows)
-    } catch {
-      // The page aborted this request (read deadline or teardown).
-    }
+    } catch {}
   })
   await context.routeWebSocket(`${sb.replace('http:', 'ws:')}/realtime/v1/websocket*`, (ws) => {
     const link = { ws, channels: new Map() }
