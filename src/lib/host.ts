@@ -157,9 +157,11 @@ export async function joinPerson(supabase: Supabase, name: string): Promise<Join
   }
 }
 
-// Player action: claiming a seat keeps the claim-player contract until
-// P-1518 (the spec's bridge). 409 when the person is already on another
-// team; re-claiming the same person for the same team (resume) succeeds.
+// Stale bridge kept only because the user-owned CaptainSection assign flow
+// still imports it: the claim-player action was removed from host-op in the
+// P-1518 cutover (seating happens via people.team_id, set by the host
+// draft), so this call now fails with "Unknown action" until the P-1519
+// captain contract replaces the flow.
 export async function claimPlayer(
   supabase: Supabase,
   personId: string,

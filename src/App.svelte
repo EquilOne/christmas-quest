@@ -57,7 +57,10 @@
   let hostSetupButton = $state<HTMLButtonElement>()
   let exitHostSetupButton = $state<HTMLButtonElement>()
 
-  const joined = $derived(Boolean(session.teamId && session.personId))
+  // P-1518: joining stores {personId, personName} with no team yet — pool
+  // players wait on the welcome flow's pool card until the host draft seats
+  // them (people.team_id).
+  const joined = $derived(Boolean(session.personId))
   const showShell = $derived(joined && team !== null && screen !== 'detail')
   const pinNav = $derived(bottomNavHeight > 0 && bottomNavHeight <= viewportHeight * 0.4)
   const pinHeader = $derived(
@@ -88,18 +91,75 @@
     })
   })
 
-  function handleJoined(t: TeamInfo, person: { id: string; name: string }) {
-    team = t
+  // Boot resync: the stored person must still exist (a reset wipes people);
+  // name and team come back from the server, so a rename or a draft that
+  // happened elsewhere lands here too.
+  let resyncedFor: string | null = null
+  $effect(() => {
+    const pid = session.personId
+    if (!pid || resyncedFor === pid) return
+    resyncedFor = pid
+    void (async () => {
+      const { data, error } = await supabase!
+        .from('people')
+        .select('name, team_id')
+        .eq('id', pid)
+        .maybeSingle()
+      if (session.personId !== pid) return
+      if (error) return // offline — keep the stored session, retry on reload
+      if (!data) {
+        clearSession()
+        return
+      }
+      syncPerson(data.name, data.team_id)
+    })()
+  })
+
+  // Draft/roster changes stream in: a pool player's card moves the moment
+  // the host seats them (and renames/unseats land live).
+  function syncPerson(personName: string, teamId: string | null) {
+    setSession({ personName, teamId })
+    if (teamId === null) {
+      team = null
+      teamLoadFailed = false
+      screen = 'list'
+      currentTask = null
+    } else if (team && team.id !== teamId) {
+      team = null
+    }
+  }
+
+  $effect(() => {
+    const pid = session.personId
+    if (!pid) return
+    const channel = supabase!
+      .channel(`pool:${pid}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'people', filter: `id=eq.${pid}` },
+        (payload) => {
+          const p = payload.new as { name: string; team_id: string | null }
+          syncPerson(p.name, p.team_id)
+        },
+      )
+      .subscribe()
+    return () => {
+      void supabase!.removeChannel(channel)
+    }
+  })
+
+  function handleJoined(person: { personId: string; personName: string; teamId: string | null }) {
     setSession({
-      teamCode: t.join_code,
-      teamId: t.id,
-      personId: person.id,
-      personName: person.name,
+      teamCode: null,
+      teamId: person.teamId,
+      personId: person.personId,
+      personName: person.personName,
     })
   }
 
   function signOut() {
     clearSession()
+    resyncedFor = null
     team = null
     teamLoadFailed = false
     currentTask = null
@@ -202,7 +262,7 @@
         bind:this={hostSetupButton} onclick={openHostSetup}>
         <CaptainBadgeIcon />
       </button>
-      <button class="top-action" type="button" onclick={signOut}>Switch team</button>
+      <button class="top-action" type="button" onclick={signOut}>Leave</button>
     </div>
   </header>
 {/if}
@@ -229,9 +289,22 @@
   </main>
   <div class="report-footer">{@render reportButton('scoreboard')}</div>
 {:else if !joined}
-  <Join supabase={supabase!} onjoined={handleJoined} />
+  <Join onjoined={handleJoined} />
   <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
   <div class="report-footer">{@render reportButton('join')}</div>
+{:else if !session.teamId}
+  <main class="screen">
+    <div class="card center">
+      <h1><HourglassIcon /> You're in the pool, {session.personName}!</h1>
+      <p class="muted">
+        The host drafts teams once everyone has joined — this screen updates on its
+        own when you're picked.
+      </p>
+      <button class="btn btn-secondary" type="button" onclick={signOut}>Leave</button>
+      {@render reportButton('join')}
+    </div>
+  </main>
+  <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
 {:else if !team}
   <main class="screen">
     <div class="card center">
