@@ -5,6 +5,7 @@
   import { session, setSession, clearSession } from './lib/session.svelte'
   import { clearHostCode } from './lib/host'
   import { fetchTeam } from './lib/join'
+  import { getOnboardingState, type OnboardingOffer, type OnboardingState } from './lib/trivia'
   import type { BugReportScreen } from './lib/bugReports'
   import type { TaskRow, TeamInfo } from './lib/config'
   import CaptainBadgeDarkIcon from './lib/icons/CaptainBadgeDarkIcon.svelte'
@@ -24,6 +25,8 @@
   import WarningDarkIcon from './lib/icons/WarningDarkIcon.svelte'
   import WarningLightIcon from './lib/icons/WarningLightIcon.svelte'
   import Join from './screens/Join.svelte'
+  import Trivia from './screens/Trivia.svelte'
+  import CaptainOffer from './screens/CaptainOffer.svelte'
   import TaskList from './screens/TaskList.svelte'
   import TaskDetail from './screens/TaskDetail.svelte'
   import Feed from './screens/Feed.svelte'
@@ -315,6 +318,70 @@
     }
   })
 
+  // ---------------------------------------------------------------------------
+  // Onboarding routing (P-1520) — trivia → captain offers → draft. Runs only
+  // while the person has no seat (session.teamId null): a 3s get_onboarding_state
+  // poll is authoritative and also advances the lazy offer-expiry chain
+  // server-side; realtime events on draft_state / this person's captain_offers
+  // refresh the same state the moment they land. The polling read decides
+  // everything (offer presence, expiry, phase) — no local timers decide.
+  // ---------------------------------------------------------------------------
+  let onboarding = $state<OnboardingState | null>(null)
+
+  $effect(() => {
+    const pid = session.personId
+    if (!pid || session.teamId || ENV_MISSING || !supabase) return
+    onboarding = null
+    let stopped = false
+    const refresh = async () => {
+      const state = await getOnboardingState(supabase!, pid)
+      if (!stopped) onboarding = state
+    }
+    const channel = supabase!
+      .channel(`onboarding:${pid}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'draft_state' }, () => void refresh())
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'captain_offers', filter: `person_id=eq.${pid}` },
+        () => void refresh(),
+      )
+      .subscribe()
+    const timer = setInterval(() => void refresh(), 3000)
+    void refresh()
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refresh()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      stopped = true
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+      void supabase!.removeChannel(channel)
+    }
+  })
+
+  // Only a live offer routes to the offer screen; an accepted one keeps it
+  // mounted (success card) until the people sync seats the player.
+  const obOffer = $derived<OnboardingOffer | null>(
+    onboarding?.offer && (onboarding.offer.status === 'pending' || onboarding.offer.status === 'accepted')
+      ? onboarding.offer
+      : null,
+  )
+
+  // Waiting-card copy tracks the phase the party is watching.
+  const waitingCopy = $derived.by(() => {
+    switch (onboarding?.phase) {
+      case 'offers':
+        return 'Captains are being chosen right now — this screen updates on its own.'
+      case 'draft':
+        return 'The host is drafting teams — you’ll see your team the moment you’re picked.'
+      case 'complete':
+        return 'Teams are set. Still waiting? The host can seat you from the pool.'
+      default:
+        return 'The host drafts teams once everyone has joined — this screen updates on its own when you’re picked.'
+    }
+  })
+
   function handleJoined(person: { personId: string; personName: string; teamId: string | null }) {
     leftNotice = null
     // Invalidate everything from the previous session before the person (and
@@ -470,21 +537,35 @@
   <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
   <div class="report-footer">{@render reportButton('join')}</div>
 {:else if !session.teamId}
-  <main class="screen">
-    <div class="card center">
-      <h1 bind:this={poolHeading} tabindex="-1"><HourglassIcon /> You're in the pool, {session.personName}!</h1>
-      <p class="muted">
-        The host drafts teams once everyone has joined — this screen updates on its
-        own when you're picked.
-      </p>
-      {#if personLoadFailed}
-        <p class="error-box" role="alert">Can't reach the game — showing the last known state.</p>
-        <button class="btn btn-secondary" type="button" onclick={retryPerson}>Retry</button>
-      {/if}
-      <button class="btn btn-secondary" type="button" onclick={leaveGame}>Leave game</button>
-      {@render reportButton('join')}
-    </div>
-  </main>
+  {#if obOffer}
+    <CaptainOffer
+      supabase={supabase!}
+      personId={session.personId!}
+      cycle={onboarding?.cycle ?? 1}
+      offer={obOffer}
+      serverTime={onboarding?.serverTime ?? new Date().toISOString()}
+    />
+  {:else if onboarding?.phase === 'idle' && session.personId}
+    <Trivia
+      supabase={supabase!}
+      personId={session.personId}
+      personName={session.personName}
+      submitted={onboarding?.attempt?.submittedAt != null}
+    />
+  {:else}
+    <main class="screen">
+      <div class="card center">
+        <h1 bind:this={poolHeading} tabindex="-1"><HourglassIcon /> You're in the pool, {session.personName}!</h1>
+        <p class="muted">{waitingCopy}</p>
+        {#if personLoadFailed}
+          <p class="error-box" role="alert">Can't reach the game — showing the last known state.</p>
+          <button class="btn btn-secondary" type="button" onclick={retryPerson}>Retry</button>
+        {/if}
+        <button class="btn btn-secondary" type="button" onclick={leaveGame}>Leave game</button>
+        {@render reportButton('join')}
+      </div>
+    </main>
+  {/if}
   <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
 {:else if !team}
   <main class="screen">
