@@ -2,6 +2,9 @@
   --green: #14532d;
   --green-dark: #0f3d22;
   --green-ink: #ffffff;
+  /* Text and borders on a card/bar surface. Light mode can use the pine fill
+     directly; dark mode needs a lighter accent (set below). */
+  --green-text: #14532d;
   --red: #b91c1c;
   --gold: #92600a;
   --gold-soft: #fef3c7;
@@ -34,9 +37,15 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --green: #22c55e;
-    --green-dark: #16a34a;
-    --green-ink: #05240f;
+    /* Pine palette sampled from public/cq_logo.webp (#1e4e36 primary,
+       #1e4236, #12362a, #2a5a42) instead of the old neon #22c55e. The fill is
+       lifted from #1e4e36 (2.0:1 on --bg) to #2f6b4f so the filled button's
+       boundary clears 3:1 against the page; text and borders use the logo's
+       mint parchment, which reads as the same family on a dark surface. */
+    --green: #2f6b4f;
+    --green-dark: #275c44;
+    --green-ink: #ffffff;
+    --green-text: #a2c6ae;
     --red: #ef4444;
     --gold: #f59e0b;
     --gold-soft: #422006;
@@ -243,8 +252,8 @@ html:has(dialog[open]) {
 
 .btn-secondary {
   background: var(--card);
-  color: var(--green);
-  border: 2px solid var(--green);
+  color: var(--green-text);
+  border: 2px solid var(--green-text);
 }
 
 .btn-danger {
@@ -387,7 +396,7 @@ html:has(dialog[open]) {
 }
 
 .nav-item[aria-current='page'] {
-  color: var(--green);
+  color: var(--green-text);
 }
 
 .nav-item span {

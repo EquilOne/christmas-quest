@@ -943,8 +943,10 @@
   <div class="report-footer">{@render reportButton('scoreboard')}</div>
 {:else if !joined}
   <Join onjoined={handleJoined} notice={leftNotice} />
-  <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
-  <div class="report-footer">{@render reportButton('join')}</div>
+  <div class="welcome-actions">
+    <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
+    <div class="report-footer">{@render reportButton('join')}</div>
+  </div>
 {:else if draftMode && draft && !pendingOffer}
   {#await import('./screens/Draft.svelte')}
     <main class="screen">
@@ -1208,6 +1210,21 @@
     text-align: center;
     padding: 8px env(safe-area-inset-right, 0px) calc(8px + env(safe-area-inset-bottom, 0px))
       env(safe-area-inset-left, 0px);
+  }
+
+  /* #13: the welcome card is 24rem wide (Join.svelte) inside the shell's
+     inline gutters; these actions share that column so nothing overlaps the
+     card and the button never spans the wider shell. */
+  .welcome-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    /* 24rem of button + the same 16px gutters the card sits inside. */
+    inline-size: 100%;
+    max-inline-size: calc(24rem + 32px);
+    margin-inline: auto;
+    padding: 0 max(16px, var(--inset-right)) 0 max(16px, var(--inset-left));
   }
 
   /* Same inset treatment as the shell bars — the setup view replaces them.

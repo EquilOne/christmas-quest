@@ -174,7 +174,6 @@
       {#if copyState === 'fail'}
         <p class="muted tiny" role="status">Copy failed — long-press the link above to copy it.</p>
       {/if}
-      <p class="muted tiny">Others scan the code or type this address into their browser.</p>
     </section>
 
     <div class="join">
@@ -190,7 +189,7 @@
         aria-required="true"
         aria-describedby={describedBy}
         disabled={busy}
-        placeholder="e.g. Chase K."
+        placeholder="e.g. Holly N."
         bind:value={name}
         oninput={clearResume}
         oncompositionstart={() => (composing = true)}
@@ -229,6 +228,21 @@
     gap: 1rem;
   }
 
+  /* The shell's .screen rules live in App.svelte and are component-scoped, so
+     this view's own main element repeats them: full-height column, card
+     centered, and the same gutters the shell uses (safe-area aware). */
+  .screen {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: max(24px, env(safe-area-inset-top, 0px))
+      max(16px, env(safe-area-inset-right, 0px))
+      max(24px, env(safe-area-inset-bottom, 0px))
+      max(16px, env(safe-area-inset-left, 0px));
+  }
+
   .logo {
     margin-inline: auto;
     display: block;
@@ -239,12 +253,11 @@
     font-size: 1.6rem;
   }
 
-  /* Programmatic focus lands here on every view change — keep the indicator
-     visible instead of suppressing it. */
+  /* Programmatic focus lands here on every view change so screen readers
+     announce the view; the heading is not an interactive control and is not
+     keyboard-tabbable, so no focus-ring belongs on it (#11). */
   h1:focus {
-    outline: 3px solid var(--focus-ring);
-    outline-offset: 4px;
-    border-radius: 4px;
+    outline: none;
   }
 
   .sub {
@@ -283,16 +296,17 @@
     height: auto;
   }
 
+  /* #12: the address reads first, the copy button sits beneath it. */
   .link-row {
     display: flex;
+    flex-direction: column;
     align-items: center;
-    justify-content: center;
     gap: 0.5rem;
-    flex-wrap: wrap;
   }
 
   .link {
     font-size: 0.8rem;
+    max-inline-size: 100%;
     word-break: break-all;
     overflow-wrap: anywhere;
   }

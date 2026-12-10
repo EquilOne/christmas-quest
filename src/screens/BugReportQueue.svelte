@@ -155,5 +155,5 @@
   .description { white-space: pre-wrap; overflow-wrap: break-word; }
   .btn { min-height: 48px; padding: 4px 8px; font-size: 0.9rem; }
   .btn:disabled { opacity: 0.65; cursor: default; }
-  a { display: inline-flex; align-items: center; min-height: var(--target-size); justify-self: start; color: var(--green); border-radius: 8px; }
+  a { display: inline-flex; align-items: center; min-height: var(--target-size); justify-self: start; color: var(--green-text); border-radius: 8px; }
 </style>

@@ -346,7 +346,7 @@
   .link {
     background: none;
     border: none;
-    color: var(--green);
+    color: var(--green-text);
     text-decoration: underline;
     text-underline-offset: 2px;
     padding: 6px 4px;

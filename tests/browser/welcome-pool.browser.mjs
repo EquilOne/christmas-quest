@@ -366,6 +366,7 @@ async function welcomeChecks(page, tag, rootFont) {
       return r ? { width: r.width, height: r.height } : null
     })(),
     link: document.querySelector('code.link')?.textContent ?? '',
+    placeholder: document.querySelector('#person-name')?.getAttribute('placeholder'),
     autocomplete: document.querySelector('#person-name')?.getAttribute('autocomplete'),
     required: document.querySelector('#person-name')?.getAttribute('required'),
     describedBy: document.querySelector('#person-name')?.getAttribute('aria-describedby') ?? '',
@@ -389,6 +390,7 @@ async function welcomeChecks(page, tag, rootFont) {
   // uqr scales modules to 10 units: border 4 → the first module sits at 40.
   check(`${tag}: QR quiet zone is 4 modules`, dom.d.startsWith('M40,40h') && exD.startsWith('M40,40h'))
   check(`${tag}: share URL is the nested app URL (${m.link})`, m.link === appUrl)
+  check(`${tag}: festive example placeholder (${m.placeholder})`, m.placeholder === 'e.g. Holly N.')
   check(`${tag}: input autocomplete=name (${m.autocomplete})`, m.autocomplete === 'name')
   check(`${tag}: input required + aria-required`, m.required !== null)
   check(`${tag}: input described by hint + live rule (${m.describedBy})`, m.describedBy.includes('name-hint') && m.describedBy.includes('name-rule'))
@@ -399,11 +401,40 @@ async function welcomeChecks(page, tag, rootFont) {
   }
   // The persistent live region exists before it has text to announce.
   check(`${tag}: live rule region mounted`, (await page.locator('#name-rule').count()) === 1 && (await page.getAttribute('#name-rule', 'aria-live')) === 'polite')
-  check(`${tag}: welcome heading keeps a visible focus indicator`, await page.evaluate(() => {
+  // #11: the heading takes programmatic focus (so the view is announced) but
+  // carries no focus ring — it is not an interactive control.
+  const headingFocus = await page.evaluate(() => {
     const h1 = document.querySelector('main h1')
-    h1.focus()
-    return getComputedStyle(h1).outlineStyle !== 'none' && parseFloat(getComputedStyle(h1).outlineWidth) > 0
-  }))
+    const s = getComputedStyle(h1)
+    return { active: document.activeElement === h1, style: s.outlineStyle, width: parseFloat(s.outlineWidth) }
+  })
+  check(`${tag}: welcome heading holds programmatic focus`, headingFocus.active)
+  check(
+    `${tag}: welcome heading has no focus ring (${headingFocus.style} ${headingFocus.width}px)`,
+    headingFocus.style === 'none' || headingFocus.width === 0,
+  )
+  // #12/#13: copy sits under the address, and the host action stays inside the
+  // card's column instead of spanning the wider shell.
+  const share = await page.evaluate(() => {
+    const link = document.querySelector('code.link')?.getBoundingClientRect()
+    const copy = document.querySelector('.share button')?.getBoundingClientRect()
+    const card = document.querySelector('main form.card')?.getBoundingClientRect()
+    const host = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Host setup')
+    const hostBox = host?.getBoundingClientRect()
+    return {
+      copyBelow: link && copy ? copy.top >= link.bottom - 1 : false,
+      copyInsideCard: link && copy ? copy.left >= link.left - 1 && copy.right <= link.right + 1 : false,
+      hostWidth: hostBox?.width ?? null,
+      cardWidth: card?.width ?? null,
+      gap: card && hostBox ? hostBox.top - card.bottom : null,
+      explanation: document.body.textContent.includes('type this address into their browser'),
+    }
+  })
+  check(`${tag}: copy button sits under the share link`, share.copyBelow)
+  check(`${tag}: copy button within the share column`, share.copyInsideCard)
+  check(`${tag}: host action matches the card width (${share.hostWidth} / ${share.cardWidth})`, Math.abs(share.hostWidth - share.cardWidth) < 1)
+  check(`${tag}: host action clears the card (gap ${share.gap}px)`, share.gap >= 8)
+  check(`${tag}: share explanation text removed`, !share.explanation)
 
   // Validation announces politely and disables Join.
   await page.fill('#person-name', 'Bob\u200b')
