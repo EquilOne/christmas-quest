@@ -189,7 +189,7 @@
         aria-required="true"
         aria-describedby={describedBy}
         disabled={busy}
-        placeholder="e.g. Chase K."
+        placeholder="e.g. Holly N."
         bind:value={name}
         oninput={clearResume}
         oncompositionstart={() => (composing = true)}

@@ -366,6 +366,7 @@ async function welcomeChecks(page, tag, rootFont) {
       return r ? { width: r.width, height: r.height } : null
     })(),
     link: document.querySelector('code.link')?.textContent ?? '',
+    placeholder: document.querySelector('#person-name')?.getAttribute('placeholder'),
     autocomplete: document.querySelector('#person-name')?.getAttribute('autocomplete'),
     required: document.querySelector('#person-name')?.getAttribute('required'),
     describedBy: document.querySelector('#person-name')?.getAttribute('aria-describedby') ?? '',
@@ -389,6 +390,7 @@ async function welcomeChecks(page, tag, rootFont) {
   // uqr scales modules to 10 units: border 4 → the first module sits at 40.
   check(`${tag}: QR quiet zone is 4 modules`, dom.d.startsWith('M40,40h') && exD.startsWith('M40,40h'))
   check(`${tag}: share URL is the nested app URL (${m.link})`, m.link === appUrl)
+  check(`${tag}: festive example placeholder (${m.placeholder})`, m.placeholder === 'e.g. Holly N.')
   check(`${tag}: input autocomplete=name (${m.autocomplete})`, m.autocomplete === 'name')
   check(`${tag}: input required + aria-required`, m.required !== null)
   check(`${tag}: input described by hint + live rule (${m.describedBy})`, m.describedBy.includes('name-hint') && m.describedBy.includes('name-rule'))
