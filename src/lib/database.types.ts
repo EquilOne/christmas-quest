@@ -756,10 +756,35 @@ export type Database = {
           },
         ];
       };
+      draft_pool: {
+        Row: {
+          cycle: number;
+          person_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          cycle: number;
+          person_id: string;
+        };
+        Update: {
+          cycle?: number;
+          person_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "draft_pool_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       draft_state: {
         Row: {
           created_at: string;
           current_pick_index: number;
+          current_team_id: string | null;
           cycle: number;
           phase: string;
           team_count: number;
@@ -770,6 +795,7 @@ export type Database = {
         Insert: {
           created_at?: string;
           current_pick_index?: number;
+          current_team_id?: string | null;
           cycle: number;
           phase?: string;
           team_count: number;
@@ -779,6 +805,7 @@ export type Database = {
         Update: {
           created_at?: string;
           current_pick_index?: number;
+          current_team_id?: string | null;
           cycle?: number;
           phase?: string;
           team_count?: number;
@@ -979,6 +1006,22 @@ export type Database = {
       };
       submit_trivia: {
         Args: { p_person: string; p_answers: Json };
+        Returns: Json;
+      };
+      start_draft: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      draft_pick: {
+        Args: { p_captain: string; p_pick: string };
+        Returns: Json;
+      };
+      draft_skip: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      draft_auto_pick: {
+        Args: Record<string, never>;
         Returns: Json;
       };
     };

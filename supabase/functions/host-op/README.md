@@ -41,7 +41,8 @@ contains either — the host panel authenticates by sending the host code in the
 Player actions (no host code): `flag` (feed button; only flips an **approved**
 submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
 `join-person`, `submit-bug-report`, and the P-1519 trivia actions
-`trivia-questions`, `submit-trivia`, and `respond-captain-offer`.
+`trivia-questions`, `submit-trivia`, and `respond-captain-offer`, plus the
+P-1521 draft action `draft-pick`.
 
 Host actions (host code required): `ping`, `reject-submission`,
 `set-captain`, `rename-team`, `clock-start` (`force` restarts; M21 narrator
@@ -62,7 +63,8 @@ REFUSED while the onboarding phase is `offers`/`draft` unless `force=true`),
 `update-task`, `delete-task`, `replace-tasks`, the P-1519 trivia actions
 `start-trivia`, `close-trivia`, `restart-captains`, `issue-captain-offers`
 (optional `teamCount`, advisory — the captainless teams in the DB are the
-truth), `expire-captain-offers`, and the bug-report triage
+truth), `expire-captain-offers`, the P-1521 draft actions `start-draft`,
+`draft-skip`, `draft-auto-pick`, and the bug-report triage
 actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and
 `retry-bug-report-github`.
 
@@ -121,6 +123,43 @@ captain_offers → teams → people — resets and polls block, never deadlock.
   `reset_trivia` clears onboarding seats too (captains → null, players back
   to the pool); `reset_game` wipes the whole trivia/draft chain (seed =
   reset).
+
+### Snake draft (P-1521)
+
+The draft engine lives entirely in SQL (`20261230000001_draft_picks.sql`).
+`start_draft()` snapshots the draft pool once (everyone unassigned at that
+moment — captains are seated and excluded; later joiners are free agents
+that never block completion) and parks the turn on the first team with a
+legal pick. The turn lives on `draft_state` (`current_pick_index` is the
+0-based snake position, `current_team_id` the resolved team); `draft_order`
+stays the order authority and the snake maps positions to ordinals
+(1-2-3-3-2-1 repeating). All writers serialize on `draft_state FOR UPDATE`
+under P-1519's lock order; `draft_pool` rides the realtime publication with
+the other draft surfaces.
+
+- `draft-pick { personId, pickPersonId }` (player action): the captain's
+  session personId is the caller; the SQL function checks phase, turn,
+  pool membership, capacity 5/4 (a team holding a `small_team` player caps
+  at 4; captains count and are never draftable), the spread rule (a team's
+  first flagged pick is the spread; doubling is blocked while any other
+  flagless team could legally receive, allowed only under pigeonhole), and
+  completion feasibility (a pick that would strand someone is refused) in
+  one transaction, then logs the pick, seats the player, and advances the
+  turn — auto-skipping teams with no legal pick (actor `system` in
+  `draft_log`). Violations → 409 with an actionable code prefixing the
+  message: `not_turn`, `full`, `flagged_spread`, `would_strand`,
+  `not_in_pool`, `already_drafted`, `wrong_phase`, `no_legal_pick`.
+- `start-draft` (host): opens the draft (phase must already be `draft`);
+  idempotent while the snapshot stands; refuses a pool that can never
+  complete with 409 `would_strand` (rollback keeps the phase).
+- `draft-skip` (host): passes the current turn, logged `skip`/`host`; the
+  sweep still skips forward until a team with a legal pick is found.
+- `draft-auto-pick` (host): drafts the deterministic first legal player
+  (join order: created_at, id) for the current team, logged `auto`/`host`.
+- Completion: when every pool player is seated the phase flips to
+  `complete` with a `complete` log entry; the pool snapshot is kept for
+  audit. `restart-captains`, `reset_trivia`, and `reset_game` clear the
+  pool with the rest of the chain.
 
 ### Player-facing contracts
 

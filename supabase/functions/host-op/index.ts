@@ -292,7 +292,7 @@ Deno.serve(async (req) => {
     const isPlayerAction = body.action === 'flag' || body.action === 'join-person' ||
       body.action === 'cast-vote' || body.action === 'submit-bug-report' ||
       body.action === 'trivia-questions' || body.action === 'submit-trivia' ||
-      body.action === 'respond-captain-offer'
+      body.action === 'respond-captain-offer' || body.action === 'draft-pick'
     const requiresHostCode = !isPlayerAction
     if (requiresHostCode) {
       if (HOST_CODE.trim().length < 12) return fail('Server misconfigured: HOST_CODE must be at least 12 characters', 500)
@@ -1226,6 +1226,52 @@ Deno.serve(async (req) => {
           : await admin.rpc('expire_captain_offers')
         if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
         return json({ ok: true, action: body.action, ...(data as object) })
+      }
+
+      // -------------------------------------------------------------
+      // P-1521: the snake draft. `draft-pick` is a player action — the
+      // captain's session personId IS the caller (no separate captain id);
+      // the SQL function verifies phase, turn, pool snapshot, capacity
+      // 5/4, the spread rule, and completion feasibility in ONE
+      // transaction. Rule violations raise P17TC with an actionable code
+      // prefixing the message (not_turn:, full:, flagged_spread:,
+      // would_strand:, not_in_pool:, already_drafted:, wrong_phase:,
+      // no_legal_pick:) and map to 409.
+      // -------------------------------------------------------------
+      case 'draft-pick': {
+        const { personId, pickPersonId } = body as {
+          personId?: unknown
+          pickPersonId?: unknown
+        }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!isUuid(pickPersonId)) return fail('pickPersonId must be a uuid')
+        if (!(await consumeLimit(admin, 'draft-pick', 60, 60))) {
+          return fail('Too many draft picks — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('draft_pick', {
+          p_captain: personId,
+          p_pick: pickPersonId,
+        })
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'draft-pick', personId, ...(data as object) })
+      }
+
+      case 'start-draft': {
+        const { data, error } = await admin.rpc('start_draft')
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'start-draft', ...(data as object) })
+      }
+
+      case 'draft-skip': {
+        const { data, error } = await admin.rpc('draft_skip')
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'draft-skip', ...(data as object) })
+      }
+
+      case 'draft-auto-pick': {
+        const { data, error } = await admin.rpc('draft_auto_pick')
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'draft-auto-pick', ...(data as object) })
       }
 
       default:

@@ -225,4 +225,65 @@ if [[ -s "$race_log" ]]; then
   exit 1
 fi
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + concurrent join race + reset/prepare race + trivia races)"
+# P-1521 draft suite, then the draft pick races. draft.sql leaves the field
+# ready: phase 'draft', the snake parked at position 0 (captain A's team),
+# and a pool of exactly three unassigned players X/Y/Z.
+psqlq -f tests/draft.sql
+
+# Race 1: the SAME captain double-submits (a stale double-click) — one pick
+# wins, the loser is rejected with not_turn, nobody is double-assigned.
+draft_race="$root/draft-race.out"
+CA=$(psqlq -c "select id from public.people where name_key = 'draft captain a'")
+CB=$(psqlq -c "select id from public.people where name_key = 'draft captain b'")
+PX=$(psqlq -c "select id from public.people where name_key = 'draft x'")
+PY=$(psqlq -c "select id from public.people where name_key = 'draft y'")
+PZ=$(psqlq -c "select id from public.people where name_key = 'draft z'")
+: > "$draft_race"
+psql -X -qAt -v ON_ERROR_STOP=1 \
+  -c "select public.draft_pick('$CA', '$PX');" >>"$draft_race" 2>&1 &
+p1=$!
+psql -X -qAt -v ON_ERROR_STOP=1 \
+  -c "select public.draft_pick('$CA', '$PY');" >>"$draft_race" 2>&1 &
+p2=$!
+wait "$p1" || true
+wait "$p2" || true
+if [[ $(grep -c '"status": "picked"' "$draft_race") -ne 1 || $(grep -c 'not_turn' "$draft_race") -ne 1 ]]; then
+  echo "draft race 1 failed: expected exactly one picked and one not_turn, got:" >&2
+  cat "$draft_race" >&2
+  exit 1
+fi
+
+# Race 2: a STALE captain (A) races the current one (B) for the same player.
+: > "$draft_race"
+psql -X -qAt -v ON_ERROR_STOP=1 \
+  -c "select public.draft_pick('$CA', '$PZ');" >>"$draft_race" 2>&1 &
+p1=$!
+psql -X -qAt -v ON_ERROR_STOP=1 \
+  -c "select public.draft_pick('$CB', '$PZ');" >>"$draft_race" 2>&1 &
+p2=$!
+wait "$p1" || true
+wait "$p2" || true
+if [[ $(grep -c '"status": "picked"' "$draft_race") -ne 1 || $(grep -c 'not_turn' "$draft_race") -ne 1 ]]; then
+  echo "draft race 2 failed: expected exactly one picked and one not_turn, got:" >&2
+  cat "$draft_race" >&2
+  exit 1
+fi
+
+# Both races together: exactly two of X/Y/Z seated, nobody twice, and the
+# log shows one pick row per seated player.
+seated=$(psqlq -c "select count(*) from public.people
+  where id in ('$PX', '$PY', '$PZ') and team_id is not null")
+dupes=$(psqlq -c "select count(*) from (
+  select person_id from public.draft_log
+  where action = 'pick' and person_id in ('$PX', '$PY', '$PZ')
+  group by person_id having count(*) > 1) d")
+if [[ "$seated" != "2" ]]; then
+  echo "draft races seated $seated of X/Y/Z — expected exactly 2" >&2
+  exit 1
+fi
+if [[ "$dupes" != "0" ]]; then
+  echo "draft races double-assigned a player ($dupes duplicate pick rows)" >&2
+  exit 1
+fi
+
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races)"
