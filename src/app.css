@@ -109,14 +109,6 @@ body {
   container-type: inline-size;
 }
 
-/* Desktop courtesy layout: widen the shell only; screens adapt via
-   container queries so the same components work in any host width. */
-@media (min-width: 960px) {
-  #app {
-    max-width: 72rem;
-  }
-}
-
 h1,
 h2,
 h3 {
@@ -448,7 +440,6 @@ dialog[aria-labelledby='report-heading'] :is(input, textarea):focus-visible {
 }
 
 .top-action {
-  margin-inline-start: auto;
   max-inline-size: 100%;
   min-width: var(--target-size);
   min-height: var(--target-size);

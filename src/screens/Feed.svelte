@@ -344,6 +344,7 @@
             {#if flagged}
               <span class="new-marker">NEW</span>
             {/if}
+            <span class="thread-time">{fmtFeedTime(item.thread.lastActivityAt, now)}</span>
           </div>
 
           {#each item.thread.submissions.filter((s) => s.media.length > 0 && s.status !== 'rejected') as sub (sub.id)}
@@ -483,16 +484,6 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-    container: feed / inline-size;
-  }
-
-  /* Wide container: feed threads flow into 2 columns. */
-  @container feed (min-width: 44rem) {
-    .feed {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      align-content: start;
-    }
   }
 
   .center-note {
@@ -508,12 +499,14 @@
     display: inline-block;
   }
 
-  /* Skip off-screen thread rendering; intrinsic size avoids layout shift. */
+  /* Post-card treatment: the card carries no padding — the head and the
+     action rows inset themselves so proof media can run edge-to-edge. */
   .thread {
     position: relative;
     display: flex;
     flex-direction: column;
     gap: 10px;
+    padding: 0;
     content-visibility: auto;
     contain-intrinsic-size: auto 420px;
   }
@@ -528,6 +521,7 @@
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+    padding: 12px 14px 0;
   }
 
   .team-name {
@@ -539,8 +533,14 @@
     color: var(--muted);
   }
 
-  .new-marker {
+  .thread-time {
     margin-left: auto;
+    color: var(--muted);
+    font-size: 0.82rem;
+    white-space: nowrap;
+  }
+
+  .new-marker {
     background: var(--gold);
     color: light-dark(#ffffff, #1c0a00);
     font-size: 0.72rem;
@@ -550,8 +550,8 @@
     border-radius: 999px;
   }
 
-  /* Proof media: single item spans the full card width (Instagram-style).
-     Multiple items fall back to a 2-up grid. */
+  /* Proof media: full-bleed across the card. Single item spans the card
+     width; multiple items fall back to a 2-up grid. */
   .media-cluster {
     display: grid;
     grid-template-columns: 1fr;
@@ -566,7 +566,6 @@
     width: 100%;
     aspect-ratio: 4 / 5;
     object-fit: cover;
-    border-radius: 12px;
     background: var(--card-soft);
     max-inline-size: 100%;
     block-size: auto;
@@ -633,7 +632,7 @@
   .video {
     grid-column: 1 / -1;
     width: 100%;
-    border-radius: 12px;
+    border-radius: 0;
     background: #000;
     aspect-ratio: 16 / 9;
     max-inline-size: 100%;
@@ -643,7 +642,7 @@
   .rows {
     list-style: none;
     margin: 0;
-    padding: 0;
+    padding: 0 14px 6px;
     border-top: 1px solid var(--border);
   }
 

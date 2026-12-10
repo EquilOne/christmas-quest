@@ -6,6 +6,22 @@
   import ClockLightIcon from '../lib/icons/ClockLightIcon.svelte'
   import FinishFlagDarkIcon from '../lib/icons/FinishFlagDarkIcon.svelte'
   import FinishFlagLightIcon from '../lib/icons/FinishFlagLightIcon.svelte'
+  import GingerbreadDarkIcon from '../lib/icons/GingerbreadDarkIcon.svelte'
+  import GingerbreadLightIcon from '../lib/icons/GingerbreadLightIcon.svelte'
+  import ElfDarkIcon from '../lib/icons/ElfDarkIcon.svelte'
+  import ElfLightIcon from '../lib/icons/ElfLightIcon.svelte'
+  import NutcrackerDarkIcon from '../lib/icons/NutcrackerDarkIcon.svelte'
+  import NutcrackerLightIcon from '../lib/icons/NutcrackerLightIcon.svelte'
+  import PenguinDarkIcon from '../lib/icons/PenguinDarkIcon.svelte'
+  import PenguinLightIcon from '../lib/icons/PenguinLightIcon.svelte'
+  import PolarBearDarkIcon from '../lib/icons/PolarBearDarkIcon.svelte'
+  import PolarBearLightIcon from '../lib/icons/PolarBearLightIcon.svelte'
+  import ReindeerDarkIcon from '../lib/icons/ReindeerDarkIcon.svelte'
+  import ReindeerLightIcon from '../lib/icons/ReindeerLightIcon.svelte'
+  import SantaDarkIcon from '../lib/icons/SantaDarkIcon.svelte'
+  import SantaLightIcon from '../lib/icons/SantaLightIcon.svelte'
+  import SnowmanDarkIcon from '../lib/icons/SnowmanDarkIcon.svelte'
+  import SnowmanLightIcon from '../lib/icons/SnowmanLightIcon.svelte'
   import TrophyDarkIcon from '../lib/icons/TrophyDarkIcon.svelte'
   import TrophyLightIcon from '../lib/icons/TrophyLightIcon.svelte'
   import WarningDarkIcon from '../lib/icons/WarningDarkIcon.svelte'
@@ -174,6 +190,25 @@
     if (limits && m <= limits.soft) return `${Math.floor(m)} min`
     return `${Math.floor(m)} min (decayed)`
   }
+
+  // Champion profile mascot: deterministic per team from the existing icon
+  // set (src/lib/icons is user-owned — referenced, not modified).
+  const MASCOTS = [
+    [SantaDarkIcon, SantaLightIcon],
+    [ReindeerDarkIcon, ReindeerLightIcon],
+    [SnowmanDarkIcon, SnowmanLightIcon],
+    [ElfDarkIcon, ElfLightIcon],
+    [PenguinDarkIcon, PenguinLightIcon],
+    [PolarBearDarkIcon, PolarBearLightIcon],
+    [GingerbreadDarkIcon, GingerbreadLightIcon],
+    [NutcrackerDarkIcon, NutcrackerLightIcon],
+  ] as const
+
+  function mascotPair(teamId: string): (typeof MASCOTS)[number] {
+    let h = 0
+    for (let i = 0; i < teamId.length; i++) h = (Math.imul(h, 31) + teamId.charCodeAt(i)) | 0
+    return MASCOTS[Math.abs(h) % MASCOTS.length]
+  }
 </script>
 
 <header class="header">
@@ -233,6 +268,31 @@
   {:else if ranked.length === 0}
     <p class="muted center-note">No teams yet — check back once everyone joins!</p>
   {:else}
+    {@const champ = ranked[0]}
+    {@const champTeam = teamById.get(champ.teamId)}
+    {@const MascotIcon = darkScheme.current ? mascotPair(champTeam?.id ?? '')[0] : mascotPair(champTeam?.id ?? '')[1]}
+    <section class="card champ-profile" aria-label="First place">
+      <span
+        class="champ-avatar"
+        style="border-color: {champTeam ? colorHex(champTeam) : 'var(--border)'}"
+      >
+        <MascotIcon />
+      </span>
+      <div class="champ-meta">
+        <span class="champ-kicker"><TrophyIcon /> First place</span>
+        <span class="champ-name">{champTeam ? colorName(champTeam) : 'Unknown team'}</span>
+        {#if champTeam}
+          {@const members = membersByTeam.get(champTeam.id) ?? []}
+          {#if members.length > 0}
+            <p class="champ-members muted">{members.join(', ')}</p>
+          {/if}
+        {/if}
+      </div>
+      <span class="champ-score">
+        <span class="champ-total">{champ.total}</span>
+        <span class="pts">pts</span>
+      </span>
+    </section>
     {#each ranked as score, i (score.teamId)}
       {@const team = teamById.get(score.teamId)}
       <div class="card team-card" class:champ={i === 0}>
@@ -323,26 +383,91 @@
     flex-direction: column;
     gap: 12px;
     padding: 16px;
-    container: board / inline-size;
-  }
-
-  @container board (min-width: 44rem) {
-    .list {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      align-content: start;
-    }
   }
 
   .center-note {
     text-align: center;
     padding: 24px 0;
-    grid-column: 1 / -1;
   }
 
   .team-card {
     padding: 0;
     overflow: hidden;
+  }
+
+  /* Champion profile — first place shown without expanding anything. */
+  .champ-profile {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    border-color: var(--gold);
+    box-shadow: 0 0 0 1px var(--gold), var(--shadow-sm);
+  }
+
+  .champ-avatar {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--card-soft);
+    border: 3px solid var(--border);
+    font-size: 2.4rem;
+    line-height: 1;
+  }
+
+  .champ-meta {
+    flex: 1;
+    min-inline-size: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .champ-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.8rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--gold);
+  }
+
+  .champ-name {
+    font-weight: 800;
+    font-size: 1.2rem;
+    line-height: 1.2;
+    overflow-wrap: break-word;
+  }
+
+  .champ-members {
+    margin: 2px 0 0;
+    font-size: 0.85rem;
+    text-wrap: pretty;
+  }
+
+  .champ-score {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .champ-total {
+    font-size: 2rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+
+  .champ-score .pts {
+    font-size: 0.8rem;
+    color: var(--muted);
+    font-weight: 600;
   }
 
   /* Champion card — profile-header treatment for first place. */

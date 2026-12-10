@@ -44,6 +44,8 @@ const repoRoot = (() => {
 const app = await readFile(resolve(repoRoot, 'src/App.svelte'), 'utf8')
 const appCss = await readFile(resolve(repoRoot, 'src/app.css'), 'utf8')
 const map = await readFile(resolve(repoRoot, 'src/screens/Map.svelte'), 'utf8')
+const feed = await readFile(resolve(repoRoot, 'src/screens/Feed.svelte'), 'utf8')
+const scoreboard = await readFile(resolve(repoRoot, 'src/screens/Scoreboard.svelte'), 'utf8')
 
 test('map surface has a dvh-capped rem floor and the empty state is outside it', () => {
   const mapRules = [...map.matchAll(/(^|\n)\s*\.map-wrap \{([^}]*)\}/g)]
@@ -66,7 +68,7 @@ test('shell views and standalone host setup have one main and one banner', async
   assert.match(app, /<header class="top-bar"/)
   assert.match(
     app,
-    /\{#if hostSetup\}\s*<header>[\s\S]*?<\/header>\s*<main class="screen-body">\s*<Scoreboard [^>]* setup \/>\s*<\/main>\s*\{:else\}/,
+    /\{:else if hostSetup\}\s*<header>\s*<button class="btn btn-secondary"[\s\S]*?<\/header>\s*<main class="screen-body">\s*<Scoreboard supabase=\{supabase!\} setup \/>\s*<\/main>\s*<div class="report-footer">\{@render reportButton\('scoreboard'\)\}<\/div>\s*\{:else if !joined\}/,
   )
   const wrappers = [...app.matchAll(/<(section|main|div)\s+class="screen-body/g)]
   assert.equal(wrappers.length, 5)
@@ -86,4 +88,64 @@ test('shell views and standalone host setup have one main and one banner', async
     const src = await readFile(resolve(repoRoot, `src/screens/${screen}.svelte`), 'utf8')
     assert.equal([...src.matchAll(/<main\b/g)].length, 1)
   }
+})
+
+// P-1513: the 72rem desktop tier is replaced by a hard 36rem shell cap.
+test('shell caps at 36rem with no wide desktop tier', () => {
+  const appBlock = appCss.match(/#app \{[^}]*\}/)
+  assert.ok(appBlock, 'single #app block')
+  assert.match(appBlock[0], /max-width: 36rem;/)
+  // rem-based, so the cap tracks 200% text instead of pixel-locking.
+  assert.doesNotMatch(appBlock[0], /max-width: [^;]*px/)
+  assert.doesNotMatch(appCss, /max-width:\s*72rem|@media \(min-width: 960px\)/)
+})
+
+// P-1513: proof media runs edge-to-edge inside the post card; the head and
+// action rows inset themselves instead.
+test('feed posts are Instagram-style with edge-to-edge media', () => {
+  const thread = feed.match(/\.thread \{([^}]*)\}/)
+  assert.ok(thread, '.thread block')
+  assert.match(thread[1], /padding: 0;/)
+  const cluster = feed.match(/\.media-cluster \{([^}]*)\}/)
+  assert.ok(cluster, '.media-cluster block')
+  assert.doesNotMatch(cluster[1], /padding/)
+  const photo = feed.match(/\.photo \{([^}]*)\}/)
+  assert.ok(photo, '.photo block')
+  assert.match(photo[1], /width: 100%;/)
+  assert.doesNotMatch(photo[1], /border-radius/)
+  // Header carries the relative activity time; the action rows sit below the
+  // media with their own horizontal inset.
+  assert.match(feed, /class="thread-time"/)
+  assert.match(feed, /\.rows \{[^}]*padding: 0 14px 6px;/)
+  // The two-column feed branch died with the 72rem tier.
+  assert.doesNotMatch(feed, /@container|min-width: 44rem/)
+})
+
+// P-1513: first place is a profile header — mascot avatar (from the existing
+// icon set), team color, score, members — visible without expanding.
+test('scoreboard shows the champion profile without expansion', () => {
+  assert.match(scoreboard, /class="card champ-profile" aria-label="First place"/)
+  const profile = scoreboard.indexOf('champ-profile')
+  const list = scoreboard.indexOf('{#each ranked')
+  assert.ok(profile !== -1 && list !== -1 && profile < list, 'profile renders before the ranked list, outside expansion')
+  assert.match(scoreboard, /mascotPair\(champTeam\?\.id/)
+  for (const mascot of ['Santa', 'Reindeer', 'Snowman', 'Elf', 'Penguin', 'PolarBear', 'Gingerbread', 'Nutcracker']) {
+    assert.match(scoreboard, new RegExp(`import ${mascot}(Dark|Light)Icon`))
+  }
+  assert.match(scoreboard, /membersByTeam\.get\(champTeam\.id\)/)
+  // Ranking + expandable breakdown kept for every team, first place included.
+  assert.match(scoreboard, /expanded\.has\(score\.teamId\)/)
+  assert.doesNotMatch(scoreboard, /@container|min-width: 44rem/)
+})
+
+// P-1513: a joined user reaches host setup from the top bar — same setup
+// view as the pre-join entry, no new auth path.
+test('joined top bar reaches host setup', () => {
+  assert.match(app, /\{#if showShell && !hostSetup\}/)
+  assert.match(app, /class="top-action host-action"/)
+  assert.match(app, /aria-label="Host setup"/)
+  assert.match(app, /onclick=\{openHostSetup\}/)
+  assert.match(app, /bind:this=\{hostSetupButton\}\s*onclick=\{openHostSetup\}/)
+  // Exiting still clears the in-memory host code.
+  assert.match(app, /function exitHostSetup[\s\S]*?clearHostCode\(\)/)
 })

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { supabase, ENV_MISSING } from './lib/supabase'
   import { session, setSession, clearSession } from './lib/session.svelte'
@@ -6,6 +7,8 @@
   import { fetchTeam } from './lib/join'
   import type { BugReportScreen } from './lib/bugReports'
   import type { TaskRow, TeamInfo } from './lib/config'
+  import CaptainBadgeDarkIcon from './lib/icons/CaptainBadgeDarkIcon.svelte'
+  import CaptainBadgeLightIcon from './lib/icons/CaptainBadgeLightIcon.svelte'
   import FeedDarkIcon from './lib/icons/FeedDarkIcon.svelte'
   import FeedLightIcon from './lib/icons/FeedLightIcon.svelte'
   import GearDarkIcon from './lib/icons/GearDarkIcon.svelte'
@@ -32,6 +35,7 @@
   const FeedIcon = $derived(darkScheme.current ? FeedDarkIcon : FeedLightIcon)
   const MapIcon = $derived(darkScheme.current ? MapDarkIcon : MapLightIcon)
   const TrophyIcon = $derived(darkScheme.current ? TrophyDarkIcon : TrophyLightIcon)
+  const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
   const GearIcon = $derived(darkScheme.current ? GearDarkIcon : GearLightIcon)
   const HourglassIcon = $derived(darkScheme.current ? HourglassDarkIcon : HourglassLightIcon)
   const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
@@ -50,6 +54,8 @@
   let bottomNavHeight = $state(0)
 
   let hostSetup = $state(false)
+  let hostSetupButton = $state<HTMLButtonElement>()
+  let exitHostSetupButton = $state<HTMLButtonElement>()
 
   const joined = $derived(Boolean(session.teamId && session.personName))
   const showShell = $derived(joined && team !== null && screen !== 'detail')
@@ -97,9 +103,17 @@
     screen = 'list'
   }
 
-  function exitHostSetup() {
+  async function openHostSetup() {
+    hostSetup = true
+    await tick()
+    exitHostSetupButton?.focus()
+  }
+
+  async function exitHostSetup() {
     clearHostCode()
     hostSetup = false
+    await tick()
+    hostSetupButton?.focus()
   }
 
   function openTask(task: TaskRow) {
@@ -171,7 +185,7 @@
   </button>
 {/snippet}
 
-{#if showShell}
+{#if showShell && !hostSetup}
   <header class="top-bar" class:pinned={pinHeader} bind:offsetHeight={topBarHeight}>
     <div class="brand">
       <div class="brand-title">
@@ -180,7 +194,13 @@
       </div>
       <span class="brand-badge">Dec 23</span>
     </div>
-    <button class="top-action" type="button" onclick={signOut}>Switch team</button>
+    <div class="top-actions">
+      <button class="top-action host-action" type="button" aria-label="Host setup" title="Host setup"
+        bind:this={hostSetupButton} onclick={openHostSetup}>
+        <CaptainBadgeIcon />
+      </button>
+      <button class="top-action" type="button" onclick={signOut}>Switch team</button>
+    </div>
   </header>
 {/if}
 
@@ -195,19 +215,20 @@
       </p>
     </div>
   </main>
+{:else if hostSetup}
+  <header>
+    <button class="btn btn-secondary" type="button" bind:this={exitHostSetupButton} onclick={exitHostSetup}>
+      ← {joined ? 'Back to game' : 'Back to join'}
+    </button>
+  </header>
+  <main class="screen-body">
+    <Scoreboard supabase={supabase!} setup />
+  </main>
+  <div class="report-footer">{@render reportButton('scoreboard')}</div>
 {:else if !joined}
-  {#if hostSetup}
-    <header>
-      <button class="btn btn-secondary" type="button" onclick={exitHostSetup}>← Back to join</button>
-    </header>
-    <main class="screen-body">
-      <Scoreboard supabase={supabase!} setup />
-    </main>
-  {:else}
-    <Join supabase={supabase!} onjoined={handleJoined} />
-    <button class="btn btn-secondary" type="button" onclick={() => (hostSetup = true)}>Host setup</button>
-  {/if}
-  <div class="report-footer">{@render reportButton(hostSetup ? 'scoreboard' : 'join')}</div>
+  <Join supabase={supabase!} onjoined={handleJoined} />
+  <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
+  <div class="report-footer">{@render reportButton('join')}</div>
 {:else if !team}
   <main class="screen">
     <div class="card center">
@@ -266,7 +287,7 @@
   </main>
 {/if}
 
-{#if joined && team && screen !== 'detail'}
+{#if joined && team && !hostSetup && screen !== 'detail'}
   <footer class="bottom-nav" class:pinned={pinNav} bind:offsetHeight={bottomNavHeight}>
     <nav class="nav-links" aria-label="Main">
       <button class="nav-item" aria-current={screen === 'list' ? 'page' : undefined} type="button" onclick={toTasks}>
@@ -320,6 +341,23 @@
 
   .feed-screen > :global(header .title-row) {
     flex-wrap: wrap;
+  }
+
+  .top-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-inline-start: auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .host-action {
+    display: grid;
+    place-items: center;
+    font-size: 1.25rem;
+    padding-inline: 6px;
   }
 
   .report-footer {
