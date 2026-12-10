@@ -278,7 +278,13 @@ async function openRestyle(browserType, browser, width, rootFont, colorScheme, f
   const page = await context.newPage()
   const cdp = browserType === 'chromium' ? await context.newCDPSession(page) : null
   await page.addInitScript(({ team: t, rootFont: font, forcedColors: forced }) => {
-    localStorage.setItem('csh-session', JSON.stringify({ teamId: t.id, teamCode: t.join_code, personName: 'Fixture Player' }))
+    // P-1517: identity is personId — a session without it is discarded.
+    localStorage.setItem('csh-session', JSON.stringify({
+      personId: '33333333-3333-4333-8333-333333333301',
+      teamId: t.id,
+      teamCode: t.join_code,
+      personName: 'Fixture Player',
+    }))
     document.addEventListener('DOMContentLoaded', () => {
       document.documentElement.style.fontSize = `${font}px`
     })
