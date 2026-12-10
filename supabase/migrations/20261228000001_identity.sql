@@ -35,7 +35,7 @@
 -- ---------------------------------------------------------------------------
 truncate public.vote_decisions, public.bonus_awards, public.bonus_votes,
   public.media, public.submissions, public.evidence_intents,
-  public.player_pairs, public.narrator_posts;
+  public.narrator_posts;
 
 update public.teams set captain_person_id = null;
 delete from public.people;
@@ -525,7 +525,7 @@ begin
   -- let bug_reports survive (task_id/team_id land on SET NULL).
   truncate public.vote_decisions, public.bonus_awards, public.bonus_votes,
     public.media, public.submissions, public.evidence_intents,
-    public.player_pairs, public.narrator_posts;
+    public.narrator_posts;
   update public.teams set captain_person_id = null;
   delete from public.people;
   delete from public.tasks;
@@ -644,87 +644,10 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
--- (e7) Pairing propagation fires only when a statement actually changed
---      team_id: a name-only rename (rename_person) must never drag a paired
---      partner onto the renamed person's team. Transition tables cannot take
---      column-list triggers, so the column guard lives in the function —
---      UPDATE triggers declare old_rows and the function exits when no
---      row's team_id moved.
+-- (e7) Pairing propagation is gone (P-1518 cutover): 20261229000001 drops
+--      player_pairs, its triggers, and the propagation function. The
+--      20261220000001 versions stay live until that drop.
 -- ---------------------------------------------------------------------------
-drop trigger if exists player_pairing_insert on public.people;
-drop trigger if exists player_pairing_update on public.people;
-drop function if exists public.propagate_player_pairing();
-
-create or replace function public.propagate_player_pairing()
-returns trigger
-language plpgsql
-as $$
-declare
-  conflict uuid;
-begin
-  -- The propagation UPDATE below re-fires this trigger; skip nested runs.
-  if pg_trigger_depth() > 1 then
-    return null;
-  end if;
-
-  if tg_op = 'UPDATE' then
-    if not exists (
-      select 1 from old_rows o join new_rows n on n.id = o.id
-        where n.team_id is distinct from o.team_id
-    ) then
-      return null;
-    end if;
-  end if;
-
-  -- Every person connected through player_pairs to a changed row, with that
-  -- row's new team as the target. The recursive union walks the full graph
-  -- (A–B–C chains included) in one pass.
-  create temp table _pair_targets on commit drop as
-  with recursive comp as (
-    select s.id as pid, s.team_id as target
-    from new_rows s
-    union
-    select case when pp.person_a = c.pid then pp.person_b else pp.person_a end,
-           c.target
-    from comp c
-    join public.player_pairs pp on pp.person_a = c.pid or pp.person_b = c.pid
-  )
-  select distinct pid, target from comp;
-
-  -- A person reachable from two changed rows with different target teams is
-  -- ambiguous — reject instead of picking a winner silently.
-  select pid into conflict
-  from _pair_targets
-  group by pid
-  having count(*) > 1
-  limit 1;
-  if conflict is not null then
-    drop table _pair_targets;
-    raise exception 'Paired people were moved to conflicting teams in one statement';
-  end if;
-
-  update public.people p
-  set team_id = t.target
-  from _pair_targets t
-  where p.id = t.pid
-    and p.team_id is distinct from t.target;
-
-  drop table _pair_targets;
-  return null;
-end;
-$$;
-
-create trigger player_pairing_insert
-  after insert on public.people
-  referencing new table as new_rows
-  for each statement
-  execute function public.propagate_player_pairing();
-
-create trigger player_pairing_update
-  after update on public.people
-  referencing old table as old_rows new table as new_rows
-  for each statement
-  execute function public.propagate_player_pairing();
 
 -- ---------------------------------------------------------------------------
 -- (f) The Data API surface is exactly the public read set + two anon
@@ -755,7 +678,7 @@ revoke all on public.rate_limit from anon, authenticated, public;
 grant select on
   public.teams, public.people, public.tasks, public.submissions, public.media,
   public.bonuses, public.bonus_awards, public.bonus_votes, public.game_state,
-  public.categories, public.player_pairs, public.narrator_posts
+  public.categories, public.narrator_posts
   to anon;
 
 revoke all on function public.prepare_evidence(uuid, uuid, uuid, numeric, numeric)

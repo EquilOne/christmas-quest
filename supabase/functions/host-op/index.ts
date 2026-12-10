@@ -263,7 +263,7 @@ Deno.serve(async (req) => {
   try {
     // Player actions need no host code; everything else does.
     const isPlayerAction = body.action === 'flag' || body.action === 'join-person' ||
-      body.action === 'cast-vote' || body.action === 'claim-player' || body.action === 'submit-bug-report'
+      body.action === 'cast-vote' || body.action === 'submit-bug-report'
     const requiresHostCode = !isPlayerAction
     if (requiresHostCode) {
       if (HOST_CODE.trim().length < 12) return fail('Server misconfigured: HOST_CODE must be at least 12 characters', 500)
@@ -360,9 +360,9 @@ Deno.serve(async (req) => {
       // P-1517: joining = resume-or-create on the identity key. No roster,
       // no join code, no free-name flag — the caller sends a name, the
       // shared normalization module shapes it, and the SQL function
-      // converges concurrent joins onto one person row. The person's team
-      // (if any) comes back for the resume flow; claiming the seat stays
-      // with claim-player (P-1518 bridge).
+      // converges concurrent joins onto one person row. team_id comes back
+      // null for pool players; the host draft sets it (P-1518 removed the
+      // claim-player seating bridge).
       // -------------------------------------------------------------
       case 'join-person': {
         const name = (body as { name?: unknown }).name
@@ -384,65 +384,6 @@ Deno.serve(async (req) => {
           teamId: person.team_id,
           created: person.created,
         })
-      }
-
-      // -------------------------------------------------------------
-      // C3: joining a team moved here. Anon has no UPDATE on people;
-      // claims are atomic (team_id must still be null), resuming your own
-      // seat is allowed, and moving a seated person is a host action.
-      // -------------------------------------------------------------
-      case 'claim-player': {
-        const { personId, teamId, joinCode } = body as {
-          personId?: unknown
-          teamId?: unknown
-          joinCode?: unknown
-        }
-        if (!isUuid(personId)) return fail('personId must be a uuid')
-        if (!isUuid(teamId)) return fail('teamId must be a uuid')
-
-        if (!(await consumeLimit(admin, 'claim-player', 60, 60))) {
-          return fail('Too many claims — try again in a minute.', 429)
-        }
-
-        const { data: team } = await admin
-          .from('teams')
-          .select('id, join_code')
-          .eq('id', teamId!)
-          .maybeSingle()
-        if (!team) return fail('Team not found', 404)
-        // Optional but enforced when present: proves knowledge of the join code.
-        if (joinCode != null) {
-          if (typeof joinCode !== 'string' || joinCode.toUpperCase() !== team.join_code) {
-            return fail('Invalid join code for that team', 403)
-          }
-        }
-
-        const { data: person } = await admin
-          .from('people')
-          .select('id, team_id')
-          .eq('id', personId!)
-          .maybeSingle()
-        if (!person) return fail('Person not found', 404)
-        if (person.team_id === teamId) {
-          return json({ ok: true, action: 'claim-player', personId, teamId, resumed: true })
-        }
-        if (person.team_id != null) {
-          return fail('That person is already on a team — the host can move them', 409)
-        }
-
-        // Atomic claim: only succeeds while the seat is still empty. The
-        // pairing trigger propagates to paired people under the service role.
-        const { data: claimed, error } = await admin
-          .from('people')
-          .update({ team_id: teamId })
-          .eq('id', personId!)
-          .is('team_id', null)
-          .select('id')
-        if (error) return fail(error.message, 400)
-        if (!claimed?.length) {
-          return fail('That person was just claimed by someone else', 409)
-        }
-        return json({ ok: true, action: 'claim-player', personId, teamId, resumed: false })
       }
 
       // -------------------------------------------------------------

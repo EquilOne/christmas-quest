@@ -93,6 +93,19 @@ select p1517_assert(not exists (
   where tgrelid = 'public.categories'::regclass and tgname = 'sync_category_sweep'),
   'sync_category_sweep must be dropped (sweep bonuses come only from the payload)');
 
+-- P-1518 cutover: mom/kid pairing is gone entirely — the table, the
+-- propagation triggers, and the recursive function.
+select p1517_assert(not exists (
+  select 1 from pg_tables where schemaname = 'public' and tablename = 'player_pairs'),
+  'player_pairs must be dropped (P-1518 cutover)');
+select p1517_assert(not exists (
+  select 1 from pg_proc where proname = 'propagate_player_pairing'),
+  'propagate_player_pairing must be dropped (P-1518 cutover)');
+select p1517_assert(not exists (
+  select 1 from pg_trigger where tgrelid = 'public.people'::regclass
+    and tgname in ('player_pairing_insert', 'player_pairing_update')),
+  'pairing propagation triggers must be dropped (P-1518 cutover)');
+
 -- C ordering is bytewise: uppercase sorts before lowercase.
 insert into public.people (name, name_key) values ('Zeta', 'zeta'), ('Beta', 'Beta');
 select p1517_assert((select name_key from public.people order by name_key limit 1) = 'Beta',
@@ -137,9 +150,10 @@ select p1517_assert((select name from public.people where name_key = 'zeta renam
 
 select p1517_fails('23505', '', 'select public.rename_person((select id from public.people where name_key = ''zeta renamed''), ''Beta'', ''Beta'')');
 
--- A name-only rename must NOT drag a paired partner between teams (the
--- pairing propagation skips statements that never touch team_id). The pair
--- is created post-join and may be split; a rename must never re-join it.
+-- A name-only rename must never move anyone's team (the old pairing
+-- propagation skipped statements that never touched team_id; with pairs
+-- dropped in P-1518 there is no propagation at all — this pins that a
+-- rename stays a name-only write even against seated people).
 insert into public.teams (id, join_code, color) values
   ('11111111-9999-9999-9999-999999999999', 'PAIR', '#0044ff'),
   ('11111111-8888-8888-8888-888888888888', 'PRR2', '#0088ff');
@@ -147,13 +161,13 @@ insert into public.people (id, name, name_key, team_id) values
   ('aaaaaaaa-9999-9999-9999-999999999999', 'Pair One', 'pair one', '11111111-9999-9999-9999-999999999999');
 insert into public.people (id, name, name_key, team_id) values
   ('bbbbbbbb-9999-9999-9999-999999999999', 'Pair Two', 'pair two', '11111111-8888-8888-8888-888888888888');
-insert into public.player_pairs (person_a, person_b) values
-  ('aaaaaaaa-9999-9999-9999-999999999999', 'bbbbbbbb-9999-9999-9999-999999999999');
 select public.rename_person((select id from public.people where name_key = 'pair one'), 'Pair One Renamed', 'pair one renamed');
 select p1517_assert((select team_id from public.people where name_key = 'pair two')
     = '11111111-8888-8888-8888-888888888888',
-  'a name-only rename leaves the partner''s team alone');
-delete from public.player_pairs;
+  'a name-only rename leaves everyone''s team alone');
+select p1517_assert((select team_id from public.people where name_key = 'pair one renamed')
+    = '11111111-9999-9999-9999-999999999999',
+  'a rename never unseats the renamed person');
 delete from public.people where name_key like 'pair %';
 delete from public.teams where join_code in ('PAIR', 'PRR2');
 
