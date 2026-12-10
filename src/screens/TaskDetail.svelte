@@ -138,6 +138,9 @@
   onDestroy(() => {
     alive = false
     if (previewUrl) URL.revokeObjectURL(previewUrl)
+    // Clear the parent's in-flight flag on unmount so a later navigation is
+    // not met with a stale "still uploading" prompt.
+    onbusy?.(false, false)
   })
 
   $effect(() => {

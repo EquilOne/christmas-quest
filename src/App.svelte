@@ -10,6 +10,7 @@
   import { serializeRefresh } from './lib/refresh'
   import {
     PHASE_TITLES,
+    isTaskId,
     parseHash,
     routeTitle,
     routeToHash,
@@ -73,6 +74,14 @@
   let detailCapturing = $state(false)
   let detailSeq = 0
   let prevReady = false
+  // True when the current detail entry was pushed from the task list by an
+  // in-app tap, so closing it can pop the entry instead of pushing a second
+  // list entry (one browser Back must return to the list, not reopen detail).
+  let detailPushedFromList = false
+  // Set by popstate (Back/Forward) and consumed by the next hashchange so a
+  // declined Back can history.forward() instead of replaceState, which would
+  // overwrite the list entry and let the next Back leave the document.
+  let navWasPop = false
   let reportDialog = $state<ReturnType<typeof BugReportDialog>>()
   // Shown on the welcome screen after a server-side removal/reset signs the
   // player out locally (roster DELETE event or a vanished person row).
@@ -563,14 +572,14 @@
 
   // In-flight capture/upload policy: TaskDetail's busy (compress/check/
   // upload) and capturing (in-app recording) signals arrive via onbusy. A
-  // video upload continues in the background and its draft persists in
-  // IndexedDB, resumable on return; a mid-recording take cannot survive
-  // unmount (VideoCapture cancels on destroy), so both warn before leaving.
+  // video upload persists a draft in IndexedDB and resumes when you return;
+  // a photo upload does not, and a mid-recording take cannot survive unmount
+  // (VideoCapture cancels on destroy). The copy states all three precisely.
   function guardLeaveDetail(): boolean {
     if (screen !== 'detail' || !detailActive) return true
     const message = detailCapturing
       ? "You're still recording a video. Leaving now discards the take. Leave this task?"
-      : 'An upload is still in progress. It continues in the background and can be resumed when you return. Leave this task?'
+      : 'A submission is still being prepared or uploaded. A video upload can resume when you return; a photo upload cannot. Leave this task?'
     return confirm(message)
   }
 
@@ -596,7 +605,7 @@
     }
   }
 
-  function applyRoute(route: AppRoute) {
+  function applyRoute(route: AppRoute, wasPop = false) {
     if (route.name === 'draft') {
       // Phase-gated: the live draft renders from the phase branch while a
       // draft runs; otherwise the default view shows and the hash waits.
@@ -605,12 +614,26 @@
     if (route.name === 'task-detail') {
       const taskId = route.taskId ?? ''
       if (screen === 'detail' && currentTask?.id === taskId) return
+      // Detail -> detail (manual URL edit) must run the same guard; a leave
+      // during upload/recording is not silent just because the screen stays
+      // detail. Revert the URL on the current entry: popping with
+      // history.forward() here would re-enter the other task and re-prompt.
+      if (screen === 'detail' && !guardLeaveDetail()) {
+        if (currentTask) replaceRoute({ name: 'task-detail', taskId: currentTask.id })
+        return
+      }
       void loadTaskById(taskId)
       return
     }
     if (screen === 'detail' && !guardLeaveDetail()) {
-      // Declined: the screen never left, so only the URL needs reverting.
-      if (currentTask) replaceRoute({ name: 'task-detail', taskId: currentTask.id })
+      // Declined: the screen never left. Restore the detail URL without
+      // consuming the entry the Back just landed on. If this was a history
+      // traversal, forward() returns to the detail entry; a manual hash edit
+      // pushed a new entry, so replace it instead.
+      if (currentTask) {
+        if (wasPop) history.forward()
+        else replaceRoute({ name: 'task-detail', taskId: currentTask.id })
+      }
       return
     }
     detailSeq++
@@ -631,8 +654,19 @@
   async function loadTaskById(taskId: string) {
     const seq = ++detailSeq
     detailError = null
+    detailPushedFromList = false
     screen = 'detail'
     currentTask = null
+    // A malformed id (manual edit, truncated share link) is not a network
+    // problem: say not found and return to the list instead of surfacing a
+    // 22P02 invalid-uuid as an unwinnable connectivity error.
+    if (!isTaskId(taskId)) {
+      detailNotice = 'Task not found.'
+      replaceRoute({ name: 'tasks' })
+      screen = 'list'
+      void focusViewHeading()
+      return
+    }
     if (!supabase) {
       detailError = "Couldn't load the task — the app isn't configured."
       return
@@ -640,8 +674,10 @@
     const { data, error } = await supabase.from('tasks').select('*').eq('id', taskId).maybeSingle()
     if (seq !== detailSeq) return // navigated away while loading
     // PGRST116 is PostgREST's no-rows signal surfacing as an error on some
-    // clients — treat it as "unknown id" like the null-data case.
-    const notFound = !error || (error as { code?: string }).code === 'PGRST116'
+    // clients; 22P02 is an invalid uuid that slipped past the check above.
+    // Both mean "unknown id", like the null-data case.
+    const code = (error as { code?: string } | null)?.code
+    const notFound = !error || code === 'PGRST116' || code === '22P02'
     if (!notFound) {
       detailError = "Couldn't reach the game to load that task. Check your connection and try again."
       return
@@ -665,14 +701,21 @@
     // it never becomes a history trap; a good hash simply waits for the
     // session/team to load and is applied by the ready effect below.
     if (location.hash && parseHash(location.hash) === null) replaceRoute({ name: 'tasks' })
+    const onPop = () => { navWasPop = true }
     const onHash = () => {
-      if (!shellReady) return // waits for the session to resolve
+      if (!shellReady) { navWasPop = false; return } // waits for the session
+      const wasPop = navWasPop
+      navWasPop = false
       const route = parseHash(location.hash)
-      if (route) applyRoute(route)
+      if (route) applyRoute(route, wasPop)
       else replaceRoute({ name: 'tasks' })
     }
+    window.addEventListener('popstate', onPop)
     window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
+    return () => {
+      window.removeEventListener('popstate', onPop)
+      window.removeEventListener('hashchange', onHash)
+    }
   })
 
   $effect(() => {
@@ -684,6 +727,21 @@
       if (route) applyRoute(route)
     }
     prevReady = shellReady
+  })
+
+  // Best-effort guard for leaving the document (closing the tab, reload,
+  // cross-document Back) while a capture/upload is in flight. Browsers only
+  // show their generic confirmation, never custom text, and some mobile
+  // browsers ignore beforeunload entirely. In-app navigation still uses the
+  // explicit confirm in guardLeaveDetail.
+  $effect(() => {
+    if (!detailActive) return
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
   })
 
   // Every screen gets a meaningful document.title; phase-driven views map
@@ -712,10 +770,12 @@
     if (screen === 'list') {
       savedListScroll = window.scrollY
       savedListTaskId = task.id
+      detailPushedFromList = true
     } else {
       // Opened from the map: there is no list position to come back to.
       savedListScroll = null
       savedListTaskId = null
+      detailPushedFromList = false
     }
     clearDetailNotice()
     detailSeq++
@@ -731,12 +791,23 @@
   function closeTask() {
     if (!guardLeaveDetail()) return
     const restoring = savedListTaskId !== null
+    const pop = detailPushedFromList
+    detailPushedFromList = false
     // The list remounts while loading; start at the top, then TaskList's
     // restore effect jumps to the saved position once content lands.
     window.scrollTo(0, 0)
     screen = 'list'
     currentTask = null
-    pushRoute({ name: 'tasks' })
+    if (pop) {
+      // Pop the detail entry so one browser Back returns to the list instead
+      // of reopening the closed task. hashchange applies #/tasks to the
+      // freshly revealed list entry.
+      history.back()
+    } else {
+      // Deep-link / reloaded detail: there is no list entry behind us, so
+      // canonicalize this entry instead of stacking another one.
+      replaceRoute({ name: 'tasks' })
+    }
     // On a restore TaskList focuses the tapped card; otherwise the heading.
     if (!restoring) void focusViewHeading()
   }
@@ -779,7 +850,11 @@
   }
 
   function toTasks() {
-    if (screen === 'detail' && !guardLeaveDetail()) return
+    // Closing detail must pop the detail entry, not push a second list entry.
+    if (screen === 'detail') {
+      closeTask()
+      return
+    }
     clearDetailNotice()
     restoreDone()
     screen = 'list'

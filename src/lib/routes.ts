@@ -77,6 +77,16 @@ export function routeToHash(route: AppRoute): string {
   return `#/${route.name}`
 }
 
+// Task ids are Postgres uuids. A malformed id (manual URL edit, truncated
+// share link) would otherwise reach PostgREST and come back as a 22P02
+// invalid-uuid error, which reads like a connectivity failure. Reject it
+// before the query so the caller can say "not found" and return to the list.
+const TASK_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function isTaskId(value: string): boolean {
+  return TASK_ID_RE.test(value)
+}
+
 const APP_SUFFIX = ' — Christmas Quest'
 
 // document.title for a routable view. The task-detail title needs the task's

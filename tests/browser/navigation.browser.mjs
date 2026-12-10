@@ -85,6 +85,13 @@ const server = createServer(async (req, res) => {
     res.end()
     return
   }
+  // A same-origin second document so a cross-document Back (beforeunload)
+  // can be exercised without opaque-origin localStorage problems.
+  if (path === '/prev') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<!doctype html><title>prev</title><p>previous document</p>')
+    return
+  }
   if (!path.startsWith(APP_PATH)) {
     res.writeHead(404)
     res.end('not found')
@@ -130,7 +137,7 @@ const TASKS = [
 let peopleRows = new Map()
 let gameState = {
   id: 1,
-  game_start: '2026-12-09T20:00:00Z',
+  game_start: new Date(Date.now() - 600_000).toISOString(), // started 10 min ago, well inside hard limit
   ended_at: null,
   soft_limit_minutes: 60,
   hard_limit_minutes: 90,
@@ -142,7 +149,7 @@ function resetMockState() {
   peopleRows.set(PAT_ID, { id: PAT_ID, name: 'Pat', name_key: 'pat', team_id: TEAM.id, small_team: false, created_at: '2026-12-09T00:00:00Z' })
   gameState = {
     id: 1,
-    game_start: '2026-12-09T20:00:00Z',
+    game_start: new Date(Date.now() - 600_000).toISOString(), // started 10 min ago, well inside hard limit
     ended_at: null,
     soft_limit_minutes: 60,
     hard_limit_minutes: 90,
@@ -153,6 +160,15 @@ function resetMockState() {
 // Fail the named lazy chunk (by filename substring) to exercise the
 // App-level lazy-load failure path (aria-live announcement + retry).
 let blockedChunk = null
+
+// P-1509 review probes: a slow prepare_evidence keeps TaskDetail busy so the
+// in-flight guard can be exercised; tasksDelayMs keeps a deep-linked detail
+// loading so a Back during load is observable.
+let slowRpcMs = 0
+let tasksDelayMs = 0
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function openFixture(browserType, browser, width, rootFont, colorScheme) {
   resetMockState()
@@ -180,10 +196,12 @@ async function openFixture(browserType, browser, width, rootFont, colorScheme) {
     }
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: h })
     const table = u.pathname.split('/').pop()?.split('?')[0]
-    const respond = (body) => route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify(body) })
+    const respond = (body, status = 200) => route.fulfill({ status, headers: h, contentType: 'application/json', body: JSON.stringify(body) })
     // Keyset paging (pagedAll) issues an or= cursor filter for later pages;
     // serve it empty, exactly like the other fixture harnesses.
     if (u.searchParams.has('or')) return respond([])
+    // A slow evidence prepare keeps TaskDetail busy for the guard probes.
+    if (table === 'prepare_evidence') { await sleep(slowRpcMs); return respond('ok') }
     // maybeSingle() lookups (id=eq.X) return the single object shape.
     const single = (rows) => {
       const eq = u.searchParams.get('id')?.startsWith('eq.') ? u.searchParams.get('id').slice(3) : null
@@ -196,7 +214,14 @@ async function openFixture(browserType, browser, width, rootFont, colorScheme) {
       return respond([...peopleRows.values()])
     }
     if (table === 'teams') return single([TEAM])
-    if (table === 'tasks') return single(TASKS)
+    if (table === 'tasks') {
+      if (tasksDelayMs) await sleep(tasksDelayMs)
+      const eq = u.searchParams.get('id')?.startsWith('eq.') ? u.searchParams.get('id').slice(3) : null
+      // PostgREST rejects a malformed uuid with 22P02 before it can say
+      // "no rows"; the app should never surface this as a connectivity error.
+      if (eq && !UUID_RE.test(eq)) return respond({ code: '22P02', message: 'invalid input syntax for type uuid', details: null, hint: null }, 400)
+      return single(TASKS)
+    }
     if (table === 'categories') return respond([{ id: 'c1', name: 'challenges', display_order: 1, created_at: '2026-12-01T00:00:00Z' }])
     if (table === 'game_state') return respond([gameState])
     // submissions, bonuses, bonus_awards, draft tables, captain_offers, etc.
@@ -219,15 +244,24 @@ async function openFixture(browserType, browser, width, rootFont, colorScheme) {
     })
   })
   const page = await context.newPage()
+  const dialogs = []
+  page.dialogMode = 'dismiss' // 'accept' confirms in-app leave; 'dismiss' declines
+  page.on('dialog', async (d) => {
+    dialogs.push(d.message())
+    if (page.dialogMode === 'accept') await d.accept()
+    else await d.dismiss()
+  })
   await page.addInitScript(({ team, personId, font }) => {
-    localStorage.setItem('csh-session', JSON.stringify({
-      teamCode: team.join_code, teamId: team.id, personId, personName: 'Pat',
-    }))
+    try {
+      localStorage.setItem('csh-session', JSON.stringify({
+        teamCode: team.join_code, teamId: team.id, personId, personName: 'Pat',
+      }))
+    } catch {}
     document.addEventListener('DOMContentLoaded', () => {
       document.documentElement.style.fontSize = `${font}px`
     })
   }, { team: TEAM, personId: PAT_ID, font: rootFont })
-  return { context, page }
+  return { context, page, dialogs }
 }
 
 const urlOf = (page) => page.evaluate(() => ({ href: location.href, pathname: location.pathname, hash: location.hash, title: document.title }))
@@ -357,6 +391,15 @@ async function invalidFlow(page, tag) {
   await expectBaseSafe(page, tag, '#/tasks')
   check(`${tag}: invalid-hash title falls back to tasks`, (await page.title()) === 'Tasks — Christmas Quest')
 
+  // A malformed task id is "not found" (list + notice), never a connectivity
+  // error with an unwinnable Retry (PostgREST 22P02).
+  await page.goto(`${appUrl}#/tasks/not-a-uuid`)
+  await page.getByRole('heading', { name: 'Fixture Team', exact: true }).waitFor()
+  await page.waitForFunction(() => location.hash === '#/tasks', undefined, { timeout: 10_000 })
+  const malformed = await page.locator('[role="status"]', { hasText: 'not found' }).count()
+  check(`${tag}: malformed task id shows a not-found notice on the list (${malformed})`, malformed === 1)
+  check(`${tag}: malformed task id has no connectivity Retry`, (await page.getByRole('button', { name: 'Retry', exact: true }).count()) === 0)
+
   // #/draft with no live draft is phase-gated: shell view wins, no crash.
   await page.goto(`${appUrl}#/draft`)
   await page.getByRole('heading', { name: 'Fixture Team', exact: true }).waitFor()
@@ -375,6 +418,141 @@ async function lazyFailureFlow(page, tag, chunk, name, loadingText) {
   await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await page.waitForTimeout(300)
   check(`${tag}: retry stays on the route`, (await urlOf(page)).hash === `#/${name === 'team' ? 'team' : 'map'}`)
+}
+
+const DETAIL = 'Find the Santa'
+const OTHER = 'Sing a carol'
+
+// Trigger a history Back without Playwright waiting for a load: a dismissed
+// beforeunload (or a guard that forwards again) cancels the navigation, so
+// page.goBack() would time out. Callers wait on the resulting UI instead.
+async function browserBack(page) {
+  await page.evaluate(() => history.back()).catch(() => {})
+}
+
+async function expectList(page) {
+  await page.getByRole('heading', { name: 'Fixture Team', exact: true }).waitFor()
+}
+
+async function openDetail(page, title) {
+  await page.getByRole('button', { name: new RegExp(title) }).click()
+  await page.getByRole('heading', { name: title, exact: true }).waitFor()
+}
+
+// Put TaskDetail into its busy (uploading) state via a slow prepare_evidence.
+async function startPhotoUpload(page) {
+  await page.locator('input[type="file"][accept="image/*"]').setInputFiles({ name: 'x.png', mimeType: 'image/png', buffer: PNG })
+  await page.getByRole('button', { name: /^Submit/ }).click()
+  await page.getByRole('button', { name: /Uploading photo/ }).waitFor({ timeout: 5000 })
+}
+
+// (H1) In-app close must pop the detail entry: one Back must not reopen it.
+async function backAfterCloseFlow(page, tag) {
+  await page.goto(`${appUrl}#/feed`)
+  await page.getByRole('heading', { name: 'Feed', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click()
+  await expectList(page)
+  await openDetail(page, DETAIL)
+  await page.getByRole('button', { name: '← Back to tasks' }).click()
+  await expectList(page)
+  await browserBack(page)
+  await page.getByRole('heading', { name: 'Feed', exact: true }).waitFor()
+  check(`${tag}: Back after in-app close does not reopen the closed task`,
+    (await page.getByRole('heading', { name: DETAIL, exact: true }).count()) === 0)
+  check(`${tag}: Back after in-app close returns to the previous view`, (await urlOf(page)).hash === '#/feed')
+}
+
+// (M2) A declined browser Back must not consume the list entry: a second
+// Back must prompt again instead of silently leaving the document.
+async function declineReentryFlow(page, tag, dialogs) {
+  slowRpcMs = 15000
+  await page.goto(`${appUrl}#/tasks`)
+  await expectList(page)
+  await openDetail(page, DETAIL)
+  await startPhotoUpload(page)
+  page.dialogMode = 'dismiss'
+  const n0 = dialogs.length
+  await page.getByRole('button', { name: '← Back to tasks' }).click()
+  await sleep(300)
+  check(`${tag}: in-app Back during upload prompts and keeps detail`,
+    dialogs.length === n0 + 1 && (await page.getByRole('heading', { name: DETAIL, exact: true }).count()) === 1,
+    `dialogs=${dialogs.length - n0}`)
+  await browserBack(page)
+  await sleep(900)
+  const s = await urlOf(page)
+  check(`${tag}: declined browser Back keeps detail and restores the detail URL`,
+    s.hash === `#/tasks/${T1}` && (await page.getByRole('heading', { name: DETAIL, exact: true }).count()) === 1,
+    `hash=${s.hash} dialogs=${dialogs.length - n0}`)
+  const beforeSecond = dialogs.length
+  await browserBack(page)
+  await sleep(900)
+  check(`${tag}: second Back after a declined prompt prompts again (does not leave unprompted)`,
+    dialogs.length > beforeSecond, `prompts=${dialogs.length - n0} url=${page.url().slice(0, 50)}`)
+  slowRpcMs = 0
+}
+
+// (M1) Detail -> detail via manual hash edit must run the in-flight guard.
+async function detailToDetailFlow(page, tag, dialogs) {
+  slowRpcMs = 15000
+  await page.goto(`${appUrl}#/tasks`)
+  await expectList(page)
+  await openDetail(page, DETAIL)
+  await startPhotoUpload(page)
+  page.dialogMode = 'dismiss'
+  const n0 = dialogs.length
+  await page.evaluate((h) => { location.hash = h }, `#/tasks/${T2}`)
+  await sleep(600)
+  const stillFirst = (await page.getByRole('heading', { name: DETAIL, exact: true }).count()) === 1
+  const secondShown = (await page.getByRole('heading', { name: OTHER, exact: true }).count()) === 1
+  const hash = (await urlOf(page)).hash
+  check(`${tag}: detail-to-detail hash change during upload prompts`, dialogs.length === n0 + 1, `dialogs=${dialogs.length - n0}`)
+  check(`${tag}: declined detail-to-detail keeps the original task and reverts the hash`,
+    stillFirst && !secondShown && hash === `#/tasks/${T1}`, `hash=${hash}`)
+  slowRpcMs = 0
+}
+
+// (M3) Leaving the document mid-upload asks beforeunload; dismissing the
+// generic browser prompt keeps the player in the app.
+async function beforeUnloadFlow(page, tag, dialogs) {
+  slowRpcMs = 15000
+  await page.goto(`${origin}/prev`)
+  await page.goto(`${appUrl}#/tasks/${T1}`)
+  await page.getByRole('heading', { name: DETAIL, exact: true }).waitFor()
+  await startPhotoUpload(page)
+  const n0 = dialogs.length
+  page.dialogMode = 'dismiss'
+  await browserBack(page)
+  await sleep(1200)
+  check(`${tag}: cross-document Back during upload raises a beforeunload prompt`,
+    dialogs.length > n0, `prompts=${dialogs.length - n0}`)
+  check(`${tag}: dismissed beforeunload keeps the player in the app`,
+    page.url().includes('/quest/'), `url=${page.url().slice(0, 60)}`)
+  slowRpcMs = 0
+}
+
+// (L1) A confirmed leave clears the in-flight flag on unmount, so a later
+// navigation is not met with a stale "still uploading" prompt.
+async function staleBusyFlow(page, tag, dialogs) {
+  slowRpcMs = 6000
+  await page.goto(`${appUrl}#/tasks`)
+  await expectList(page)
+  await openDetail(page, DETAIL)
+  await startPhotoUpload(page)
+  page.dialogMode = 'accept'
+  await page.getByRole('button', { name: '← Back to tasks' }).click()
+  await expectList(page)
+  slowRpcMs = 0
+  tasksDelayMs = 3000
+  await sleep(7000) // the background upload has finished: nothing in flight
+  page.dialogMode = 'dismiss'
+  const n0 = dialogs.length
+  await page.evaluate((h) => { location.hash = h }, `#/tasks/${T2}`)
+  await sleep(400)
+  await browserBack(page)
+  await sleep(600)
+  check(`${tag}: no stale upload prompt after a confirmed leave`,
+    dialogs.length === n0, `prompts=${JSON.stringify(dialogs.slice(n0))}`)
+  tasksDelayMs = 0
 }
 
 let failed = 0
@@ -423,6 +601,34 @@ for (const [type, impl, executablePath] of launchers) {
         if (teamFile) await lazyFailureFlow(f3.page, `${tag} team-chunk`, teamFile, 'team')
         else console.log(`  skip ${tag}: no TeamCard chunk in dist assets`)
         await f3.context.close()
+
+        // P-1509 review probes: history and in-flight guard regressions.
+        // Each runs in a fresh context; mock delays reset before every cell.
+        slowRpcMs = 0; tasksDelayMs = 0
+        const f4 = await openFixture(type, browser, w, font, theme)
+        await backAfterCloseFlow(f4.page, `${tag} back-close`)
+        await f4.context.close()
+
+        slowRpcMs = 0; tasksDelayMs = 0
+        const f5 = await openFixture(type, browser, w, font, theme)
+        await declineReentryFlow(f5.page, `${tag} decline`, f5.dialogs)
+        await f5.context.close()
+
+        slowRpcMs = 0; tasksDelayMs = 0
+        const f6 = await openFixture(type, browser, w, font, theme)
+        await detailToDetailFlow(f6.page, `${tag} detail-detail`, f6.dialogs)
+        await f6.context.close()
+
+        slowRpcMs = 0; tasksDelayMs = 0
+        const f7 = await openFixture(type, browser, w, font, theme)
+        await beforeUnloadFlow(f7.page, `${tag} beforeunload`, f7.dialogs)
+        await f7.context.close()
+
+        slowRpcMs = 0; tasksDelayMs = 0
+        const f8 = await openFixture(type, browser, w, font, theme)
+        await staleBusyFlow(f8.page, `${tag} stale-busy`, f8.dialogs)
+        await f8.context.close()
+
         console.log(`ok ${tag}`)
       } catch (e) {
         failed++
@@ -443,6 +649,12 @@ for (const [type, impl, executablePath] of launchers) {
 
 if (failed) {
   console.error(`navigation.browser.mjs: ${failed} failure(s)`)
-  process.exit(1)
+} else {
+  console.log('navigation.browser.mjs: all checks passed')
 }
-console.log('navigation.browser.mjs: all checks passed')
+
+// Close the harness server and every keep-alive socket so the process exits
+// cleanly instead of hanging on the open listener (exit 124).
+server.closeAllConnections?.()
+await new Promise((resolve) => server.close(resolve))
+process.exit(failed ? 1 : 0)

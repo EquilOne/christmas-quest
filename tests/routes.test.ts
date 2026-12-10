@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import {
   DEFAULT_ROUTE,
   PHASE_TITLES,
+  isTaskId,
   parseHash,
   routeTitle,
   routeToHash,
@@ -57,6 +58,14 @@ test('plain routes build the documented hashes', () => {
   assert.equal(routeToHash({ name: 'team' }), '#/team')
   assert.equal(routeToHash({ name: 'draft' }), '#/draft')
   assert.equal(routeToHash({ name: 'task-detail', taskId: 'x' }), '#/tasks/x')
+})
+
+test('task ids are uuids (malformed ids are rejected before the query)', () => {
+  assert.equal(isTaskId('aaaaaaaa-1111-4111-8111-111111111111'), true)
+  assert.equal(isTaskId('AAAAAAAA-1111-4111-8111-111111111111'), true)
+  for (const bad of ['', 'abc-123', 'not-a-uuid', 'aaaaaaaa-1111-4111-8111', 'aaaaaaaa-1111-4111-8111-11111111111g', 'aaaaaaaa_1111_4111_8111_111111111111']) {
+    assert.equal(isTaskId(bad), false, bad)
+  }
 })
 
 test('invalid hashes return null (caller falls back to the default view)', () => {
