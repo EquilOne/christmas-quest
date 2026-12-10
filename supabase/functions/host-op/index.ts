@@ -245,6 +245,30 @@ async function clearHostFailures(admin: SupabaseClient, key: string): Promise<vo
   if (error) throw new Error(error.message)
 }
 
+// P-1519: team inserts/deletes are refused by the SQL guard while the
+// onboarding phase is 'offers'/'draft' OR the game clock is running. This
+// pre-flight surfaces a clean 409 and runs the documented force path:
+// force=true stops the clock, clears pending evidence reservations, and
+// clears the onboarding chain (captains/seats/offers/draft; questions kept)
+// via clear_onboarding_for_team_change(p_stop_clock := true) — one SQL
+// transaction — then the mutation proceeds and the host reopens the round
+// with start-trivia.
+async function teamChangeGuard(admin: SupabaseClient, force: boolean): Promise<Response | null> {
+  const { data, error } = await admin.rpc('get_onboarding_state')
+  if (error) return fail(error.message, 400)
+  const state = data as { phase?: string; clockRunning?: boolean }
+  const locked = state.phase === 'offers' || state.phase === 'draft' || state.clockRunning === true
+  if (!locked) return null
+  if (!force) {
+    return fail('Teams are locked while captain offers, the draft, or a live game are running — use restart-captains or force', 409)
+  }
+  const { error: clearError } = await admin.rpc('clear_onboarding_for_team_change', {
+    p_stop_clock: true,
+  })
+  if (clearError) return fail(clearError.message, 409)
+  return null
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (req.method !== 'POST') return fail('POST only', 405)
@@ -266,7 +290,9 @@ Deno.serve(async (req) => {
   try {
     // Player actions need no host code; everything else does.
     const isPlayerAction = body.action === 'flag' || body.action === 'join-person' ||
-      body.action === 'cast-vote' || body.action === 'submit-bug-report'
+      body.action === 'cast-vote' || body.action === 'submit-bug-report' ||
+      body.action === 'trivia-questions' || body.action === 'submit-trivia' ||
+      body.action === 'respond-captain-offer'
     const requiresHostCode = !isPlayerAction
     if (requiresHostCode) {
       if (HOST_CODE.trim().length < 12) return fail('Server misconfigured: HOST_CODE must be at least 12 characters', 500)
@@ -681,11 +707,17 @@ Deno.serve(async (req) => {
       // Setup actions (P-1452). Host code required.
       // ---------------------------------------------------------------
       case 'create-team': {
-        const { color, name } = body as { color?: unknown; name?: unknown }
+        const { color, name, force } = body as {
+          color?: unknown
+          name?: unknown
+          force?: unknown
+        }
         if (!isHexColor(color)) return fail('color must be a hex value like #e63946')
         if (name != null && name !== '' && !isStr(name, 1, 40)) {
           return fail('name must be 1–40 characters')
         }
+        const guard = await teamChangeGuard(admin, force === true)
+        if (guard) return guard
         const joinCode = await generateJoinCode(admin)
         const { data, error } = await admin
           .from('teams')
@@ -696,7 +728,10 @@ Deno.serve(async (req) => {
           })
           .select('id, join_code')
           .single()
-        if (error) return fail(error.message, 400)
+        if (error) {
+          if (error.code === 'P17TC') return fail(error.message, 409)
+          return fail(error.message, 400)
+        }
         return json({ ok: true, action: 'create-team', teamId: data!.id, joinCode: data!.join_code })
       }
 
@@ -734,8 +769,11 @@ Deno.serve(async (req) => {
       }
 
       case 'delete-team': {
-        const { teamId } = body as { teamId?: unknown }
+        const { teamId, force } = body as { teamId?: unknown; force?: unknown }
         if (!isUuid(teamId)) return fail('teamId must be a uuid')
+        // Existence FIRST: a 404 must leave everything untouched — the
+        // destructive clear may only run once the team is known to exist
+        // (P-1519 review).
         const { data: team, error: fetchError } = await admin
           .from('teams')
           .select('id, name, color')
@@ -745,13 +783,18 @@ Deno.serve(async (req) => {
         if (!team) return fail('Team not found', 404)
         const blocked = await teamRemovalBlocker(admin, [team])
         if (blocked) return fail(blocked, 409)
+        const guard = await teamChangeGuard(admin, force === true)
+        if (guard) return guard
         const { error: deleteError } = await admin.from('teams').delete().eq('id', teamId!)
-        if (deleteError) return fail(deleteError.message, 400)
+        if (deleteError) {
+          if (deleteError.code === 'P17TC') return fail(deleteError.message, 409)
+          return fail(deleteError.message, 400)
+        }
         return json({ ok: true, action: 'delete-team', teamId })
       }
 
       case 'set-team-count': {
-        const { count } = body as { count?: unknown }
+        const { count, force } = body as { count?: unknown; force?: unknown }
         if (!isInt(count, 1) || (count as number) > MAX_TEAMS) {
           return fail(`count must be an integer between 1 and ${MAX_TEAMS}`)
         }
@@ -769,6 +812,10 @@ Deno.serve(async (req) => {
         if (teams.length === target) {
           return json({ ok: true, action: 'set-team-count', added: 0, removed: 0, joinCodes: [], removedCodes: [] })
         }
+        // Guard AFTER the teams fetch: a no-op resize (equal count) never
+        // trips the onboarding lock, and the lock check sees the real roster.
+        const guard = await teamChangeGuard(admin, force === true)
+        if (guard) return guard
         if (teams.length < target) {
           const usedColors = new Set(teams.map((t) => t.color.toLowerCase()))
           const joinCodes: string[] = []
@@ -1092,6 +1139,93 @@ Deno.serve(async (req) => {
         if (error) return fail(error.message, 400)
         const counts = data as { inserted: number; updated: number; removed: number }
         return json({ ok: true, action: 'replace-tasks', ...counts })
+      }
+
+      // -------------------------------------------------------------
+      // P-1519: trivia scoring + captain offers. Player actions run
+      // without a host code (service-role RPCs, same trust shape as
+      // cast-vote). The offer chain advances LAZILY inside the SQL
+      // functions — every onboarding call expires overdue offers and
+      // issues the next ranked candidates first, so no scheduler exists.
+      // P17TC = onboarding state conflict (wrong phase, stale/expired
+      // offer) → 409.
+      // -------------------------------------------------------------
+      case 'trivia-questions': {
+        const { personId } = body as { personId?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!(await consumeLimit(admin, 'trivia-questions', 60, 60))) {
+          return fail('Too many trivia fetches — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('get_trivia_questions', { p_person: personId })
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        const questions = (data as { cycle: number; questions: unknown[] }) ?? { questions: [] }
+        return json({ ok: true, action: 'trivia-questions', personId, ...questions })
+      }
+
+      case 'submit-trivia': {
+        const { personId, answers } = body as { personId?: unknown; answers?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (typeof answers !== 'object' || answers === null || Array.isArray(answers)) {
+          return fail('answers must be an object of question id → option value')
+        }
+        if (!(await consumeLimit(admin, 'submit-trivia', 30, 60))) {
+          return fail('Too many submissions — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('submit_trivia', {
+          p_person: personId,
+          p_answers: answers,
+        })
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'submit-trivia', personId, ...(data as object) })
+      }
+
+      case 'respond-captain-offer': {
+        const { personId, accept } = body as { personId?: unknown; accept?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (typeof accept !== 'boolean') return fail('accept must be a boolean')
+        if (!(await consumeLimit(admin, 'respond-captain-offer', 60, 60))) {
+          return fail('Too many responses — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('respond_captain_offer', {
+          p_person: personId,
+          p_accept: accept,
+        })
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'respond-captain-offer', personId, ...(data as object) })
+      }
+
+      case 'start-trivia': {
+        const { data, error } = await admin.rpc('start_trivia')
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'start-trivia', ...(data as object) })
+      }
+
+      // Recovery: candidatesExhausted in the onboarding state (fewer ranked
+      // players than captainless teams) or a botched draft — clears seats,
+      // offers, and attempts (questions kept) and reopens trivia.
+      case 'restart-captains': {
+        const { data, error } = await admin.rpc('restart_captains')
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'restart-captains', ...(data as object) })
+      }
+
+      case 'close-trivia': {
+        const { data, error } = await admin.rpc('close_trivia')
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'close-trivia', ...(data as object) })
+      }
+
+      case 'issue-captain-offers':
+      case 'expire-captain-offers': {
+        const { teamCount } = body as { teamCount?: unknown }
+        if (teamCount != null && (!isInt(teamCount, 1) || (teamCount as number) > 16)) {
+          return fail('teamCount must be an integer between 1 and 16')
+        }
+        const { data, error } = body.action === 'issue-captain-offers'
+          ? await admin.rpc('issue_captain_offers', { p_team_count: (teamCount as number) ?? null })
+          : await admin.rpc('expire_captain_offers')
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: body.action, ...(data as object) })
       }
 
       default:

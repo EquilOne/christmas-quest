@@ -49,6 +49,8 @@ SQL
 
 for m in supabase/migrations/*.sql; do psqlq -f "$m" >/dev/null; done
 psqlq -f tests/identity.sql
+psqlq -f tests/trivia.sql
+
 
 # Concurrent joins with the same identity key converge on ONE person row:
 # exactly one caller reports created = true. The scratch file lives under the
@@ -130,4 +132,97 @@ if [[ "$survivors" != 0 ]]; then
   exit 1
 fi
 
-echo "identity SQL suite: passed (migrations + identity.sql + concurrent join race + reset/prepare race)"
+# P-1519 review races (trivia.sql leaves the field ready: phase idle, Ada's
+# attempt submitted, 3 captainless teams). ON_ERROR_STOP fails the suite on
+# any 40P01, so a deadlock anywhere here is caught.
+TRIVIA_8='{"questions":[{"ordinal":1,"prompt":"P1","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},{"ordinal":2,"prompt":"P2","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},{"ordinal":3,"prompt":"P3","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},{"ordinal":4,"prompt":"P4","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"},{"ordinal":5,"prompt":"P5","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},{"ordinal":6,"prompt":"P6","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},{"ordinal":7,"prompt":"P7","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},{"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}]}'
+
+# Race 1 — reset vs poll: a poll-shaped holder keeps draft_state FOR UPDATE
+# while reset_trivia (which truncates that table) runs. Lock discipline
+# (game_state → draft_state → attempts → offers → teams → people) means this
+# BLOCKS, never deadlocks.
+psql -X -qAt -v ON_ERROR_STOP=1 \
+  -c "begin; select 1 from public.draft_state for update; select pg_sleep(1.2); commit;" &
+hold_pid=$!
+sleep 0.4
+psql -X -qAt -v ON_ERROR_STOP=1 \
+  -c "select public.reset_trivia('$TRIVIA_8'::jsonb)" >/dev/null
+wait "$hold_pid"
+
+# Race 2 — contended close: close_trivia waits out a long draft_state holder,
+# then stamps offered_at/expires_at with the WALL CLOCK after the lock. The
+# offer window must be exactly 30 s (never eaten by the wait) and the offer
+# must be freshly stamped (offered_at < 0.6 s old at check time; the old
+# transaction-start now() behavior would leave it ~1.2 s stale). The identity
+# races above wiped the roster, so this race seats its own person.
+psql -X -qAt -v ON_ERROR_STOP=1 -c "
+  insert into public.people (id, name, name_key)
+    values ('aaaaaaaa-0000-0000-0000-000000000009', 'Race Captain', 'race captain')
+    on conflict (name_key) do nothing;
+  select public.start_trivia();
+  select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000009');
+  select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000009',
+    (select jsonb_object_agg(q.id::text, k2.correct_option)
+     from public.trivia_questions q
+     join public.trivia_answer_key k2 on k2.question_id = q.id where q.cycle = 1));" >/dev/null
+psql -X -qAt -v ON_ERROR_STOP=1 \
+  -c "begin; select 1 from public.draft_state for update; select pg_sleep(1.5); commit;" &
+hold_pid=$!
+sleep 0.4
+psql -X -qAt -v ON_ERROR_STOP=1 -c "select public.close_trivia()" >/dev/null
+wait "$hold_pid"
+pend=$(psqlq -c "select count(*) from public.captain_offers where status = 'pending'")
+dur=$(psqlq -c "select extract(epoch from (expires_at - offered_at))::int
+  from public.captain_offers where status = 'pending' limit 1")
+fresh=$(psqlq -c "select extract(epoch from (clock_timestamp() - min(offered_at)))
+  from public.captain_offers where status = 'pending'")
+if [[ "$pend" != "1" ]]; then
+  echo "offer race: expected 1 pending offer, got $pend" >&2; exit 1
+fi
+if [[ "$dur" != "30" ]]; then
+  echo "offer race: offer window is ${dur}s, expected 30s" >&2; exit 1
+fi
+if ! awk "BEGIN{exit !($fresh < 0.6)}"; then
+  echo "offer race: offered_at stamped ${fresh}s ago — the window was eaten by the lock wait" >&2
+  exit 1
+fi
+
+# Race 3 — live poll-vs-reset loop: 50 iterations of get_onboarding_state on
+# one connection racing reset_trivia → start_trivia → team insert/delete →
+# close_trivia → restart_captains on another. Every onboarding function takes
+# game_state before draft_state, so contention BLOCKS; any 40P01 (or any
+# other failure) fails the suite.
+race_log="$root/looprace.log"
+cat > "$root/loop.sql" <<SQL
+select public.reset_trivia('$TRIVIA_8'::jsonb);
+select public.start_trivia();
+insert into public.teams (join_code, color) values ('LOOP', '#123123') on conflict (join_code) do nothing;
+delete from public.teams where join_code = 'LOOP';
+select public.close_trivia();
+select public.restart_captains();
+SQL
+(
+  for i in $(seq 1 50); do
+    if ! psql -X -qAt -v ON_ERROR_STOP=1 -c "select public.get_onboarding_state(null)" >/dev/null 2>>"$race_log"; then
+      echo "poll failed at iteration $i" >>"$race_log"
+    fi
+  done
+) &
+poll_pid=$!
+(
+  for i in $(seq 1 50); do
+    if ! psql -X -qAt -v ON_ERROR_STOP=1 -f "$root/loop.sql" >/dev/null 2>>"$race_log"; then
+      echo "mutation failed at iteration $i" >>"$race_log"
+    fi
+  done
+) &
+mut_pid=$!
+wait "$poll_pid"
+wait "$mut_pid"
+if [[ -s "$race_log" ]]; then
+  echo "loop race failed:" >&2
+  cat "$race_log" >&2
+  exit 1
+fi
+
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + concurrent join race + reset/prepare race + trivia races)"

@@ -634,6 +634,259 @@ export type Database = {
           },
         ];
       };
+      captain_offers: {
+        Row: {
+          cycle: number;
+          expires_at: string;
+          id: string;
+          offered_at: string;
+          person_id: string;
+          rank: number;
+          status: string;
+          team_id: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          cycle: number;
+          expires_at: string;
+          id?: string;
+          offered_at?: string;
+          person_id: string;
+          rank: number;
+          status?: string;
+          team_id?: string | null;
+        };
+        Update: {
+          cycle?: number;
+          expires_at?: string;
+          id?: string;
+          offered_at?: string;
+          person_id?: string;
+          rank?: number;
+          status?: string;
+          team_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "captain_offers_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "captain_offers_team_id_fkey";
+            columns: ["team_id"];
+            isOneToOne: false;
+            referencedRelation: "teams";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      draft_log: {
+        Row: {
+          action: string;
+          actor: string;
+          created_at: string;
+          cycle: number;
+          person_id: string | null;
+          seq: number;
+          team_id: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          action: string;
+          actor: string;
+          created_at?: string;
+          cycle: number;
+          person_id?: string | null;
+          seq: number;
+          team_id?: string | null;
+        };
+        Update: {
+          action?: string;
+          actor?: string;
+          created_at?: string;
+          cycle?: number;
+          person_id?: string | null;
+          seq?: number;
+          team_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "draft_log_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "draft_log_team_id_fkey";
+            columns: ["team_id"];
+            isOneToOne: false;
+            referencedRelation: "teams";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      draft_order: {
+        Row: {
+          cycle: number;
+          ordinal: number;
+          team_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          cycle: number;
+          ordinal: number;
+          team_id: string;
+        };
+        Update: {
+          cycle?: number;
+          ordinal?: number;
+          team_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "draft_order_team_id_fkey";
+            columns: ["team_id"];
+            isOneToOne: false;
+            referencedRelation: "teams";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      draft_state: {
+        Row: {
+          created_at: string;
+          current_pick_index: number;
+          cycle: number;
+          phase: string;
+          team_count: number;
+          updated_at: string;
+          version: number;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          current_pick_index?: number;
+          cycle: number;
+          phase?: string;
+          team_count: number;
+          updated_at?: string;
+          version?: number;
+        };
+        Update: {
+          created_at?: string;
+          current_pick_index?: number;
+          cycle?: number;
+          phase?: string;
+          team_count?: number;
+          updated_at?: string;
+          version?: number;
+        };
+        Relationships: [];
+      };
+      trivia_answer_key: {
+        Row: {
+          correct_option: string;
+          question_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          correct_option: string;
+          question_id: string;
+        };
+        Update: {
+          correct_option?: string;
+          question_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "trivia_answer_key_question_id_fkey";
+            columns: ["question_id"];
+            isOneToOne: false;
+            referencedRelation: "trivia_questions";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      trivia_attempts: {
+        Row: {
+          answers: Json | null;
+          cycle: number;
+          elapsed_ms: number | null;
+          id: string;
+          person_id: string;
+          rank: number | null;
+          score: number | null;
+          started_at: string;
+          submitted_at: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          answers?: Json | null;
+          cycle: number;
+          elapsed_ms?: number | null;
+          id?: string;
+          person_id: string;
+          rank?: number | null;
+          score?: number | null;
+          started_at?: string;
+          submitted_at?: string | null;
+        };
+        Update: {
+          answers?: Json | null;
+          cycle?: number;
+          elapsed_ms?: number | null;
+          id?: string;
+          person_id?: string;
+          rank?: number | null;
+          score?: number | null;
+          started_at?: string;
+          submitted_at?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "trivia_attempts_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      trivia_questions: {
+        Row: {
+          active: boolean;
+          created_at: string;
+          cycle: number;
+          id: string;
+          options: NonNullable<Json>;
+          ordinal: number;
+          prompt: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          active?: boolean;
+          created_at?: string;
+          cycle: number;
+          id?: string;
+          options: NonNullable<Json>;
+          ordinal: number;
+          prompt: string;
+        };
+        Update: {
+          active?: boolean;
+          created_at?: string;
+          cycle?: number;
+          id?: string;
+          options?: NonNullable<Json>;
+          ordinal?: number;
+          prompt?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -679,6 +932,54 @@ export type Database = {
       record_awards: {
         Args: { items: Json; computed: boolean };
         Returns: number;
+      };
+      close_trivia: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      clear_onboarding_for_team_change: {
+        Args: { p_stop_clock?: boolean };
+        Returns: Json;
+      };
+      expire_captain_offers: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      get_onboarding_state: {
+        Args: { p_person?: string };
+        Returns: Json;
+      };
+      get_trivia_questions: {
+        Args: { p_person: string };
+        Returns: Json;
+      };
+      issue_captain_offers: {
+        Args: { p_team_count?: number | null };
+        Returns: Json;
+      };
+      respond_captain_offer: {
+        Args: { p_person: string; p_accept: boolean };
+        Returns: Json;
+      };
+      reset_trivia: {
+        Args: { p_questions: Json };
+        Returns: Json;
+      };
+      restart_captains: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      start_trivia: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      start_trivia_attempt: {
+        Args: { p_person: string };
+        Returns: Json;
+      };
+      submit_trivia: {
+        Args: { p_person: string; p_answers: Json };
+        Returns: Json;
       };
     };
     Enums: {
