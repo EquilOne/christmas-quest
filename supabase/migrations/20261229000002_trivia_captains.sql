@@ -1136,13 +1136,13 @@ begin
     public.narrator_posts,
     public.trivia_attempts, public.captain_offers, public.draft_log,
     public.draft_order, public.draft_state;
-  update public.teams set captain_person_id = null;
-  delete from public.people;
-  delete from public.tasks;
-  delete from public.teams;
-  delete from public.bonuses;
-  delete from public.categories;
-  delete from public.trivia_questions;
+  update public.teams set captain_person_id = null where true;
+  delete from public.people where true;
+  delete from public.tasks where true;
+  delete from public.teams where true;
+  delete from public.bonuses where true;
+  delete from public.categories where true;
+  delete from public.trivia_questions where true;
 
   if jsonb_typeof(p_setup->'categories') = 'array' then
     insert into public.categories (name, display_order)
