@@ -168,9 +168,9 @@
   }
 
   textarea:focus, input:focus {
-    border-color: var(--green);
+    border-color: var(--green-text);
     outline: none;
-    box-shadow: 0 0 0 3px light-dark(rgb(20 83 45 / 0.15), rgb(34 197 94 / 0.25));
+    box-shadow: 0 0 0 3px light-dark(rgb(20 83 45 / 0.15), rgb(162 198 174 / 0.25));
   }
 
   textarea { resize: vertical; min-height: 96px; }

@@ -526,7 +526,7 @@
   .back {
     background: none;
     border: none;
-    color: var(--green);
+    color: var(--green-text);
     font-weight: 700;
     padding: 8px 4px;
     min-height: var(--target-size);

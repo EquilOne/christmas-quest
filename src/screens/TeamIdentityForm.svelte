@@ -175,7 +175,7 @@
   }
 
   .mascot-option.picked {
-    border-color: var(--green);
+    border-color: var(--green-text);
     background: var(--card-soft);
   }
 
