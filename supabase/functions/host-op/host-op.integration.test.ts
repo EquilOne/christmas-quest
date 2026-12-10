@@ -864,6 +864,73 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
   })
 })
 
+Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => {
+  await waitForEdge()
+  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-scoring' }
+
+  await t.step('scoring-start without a host code → 401', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'scoring-start', startLat: 32.78, startLng: -96.8,
+    }))
+    eq(status, 401)
+    eq(body.error, 'Invalid host code')
+  })
+
+  await t.step('scoring-start requires the start marker coordinates', async () => {
+    const { status, body } = await post(JSON.stringify({ action: 'scoring-start' }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('startLat'))
+  })
+
+  await t.step('scoring-start rejects out-of-range coordinates before any write', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'scoring-start', startLat: 91, startLng: -96.8,
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('startLat'))
+  })
+
+  await t.step('scoring-start rejects a soft limit at/above hard', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'scoring-start', startLat: 32.78, startLng: -96.8,
+      softLimitMinutes: 90, hardLimitMinutes: 90,
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('strictly less'))
+  })
+
+  await t.step('set-scoring-settings caps maxPenalty at 1000', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'set-scoring-settings', softLimitMinutes: 60, hardLimitMinutes: 90, maxPenalty: 1001,
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('maxPenalty'))
+  })
+
+  await t.step('set-scoring-settings requires all three values', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'set-scoring-settings', softLimitMinutes: 60, hardLimitMinutes: 90,
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('maxPenalty'))
+  })
+
+  await t.step('set-task-flags needs at least one boolean flag', async () => {
+    const { status, body } = await post(JSON.stringify({ action: 'set-task-flags', taskId: UUID }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('At least one flag'))
+  })
+
+  await t.step('set-task-flags validates the task id and flag types', async () => {
+    const bad = await post(JSON.stringify({ action: 'set-task-flags', taskId: 'nope', isReturn: true }), host)
+    eq(bad.status, 400)
+    ok(String(bad.body.error).includes('taskId'))
+    const badType = await post(JSON.stringify({ action: 'set-task-flags', taskId: UUID, firstTeam: 'yes' }), host)
+    eq(badType.status, 400)
+    ok(String(badType.body.error).includes('firstTeam'))
+  })
+})
+
 // Stop servers after tests settle.
 globalThis.addEventListener('unload', () => {
   try { mock.shutdown() } catch { /* noop */ }

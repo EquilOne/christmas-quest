@@ -1,0 +1,224 @@
+// Unit tests for the P-1527 scoring mechanic: the linear submission decay
+// boundaries, the quadratic return-to-start penalty curve, the first-mover
+// award, and the scoreboard wiring (penalty subtracted live, decayer stops at
+// the approved return). Run via scripts/run-tests.mjs.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { decayedPoints, teamLatePenalty, DEFAULT_LIMITS } from '../src/lib/game'
+import { computeScoreboard, firstMoverPoints } from '../src/lib/scoring'
+import type { TaskRow, TeamRow, SubmissionRow } from '../src/lib/scoring'
+
+const LIMITS = { soft: 60, hard: 90, maxPenalty: 50 }
+const START = Date.UTC(2026, 11, 23, 18, 0, 0)
+const MIN = 60_000
+
+function task(id: string, points: number, extra: Partial<TaskRow> = {}): TaskRow {
+  return {
+    id,
+    title: `Task ${id}`,
+    description: '',
+    category: 'challenges',
+    difficulty: 'easy',
+    points,
+    lat: null,
+    lng: null,
+    is_return: false,
+    first_team: false,
+    created_at: new Date(START).toISOString(),
+    ...extra,
+  }
+}
+
+function team(id: string): TeamRow {
+  return {
+    id,
+    join_code: id.toUpperCase(),
+    color: '#123456',
+    name: null,
+    captain_person_id: null,
+    created_at: new Date(START).toISOString(),
+  }
+}
+
+function submission(
+  id: string,
+  taskId: string,
+  teamId: string,
+  minutes: number,
+  status = 'approved',
+): SubmissionRow {
+  return {
+    id,
+    task_id: taskId,
+    team_id: teamId,
+    person_id: 'p1',
+    person_name: 'Player',
+    lat: null,
+    lng: null,
+    status,
+    revision: 0,
+    created_at: new Date(START + minutes * MIN).toISOString(),
+  }
+}
+
+// --- Linear submission decay (soft → full, hard → 0) -----------------------
+
+test('decay: full points at the soft boundary', () => {
+  assert.equal(decayedPoints(50, 60, LIMITS), 50)
+  assert.equal(decayedPoints(50, 0, LIMITS), 50)
+})
+
+test('decay: midpoint is half the full points', () => {
+  assert.equal(decayedPoints(50, 75, LIMITS), 25)
+  assert.equal(decayedPoints(10, 75, LIMITS), 5)
+})
+
+test('decay: zero at the hard boundary and after it', () => {
+  assert.equal(decayedPoints(50, 90, LIMITS), 0)
+  assert.equal(decayedPoints(50, 120, LIMITS), 0)
+})
+
+test('decay: follows the configured window, not the legacy 60/90 pair', () => {
+  const short = { soft: 10, hard: 20, maxPenalty: 10 }
+  assert.equal(decayedPoints(40, 10, short), 40)
+  assert.equal(decayedPoints(40, 15, short), 20)
+  assert.equal(decayedPoints(40, 20, short), 0)
+  assert.equal(decayedPoints(40, 75, DEFAULT_LIMITS), 20)
+})
+
+// --- Quadratic return-to-start penalty -------------------------------------
+
+test('penalty: zero at and before the soft deadline', () => {
+  assert.equal(teamLatePenalty(0, LIMITS), 0)
+  assert.equal(teamLatePenalty(59, LIMITS), 0)
+  assert.equal(teamLatePenalty(60, LIMITS), 0)
+})
+
+test('penalty: first minute late is still ~0 (quadratic, not linear)', () => {
+  assert.equal(teamLatePenalty(61, LIMITS), 0)
+  assert.equal(teamLatePenalty(62, LIMITS), 0)
+})
+
+test('penalty: midpoint is a quarter of the cap', () => {
+  // 75 min is half the 60→90 window: 50 × 0.5² = 12.5 → 13.
+  assert.equal(teamLatePenalty(75, LIMITS), 13)
+})
+
+test('penalty: caps at maxPenalty at hard and stays flat after it', () => {
+  assert.equal(teamLatePenalty(89, LIMITS), 47)
+  assert.equal(teamLatePenalty(90, LIMITS), 50)
+  assert.equal(teamLatePenalty(180, LIMITS), 50)
+})
+
+test('penalty: maxPenalty 0 disables the penalty entirely', () => {
+  const none = { soft: 60, hard: 90, maxPenalty: 0 }
+  assert.equal(teamLatePenalty(75, none), 0)
+  assert.equal(teamLatePenalty(120, none), 0)
+})
+
+test('penalty: scales with a configured window and cap', () => {
+  const custom = { soft: 20, hard: 40, maxPenalty: 80 }
+  assert.equal(teamLatePenalty(20, custom), 0)
+  assert.equal(teamLatePenalty(30, custom), 20) // 80 × 0.5²
+  assert.equal(teamLatePenalty(40, custom), 80)
+})
+
+// --- First-mover award ------------------------------------------------------
+
+test('first-mover award is 20% of the task points, rounded', () => {
+  assert.equal(firstMoverPoints(10), 2)
+  assert.equal(firstMoverPoints(25), 5)
+  assert.equal(firstMoverPoints(50), 10)
+  assert.equal(firstMoverPoints(7), 1)
+  assert.equal(firstMoverPoints(0), 0)
+})
+
+// --- Scoreboard wiring ------------------------------------------------------
+
+const scoresFor = (
+  tasks: TaskRow[],
+  submissions: SubmissionRow[],
+  opts: { now: number; endedAt?: number | null; limits?: typeof LIMITS },
+) =>
+  computeScoreboard({
+    teams: [team('a'), team('b')],
+    tasks,
+    submissions,
+    bonuses: [],
+    bonusAwards: [],
+    gameStart: START,
+    endedAt: opts.endedAt ?? null,
+    limits: opts.limits ?? LIMITS,
+    now: opts.now,
+  }).scores
+
+test('scoreboard: decayed submission value is what lands in the score', () => {
+  const scores = scoresFor([task('t1', 50)], [submission('s1', 't1', 'a', 75)], {
+    now: START + 76 * MIN,
+  })
+  const a = scores.find((s) => s.teamId === 'a')!
+  assert.equal(a.taskLines[0].points, 25)
+  assert.equal(a.base, 25)
+})
+
+test('scoreboard: a team that has not returned accrues the penalty live', () => {
+  const scores = scoresFor([task('t1', 50)], [submission('s1', 't1', 'a', 70)], {
+    now: START + 75 * MIN,
+  })
+  const a = scores.find((s) => s.teamId === 'a')!
+  assert.equal(a.base, 33)
+  assert.equal(a.latePenalty, 13)
+  assert.equal(a.total, 33 + a.bonusTotal - 13)
+})
+
+test('scoreboard: an approved return stops the penalty clock', () => {
+  const tasks = [task('t1', 50), task('ret', 10, { is_return: true })]
+  const submissions = [
+    submission('s1', 't1', 'a', 70),
+    submission('s2', 'ret', 'a', 72), // returned at minute 72
+  ]
+  const scores = scoresFor(tasks, submissions, { now: START + 120 * MIN })
+  const a = scores.find((s) => s.teamId === 'a')!
+  // 12 minutes late: 50 × (12/30)² = 8 → penalty frozen at 8, not the cap.
+  assert.equal(a.latePenalty, 8)
+})
+
+test('scoreboard: a flagged return does not stop the penalty (approved only)', () => {
+  const tasks = [task('ret', 10, { is_return: true })]
+  const submissions = [submission('s1', 'ret', 'a', 61, 'flagged')]
+  const scores = scoresFor(tasks, submissions, { now: START + 120 * MIN })
+  const a = scores.find((s) => s.teamId === 'a')!
+  assert.equal(a.latePenalty, 50)
+})
+
+test('scoreboard: the penalty freezes at ended_at', () => {
+  const scores = scoresFor([task('t1', 10)], [], {
+    now: START + 300 * MIN,
+    endedAt: START + 90 * MIN,
+  })
+  const a = scores.find((s) => s.teamId === 'a')!
+  assert.equal(a.latePenalty, 50)
+})
+
+test('scoreboard: first-mover goes to the first APPROVED submission only', () => {
+  const tasks = [task('t1', 50, { first_team: true })]
+  const submissions = [
+    submission('s1', 't1', 'a', 61, 'flagged'),
+    submission('s2', 't1', 'b', 65),
+    submission('s3', 't1', 'a', 70),
+  ]
+  const scores = scoresFor(tasks, submissions, { now: START + 71 * MIN })
+  const a = scores.find((s) => s.teamId === 'a')!
+  const b = scores.find((s) => s.teamId === 'b')!
+  assert.equal(a.bonusLines.filter((l) => l.source === 'first_mover').length, 0)
+  assert.equal(b.bonusLines.filter((l) => l.source === 'first_mover').length, 1)
+  assert.equal(b.bonusLines.find((l) => l.source === 'first_mover')!.points, 10)
+})
+
+test('scoreboard: no first-mover award when the toggle is off', () => {
+  const scores = scoresFor([task('t1', 50)], [submission('s1', 't1', 'a', 61)], {
+    now: START + 62 * MIN,
+  })
+  const a = scores.find((s) => s.teamId === 'a')!
+  assert.equal(a.bonusLines.filter((l) => l.source === 'first_mover').length, 0)
+})

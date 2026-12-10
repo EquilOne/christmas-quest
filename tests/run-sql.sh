@@ -310,4 +310,9 @@ psqlq -c "select public.reset_game('{}'::jsonb, true)" >/dev/null
 psqlq -c "select p1517_assert(not exists (select 1 from public.draft_pool)
   and not exists (select 1 from public.draft_log), 'full reset clears the locked snapshot and log')"
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races)"
+# P-1527 scoring mechanic (settings lock, start marker, return-task GPS,
+# task flags). Runs last: it resets the game, so it must not disturb the
+# draft fixtures above.
+psqlq -f tests/scoring.sql
+
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + scoring mechanic)"
