@@ -2,7 +2,10 @@
   import { renderSVG } from 'uqr'
   import { HostOpError, joinPerson } from '../lib/host'
   import { supabase } from '../lib/supabase'
-  import { normalizePersonName, PERSON_NAME_MAX } from '../../supabase/functions/_shared/person-name.ts'
+  import {
+    normalizePersonName,
+    PERSON_NAME_MAX,
+  } from '../../supabase/functions/_shared/person-name.ts'
 
   let {
     onjoined,
@@ -95,7 +98,12 @@
       if (joined.created) {
         signIn(joined.personId, joined.name, joined.teamId)
       } else {
-        resume = { personId: joined.personId, personName: joined.name, teamId: joined.teamId, detail: null }
+        resume = {
+          personId: joined.personId,
+          personName: joined.name,
+          teamId: joined.teamId,
+          detail: null,
+        }
       }
       return true
     } catch (e) {
@@ -158,7 +166,6 @@
     <h1 bind:this={heading} tabindex="-1">Christmas Quest</h1>
     <div class="lede">
       <p class="muted">The spirit of Christmas is out there. Will you find it?</p>
-      <p class="muted tiny">December 23 · one phone per person</p>
     </div>
 
     {#if notice}
@@ -198,9 +205,7 @@
         oncompositionstart={() => (composing = true)}
         oncompositionend={() => (composing = false)}
       />
-      <p id="name-hint" class="muted tiny">
-        Already joined? Enter your name again.
-      </p>
+      <p id="name-hint" class="muted tiny">Already joined? Enter your name again.</p>
       <p id="name-rule" class="muted tiny live-rule" aria-live="polite">{nameProblem ?? ''}</p>
 
       {#if resume}
@@ -240,10 +245,8 @@
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    padding: max(24px, env(safe-area-inset-top, 0px))
-      max(16px, env(safe-area-inset-right, 0px))
-      max(24px, env(safe-area-inset-bottom, 0px))
-      max(16px, env(safe-area-inset-left, 0px));
+    padding: max(24px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
+      max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
   }
 
   .logo {
@@ -366,5 +369,6 @@
   .muted.tiny {
     margin: 0;
     font-size: 0.8rem;
+    text-align: center;
   }
 </style>
