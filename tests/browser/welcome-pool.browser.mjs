@@ -404,6 +404,28 @@ async function welcomeChecks(page, tag, rootFont) {
     h1.focus()
     return getComputedStyle(h1).outlineStyle !== 'none' && parseFloat(getComputedStyle(h1).outlineWidth) > 0
   }))
+  // #12/#13: copy sits under the address, and the host action stays inside the
+  // card's column instead of spanning the wider shell.
+  const share = await page.evaluate(() => {
+    const link = document.querySelector('code.link')?.getBoundingClientRect()
+    const copy = document.querySelector('.share button')?.getBoundingClientRect()
+    const card = document.querySelector('main form.card')?.getBoundingClientRect()
+    const host = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Host setup')
+    const hostBox = host?.getBoundingClientRect()
+    return {
+      copyBelow: link && copy ? copy.top >= link.bottom - 1 : false,
+      copyInsideCard: link && copy ? copy.left >= link.left - 1 && copy.right <= link.right + 1 : false,
+      hostWidth: hostBox?.width ?? null,
+      cardWidth: card?.width ?? null,
+      gap: card && hostBox ? hostBox.top - card.bottom : null,
+      explanation: document.body.textContent.includes('type this address into their browser'),
+    }
+  })
+  check(`${tag}: copy button sits under the share link`, share.copyBelow)
+  check(`${tag}: copy button within the share column`, share.copyInsideCard)
+  check(`${tag}: host action matches the card width (${share.hostWidth} / ${share.cardWidth})`, Math.abs(share.hostWidth - share.cardWidth) < 1)
+  check(`${tag}: host action clears the card (gap ${share.gap}px)`, share.gap >= 8)
+  check(`${tag}: share explanation text removed`, !share.explanation)
 
   // Validation announces politely and disables Join.
   await page.fill('#person-name', 'Bob\u200b')

@@ -228,6 +228,21 @@
     gap: 1rem;
   }
 
+  /* The shell's .screen rules live in App.svelte and are component-scoped, so
+     this view's own main element repeats them: full-height column, card
+     centered, and the same gutters the shell uses (safe-area aware). */
+  .screen {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: max(24px, env(safe-area-inset-top, 0px))
+      max(16px, env(safe-area-inset-right, 0px))
+      max(24px, env(safe-area-inset-bottom, 0px))
+      max(16px, env(safe-area-inset-left, 0px));
+  }
+
   .logo {
     margin-inline: auto;
     display: block;
