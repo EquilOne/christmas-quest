@@ -39,6 +39,26 @@ node tests/browser/map-pills.browser.mjs
 node tests/browser/map-pills.browser.mjs --browser chromium
 ```
 
+# Feed engagement (P-1515)
+
+`feed-engagement.browser.mjs` covers the feed's per-submission Vote/Like row
+and comment threads on the same fixture build: Vote only when an open,
+non-judged vote bonus targets the task and the submission is approved from a
+rival team (own team, pending, judged, inactive, and no-bonus rows fall back
+to Like); keyboard voting; optimistic like toggle with server reconcile and a
+429 revert that keeps the retry hint; comments loaded lazily into an inline
+thread (oldest first, author + relative time, empty state), the 1–500 code
+point composer with a visible label and IME-safe native submit, author-only
+delete behind a confirm, and aria-live announcements for every failure;
+realtime like/comment changes update the open feed; 44px targets,
+`aria-expanded`/`aria-pressed`, focus moving into the thread and back, and
+320/360 at 32px text in light and dark with no horizontal overflow.
+
+```sh
+node tests/browser/feed-engagement.browser.mjs
+node tests/browser/feed-engagement.browser.mjs --browser chromium
+```
+
 ## Requirements
 
 - The fixture build and a Playwright module resolvable by the harness.
