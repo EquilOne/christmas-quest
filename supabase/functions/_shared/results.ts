@@ -1,0 +1,74 @@
+// P-1526 results archive: standings recomputed from the raw export document.
+import {
+  computeScoreboard,
+  rankScores,
+  type FirstTeamResult,
+  type ScoreboardData,
+  type SweepResult,
+  type TeamScore,
+} from './scoring.ts'
+import { preciseTimestamp } from './game.ts'
+import type { Database } from '../../../src/lib/database.types.ts'
+
+type Row<T extends keyof Database['public']['Tables']> = Database['public']['Tables'][T]['Row']
+
+export interface ResultsDocument {
+  schema_version: string
+  exported_at: string
+  game: {
+    game_start: string | null
+    ended_at: string | null
+    soft_limit_minutes: number
+    hard_limit_minutes: number
+  }
+  teams: (Row<'teams'> & { members: { id: string; name: string }[] })[]
+  people: Row<'people'>[]
+  categories: Row<'categories'>[]
+  tasks: Row<'tasks'>[]
+  bonuses: Row<'bonuses'>[]
+  submissions: (Row<'submissions'> & {
+    task_title: string | null
+    team_name: string | null
+    media: Omit<Row<'media'>, 'submission_id'>[]
+  })[]
+  bonus_awards: (Row<'bonus_awards'> & { bonus_name: string | null; team_name: string | null })[]
+  bonus_votes: Row<'bonus_votes'>[]
+  vote_decisions: Row<'vote_decisions'>[]
+}
+
+export interface ScoreboardView {
+  teams: TeamScore[]
+  sweeps: SweepResult[]
+  firstTeams: FirstTeamResult[]
+}
+
+export type ResultsExport = ResultsDocument & {
+  scoreboard: ScoreboardView | null
+  scoreboard_error?: string
+}
+
+export function toScoreboardView(board: ScoreboardData): ScoreboardView {
+  return { teams: rankScores(board.scores), sweeps: board.sweeps, firstTeams: board.firstTeams }
+}
+
+export function scoreboardFor(doc: ResultsDocument): ScoreboardView {
+  const { game } = doc
+  return toScoreboardView(computeScoreboard({
+    teams: doc.teams,
+    tasks: doc.tasks,
+    submissions: doc.submissions,
+    bonuses: doc.bonuses,
+    bonusAwards: doc.bonus_awards,
+    gameStart: game.game_start ? preciseTimestamp(game.game_start) : null,
+    endedAt: game.ended_at ? preciseTimestamp(game.ended_at) : null,
+    limits: { soft: game.soft_limit_minutes, hard: game.hard_limit_minutes },
+  }))
+}
+
+export function withScoreboard(doc: ResultsDocument): ResultsExport {
+  try {
+    return { ...doc, scoreboard: scoreboardFor(doc) }
+  } catch (e) {
+    return { ...doc, scoreboard: null, scoreboard_error: e instanceof Error ? e.message : String(e) }
+  }
+}

@@ -310,4 +310,21 @@ psqlq -c "select public.reset_game('{}'::jsonb, true)" >/dev/null
 psqlq -c "select p1517_assert(not exists (select 1 from public.draft_pool)
   and not exists (select 1 from public.draft_log), 'full reset clears the locked snapshot and log')"
 
+# P-1526 results export and scoring check (fixture left in place for the check).
+command -v deno >/dev/null || { echo "deno is required for the results scoring check (P-1526)" >&2; exit 1; }
+psqlq -f tests/results-export.sql
+psqlq >"$root/live.json" <<'SQL'
+select jsonb_build_object(
+  'game', (select jsonb_build_object('game_start', game_start, 'ended_at', ended_at,
+    'soft_limit_minutes', soft_limit_minutes, 'hard_limit_minutes', hard_limit_minutes)
+    from public.game_state where id = 1),
+  'teams', (select coalesce(jsonb_agg(to_jsonb(t) order by t.join_code, t.id), '[]'::jsonb) from public.teams t),
+  'tasks', (select coalesce(jsonb_agg(to_jsonb(t) order by t.title, t.id), '[]'::jsonb) from public.tasks t),
+  'submissions', (select coalesce(jsonb_agg(to_jsonb(s) order by s.created_at, s.id), '[]'::jsonb) from public.submissions s),
+  'bonuses', (select coalesce(jsonb_agg(to_jsonb(b) order by b.name, b.id), '[]'::jsonb) from public.bonuses b),
+  'bonus_awards', (select coalesce(jsonb_agg(to_jsonb(a) order by a.awarded_at, a.id), '[]'::jsonb) from public.bonus_awards a));
+SQL
+psqlq -c "select public.export_game_results()" >"$root/export.json"
+deno run --allow-read tests/results-export.check.ts "$root/export.json" "$root/live.json"
+
 echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races)"
