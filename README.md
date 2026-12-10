@@ -102,11 +102,11 @@ Local Supabase (optional, for migrations/Edge Function work):
 > **Warning:** `db reset` drops and recreates the local database — never run it against a database holding real game data (it's for local dev only). On a hosted project, apply migrations non-destructively with `supabase db push --remote` (the pinned CLI targets the local database by default; `--remote` selects the linked hosted project).
 
 ```sh
-npx supabase start
-npx supabase db reset   # applies supabase/migrations/ in order; requires Docker
+pnpm exec supabase start
+pnpm exec supabase db reset   # applies supabase/migrations/ in order; requires Docker
 ```
 
-The Supabase CLI is pinned as a devDependency (`supabase@3.5.0` in `package.json`), so plain `npx supabase` resolves the pinned version.
+The Supabase CLI is pinned as a devDependency (`supabase@3.5.0` in `package.json`), so plain `pnpm exec supabase` resolves the pinned version.
 
 Deploy: `mise run deploy` (build + gh-pages to GitHub Pages). Typecheck with `pnpm check`. Deploys are guarded: when `QUEST_DEPLOY=1` is set, the Vite build fails fast if `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY` are not set in the environment.
 

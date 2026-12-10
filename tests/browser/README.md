@@ -26,12 +26,12 @@ Chromium also checks native AX counts for main and banner.
 ## Requirements
 
 - The fixture build and a Playwright module resolvable by the harness.
-  For a global install (`npm i -g playwright`), set
-  `export PLAYWRIGHT_PATH="$(npm root -g)/playwright/index.mjs"`.
-  The harness does not search global npm modules automatically.
+  For a global install (`pnpm add -g playwright`), set
+  `export PLAYWRIGHT_PATH="$(pnpm root -g)/playwright/index.mjs"`.
+  The harness does not search global package installs automatically.
 - Chromium: system binary at `/usr/bin/chromium` (or bundle via
-  `npx playwright install chromium` and drop the `executablePath`).
-- Firefox: Playwright's bundled browser (`npx playwright install firefox`).
+  `pnpm dlx playwright install chromium` and drop the `executablePath`).
+- Firefox: Playwright's bundled browser (`pnpm dlx playwright install firefox`).
 - Supabase JS client and Leaflet are repo dependencies (already installed).
 
 ## Run

@@ -74,25 +74,25 @@ Run from the repo root.
 
 1. Log in (opens a browser; approve the prompt):
    ```sh
-   npx supabase login
+   pnpm exec supabase login
    ```
    Expected: `Supabase CLI logged in` (or "already logged in"). The browser shows a success page.
 
-> The Supabase CLI is pinned as a devDependency (`supabase@3.5.0` in `package.json`), so plain `npx supabase` everywhere in this guide resolves the pinned version — no `@<version>` suffix needed.
+> The Supabase CLI is pinned as a devDependency (`supabase@3.5.0` in `package.json`), so plain `pnpm exec supabase` everywhere in this guide resolves the pinned version — no `@<version>` suffix needed.
 2. Link the project:
    ```sh
-   npx supabase link --project-ref <project-ref>
+   pnpm exec supabase link --project-ref <project-ref>
    ```
    Expected: `Linked to project <ref>` (it may also prompt for the DB password — enter the one from Pass).
 
-✅ Verify: `cat supabase/.temp/project-ref 2>/dev/null || npx supabase projects list` shows your project. Linking wrote it to `supabase/.temp/`.
+✅ Verify: `cat supabase/.temp/project-ref 2>/dev/null || pnpm exec supabase projects list` shows your project. Linking wrote it to `supabase/.temp/`.
 
 ---
 
 ## 4. Push migrations
 
 ```sh
-npx supabase db push --remote
+pnpm exec supabase db push --remote
 ```
 
 - With the pinned CLI, `db push` and `db dump` target the **local** database by default; `--remote` targets the linked hosted project. Local-stack tools (`db start`, `db reset`) stay local-only: the hosted database is only ever touched by explicit `--remote` commands.
@@ -103,11 +103,11 @@ npx supabase db push --remote
   ```
   and after pushing, confirm nothing is pending:
   ```sh
-  npx supabase migration list
+  pnpm exec supabase migration list
   ```
   ✅ Expect `migration list` to show no unapplied (local-only) entries against the remote.
 
-> ⚠️ **NEVER run `npx supabase db reset` against this hosted project.** `db reset` is for the local stack only; against hosted it drops all data.
+> ⚠️ **NEVER run `pnpm exec supabase db reset` against this hosted project.** `db reset` is for the local stack only; against hosted it drops all data.
 
 > ⚠️ **Apply migrations BEFORE deploying the `host-op` Edge function and the Pages frontend.** A mismatched order (new function/frontend against an old schema) makes RPC calls fail with `PGRST202` errors. If you see `PGRST202`, re-run `db push --remote` and redeploy the function. `PGRST202` can also appear from a stale PostgREST schema cache after migrations even when the function is deployed — the fix is a schema reload (dashboard: **Settings → API Keys → reload schema**, or `NOTIFY pgrst, 'reload schema';`), not another re-push.
 
@@ -116,7 +116,7 @@ Verify:
 - Dashboard → **Table Editor** (left sidebar): you should see tables including `teams`, `people`, `player_pairs`, `categories`, `tasks`, `submissions`, `media`, `bonus_awards`, `bonus_votes`, `evidence_intents`, `vote_decisions`, `narrator_posts`, `game_state`, `rate_limit`, `host_lockout`, `bug_reports`.
 - Optional sanity check (prints a schema dump; confirm it doesn't error):
   ```sh
-  npx supabase db dump --remote --file /tmp/opencode/schema-check.sql
+  pnpm exec supabase db dump --remote --file /tmp/opencode/schema-check.sql
   ```
 
 ✅ Verify: Table Editor shows the tables and `game_state` has row id 1.
@@ -178,7 +178,7 @@ Supabase injects `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` automatically. O
 
 ✅ Verify:
 ```sh
-npx supabase secrets list
+pnpm exec supabase secrets list
 ```
 Expected: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, and (when configured) `GITHUB_TOKEN`, `GITHUB_REPO`, `BUG_REPORTS_OPEN` listed.
 
@@ -187,8 +187,8 @@ Expected: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, and (when confi
 ## 7. Deploy the Edge Functions
 
 ```sh
-npx supabase functions deploy host-op --no-verify-jwt
-npx supabase functions deploy frostbyte
+pnpm exec supabase functions deploy host-op --no-verify-jwt
+pnpm exec supabase functions deploy frostbyte
 ```
 
 `host-op` serves players without user JWTs. Its handler still requires the host code for all host-only actions, including bug report access and triage.
@@ -346,9 +346,9 @@ Run through this before touching the hosted stack, and confirm each item with th
 
 - [ ] **Operator approval recorded** for the staging environment and every destructive action below (restart with wipe, data resets).
 - [ ] The rehearsal runs against a **disposable, isolated staging project** (its own Supabase project ref) — never against the game-day production project. Destructive drills belong here, not in production.
-- [ ] Migrations applied and current (`npx supabase migration list` shows nothing pending).
+- [ ] Migrations applied and current (`pnpm exec supabase migration list` shows nothing pending).
 - [ ] Game data seeded (`scripts/seed-game.mjs` run against the staging ref; join screen shows the roster).
-- [ ] Secrets set (`npx supabase secrets list`: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, plus bug-report secrets if rehearsing reports) and step 7 curls pass.
+- [ ] Secrets set (`pnpm exec supabase secrets list`: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, plus bug-report secrets if rehearsing reports) and step 7 curls pass.
 - [ ] `.env` points at the **staging** project URL and publishable key, and the deployed build was produced from that `.env`.
 - [ ] Clock state is known before starting: fresh (not started), running, or ended — because restart and reset behave differently in each state.
 - [ ] Expectations are about **flow, not outcomes**: this runbook verifies that each flow works end-to-end on the current deployed build; it does not promise a specific deployed version, and device-specific success (camera, GPS, upload speeds on a given phone) is only ever confirmed live, never assumed.

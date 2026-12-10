@@ -44,7 +44,7 @@ async function loadPlaywright() {
   }
   throw new Error(
     'playwright module not found — set PLAYWRIGHT_PATH to a playwright/index.mjs ' +
-      '(e.g. from `npm i -g playwright`) or install it resolvable from the repo',
+      '(e.g. from `pnpm add -g playwright`) or install it resolvable from the repo',
   )
 }
 
