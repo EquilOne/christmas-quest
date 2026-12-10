@@ -49,6 +49,16 @@
   let team = $state<TeamInfo | null>(null)
   let teamLoadFailed = $state(false)
   let reportDialog = $state<ReturnType<typeof BugReportDialog>>()
+  // Shown on the welcome screen after a server-side removal/reset signs the
+  // player out locally (roster DELETE event or a vanished person row).
+  let leftNotice = $state<string | null>(null)
+  let poolHeading = $state<HTMLHeadingElement>()
+
+  // The pool card's heading takes focus when it appears (joining, or a team
+  // unseat) so the view change never strands the focus on <body>.
+  $effect(() => {
+    poolHeading?.focus()
+  })
   let viewportHeight = $state(0)
   let topBarHeight = $state(0)
   let bottomNavHeight = $state(0)
@@ -91,64 +101,109 @@
     })
   })
 
-  // Boot resync: the stored person must still exist (a reset wipes people);
-  // name and team come back from the server, so a rename or a draft that
-  // happened elsewhere lands here too.
-  let resyncedFor: string | null = null
-  $effect(() => {
-    const pid = session.personId
-    if (!pid || resyncedFor === pid) return
-    resyncedFor = pid
-    void (async () => {
+  // ---------------------------------------------------------------------------
+  // Pool sync: one realtime subscription to this person's row plus snapshot
+  // reconciliation. The subscription starts FIRST and events buffer while a
+  // snapshot fetch is in flight; buffered events replay after the snapshot in
+  // arrival order, and the snapshot refetches on (re)subscribe and when the
+  // tab becomes visible again — a delayed snapshot can never strand a
+  // drafted player. people carries no updated_at/version column, so ordering
+  // is arrival-based (the trivia/captains lane's draft_state.version is the
+  // upgrade path); a replayed event can only be stale by commit-vs-delivery
+  // skew, which the next live event or reconcile corrects.
+  // ---------------------------------------------------------------------------
+  let snapshotInFlight = false
+  let eventBuffer: { name: string; team_id: string | null }[] = []
+
+  function syncPerson(personName: string, teamId: string | null) {
+    const teamChanged = teamId !== session.teamId
+    setSession({ personName, teamId })
+    if (teamChanged) {
+      // A team change re-enters the team fetch path — a failed earlier fetch
+      // must not stick once the person is (re)seated.
+      team = null
+      teamLoadFailed = false
+      currentTask = null
+      if (teamId === null) screen = 'list'
+    }
+  }
+
+  function signOutWithNotice(message: string) {
+    clearSession()
+    team = null
+    teamLoadFailed = false
+    currentTask = null
+    screen = 'list'
+    leftNotice = message
+  }
+
+  async function reconcilePerson(pid: string) {
+    if (snapshotInFlight) return
+    snapshotInFlight = true
+    try {
       const { data, error } = await supabase!
         .from('people')
         .select('name, team_id')
         .eq('id', pid)
         .maybeSingle()
       if (session.personId !== pid) return
-      if (error) return // offline — keep the stored session, retry on reload
+      if (error) return // offline — keep the stored session; the next reconcile catches up
       if (!data) {
-        clearSession()
+        signOutWithNotice('Your person is no longer in the game — join again with your name to wait in the pool.')
         return
       }
       syncPerson(data.name, data.team_id)
-    })()
-  })
-
-  // Draft/roster changes stream in: a pool player's card moves the moment
-  // the host seats them (and renames/unseats land live).
-  function syncPerson(personName: string, teamId: string | null) {
-    setSession({ personName, teamId })
-    if (teamId === null) {
-      team = null
-      teamLoadFailed = false
-      screen = 'list'
-      currentTask = null
-    } else if (team && team.id !== teamId) {
-      team = null
+    } finally {
+      snapshotInFlight = false
     }
+    // Events delivered while the snapshot was in flight replay after it,
+    // newest-delivered last.
+    const pending = eventBuffer
+    eventBuffer = []
+    for (const e of pending) syncPerson(e.name, e.team_id)
   }
 
   $effect(() => {
     const pid = session.personId
-    if (!pid) return
+    if (!pid || ENV_MISSING || !supabase) return
     const channel = supabase!
       .channel(`pool:${pid}`)
       .on(
         'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'people', filter: `id=eq.${pid}` },
+        { event: '*', schema: 'public', table: 'people', filter: `id=eq.${pid}` },
         (payload) => {
-          const p = payload.new as { name: string; team_id: string | null }
-          syncPerson(p.name, p.team_id)
+          if (payload.eventType === 'DELETE') {
+            // A reset/delete wiped the roster — the stored session points at
+            // a person who no longer exists.
+            signOutWithNotice('Your person was removed from the game — join again with your name to wait in the pool.')
+            return
+          }
+          const p = payload.new as { name: string; team_id: string | null } | null
+          if (!p) return
+          const e = { name: p.name, team_id: p.team_id }
+          if (snapshotInFlight) eventBuffer.push(e)
+          else syncPerson(e.name, e.team_id)
         },
       )
-      .subscribe()
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') void reconcilePerson(pid)
+      })
+    // The subscription is initiated first so no event can slip between the
+    // snapshot fetch and the join; a fetch also runs unconditionally here so
+    // a stored session resyncs even when realtime never connects.
+    void reconcilePerson(pid)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void reconcilePerson(pid)
+    }
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
+      document.removeEventListener('visibilitychange', onVisible)
       void supabase!.removeChannel(channel)
     }
   })
 
   function handleJoined(person: { personId: string; personName: string; teamId: string | null }) {
+    leftNotice = null
     setSession({
       teamCode: null,
       teamId: person.teamId,
@@ -157,9 +212,14 @@
     })
   }
 
-  function signOut() {
+  // Leaving signs out LOCALLY: the person row stays — pool players remain
+  // draftable and teamed players keep their seat; signing back in with the
+  // same name resumes it.
+  function leaveGame() {
+    if (!confirm('Leave the game on this device? Your person stays in the game — sign back in with your name to resume.')) {
+      return
+    }
     clearSession()
-    resyncedFor = null
     team = null
     teamLoadFailed = false
     currentTask = null
@@ -262,7 +322,7 @@
         bind:this={hostSetupButton} onclick={openHostSetup}>
         <CaptainBadgeIcon />
       </button>
-      <button class="top-action" type="button" onclick={signOut}>Leave</button>
+      <button class="top-action" type="button" onclick={leaveGame}>Leave game</button>
     </div>
   </header>
 {/if}
@@ -289,18 +349,18 @@
   </main>
   <div class="report-footer">{@render reportButton('scoreboard')}</div>
 {:else if !joined}
-  <Join onjoined={handleJoined} />
+  <Join onjoined={handleJoined} notice={leftNotice} />
   <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
   <div class="report-footer">{@render reportButton('join')}</div>
 {:else if !session.teamId}
   <main class="screen">
     <div class="card center">
-      <h1><HourglassIcon /> You're in the pool, {session.personName}!</h1>
+      <h1 bind:this={poolHeading} tabindex="-1"><HourglassIcon /> You're in the pool, {session.personName}!</h1>
       <p class="muted">
         The host drafts teams once everyone has joined — this screen updates on its
         own when you're picked.
       </p>
-      <button class="btn btn-secondary" type="button" onclick={signOut}>Leave</button>
+      <button class="btn btn-secondary" type="button" onclick={leaveGame}>Leave game</button>
       {@render reportButton('join')}
     </div>
   </main>
@@ -358,7 +418,7 @@
       savedTaskId={savedListTaskId}
       onrestored={restoreDone}
       onopen={openTask}
-      onsignout={signOut}
+      onsignout={leaveGame}
     />
   </main>
 {/if}

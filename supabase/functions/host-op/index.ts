@@ -866,46 +866,6 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: 'delete-person', personId })
       }
 
-      case 'create-pair': {
-        const { personA, personB, label } = body as {
-          personA?: unknown
-          personB?: unknown
-          label?: unknown
-        }
-        if (!isUuid(personA) || !isUuid(personB)) return fail('personA/personB must be uuids')
-        if (personA === personB) return fail('A pair needs two different people')
-        if (label != null && !isStr(label, 0, 40)) return fail('label must be ≤40 characters')
-        const { data: existing } = await admin
-          .from('player_pairs')
-          .select('id, person_a, person_b')
-        const clash = (existing ?? []).find(
-          (p) =>
-            (p.person_a === personA && p.person_b === personB) ||
-            (p.person_a === personB && p.person_b === personA),
-        )
-        if (clash) return fail('Those two people are already paired', 409)
-        const { data, error } = await admin
-          .from('player_pairs')
-          .insert({
-            person_a: personA as string,
-            person_b: personB as string,
-            label: typeof label === 'string' && label.trim() ? label.trim() : null,
-          })
-          .select('id')
-          .single()
-        if (error) return fail(error.message, 400)
-        return json({ ok: true, action: 'create-pair', pairId: data!.id })
-      }
-
-      case 'delete-pair': {
-        const { pairId } = body as { pairId?: unknown }
-        if (!isUuid(pairId)) return fail('pairId must be a uuid')
-        const { data, error } = await admin.from('player_pairs').delete().eq('id', pairId!).select('id')
-        if (error) return fail(error.message, 400)
-        if (!data?.length) return fail('Pair not found', 404)
-        return json({ ok: true, action: 'delete-pair', pairId })
-      }
-
       case 'create-category': {
         const { name, displayOrder } = body as { name?: unknown; displayOrder?: unknown }
         if (!isStr(name, 1, 40)) return fail('name must be 1–40 characters')

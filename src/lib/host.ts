@@ -157,25 +157,6 @@ export async function joinPerson(supabase: Supabase, name: string): Promise<Join
   }
 }
 
-// Stale bridge kept only because the user-owned CaptainSection assign flow
-// still imports it: the claim-player action was removed from host-op in the
-// P-1518 cutover (seating happens via people.team_id, set by the host
-// draft), so this call now fails with "Unknown action" until the P-1519
-// captain contract replaces the flow.
-export async function claimPlayer(
-  supabase: Supabase,
-  personId: string,
-  teamId: string,
-  joinCode?: string,
-): Promise<{ ok: boolean; conflict: boolean }> {
-  try {
-    await callFn(supabase, { action: 'claim-player', personId, teamId, joinCode })
-    return { ok: true, conflict: false }
-  } catch (e) {
-    return { ok: false, conflict: e instanceof HostOpError && e.status === 409 }
-  }
-}
-
 // Host action backing the per-task editor (m10/C15). No anon UPDATE on tasks
 // exists, so this goes through the host-op `update-task { taskId, patch }`
 // action.
@@ -357,20 +338,6 @@ export async function renamePerson(supabase: Supabase, personId: string, name: s
 
 export async function deletePerson(supabase: Supabase, personId: string): Promise<void> {
   await invoke(supabase, 'delete-person', { personId })
-}
-
-export async function createPair(
-  supabase: Supabase,
-  personA: string,
-  personB: string,
-  label?: string | null,
-): Promise<string> {
-  const res = await invoke(supabase, 'create-pair', { personA, personB, label })
-  return String(res.pairId)
-}
-
-export async function deletePair(supabase: Supabase, pairId: string): Promise<void> {
-  await invoke(supabase, 'delete-pair', { pairId })
 }
 
 export interface CreateCategoryInput {

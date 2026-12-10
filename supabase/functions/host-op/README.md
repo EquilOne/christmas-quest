@@ -54,7 +54,6 @@ P-1526 export guard; see below), `set-limits`, `insert-bonus`, `update-bonus`,
 (resize the team roster to 1–8: growing adds teams with fresh 4-letter codes and
 unused palette colors; shrinking removes the newest teams first, all-or-nothing
 under the same occupied-team guard), `rename-person`, `delete-person`,
-`create-pair`, `delete-pair`,
 `create-category`, `update-category`, `delete-category`, `create-task`,
 `update-task`, `delete-task`, `replace-tasks`, and the bug-report triage
 actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and

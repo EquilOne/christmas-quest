@@ -102,6 +102,9 @@ select p1517_assert(not exists (
   select 1 from pg_proc where proname = 'propagate_player_pairing'),
   'propagate_player_pairing must be dropped (P-1518 cutover)');
 select p1517_assert(not exists (
+  select 1 from pg_proc where proname = 'enforce_player_pairing'),
+  'enforce_player_pairing must be dropped (P-1518 cutover)');
+select p1517_assert(not exists (
   select 1 from pg_trigger where tgrelid = 'public.people'::regclass
     and tgname in ('player_pairing_insert', 'player_pairing_update')),
   'pairing propagation triggers must be dropped (P-1518 cutover)');

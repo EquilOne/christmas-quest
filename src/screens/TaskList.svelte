@@ -237,7 +237,7 @@
     <span class="dot" style="background: {colorHex(team)}"></span>
     <h1>{colorName(team)}</h1>
   </div>
-  <p class="muted">Hi {personName} · <button class="link" type="button" onclick={onsignout}>switch</button></p>
+  <p class="muted">Hi {personName} · <button class="link" type="button" onclick={onsignout}>leave</button></p>
   {#if clockError}
     <div class="clock stopped"><WarningIcon /> Clock unavailable — submissions paused</div>
   {:else if gameStart}

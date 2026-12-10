@@ -6,10 +6,13 @@
 -- propagation function.
 --
 -- teams.join_code stays (host setup data), but nothing at join reads it:
--- claim-player is removed from host-op in this lane and seating happens
--- through people.team_id set by the draft.
+-- claim-player and the pair actions are removed from host-op in this lane
+-- and seating happens through people.team_id set by the draft.
 drop table if exists public.player_pairs;
 
 drop trigger if exists player_pairing_insert on public.people;
 drop trigger if exists player_pairing_update on public.people;
+-- 20261219000001 created this alongside its (since-dropped) trigger; it
+-- references the dropped table, so it goes too.
+drop function if exists public.enforce_player_pairing();
 drop function if exists public.propagate_player_pairing();

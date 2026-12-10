@@ -6,14 +6,19 @@
 
   let {
     onjoined,
+    notice = null,
   }: {
     onjoined: (person: { personId: string; personName: string; teamId: string | null }) => void
+    notice?: string | null
   } = $props()
 
-  // The address every other player's phone needs — the welcome IS the share
-  // affordance: the link is displayed, copyable, and encoded in the QR.
-  const shareUrl = new URL(import.meta.env.BASE_URL, location.origin).href
-  const qrSvg = renderSVG(shareUrl, { ecc: 'M', border: 1 })
+  // Relative Vite bases ('./') and nested Pages bases ('/quest/') both
+  // resolve against the CURRENT DOCUMENT, not the bare origin: new URL('./',
+  // 'https://host/quest/') lands on 'https://host/quest/'. The QR encodes
+  // exactly the string that is displayed.
+  const shareUrl = new URL(import.meta.env.BASE_URL, location.href).href
+  // Spec quiet zone: 4 modules of margin on every side.
+  const qrSvg = renderSVG(shareUrl, { ecc: 'M', border: 4 })
 
   const NAME_RULE = `Names are 1–${PERSON_NAME_MAX} letters, numbers, spaces, or ' . - — nothing else.`
 
@@ -22,9 +27,17 @@
   let error = $state<string | null>(null)
   // A name that is already in the game: join_person converges onto that
   // identity, so the screen pauses and asks before signing in as them.
+  // There is deliberately no 409: convergence IS the duplicate policy. A
+  // second person joining from a shared device creates their own person
+  // (200, created=true) and the device switches to them — the previous
+  // person recovers by re-entering their name and confirming here.
   let resume = $state<{ personId: string; personName: string; teamId: string | null } | null>(null)
-  let copied = $state(false)
+  // IME guard: a native submit that fires mid-composition (Safari submits
+  // before compositionend) is held until the composition ends.
+  let composing = $state(false)
+  let copyState = $state<'idle' | 'ok' | 'fail'>('idle')
   let copiedTimer: ReturnType<typeof setTimeout> | undefined
+  let heading = $state<HTMLHeadingElement>()
 
   // Fast feedback only — the edge re-normalizes authoritatively (one shared
   // module; codepoints, not HTML maxlength).
@@ -34,25 +47,32 @@
   })
 
   const describedBy = $derived.by(() => {
-    const ids = ['name-hint']
-    if (nameProblem) ids.push('name-rule')
+    // name-rule is always mounted (a live region must exist before its text
+    // changes to be announced).
+    const ids = ['name-hint', 'name-rule']
     if (error) ids.push('name-error')
     return ids.join(' ')
+  })
+
+  // The view heading takes focus so arriving here (boot, leave, removal
+  // notice) never strands the focus on <body>.
+  $effect(() => {
+    heading?.focus()
   })
 
   function clearResume() {
     resume = null
   }
 
-  function copyLink() {
-    navigator.clipboard?.writeText(shareUrl).then(
-      () => {
-        copied = true
-        clearTimeout(copiedTimer)
-        copiedTimer = setTimeout(() => (copied = false), 2000)
-      },
-      () => {},
-    )
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      copyState = 'ok'
+    } catch {
+      copyState = 'fail'
+    }
+    clearTimeout(copiedTimer)
+    copiedTimer = setTimeout(() => (copyState = 'idle'), 2500)
   }
 
   function signIn(personId: string, personName: string, teamId: string | null) {
@@ -62,14 +82,16 @@
 
   async function submitName(e: SubmitEvent) {
     e.preventDefault()
-    if (busy) return
+    if (busy || composing) return
     error = null
-    const normalized = normalizePersonName(name)
-    if (!normalized) {
-      // Unreachable while the input is disabled on a shape problem; the live
-      // rule text above the button is the surfaced message.
+    if (!name.trim()) {
+      // `required` handles the empty case natively (browser-announced); this
+      // is the fallback for engines that deliver the submit anyway.
+      error = 'Enter your name to join.'
       return
     }
+    const normalized = normalizePersonName(name)
+    if (!normalized) return // the live rule region above the button is the message
     busy = true
     try {
       const joined = await joinPerson(supabase!, normalized)
@@ -95,8 +117,12 @@
 <main class="screen">
   <form class="card welcome" onsubmit={submitName}>
     <img class="logo" src="{import.meta.env.BASE_URL}cq_logo.webp" width="88" height="88" alt="" />
-    <h1>Christmas Quest</h1>
+    <h1 bind:this={heading} tabindex="-1">Christmas Quest</h1>
     <p class="muted">A family photo hunt on December 23 — one phone per person, join by name.</p>
+
+    {#if notice}
+      <p class="notice-box" role="status">{notice}</p>
+    {/if}
 
     <section class="share" aria-label="Invite link">
       <h2 class="sub">Invite the family</h2>
@@ -104,9 +130,12 @@
       <div class="link-row">
         <code class="link">{shareUrl}</code>
         <button class="btn btn-sm btn-secondary" type="button" onclick={copyLink}>
-          {copied ? 'Copied!' : 'Copy link'}
+          {copyState === 'ok' ? 'Copied!' : copyState === 'fail' ? 'Copy failed' : 'Copy link'}
         </button>
       </div>
+      {#if copyState === 'fail'}
+        <p class="muted tiny" role="status">Copy failed — long-press the link above to copy it.</p>
+      {/if}
       <p class="muted tiny">Others scan the code or type this address into their browser.</p>
     </section>
 
@@ -119,18 +148,20 @@
         autocomplete="name"
         enterkeyhint="go"
         spellcheck="false"
+        required
+        aria-required="true"
         aria-describedby={describedBy}
         disabled={busy}
         placeholder="e.g. Chase K."
         bind:value={name}
         oninput={clearResume}
+        oncompositionstart={() => (composing = true)}
+        oncompositionend={() => (composing = false)}
       />
       <p id="name-hint" class="muted tiny">
         Already joined? Enter the same name to find yourself again.
       </p>
-      {#if nameProblem}
-        <p id="name-rule" class="muted tiny" aria-live="polite">{nameProblem}</p>
-      {/if}
+      <p id="name-rule" class="muted tiny live-rule" aria-live="polite">{nameProblem ?? ''}</p>
 
       {#if resume}
         <p class="error-box" role="alert">
@@ -149,7 +180,7 @@
         <p class="error-box" id="name-error" role="alert">{error}</p>
       {/if}
 
-      <button class="btn btn-primary" type="submit" disabled={busy || !name.trim() || nameProblem !== null}>
+      <button class="btn btn-primary" type="submit" disabled={busy || nameProblem !== null}>
         {busy ? 'Joining…' : 'Join'}
       </button>
     </div>
@@ -173,11 +204,22 @@
   h1 {
     margin: 0;
     font-size: 1.6rem;
+    outline: none;
   }
 
   .sub {
     margin: 0 0 0.5rem;
     font-size: 1rem;
+  }
+
+  .notice-box {
+    background: var(--card-soft);
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    padding: 0.875rem 1rem;
+    font-weight: 500;
+    text-wrap: pretty;
   }
 
   .share {
@@ -190,7 +232,7 @@
     width: min(11rem, 60vw);
     margin: 0 auto 0.75rem;
     background: #fff;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     padding: 6px;
   }
@@ -230,7 +272,7 @@
     width: 100%;
     min-height: var(--target-size);
     padding: 0.6rem 0.9rem;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     background: var(--card);
     color: var(--text);
@@ -239,6 +281,17 @@
 
   .name-input:disabled {
     opacity: 0.6;
+  }
+
+  /* The persistent live validation region: mounted before its text changes,
+     collapsed to nothing while empty. */
+  .live-rule {
+    margin: 0;
+    min-height: 0;
+  }
+
+  .live-rule:empty {
+    margin-block: 0;
   }
 
   .muted.tiny {

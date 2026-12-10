@@ -650,8 +650,8 @@ $$;
 -- ---------------------------------------------------------------------------
 
 -- ---------------------------------------------------------------------------
--- (f) The Data API surface is exactly the public read set + two anon
---     entry points (prepare_evidence); everything else runs as service_role
+-- (f) The Data API surface is exactly the public read set + one anon entry
+--     point (prepare_evidence); everything else runs as service_role
 --     through host-op or the seeder.
 -- ---------------------------------------------------------------------------
 -- Dead player-write policies (their grants are revoked below) go too —

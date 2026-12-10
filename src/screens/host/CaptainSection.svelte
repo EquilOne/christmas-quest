@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Supabase } from '../../lib/supabase'
   import { colorName, type TeamRow, type TaskRow } from '../../lib/config'
-  import { renameTeam, claimPlayer, HostOpError } from '../../lib/host'
+  import { renameTeam, HostOpError } from '../../lib/host'
   import { session } from '../../lib/session.svelte'
   import {
     compressImage,
@@ -13,7 +13,6 @@
     MAX_VIDEO_BYTES,
     MAX_VIDEO_SECONDS,
   } from '../../lib/media'
-  import type { Database } from '../../lib/database.types'
   import type { HostCtx, HostOps } from './context'
   import { MediaQuery } from 'svelte/reactivity'
   import ApprovedIcon from '../../lib/icons/ApprovedIcon.svelte'
@@ -29,7 +28,6 @@
     teams,
     people,
     tasks,
-    pairs,
     gameStart,
     clockError,
     ended,
@@ -45,7 +43,6 @@
     teams: TeamRow[]
     people: { id: string; name: string; team_id: string | null }[]
     tasks: TaskRow[]
-    pairs: Database['public']['Tables']['player_pairs']['Row'][]
     gameStart: number | null
     clockError: boolean
     ended: boolean
@@ -89,40 +86,6 @@
     onChanged()
     done(`Team renamed to “${name}”.`)
   })
-
-  const partnerByName = $derived.by(() => {
-    const nameById = new Map(people.map((p) => [p.id, p.name]))
-    const map = new Map<string, string>()
-    for (const pair of pairs) {
-      const a = nameById.get(pair.person_a)
-      const b = nameById.get(pair.person_b)
-      if (a && b) {
-        map.set(a, b)
-        map.set(b, a)
-      }
-    }
-    return map
-  })
-
-  const unassigned = $derived(people.filter((p) => !p.team_id))
-
-  const doAssign = (personId: string, teamId: string) =>
-    wrap(async () => {
-      const person = people.find((p) => p.id === personId)
-      const partner = person ? partnerByName.get(person.name) : undefined
-      if (partner && !confirm(`Assign ${person!.name}? Their pair partner ${partner} will be seated too.`)) {
-        return
-      }
-      const result = await claimPlayer(supabase, personId, teamId)
-      if (!result.ok) {
-        fail(
-          result.conflict ? 'That person was already assigned.' : `Couldn't assign ${person?.name ?? 'them'} — try again.`,
-        )
-        return
-      }
-      onChanged()
-      done(`${person?.name ?? 'Teammate'} assigned to ${ctx.teamLabel(teamId)}.`)
-    })
 
   const teamMembers = $derived(
     captainTeam ? people.filter((p) => p.team_id === captainTeam.id) : [],
@@ -271,23 +234,6 @@
         Rename
       </button>
     </div>
-
-    {#if unassigned.length > 0}
-      <h3 class="sub">Assign teammates</h3>
-      {#each unassigned as p (p.id)}
-        <div class="assign-row">
-          <span>{p.name}</span>
-          <button
-            class="btn btn-sm btn-secondary"
-            type="button"
-            disabled={ctx.busy || !captainTeam}
-            onclick={() => captainTeam && doAssign(p.id, captainTeam.id)}
-          >
-            → My team
-          </button>
-        </div>
-      {/each}
-    {/if}
 
     <h3 class="sub">Submit for a teammate</h3>
     <label class="select-field">
