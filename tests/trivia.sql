@@ -320,6 +320,33 @@ select p1517_assert((select count(*) from public.captain_offers
 select p1517_assert((public.issue_captain_offers(3) ->> 'offered') = '0',
   'issue is idempotent while the batch stands');
 
+begin;
+select p1517_assert(not has_function_privilege('anon', 'public.skip_current_offer(uuid)', 'EXECUTE'),
+  'anon cannot skip an offer');
+select p1517_assert((select status from public.captain_offers
+    where person_id = 'aaaaaaaa-0000-0000-0000-000000000002') = 'pending',
+  'Ben holds a live offer before the skip');
+set local role service_role;
+select public.skip_current_offer('aaaaaaaa-0000-0000-0000-000000000002'::uuid);
+reset role;
+select p1517_assert((select status from public.captain_offers
+    where person_id = 'aaaaaaaa-0000-0000-0000-000000000002') = 'expired',
+  'the skip expires exactly the targeted offer');
+select p1517_assert((select status from public.captain_offers
+    where person_id = 'aaaaaaaa-0000-0000-0000-000000000004') = 'pending',
+  'the skip issues the next ranked candidate (Dov, rank 4)');
+select p1517_assert((select status from public.captain_offers
+    where person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 'pending'
+  and (select status from public.captain_offers
+    where person_id = 'aaaaaaaa-0000-0000-0000-000000000003') = 'pending',
+  'other live offers are untouched');
+select p1517_assert((select count(*) from public.captain_offers where status = 'pending') = 3,
+  'the batch stays at one offer per captainless team');
+select p1517_fails('P17TC', 'No pending offer', $f$
+  select public.skip_current_offer('aaaaaaaa-0000-0000-0000-000000000002'::uuid)
+$f$);
+rollback;
+
 -- Pass: the offer moves to the next ranked candidate.
 select p1517_assert((public.respond_captain_offer(
     'aaaaaaaa-0000-0000-0000-000000000001'::uuid, false) ->> 'status') = 'passed',

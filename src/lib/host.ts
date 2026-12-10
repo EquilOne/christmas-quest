@@ -53,7 +53,7 @@ export interface HostOpResponse {
 }
 
 export class HostOpError extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(message: string, readonly status?: number, readonly code?: string) {
     super(message)
   }
 }
@@ -76,7 +76,9 @@ export async function callFn<T extends HostOpResponse = HostOpResponse>(
     const ctx = (error as { context?: { status?: number; json?: () => Promise<HostOpResponse> } }).context
     if (ctx?.json) {
       const body = await ctx.json().catch(() => null)
-      if (body?.error) throw new HostOpError(String(body.error), ctx.status)
+      if (body?.error) {
+        throw new HostOpError(String(body.error), ctx.status, typeof body.code === 'string' ? body.code : undefined)
+      }
     }
     throw new HostOpError(error.message || 'Host op failed', ctx?.status)
   }
@@ -319,8 +321,12 @@ export interface SetTeamCountResult {
 // growing adds teams with fresh 4-letter codes and unused palette colors;
 // shrinking removes the newest teams first and is all-or-nothing: a team
 // with members, submissions, or bonus awards blocks the whole resize.
-export async function setTeamCount(supabase: Supabase, count: number): Promise<SetTeamCountResult> {
-  const res = await invoke(supabase, 'set-team-count', { count })
+// force=true clears the onboarding chain (P-1519) before the mutation —
+// the server refuses team changes while offers/draft run or a live game
+// clock runs (409); the force path stops the clock and clears pending
+// evidence reservations in the same transaction.
+export async function setTeamCount(supabase: Supabase, count: number, force = false): Promise<SetTeamCountResult> {
+  const res = await invoke(supabase, 'set-team-count', { count, ...(force ? { force: true } : {}) })
   return {
     added: Number(res.added ?? 0),
     removed: Number(res.removed ?? 0),

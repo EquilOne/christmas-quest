@@ -58,13 +58,15 @@ awards; `force=true` clears the onboarding chain first — see P-1519 below),
 4-letter codes and unused palette colors; shrinking removes the newest teams
 first, all-or-nothing under the same occupied-team guard; both directions are
 REFUSED while the onboarding phase is `offers`/`draft` unless `force=true`),
-`rename-person`, `delete-person`,
+`rename-person`, `delete-person`, `set-small-team` (P-1520: flips one
+person's `people.small_team` flag — shapes the draft's 4-max/5-max sizing),
 `create-category`, `update-category`, `delete-category`, `create-task`,
 `update-task`, `delete-task`, `replace-tasks`, the P-1519 trivia actions
 `start-trivia`, `close-trivia`, `restart-captains`, `issue-captain-offers`
 (optional `teamCount`, advisory — the captainless teams in the DB are the
-truth), `expire-captain-offers`, the draft actions `start-draft`,
-`draft-skip`, `draft-auto-pick`, `set-small-team`, and the bug-report triage
+truth), `expire-captain-offers`, `skip-current-offer` (`personId`, expires
+that pending offer immediately and advances the queue), the draft actions
+`start-draft`, `draft-skip`, `draft-auto-pick`, and the bug-report triage
 actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and
 `retry-bug-report-github`.
 
