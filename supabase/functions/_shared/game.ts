@@ -28,6 +28,25 @@ export interface StartMarker {
 
 export const DEFAULT_LIMITS: GameLimits = { soft: DECAY_START_MIN, hard: HARD_STOP_MIN, maxPenalty: DEFAULT_MAX_PENALTY }
 
+/** Validated scoring limits from a game_state row. A 0 maxPenalty stays 0
+ * (it disables the penalty); only a missing or invalid value falls back to
+ * the defaults. Shared by the client and the edge functions (Frostbyte) so
+ * the narrator and the scoreboard can never disagree. */
+export function limitsFromRow(row: {
+  soft_limit_minutes?: unknown
+  hard_limit_minutes?: unknown
+  max_penalty?: unknown
+}): GameLimits {
+  const soft = Number(row.soft_limit_minutes)
+  const hard = Number(row.hard_limit_minutes)
+  const maxPenalty = row.max_penalty == null ? DEFAULT_MAX_PENALTY : Number(row.max_penalty)
+  return Number.isFinite(soft) && soft >= 1 &&
+    Number.isFinite(hard) && hard >= soft &&
+    Number.isFinite(maxPenalty) && maxPenalty >= 0 && maxPenalty <= 1000
+    ? { soft, hard, maxPenalty }
+    : DEFAULT_LIMITS
+}
+
 export function preciseTimestamp(value: string): number {
   const tail = value.match(/\.\d{3}(\d{1,3})(?:Z|[+-])/i)?.[1]
   return Date.parse(value) + (tail ? Number(`0.${tail}`) : 0)
@@ -53,20 +72,13 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
     if (error || !data) return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, startMarker: null, status: 'error' }
     const start = data.game_start ? preciseTimestamp(data.game_start) : NaN
     const end = data.ended_at ? preciseTimestamp(data.ended_at) : NaN
-    const soft = Number(data?.soft_limit_minutes)
-    const hard = Number(data?.hard_limit_minutes)
-    const maxPenalty = Number(data?.max_penalty)
     const markerLat = Number(data?.start_lat)
     const markerLng = Number(data?.start_lng)
     const markerAccuracy = Number(data?.start_accuracy)
     return {
       gameStart: Number.isFinite(start) ? start : null,
       endedAt: Number.isFinite(end) ? end : null,
-      limits:
-        Number.isFinite(soft) && soft >= 1 && Number.isFinite(hard) && hard >= soft &&
-        Number.isFinite(maxPenalty) && maxPenalty >= 0 && maxPenalty <= 1000
-          ? { soft, hard, maxPenalty }
-          : DEFAULT_LIMITS,
+      limits: limitsFromRow(data),
       startMarker:
         data?.start_lat != null && data?.start_lng != null &&
         Number.isFinite(markerLat) && Number.isFinite(markerLng)

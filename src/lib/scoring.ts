@@ -219,6 +219,11 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
     const task = taskById.get(taskId)
     const sc = scores.get(win.teamId)
     if (!task || !sc) continue
+    // L6: a first approved submission at/after the hard stop is worth 0, so
+    // it cannot be "first" anything — no award for a dead task.
+    const winMinutes =
+      input.gameStart != null ? effectiveMinutes(input.gameStart, endedAt, win.at) : 0
+    if (decayedPoints(task.points, winMinutes, limits ?? undefined) <= 0) continue
     sc.bonusLines.push({
       name: `First team — ${task.title}`,
       points: firstMoverPoints(task.points),

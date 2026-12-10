@@ -1,6 +1,6 @@
 import type { Supabase } from './supabase'
 import type { SubmissionRow, TaskRow, TeamRow } from './config'
-import { getGameState } from './game'
+import { getGameState, type GameLimits } from './game'
 import { pagedAll, tableOrder } from './paged'
 import {
   computeScoreboard,
@@ -18,7 +18,19 @@ export interface TeamStanding {
   latePenalty: number
 }
 
-export async function fetchTeamStanding(sb: Supabase, teamId: string): Promise<TeamStanding | null> {
+/** Raw scoreboard inputs so the team card can recompute on its own clock. */
+export interface TeamStandingInputs {
+  teams: TeamRow[]
+  tasks: TaskRow[]
+  subs: SubmissionRow[]
+  bonuses: BonusRow[]
+  awards: BonusAwardRow[]
+  gameStart: number | null
+  endedAt: number | null
+  limits: GameLimits
+}
+
+export async function fetchTeamStandingInputs(sb: Supabase): Promise<TeamStandingInputs | null> {
   const [teams, tasks, subs, bonuses, awards, gs] = await Promise.all([
     pagedAll<TeamRow>(() => sb.from('teams').select('*'), tableOrder('teams')),
     pagedAll<TaskRow>(() => sb.from('tasks').select('*'), tableOrder('tasks')),
@@ -28,15 +40,34 @@ export async function fetchTeamStanding(sb: Supabase, teamId: string): Promise<T
     getGameState(sb),
   ])
   if (teams.error || tasks.error || subs.error || bonuses.error || awards.error) return null
-  const board = computeScoreboard({
+  return {
     teams: teams.data,
     tasks: tasks.data,
-    submissions: subs.data,
+    subs: subs.data,
     bonuses: bonuses.data,
-    bonusAwards: awards.data,
+    awards: awards.data,
     gameStart: gs.gameStart,
     endedAt: gs.endedAt,
     limits: gs.limits,
+  }
+}
+
+/** Ranked standing for one team at `now` (the penalty accrues live). */
+export function teamStandingFor(
+  inputs: TeamStandingInputs,
+  teamId: string,
+  now: number = Date.now(),
+): TeamStanding | null {
+  const board = computeScoreboard({
+    teams: inputs.teams,
+    tasks: inputs.tasks,
+    submissions: inputs.subs,
+    bonuses: inputs.bonuses,
+    bonusAwards: inputs.awards,
+    gameStart: inputs.gameStart,
+    endedAt: inputs.endedAt,
+    limits: inputs.limits,
+    now,
   })
   const ranked = rankScores(board.scores)
   const index = ranked.findIndex((s) => s.teamId === teamId)
@@ -45,7 +76,13 @@ export async function fetchTeamStanding(sb: Supabase, teamId: string): Promise<T
     rank: index + 1,
     teamCount: ranked.length,
     total: ranked[index].total,
-    approved: subs.data.filter((s) => s.team_id === teamId && s.status === 'approved').length,
+    approved: inputs.subs.filter((s) => s.team_id === teamId && s.status === 'approved').length,
     latePenalty: ranked[index].latePenalty,
   }
+}
+
+/** One-shot read (kept for callers that do not tick). */
+export async function fetchTeamStanding(sb: Supabase, teamId: string): Promise<TeamStanding | null> {
+  const inputs = await fetchTeamStandingInputs(sb)
+  return inputs ? teamStandingFor(inputs, teamId) : null
 }

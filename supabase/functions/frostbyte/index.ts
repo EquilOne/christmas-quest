@@ -29,7 +29,7 @@ import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
 import { computeScoreboard, rankScores } from '../_shared/scoring.ts'
 import type { BonusAwardRow, BonusRow, SubmissionRow, TaskRow, TeamRow } from '../_shared/scoring.ts'
 import { pagedAll, tableOrder } from '../_shared/paged.ts'
-import { preciseTimestamp } from '../_shared/game.ts'
+import { preciseTimestamp, limitsFromRow } from '../_shared/game.ts'
 
 const OPENROUTER_API_KEY = Deno.env.get('OPENROUTER_API_KEY') ?? ''
 const OPENROUTER_MODEL = Deno.env.get('OPENROUTER_MODEL') ?? 'google/gemini-3.8-flash'
@@ -130,11 +130,7 @@ async function computeStandings(
     bonusAwards: awardsR.data,
     gameStart: preciseTimestamp(gs.game_start),
     endedAt: gs.ended_at ? preciseTimestamp(gs.ended_at) : null,
-    limits: {
-      soft: Number(gs.soft_limit_minutes) || 60,
-      hard: Number(gs.hard_limit_minutes) || 90,
-      maxPenalty: Number(gs.max_penalty) || 50,
-    },
+    limits: limitsFromRow(gs),
   })
 
   // M20: bound the prompt payload by characters, not team count.

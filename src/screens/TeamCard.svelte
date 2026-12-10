@@ -6,7 +6,11 @@
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
   import { getOnboardingState } from '../lib/trivia'
-  import { fetchTeamStanding, type TeamStanding } from '../lib/teamStanding'
+  import {
+    fetchTeamStandingInputs,
+    teamStandingFor,
+    type TeamStandingInputs,
+  } from '../lib/teamStanding'
   import { addFreeAgentAsCaptain, describeTeamError } from '../lib/teamIdentity'
   import { isTeamMascot } from '../../supabase/functions/_shared/team-identity.ts'
   import CaptainBadgeDarkIcon from '../lib/icons/CaptainBadgeDarkIcon.svelte'
@@ -34,7 +38,13 @@
   let team = $state<TeamRow | null>(null)
   let people = $state<PersonRow[]>([])
   let phase = $state<string | null>(null)
-  let standing = $state<TeamStanding | null>(null)
+  // Raw inputs + a ticking clock: the return penalty accrues every second,
+  // exactly like the scoreboard (P-1527 M1).
+  let standingInputs = $state.raw<TeamStandingInputs | null>(null)
+  let now = $state(Date.now())
+  const standing = $derived(
+    standingInputs ? teamStandingFor(standingInputs, teamId, now) : null,
+  )
   let loaded = $state(false)
   let loadError = $state<string | null>(null)
   let notice = $state<string | null>(null)
@@ -61,7 +71,7 @@
       supabase.from('teams').select('*').eq('id', teamId).maybeSingle(),
       pagedAll<PersonRow>(() => supabase.from('people').select('id, name, team_id, small_team'), tableOrder('people')),
       getOnboardingState(supabase),
-      fetchTeamStanding(supabase, teamId),
+      fetchTeamStandingInputs(supabase),
     ])
     loaded = true
     if (teamRes.error || peopleRes.error) {
@@ -76,7 +86,7 @@
     team = teamRes.data
     people = peopleRes.data
     phase = state?.phase ?? null
-    standing = board
+    standingInputs = board
   })
 
   let refreshTimer: ReturnType<typeof setTimeout> | null = null
@@ -91,6 +101,11 @@
   onDestroy(() => {
     if (refreshTimer) clearTimeout(refreshTimer)
     refreshTimer = null
+  })
+
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 1000)
+    return () => clearInterval(t)
   })
 
   $effect(() => {

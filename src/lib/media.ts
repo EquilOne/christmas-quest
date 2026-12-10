@@ -143,11 +143,14 @@ export interface GeoPosition {
   lng: number
 }
 
-// GPS is captured for map check-in markers only — display data, never used to
-// validate or reject a submission. M23: absolute 12s deadline covering the
-// permission prompt too (the geolocation `timeout` option only starts after
-// permission resolves, so an outer timer is required). Resolve null on any
-// failure or timeout — never block the submit path.
+// GPS is captured for map check-in markers and the return-task check. The
+// submit path here never rejects on it: the ONLY GPS validation in the app is
+// the return task's 150 m rule, enforced server-side (a mismatch is flagged
+// for host review, not dropped).
+// M23: absolute 12s deadline covering the permission prompt too (the
+// geolocation `timeout` option only starts after permission resolves, so an
+// outer timer is required). Resolve null on any failure or timeout — never
+// block the submit path.
 export function getPosition(deadlineMs = 12000): Promise<GeoPosition | null> {
   return new Promise((resolve) => {
     if (!('geolocation' in navigator)) return resolve(null)

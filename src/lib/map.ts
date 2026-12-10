@@ -47,7 +47,8 @@ export function asCoord(v: string | number | null | undefined): number | null {
 }
 
 // Check-ins = submissions with GPS, in created_at order. Rejected submissions
-// don't count as check-ins (status stays display-only — still no geo-fence).
+// don't count as check-ins. GPS is display data everywhere except the return
+// task, whose status (not its coordinates) is decided server-side.
 function isCheckIn(s: SubmissionRow): boolean {
   return s.status === 'approved' || s.status === 'flagged'
 }
