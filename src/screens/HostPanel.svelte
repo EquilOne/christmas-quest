@@ -297,37 +297,35 @@
       <h2><LockWithKeyIcon /> Host panel</h2>
       <p class="muted">Enter the host code to unlock game controls.</p>
       {#if gateError}<p class="error-box">{gateError}</p>{/if}
-      <div class="gate-row">
-        <div class="gate-code">
-          <input
-            type={showCode ? 'text' : 'password'}
-            inputmode="text"
-            autocomplete="off"
-            autocapitalize="off"
-            autocorrect="off"
-            spellcheck="false"
-            placeholder="Host code"
-            aria-label="Host code"
-            minlength="12"
-            disabled={checking}
-            bind:value={codeInput}
-            onkeydown={(e) => e.key === 'Enter' && unlock()}
-          />
-          <button
-            class="btn btn-sm btn-secondary"
-            type="button"
-            aria-pressed={showCode}
-            aria-label={showCode ? 'Hide host code' : 'Show host code'}
-            disabled={checking}
-            onclick={() => (showCode = !showCode)}
-          >
-            {showCode ? 'Hide' : 'Show'}
-          </button>
-        </div>
-        <button class="btn btn-sm btn-primary" type="button" disabled={checking || !codeInput.trim()} onclick={unlock}>
-          {checking ? 'Checking…' : 'Unlock'}
+      <div class="gate-code">
+        <input
+          type={showCode ? 'text' : 'password'}
+          inputmode="text"
+          autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+          placeholder="Host code"
+          aria-label="Host code"
+          minlength="12"
+          disabled={checking}
+          bind:value={codeInput}
+          onkeydown={(e) => e.key === 'Enter' && unlock()}
+        />
+        <button
+          class="text-link-button"
+          type="button"
+          aria-pressed={showCode}
+          aria-label={showCode ? 'Hide host code' : 'Show host code'}
+          disabled={checking}
+          onclick={() => (showCode = !showCode)}
+        >
+          {showCode ? 'Hide' : 'Show'}
         </button>
       </div>
+      <button class="btn btn-primary" type="button" disabled={checking || !codeInput.trim()} onclick={unlock}>
+        {checking ? 'Checking…' : 'Unlock'}
+      </button>
     </div>
     {#if captainTeam}
       {#if section === 'captain'}
@@ -414,16 +412,13 @@
 <style>
   .gate-code {
     display: flex;
-    flex: 1 1 12rem;
-    min-width: 0;
+    align-items: center;
     gap: 8px;
+    margin-bottom: 0.75rem;
   }
 
-  .gate-row .gate-code .btn {
-    min-width: max(var(--target-size), 4.5rem);
-  }
-
-  .gate-row > .btn {
-    margin-inline-start: auto;
+  .gate-code input {
+    flex: 1;
+    min-width: 0;
   }
 </style>
