@@ -323,6 +323,11 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   GPS, or missing marker lands the submission as `flagged` — never rejected
   silently, so the host's flag review is the escape hatch. `first_team` is
   scored live from the earliest APPROVED submission (never stored).
+- **Export (P-1526)**: `results_archive()` carries `max_penalty` and the
+  start marker in its `game` object, and task rows ride `to_jsonb` (so
+  `is_return`/`first_team` are included). The recomputed `scoreboard` adds
+  each task line's decayed points/minutes and each team's `latePenalty`;
+  a pre-P-1527 dump without `max_penalty` scores with the seeded default 50.
 
 ## Deploying secrets
 
