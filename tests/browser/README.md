@@ -23,6 +23,22 @@ engine. Each view must have one top-level main, with an h1 except on Map and
 a banner except on Join. Host Setup must have exactly one main and one banner.
 Chromium also checks native AX counts for main and banner.
 
+# Check-in map pills (P-1512)
+
+`map-pills.browser.mjs` covers the Map screen's pills and details bubble on
+the same fixture build: 44px native-button targets across 320/360/393 at 32px
+text in light and dark, tap and Enter/Space open one bubble, Escape and the
+close control return focus to the pill, the list selects coincident pins,
+the bubble never covers the selected pill, realtime changes to submissions,
+teams and tasks reconcile pills by id (a removed selected check-in closes the
+bubble and moves focus to the list heading), and the tile-failure fallback
+stays usable.
+
+```sh
+node tests/browser/map-pills.browser.mjs
+node tests/browser/map-pills.browser.mjs --browser chromium
+```
+
 ## Requirements
 
 - The fixture build and a Playwright module resolvable by the harness.
