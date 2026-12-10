@@ -1,6 +1,6 @@
 import type { Supabase } from './supabase'
 import type { TaskRow, TeamRow, SubmissionRow } from './config'
-import { colorHex, colorName } from './config'
+import { colorHex, colorName, teamInk } from './config'
 import { pagedTable } from './paged'
 import { getGameState } from './game'
 
@@ -113,7 +113,7 @@ export function buildCheckIns(snap: MapSnapshot): CheckIn[] {
 
 export function pillMarkup(c: CheckIn): string {
   const label = `${c.teamName}: ${c.taskTitle}${c.flagged ? ' (flagged)' : ''}`
-  return `<button type="button" class="map-pill${c.flagged ? ' is-flagged' : ''}" data-check-in="${escapeHtml(c.id)}" aria-expanded="false" aria-label="${escapeHtml(label)}" style="--team:${escapeHtml(c.teamHex)}"><span class="map-pill-icon" data-pill-icon aria-hidden="true"></span><span class="map-pill-team" aria-hidden="true">${escapeHtml(c.teamInitial)}</span></button>`
+  return `<button type="button" class="map-pill${c.flagged ? ' is-flagged' : ''}" data-check-in="${escapeHtml(c.id)}" aria-expanded="false" aria-label="${escapeHtml(label)}" style="--team:${escapeHtml(c.teamHex)};--team-ink:${teamInk(c.teamHex)}"><span class="map-pill-icon" data-pill-icon aria-hidden="true"></span><span class="map-pill-team" aria-hidden="true">${escapeHtml(c.teamInitial)}</span></button>`
 }
 
 export interface TeamPath {

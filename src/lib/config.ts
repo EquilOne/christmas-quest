@@ -1,4 +1,5 @@
 import gameJson from '../../config/game.json'
+import { TEAM_COLORS, TEAM_COLOR_NAMES } from '../../supabase/functions/_shared/team-identity.ts'
 import type { Database } from './database.types'
 
 export type TaskRow = Database['public']['Tables']['tasks']['Row']
@@ -42,22 +43,28 @@ const COLOR_MAP: Record<string, string> = {
   orange: '#ea580c',
 }
 
-// Placeholder team colors from config/game.json → friendly names until captains
-// pick real ones in-app. The extra entries back the set-team-count palette in
-// supabase/functions/host-op (host-op TEAM_PALETTE).
-const HEX_NAMES: Record<string, string> = {
-  '#e63946': 'Red',
-  '#457b9d': 'Snow',
-  '#2a9d8f': 'Green',
-  '#e9c46a': 'Gold',
-  '#7c3aed': 'Purple',
-  '#ea580c': 'Orange',
-  '#db2777': 'Pink',
-  '#2563eb': 'Blue',
-}
+const HEX_NAMES: Partial<Record<string, string>> = Object.fromEntries(
+  TEAM_COLORS.map((hex) => [hex, TEAM_COLOR_NAMES[hex]]),
+)
 
 function isHexColor(c: string): boolean {
   return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(c)
+}
+
+function relativeLuminance(hex: string): number {
+  const rgb = hex.length === 4 ? Array.from(hex.slice(1), (c) => c + c).join('') : hex.slice(1)
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const channel = parseInt(rgb.slice(i, i + 2), 16) / 255
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+const DARK_TEAM_INK = '#1c1917'
+const TEAM_INK_CROSSOVER = Math.sqrt(1.05 * (relativeLuminance(DARK_TEAM_INK) + 0.05)) - 0.05
+
+export function teamInk(hex: string): string {
+  return relativeLuminance(hex) >= TEAM_INK_CROSSOVER ? DARK_TEAM_INK : '#ffffff'
 }
 
 interface TeamLike {

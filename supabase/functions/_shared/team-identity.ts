@@ -23,27 +23,31 @@ export const TEAM_MASCOT_LABELS: Record<TeamMascot, string> = {
 }
 
 export const TEAM_COLORS = [
-  '#e63946',
-  '#457b9d',
-  '#2a9d8f',
-  '#e9c46a',
-  '#7c3aed',
-  '#ea580c',
-  '#db2777',
-  '#2563eb',
+  '#a61b1b',
+  '#7e1f2e',
+  '#1e4e36',
+  '#2f6b4f',
+  '#5e7f2e',
+  '#a67c00',
+  '#e9d8a6',
+  '#9cc5dc',
+  '#1d3a63',
+  '#5b2e7e',
 ] as const
 
 export type TeamColor = (typeof TEAM_COLORS)[number]
 
 export const TEAM_COLOR_NAMES: Record<TeamColor, string> = {
-  '#e63946': 'Red',
-  '#457b9d': 'Snow',
-  '#2a9d8f': 'Green',
-  '#e9c46a': 'Gold',
-  '#7c3aed': 'Purple',
-  '#ea580c': 'Orange',
-  '#db2777': 'Pink',
-  '#2563eb': 'Blue',
+  '#a61b1b': 'Holly',
+  '#7e1f2e': 'Cranberry',
+  '#1e4e36': 'Pine',
+  '#2f6b4f': 'Evergreen',
+  '#5e7f2e': 'Mistletoe',
+  '#a67c00': 'Gold',
+  '#e9d8a6': 'Eggnog',
+  '#9cc5dc': 'Icicle',
+  '#1d3a63': 'Midnight',
+  '#5b2e7e': 'Sugarplum',
 }
 
 export const TEAM_NAME_MAX = 40

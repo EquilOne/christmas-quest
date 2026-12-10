@@ -32,6 +32,7 @@ const REPORT_OVER = 32 * 1024 + 1
 
 // RPC calls the edge made during identity tests (join_person, etc.).
 const captured: { kind: string; body: unknown }[] = []
+let resizeTeams: { id: string; name: string | null; join_code: string; color: string }[] | null = null
 
 // When set, the mock's host_clock_reset RPC fails with this Postgres error
 // body (used to pin the P17IX → 409 mapping).
@@ -200,7 +201,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/rpc/update_team_identity') {
     record('update_team_identity', req.body ? await req.json() : null)
     if (teamError) return json(teamError, 400)
-    return json({ teamId: UUID, name: 'Rudolph', mascotKey: 'Reindeer', color: '#2a9d8f' })
+    return json({ teamId: UUID, name: 'Rudolph', mascotKey: 'Reindeer', color: '#1e4e36' })
   }
   if (url.pathname === '/rest/v1/rpc/pickup_free_agent') {
     record('pickup_free_agent', req.body ? await req.json() : null)
@@ -265,9 +266,11 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     if (req.method === 'PATCH' && draftError) return json(draftError, 400)
     const accept = req.headers.get('accept') ?? ''
     if (req.method === 'POST') {
+      record('teams.insert', req.body ? await req.json() : null)
       const row = { id: UUID, join_code: 'NEWA' }
       return accept.includes('vnd.pgrst.object') ? json(row) : json([row])
     }
+    if (resizeTeams && url.searchParams.get('select') === 'id,name,join_code,color') return json(resizeTeams)
     return json(shrinkArtifact ? [
       { id: UUID, name: 'Newest team', join_code: 'NEWA', color: '#123123' },
       { id: '22222222-2222-2222-2222-222222222222', name: 'Older team', join_code: 'OLDA', color: '#321321' },
@@ -794,7 +797,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     // Idle: create-team runs its pre-flight (get_onboarding_state) and inserts.
     captured.length = 0
     const happy = await post(
-      JSON.stringify({ action: 'create-team', color: '#e63946' }),
+      JSON.stringify({ action: 'create-team', color: '#a61b1b' }),
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(happy.status, 200)
@@ -805,7 +808,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     onboardingPhase = 'offers'
     captured.length = 0
     const locked = await post(
-      JSON.stringify({ action: 'create-team', color: '#e63946' }),
+      JSON.stringify({ action: 'create-team', color: '#a61b1b' }),
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(locked.status, 409)
@@ -821,7 +824,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     // force=true: the clear RPC runs with p_stop_clock (stops the clock and
     // clears reservations before the chain), then the mutation proceeds.
     const forced = await post(
-      JSON.stringify({ action: 'create-team', color: '#e63946', force: true }),
+      JSON.stringify({ action: 'create-team', color: '#a61b1b', force: true }),
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(forced.status, 200)
@@ -833,7 +836,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     onboardingPhase = 'idle'
     onboardingClockRunning = true
     const liveLocked = await post(
-      JSON.stringify({ action: 'create-team', color: '#e63946' }),
+      JSON.stringify({ action: 'create-team', color: '#a61b1b' }),
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(liveLocked.status, 409)
@@ -988,7 +991,7 @@ Deno.test('host-op team identity + free agents: captain or host paths, validatio
   const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
   const identity = {
     action: 'update-team-identity', teamId: UUID, personId: CAPTAIN,
-    name: '  Rudolph  ', mascotKey: 'Reindeer', color: '#2A9D8F',
+    name: '  Rudolph  ', mascotKey: 'Reindeer', color: '#1E4E36',
   }
 
   await t.step('captain path: no host code, personId is the captain, identity is normalized', async () => {
@@ -999,7 +1002,7 @@ Deno.test('host-op team identity + free agents: captain or host paths, validatio
     eq(captured.length, 1)
     eq(captured[0].kind, 'update_team_identity')
     deq(captured[0].body, {
-      p_team: UUID, p_captain: CAPTAIN, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#2a9d8f',
+      p_team: UUID, p_captain: CAPTAIN, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#1e4e36',
     })
   })
 
@@ -1008,7 +1011,7 @@ Deno.test('host-op team identity + free agents: captain or host paths, validatio
     const { status } = await post(JSON.stringify(identity), { 'x-host-code': '' })
     eq(status, 200)
     deq(captured[0].body, {
-      p_team: UUID, p_captain: CAPTAIN, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#2a9d8f',
+      p_team: UUID, p_captain: CAPTAIN, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#1e4e36',
     })
   })
 
@@ -1041,7 +1044,7 @@ Deno.test('host-op team identity + free agents: captain or host paths, validatio
     const { status } = await post(JSON.stringify({ ...identity, personId: undefined }), host)
     eq(status, 200)
     deq(captured[0].body, {
-      p_team: UUID, p_captain: null, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#2a9d8f',
+      p_team: UUID, p_captain: null, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#1e4e36',
     })
   })
 
@@ -1122,11 +1125,11 @@ Deno.test('host-op team identity + free agents: captain or host paths, validatio
     captured.length = 0
     try {
       const accepted = await post(
-        JSON.stringify({ action: 'update-team', teamId: UUID, patch: { color: '#E63946', name: '  Team Rudolph  ' } }),
+        JSON.stringify({ action: 'update-team', teamId: UUID, patch: { color: '#E9D8A6', name: '  Team Rudolph  ' } }),
         host,
       )
       eq(accepted.status, 200)
-      deq(captured[0].body, { color: '#e63946', name: 'Team Rudolph' })
+      deq(captured[0].body, { color: '#e9d8a6', name: 'Team Rudolph' })
       for (const patch of [{ color: '#123123' }, { color: '#000000' }, { name: null }, { name: '   ' }, { name: 'x'.repeat(41) }]) {
         const refused = await post(JSON.stringify({ action: 'update-team', teamId: UUID, patch }), host)
         eq(refused.status, 400)
@@ -1157,8 +1160,23 @@ Deno.test('host-op team identity + free agents: captain or host paths, validatio
   await t.step('create-team: palette color required; optional name bounded', async () => {
     captured.length = 0
     eq((await post(JSON.stringify({ action: 'create-team', color: '#123123' }), host)).status, 400)
-    eq((await post(JSON.stringify({ action: 'create-team', color: '#e63946', name: 'x'.repeat(41) }), host)).status, 400)
-    eq((await post(JSON.stringify({ action: 'create-team', color: '#E63946', name: ' Ok ' }), host)).status, 200)
+    eq((await post(JSON.stringify({ action: 'create-team', color: '#a61b1b', name: 'x'.repeat(41) }), host)).status, 400)
+    eq((await post(JSON.stringify({ action: 'create-team', color: '#A61B1B', name: ' Ok ' }), host)).status, 200)
+  })
+
+  await t.step('set-team-count: added teams use distinct, unused palette colors', async () => {
+    resizeTeams = [{ id: UUID, name: null, join_code: 'XMAS', color: '#A61B1B' }]
+    captured.length = 0
+    try {
+      const resized = await post(JSON.stringify({ action: 'set-team-count', count: 8 }), host)
+      eq(resized.status, 200)
+      eq(resized.body.added, 7)
+      const colors = captured.filter((call) => call.kind === 'teams.insert')
+        .map((call) => (call.body as { color: string }).color)
+      deq(colors, ['#7e1f2e', '#1e4e36', '#2f6b4f', '#5e7f2e', '#a67c00', '#e9d8a6', '#9cc5dc'])
+    } finally {
+      resizeTeams = null
+    }
   })
 })
 

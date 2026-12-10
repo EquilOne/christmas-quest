@@ -131,8 +131,8 @@ const SUB_OTHER = 'a0000000-0000-4000-8000-000000000006'
 function fixture() {
   return {
     teams: [
-      { id: RED, join_code: 'RED1', color: '#e63946', name: 'Red Team', captain_person_id: null, created_at: '2026-12-01T00:00:00Z' },
-      { id: SNOW, join_code: 'SNW1', color: '#457b9d', name: 'Snow Owls', captain_person_id: null, created_at: '2026-12-01T00:00:00Z' },
+      { id: RED, join_code: 'RED1', color: '#a61b1b', name: 'Red Team', captain_person_id: null, created_at: '2026-12-01T00:00:00Z' },
+      { id: SNOW, join_code: 'SNW1', color: '#1d3a63', name: 'Snow Owls', captain_person_id: null, created_at: '2026-12-01T00:00:00Z' },
     ],
     tasks: [
       { id: TASK_VOTE, title: 'Vote Task', category: 'sightings', description: '', difficulty: 'easy', points: 10, lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' },

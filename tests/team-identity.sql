@@ -80,29 +80,29 @@ select p1517_fails('P17TC', 'wrong_phase',
   format('select public.pickup_free_agent(%L, %L, null)', pg_temp.captain_id(1), pg_temp.pid(20)));
 
 select p1517_fails('P17AU', 'Only this team', format(
-  'select public.update_team_identity(%L, %L, ''Nope'', ''Santa'', ''#e63946'')',
+  'select public.update_team_identity(%L, %L, ''Nope'', ''Santa'', ''#a61b1b'')',
   pg_temp.team_id(1), pg_temp.captain_id(2)));
 select p1517_fails('22023', 'name', format(
-  'select public.update_team_identity(%L, null, ''   '', ''Santa'', ''#e63946'')', pg_temp.team_id(1)));
+  'select public.update_team_identity(%L, null, ''   '', ''Santa'', ''#a61b1b'')', pg_temp.team_id(1)));
 select p1517_fails('22023', 'name', format(
-  'select public.update_team_identity(%L, null, %L, ''Santa'', ''#e63946'')', pg_temp.team_id(1), repeat('x', 41)));
+  'select public.update_team_identity(%L, null, %L, ''Santa'', ''#a61b1b'')', pg_temp.team_id(1), repeat('x', 41)));
 select p1517_fails('22023', 'name', format(
-  'select public.update_team_identity(%L, null, null, ''Santa'', ''#e63946'')', pg_temp.team_id(1)));
+  'select public.update_team_identity(%L, null, null, ''Santa'', ''#a61b1b'')', pg_temp.team_id(1)));
 select p1517_fails('22023', 'mascot', format(
-  'select public.update_team_identity(%L, null, ''Team'', ''Dragon'', ''#e63946'')', pg_temp.team_id(1)));
+  'select public.update_team_identity(%L, null, ''Team'', ''Dragon'', ''#a61b1b'')', pg_temp.team_id(1)));
 select p1517_fails('22023', 'mascot', format(
-  'select public.update_team_identity(%L, null, ''Team'', null, ''#e63946'')', pg_temp.team_id(1)));
+  'select public.update_team_identity(%L, null, ''Team'', null, ''#a61b1b'')', pg_temp.team_id(1)));
 select p1517_fails('22023', 'color', format(
   'select public.update_team_identity(%L, null, ''Team'', ''Santa'', ''#000000'')', pg_temp.team_id(1)));
 select p1517_fails('P0002', 'Team not found',
-  'select public.update_team_identity(gen_random_uuid(), null, ''Team'', ''Santa'', ''#e63946'')');
+  'select public.update_team_identity(gen_random_uuid(), null, ''Team'', ''Santa'', ''#a61b1b'')');
 
-select public.update_team_identity(pg_temp.team_id(1), pg_temp.captain_id(1), '  Rudolph Crew  ', 'Reindeer', '#E63946');
-select p1517_assert((select name = 'Rudolph Crew' and mascot_key = 'Reindeer' and color = '#e63946'
+select public.update_team_identity(pg_temp.team_id(1), pg_temp.captain_id(1), '  Rudolph Crew  ', 'Reindeer', '#A61B1B');
+select p1517_assert((select name = 'Rudolph Crew' and mascot_key = 'Reindeer' and color = '#a61b1b'
   from public.teams where id = pg_temp.team_id(1)),
   'captain identity is trimmed, catalog-checked, and lowercased');
-select public.update_team_identity(pg_temp.team_id(2), null, 'Vixen Squad', 'Snowman', '#2563eb');
-select p1517_assert((select name = 'Vixen Squad' and mascot_key = 'Snowman' and color = '#2563eb'
+select public.update_team_identity(pg_temp.team_id(2), null, 'Vixen Squad', 'Snowman', '#9cc5dc');
+select p1517_assert((select name = 'Vixen Squad' and mascot_key = 'Snowman' and color = '#9cc5dc'
   from public.teams where id = pg_temp.team_id(2)),
   'host identity writes without a captain');
 

@@ -144,13 +144,9 @@ async function generateJoinCode(admin: SupabaseClient): Promise<string> {
 const MAX_TEAMS = 8
 
 // Colors for teams added by set-team-count: picked in order, skipping any
-// already in use. Matches the fallback names in src/lib/config.ts HEX_NAMES.
-const TEAM_PALETTE = ['#7c3aed', '#ea580c', '#db2777', '#2563eb']
+// already in use.
 function nextTeamColor(usedColors: Set<string>): string {
-  for (const color of TEAM_PALETTE) {
-    if (!usedColors.has(color)) return color
-  }
-  return '#374151'
+  return TEAM_COLORS.find((color) => !usedColors.has(color)) ?? TEAM_COLORS[0]
 }
 
 // Shared removal guard for delete-team and set-team-count: a team with

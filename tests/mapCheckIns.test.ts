@@ -14,13 +14,13 @@ import {
 
 const red: TeamRow = {
   id: 'team-red',
-  color: '#e63946',
+  color: '#a61b1b',
   name: null,
   join_code: 'RED1',
   captain_person_id: null,
   created_at: '2026-12-01T00:00:00Z',
 }
-const snow: TeamRow = { ...red, id: 'team-snow', color: '#457b9d', name: 'Snow Owls', join_code: 'SNW1' }
+const snow: TeamRow = { ...red, id: 'team-snow', color: '#e9d8a6', name: 'Snow Owls', join_code: 'SNW1' }
 
 const task = (id: string, title: string, category: string): TaskRow => ({
   id,
@@ -71,7 +71,7 @@ test('check-in fields come from runtime team and task rows', () => {
   assert.equal(late.taskTitle, 'Dance <b>now</b>')
   assert.equal(late.category, 'challenges')
   assert.equal(late.teamName, 'Snow Owls')
-  assert.equal(late.teamHex, '#457b9d')
+  assert.equal(late.teamHex, '#e9d8a6')
   assert.equal(late.teamInitial, 'S')
   assert.equal(late.flagged, true)
   assert.equal(late.personName, 'Ada')
@@ -100,7 +100,7 @@ test('coordinates arrive as PostgREST strings and are normalized', () => {
 
 test('teamInitial prefers a custom name, then the color name, then a placeholder', () => {
   assert.equal(teamInitial(snow), 'S')
-  assert.equal(teamInitial(red), 'R')
+  assert.equal(teamInitial(red), 'H')
   assert.equal(teamInitial({ ...red, color: '#123456' }), '?')
   assert.equal(teamInitial({ ...red, name: '  ', color: '' }), 'T')
   assert.equal(teamInitial({ ...red, name: '3 Wise', color: '' }), 'W')
@@ -118,7 +118,7 @@ test('pill markup is a native button with escaped label, id and state', () => {
   assert.match(html, /aria-expanded="false"/)
   assert.match(html, /aria-label="Snow Owls: Dance &lt;b&gt;now&lt;\/b&gt; \(flagged\)"/)
   assert.match(html, /data-pill-icon/)
-  assert.match(html, /style="--team:#457b9d"/)
+  assert.match(html, /style="--team:#e9d8a6;--team-ink:#1c1917"/)
   assert.doesNotMatch(html, /<b>/)
 })
 

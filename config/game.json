@@ -2,22 +2,22 @@
   "teams": [
     {
       "join_code": "XMAS",
-      "color": "#e63946",
+      "color": "#a61b1b",
       "name": null
     },
     {
       "join_code": "SNOW",
-      "color": "#457b9d",
+      "color": "#1e4e36",
       "name": null
     },
     {
       "join_code": "ELFS",
-      "color": "#2a9d8f",
+      "color": "#1d3a63",
       "name": null
     },
     {
       "join_code": "BELL",
-      "color": "#e9c46a",
+      "color": "#a67c00",
       "name": null
     }
   ],
