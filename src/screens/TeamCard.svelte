@@ -183,6 +183,9 @@
             <strong>#{standing.rank}</strong> of {standing.teamCount} · <strong>{standing.total}</strong> pts ·
             {standing.approved} approved {standing.approved === 1 ? 'submission' : 'submissions'}
           </p>
+          {#if standing.latePenalty > 0}
+            <p class="late-line">−{standing.latePenalty} late-return penalty — get back to the start!</p>
+          {/if}
         {:else}
           <p class="muted">Standings appear once the scoreboard has data.</p>
         {/if}
@@ -319,6 +322,13 @@
 
   .standing-line {
     margin: 0;
+  }
+
+  .late-line {
+    margin: 0.25rem 0 0;
+    color: var(--danger-text);
+    font-size: 0.9rem;
+    font-weight: 700;
   }
 
   .standing .btn {

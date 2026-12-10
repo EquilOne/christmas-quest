@@ -14,6 +14,8 @@ export interface TeamStanding {
   teamCount: number
   total: number
   approved: number
+  /** Accruing return-to-start penalty (P-1527), already subtracted from total. */
+  latePenalty: number
 }
 
 export async function fetchTeamStanding(sb: Supabase, teamId: string): Promise<TeamStanding | null> {
@@ -44,5 +46,6 @@ export async function fetchTeamStanding(sb: Supabase, teamId: string): Promise<T
     teamCount: ranked.length,
     total: ranked[index].total,
     approved: subs.data.filter((s) => s.team_id === teamId && s.status === 'approved').length,
+    latePenalty: ranked[index].latePenalty,
   }
 }
