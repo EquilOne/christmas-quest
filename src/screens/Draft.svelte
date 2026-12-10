@@ -278,7 +278,7 @@
   {/if}
 
   <div class="actions">
-    <button class="btn btn-secondary btn-sm" type="button" onclick={onhostsetup}>Host setup</button>
+    <button class="text-link-button" type="button" onclick={onhostsetup}>Host setup</button>
     <button class="btn btn-secondary btn-sm" type="button" onclick={onleave}>Leave game</button>
   </div>
 </main>
@@ -334,6 +334,7 @@
     flex-wrap: wrap;
     gap: 8px;
   }
+  .actions .text-link-button { align-self: center; }
   .chips { margin-block-start: 8px; }
   .chip, .player {
     display: flex;
