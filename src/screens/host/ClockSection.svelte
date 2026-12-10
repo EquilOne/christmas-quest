@@ -386,20 +386,26 @@
       </button>
     {/if}
 
-    <!-- Time limits: host-configurable until the clock starts; locked for
-         the rest of the game (P-1503). -->
-    <h3 class="sub">Time limits (minutes)</h3>
+    <!-- Time limits + max penalty: host-configurable until the clock starts;
+         locked for the rest of the game (P-1503, P-1527). -->
+    <h3 class="sub">Scoring settings (minutes)</h3>
     {#if limitsLocked}
-      <p class="muted tiny"><LockIcon /> Locked — time limits can't change once the game starts.</p>
+      <p class="muted tiny"><LockIcon /> Locked — scoring settings can't change once the game starts.</p>
     {/if}
     <div class="two-col">
       <label class="limit-field">
-        <span class="muted tiny">Soft (decay starts)</span>
+        <span class="muted tiny">Soft (deadline)</span>
         <input type="number" min="1" max="599" bind:value={limitsSoft} oninput={() => (limitsDirty = true)} disabled={limitsLocked} />
       </label>
       <label class="limit-field">
         <span class="muted tiny">Hard (submissions close)</span>
         <input type="number" min="2" max="600" bind:value={limitsHard} oninput={() => (limitsDirty = true)} disabled={limitsLocked} />
+      </label>
+    </div>
+    <div class="two-col">
+      <label class="limit-field">
+        <span class="muted tiny">Max late-return penalty</span>
+        <input type="number" min="0" max="1000" bind:value={limitsPenalty} oninput={() => (limitsDirty = true)} disabled={limitsLocked} />
       </label>
     </div>
     <button
@@ -408,7 +414,7 @@
       disabled={ctx.busy || limitsLocked}
       onclick={doSetLimits}
     >
-      Save limits
+      Save settings
     </button>
   </div>
 
