@@ -175,6 +175,7 @@ let like429 = false
 let comment429 = false
 let vote429 = false
 let voteDelays = 0
+let commentDelayMs = 0
 let deliverActivity = null
 
 function reset() {
@@ -183,6 +184,7 @@ function reset() {
   comment429 = false
   vote429 = false
   voteDelays = 0
+  commentDelayMs = 0
   deliverActivity = null
 }
 reset()
@@ -304,19 +306,20 @@ function applyOrder(rows, u) {
 function applySelect(rows, u) {
   const select = u.searchParams.get('select')
   if (!select || select === '*') return rows
-  const cols = select.split(',').map((c) => c.trim())
-  if (cols.length === 1 && !cols[0].includes('(')) {
-    return rows.map((row) => {
-      const o = {}
-      for (const c of cols) o[c] = row[c]
-      return o
-    })
-  }
-  // Embeds / joins are not exercised by the feed; return full rows.
-  return rows
+  // Project the requested columns, like PostgREST. Embeds (col(...)) are not
+  // exercised by the feed, so they are dropped rather than faked.
+  const cols = select
+    .split(',')
+    .map((c) => c.trim())
+    .filter((c) => c && !c.includes('('))
+  return rows.map((row) => {
+    const o = {}
+    for (const c of cols) o[c] = row[c]
+    return o
+  })
 }
 
-function mockRest(route) {
+async function mockRest(route) {
   const req = route.request()
   const u = new URL(req.url())
   if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS })
@@ -388,7 +391,16 @@ function mockRest(route) {
   if (table === 'game_state') {
     return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify([db.game_state]) })
   }
-  const filtered = applyOrder(applySelect(applyFilters(rowsFor(table), u), u), u)
+  // Membership is captured BEFORE any simulated latency: a request that was
+  // already in flight must not see rows inserted after it started.
+  const matched = applyFilters(rowsFor(table), u)
+  // Only full-row thread reads are slowed, so a realtime comment event can
+  // start a second thread load while the first is still in flight.
+  const threadRead = table === 'submission_comments' && (u.searchParams.get('select') ?? '*') === '*'
+  if (commentDelayMs > 0 && threadRead) {
+    await new Promise((r) => setTimeout(r, commentDelayMs))
+  }
+  const filtered = applyOrder(applySelect(matched, u), u)
   // maybeSingle() requests carry Accept: application/vnd.pgrst.object+json
   // and expect one object, not an array (welcome-pool object-ifies lookups).
   const accept = req.headers()['accept'] ?? ''
@@ -418,6 +430,10 @@ async function openFeed(browserType, browser, width, rootFont, colorScheme) {
   })
   await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
     const joined = new Map()
+    // Server-assigned binding id per table, captured from the join reply's
+    // order (the client dispatches postgres_changes by these ids — sending
+    // [1] to every event would only ever fire the first binding).
+    const bindingIds = new Map()
     let nextRef = 1
     ws.onMessage((raw) => {
       const m = JSON.parse(raw)
@@ -425,6 +441,7 @@ async function openFeed(browserType, browser, width, rootFont, colorScheme) {
       if (event === 'phx_join') {
         joined.set(tpc, jref)
         const bindings = (payload?.config?.postgres_changes ?? []).map((f, i) => ({ id: i + 1, ...f }))
+        for (const b of bindings) if (b.table && !bindingIds.has(b.table)) bindingIds.set(b.table, b.id)
         const reply = { status: 'ok', response: { status: 'ok', postgres_changes: bindings } }
         ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, tpc, 'phx_reply', reply] : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
         return
@@ -439,11 +456,13 @@ async function openFeed(browserType, browser, width, rootFont, colorScheme) {
       const topic = 'realtime:feed'
       const joinRef = joined.get(topic)
       if (!joinRef) throw new Error('feed realtime channel not joined')
+      const bindingId = bindingIds.get(table)
+      if (!bindingId) throw new Error(`feed channel has no ${table} binding`)
       const columns = Object.keys(record).map((name) => ({ name, type: 'text' }))
       const data = type === 'DELETE'
         ? { type, schema: 'public', table, commit_timestamp: new Date().toISOString(), columns, old_record: record, errors: null }
         : { type, schema: 'public', table, commit_timestamp: new Date().toISOString(), columns, record, errors: null }
-      ws.send(JSON.stringify([joinRef, String(nextRef++), topic, 'postgres_changes', { ids: [1], data, errors: null }]))
+      ws.send(JSON.stringify([joinRef, String(nextRef++), topic, 'postgres_changes', { ids: [bindingId], data, errors: null }]))
     }
   })
   await context.addInitScript(({ teamId, personId }) => {
@@ -509,6 +528,8 @@ async function eligibilityChecks(page, tag) {
   check(`${tag}: open non-judged bonus + approved rival → Vote (only that card)`, (await page.locator('.vote-btn').count()) === 1)
   check(`${tag}: 5 like buttons (own/pending/judged/inactive/plain)`, (await page.locator('.like-btn').count()) === 5)
   check(`${tag}: vote button aria-pressed starts false`, (await page.locator('.vote-btn').getAttribute('aria-pressed')) === 'false')
+  const voteLabel = await page.locator('.vote-btn').getAttribute('aria-label')
+  check(`${tag}: vote accessible name contains visible "Vote"`, (voteLabel ?? '').includes('Vote'))
   // Keyboard: Enter on the Vote button casts it.
   await page.locator('.vote-btn').press('Enter')
   await page.waitForFunction(
@@ -517,6 +538,13 @@ async function eligibilityChecks(page, tag) {
     { timeout: 5000 },
   )
   check(`${tag}: vote casts via keyboard and marks Voted`, true)
+  // M1: the button is disabled during the request; focus must come back.
+  check(`${tag}: focus returns to the vote button`, await page.evaluate(
+    () => document.activeElement?.classList.contains('vote-btn') ?? false,
+  ))
+  // M2: the "Voted" visible label is part of the accessible name.
+  const votedLabel = await page.locator('.vote-btn').getAttribute('aria-label')
+  check(`${tag}: voted accessible name contains visible "Voted"`, (votedLabel ?? '').includes('Voted'))
   const notice = await voteRow.locator('.row-msg').first().textContent()
   check(`${tag}: vote notice explains changeability`, (notice ?? '').includes('change it'))
 }
@@ -536,6 +564,15 @@ async function likeChecks(page, tag) {
   )
   const after = (await target.textContent()).trim()
   check(`${tag}: like toggles on and bumps count`, after.includes('Liked') && Number(/·\s*(\d+)/.exec(after)?.[1]) === countBefore + 1)
+  // M1: focus survives the disabled-while-busy state.
+  check(`${tag}: focus returns to the like button`, await page.evaluate(() => {
+    const els = document.querySelectorAll('.like-btn')
+    return document.activeElement === els[els.length - 1]
+  }))
+  // M2: "Liked · N" is contained in the accessible name.
+  const likedLabel = await target.getAttribute('aria-label')
+  check(`${tag}: liked accessible name contains visible label and count`,
+    (likedLabel ?? '').includes(`Liked · ${countBefore + 1}`) && (likedLabel ?? '').includes('unlike'))
   await target.click()
   await page.waitForFunction(
     () => {
@@ -583,6 +620,9 @@ async function commentChecks(page, tag) {
   )
   check(`${tag}: expand moves focus into the thread`, true)
   check(`${tag}: aria-expanded true`, (await toggle.getAttribute('aria-expanded')) === 'true')
+  // M3: the thread's live region exists before any error, not only on failure.
+  check(`${tag}: thread live region is persistent`,
+    (await targetRow.locator('.thread-panel .thread-status[role="status"]').count()) === 1)
   await targetRow.locator('.comment-body').first().waitFor({ timeout: 5000 })
   const bodies = await targetRow.locator('.comment-body').allTextContents()
   check(`${tag}: comments oldest-first (First! then Second!)`, bodies.map((b) => b.trim()).join('|') === 'First!|Second!')
@@ -597,6 +637,11 @@ async function commentChecks(page, tag) {
   await composer.fill('Great find!')
   check(`${tag}: label is visible`, (await targetRow.locator('.composer-label').isVisible()))
   check(`${tag}: count hint shows`, ((await targetRow.locator('.composer-meta').textContent()) ?? '').includes('/500'))
+  // L5: the counter ignores surrounding whitespace (trimmed code points).
+  await composer.fill('  Hi  ')
+  check(`${tag}: counter counts trimmed text`,
+    ((await targetRow.locator('.composer-meta > span').textContent()) ?? '').startsWith('2/500'))
+  await composer.fill('Great find!')
   await post.click()
   await page.waitForFunction(
     () => [...document.querySelectorAll('.comment-body')].some((el) => el.textContent?.includes('Great find!')),
@@ -607,6 +652,9 @@ async function commentChecks(page, tag) {
   check(`${tag}: new comment appends last (oldest-first preserved)`, afterAdd.map((b) => b.trim()).join('|') === 'First!|Second!|Great find!')
   check(`${tag}: comment count bumps`, ((await toggle.textContent()) ?? '').includes('3'))
   check(`${tag}: Ada can delete her own comment`, (await targetRow.locator('.comment-del').count()) === 1)
+  // L8: the delete control names the comment, not just "Delete my comment".
+  check(`${tag}: delete label includes the comment context`,
+    ((await targetRow.locator('.comment-del').getAttribute('aria-label')) ?? '').includes('Delete your comment from'))
   page.on('dialog', (d) => { void d.accept() })
   await targetRow.locator('.comment-del').click()
   await page.waitForFunction(
@@ -646,6 +694,78 @@ async function comment429Checks(page, tag) {
   check(`${tag}: 429 comment posts stay in the composer + retry hint`, true)
 }
 
+// C1: bonus closes and reopens arrive on the feed channel and must flip the
+// action without a page reload.
+async function bonusChecks(page, tag) {
+  const row = page.locator(`li.row[data-submission-id="${SUB_VOTEABLE}"]`)
+  check(`${tag}: open vote bonus offers Vote`, (await row.locator('.vote-btn').count()) === 1)
+  // Host closes the vote with no winner: active=false and NO award row, so
+  // only a bonuses subscription can report it.
+  db.bonuses[0].active = false
+  deliverActivity('bonuses', 'UPDATE', db.bonuses[0])
+  await page.waitForFunction(
+    (id) => {
+      const r = document.querySelector(`li.row[data-submission-id="${id}"]`)
+      return Boolean(r && r.querySelector('.like-btn') && !r.querySelector('.vote-btn'))
+    },
+    SUB_VOTEABLE,
+    { timeout: 5000 },
+  )
+  check(`${tag}: closed vote flips Vote to Like without a reload`, true)
+  check(`${tag}: no Vote buttons remain after the close`, (await page.locator('.vote-btn').count()) === 0)
+  // Reopen: the same row becomes votable again.
+  db.bonuses[0].active = true
+  deliverActivity('bonuses', 'UPDATE', db.bonuses[0])
+  await page.waitForFunction(
+    (id) => {
+      const r = document.querySelector(`li.row[data-submission-id="${id}"]`)
+      return Boolean(r && r.querySelector('.vote-btn'))
+    },
+    SUB_VOTEABLE,
+    { timeout: 5000 },
+  )
+  check(`${tag}: reopened vote restores Vote`, true)
+}
+
+// C2: re-opening a thread always re-reads, and an older response can never
+// overwrite a newer one.
+async function threadRaceChecks(page, tag) {
+  const row = page.locator(`li.row[data-submission-id="${SUB_OTHER}"]`)
+  const toggle = row.locator('button[aria-controls^="thread-"]')
+  await toggle.scrollIntoViewIfNeeded()
+  if ((await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click()
+  check(`${tag}: thread closed before the race`, (await toggle.getAttribute('aria-expanded')) === 'false')
+
+  // A comment posted while the thread is closed must show on reopen.
+  const closedComment = { id: 'c-closed', submission_id: SUB_OTHER, person_id: MATT, body: 'While closed', created_at: new Date().toISOString() }
+  db.comments.push(closedComment)
+  deliverActivity('submission_comments', 'INSERT', closedComment)
+  await toggle.click()
+  await page.waitForFunction(
+    () => [...document.querySelectorAll('.comment-body')].some((el) => el.textContent?.includes('While closed')),
+    null,
+    { timeout: 5000 },
+  )
+  check(`${tag}: comment added while closed appears on reopen`, true)
+
+  // Slow responses: open (load A) then inject a comment + realtime (load B).
+  // A captured membership before the insert, so it must lose to B.
+  commentDelayMs = 350
+  await toggle.click()
+  const raced = { id: 'c-race', submission_id: SUB_OTHER, person_id: MATT, body: 'Raced in', created_at: new Date().toISOString() }
+  await toggle.click()
+  await page.waitForTimeout(60)
+  db.comments.push(raced)
+  deliverActivity('submission_comments', 'INSERT', raced)
+  await page.waitForFunction(
+    () => [...document.querySelectorAll('.comment-body')].some((el) => el.textContent?.includes('Raced in')),
+    null,
+    { timeout: 8000 },
+  )
+  commentDelayMs = 0
+  check(`${tag}: in-flight refresh keeps a comment that arrived mid-load`, true)
+}
+
 async function realtimeChecks(page, tag) {
   const row = page.locator(`li.row[data-submission-id="${SUB_OTHER}"]`)
   const target = row.locator('.like-btn')
@@ -673,6 +793,15 @@ async function realtimeChecks(page, tag) {
     { timeout: 5000 },
   )
   check(`${tag}: realtime comment arrives in the open thread`, true)
+  // DELETE carries no new row; the refetch still drops the comment.
+  db.comments = db.comments.filter((c) => c.id !== 'c-live')
+  deliverActivity('submission_comments', 'DELETE', { id: 'c-live' })
+  await page.waitForFunction(
+    () => ![...document.querySelectorAll('.comment-body')].some((el) => el.textContent?.includes('Live hi!')),
+    null,
+    { timeout: 5000 },
+  )
+  check(`${tag}: realtime delete removes the comment`, true)
 }
 
 async function runAll(browserType, browser) {
@@ -694,6 +823,8 @@ async function runAll(browserType, browser) {
         await like429Checks(page, `${tag} like-429`)
         await commentChecks(page, `${tag} comments`)
         await comment429Checks(page, `${tag} comment-429`)
+        await bonusChecks(page, `${tag} bonus`)
+        await threadRaceChecks(page, `${tag} thread-race`)
         await realtimeChecks(page, `${tag} realtime`)
         console.log(`  ✓ ${tag}`)
       } finally {

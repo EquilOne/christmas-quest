@@ -13,6 +13,7 @@
   import TrophyLightIcon from '../lib/icons/TrophyLightIcon.svelte'
   import {
     fetchFeedSnapshot,
+    fetchBonuses,
     buildThreads,
     buildBonusEvents,
     subscribeFeed,
@@ -148,7 +149,6 @@
   let engagementLoaded = $state(false)
   let openThread = $state<Record<string, boolean>>({})
   let threadComments = $state<Record<string, CommentView[]>>({})
-  let threadLoaded = $state<Record<string, boolean>>({})
   let threadLoading = $state<Record<string, boolean>>({})
   let threadError = $state<Record<string, string | null>>({})
   let composerBody = $state<Record<string, string>>({})
@@ -158,6 +158,20 @@
   let threadEls = $state<Record<string, HTMLElement | undefined>>({})
   let toggleEls = $state<Record<string, HTMLButtonElement | undefined>>({})
   let engGen = 0
+  // C2: per-thread generation. Every load writes only if it is still the
+  // newest for that submission.
+  let threadGen: Record<string, number> = {}
+  let bonusGen = 0
+
+  // C1: bonuses gate the Vote button. Award/close/reopen changes arrive on
+  // the feed channel; re-read the table rather than patching payloads, and
+  // let the template's eligibility derive from the fresh rows.
+  async function refreshBonuses(): Promise<void> {
+    const gen = ++bonusGen
+    const rows = await fetchBonuses(supabase)
+    if (gen !== bonusGen || !rows || !snap) return
+    snap.bonuses = rows
+  }
 
   async function loadEngagement(): Promise<void> {
     const pid = session.personId
@@ -183,21 +197,26 @@
     engagementLoaded = true
     // Open threads re-read too, so a teammate's comment appears live.
     for (const id of Object.keys(openThread)) {
-      if (openThread[id]) void loadThread(id, { force: true })
+      if (openThread[id]) void loadThread(id)
     }
   }
 
-  async function loadThread(subId: string, opts?: { force?: boolean }): Promise<void> {
-    if (threadLoading[subId]) return
-    if (threadLoaded[subId] && !opts?.force) return
+  // C2: no `loaded` short-circuit and no loading guard — a refresh that lands
+  // while another is in flight is dropped only by an OLDER generation, never
+  // silently skipped. Opening a thread always fetches.
+  async function loadThread(subId: string): Promise<void> {
+    const gen = (threadGen[subId] ?? 0) + 1
+    threadGen = { ...threadGen, [subId]: gen }
     threadLoading = { ...threadLoading, [subId]: true }
     const rows = await fetchComments(supabase, subId)
-    if (rows) {
-      const names = await fetchPeopleNames(supabase, [...new Set(rows.map((r) => r.person_id))])
+    const names = rows
+      ? await fetchPeopleNames(supabase, [...new Set(rows.map((r) => r.person_id))])
+      : null
+    if (threadGen[subId] !== gen) return
+    if (rows && names) {
       threadComments = { ...threadComments, [subId]: toCommentViews(rows, names) }
-      threadLoaded = { ...threadLoaded, [subId]: true }
       threadError = { ...threadError, [subId]: null }
-      commentCounts = { ...commentCounts, [subId]: rows.length }
+      if (snap) commentCounts = { ...commentCounts, [subId]: rows.length }
     } else {
       threadError = { ...threadError, [subId]: "Couldn't load comments — try again." }
     }
@@ -218,7 +237,32 @@
     void tick().then(() => threadEls[subId]?.focus())
   }
 
-  async function toggleLikeFor(subId: string): Promise<void> {
+  async function restoreFocus(btn?: HTMLButtonElement | null): Promise<void> {
+    if (!btn) return
+    await tick()
+    const active = document.activeElement
+    if (active === btn || (active && active !== document.body)) return
+    // Disabling a button mid-request blurs it to <body>; if the player has not
+    // moved focus deliberately, hand it back so keyboard flow continues.
+    btn.focus()
+  }
+
+  // L2: like toggling is not idempotent. After a failed call the server may
+  // still have applied it, so re-read the reaction rows; only when that also
+  // fails do we fall back to the optimistic rollback.
+  async function refreshReactions(): Promise<boolean> {
+    const pid = session.personId
+    const ids = snap ? snap.submissions.map((s) => s.id) : []
+    if (!pid || ids.length === 0) return false
+    const rows = await fetchReactionRows(supabase, ids)
+    if (!rows) return false
+    const st = buildLikeState(rows, pid)
+    likeCounts = Object.fromEntries(st.counts)
+    myLiked = new SvelteSet(st.liked)
+    return true
+  }
+
+  async function toggleLikeFor(subId: string, btn?: HTMLButtonElement): Promise<void> {
     const pid = session.personId
     if (!pid || likeBusy[subId]) return
     const wasLiked = myLiked.has(subId)
@@ -234,16 +278,19 @@
       if (res.liked) myLiked.add(subId)
       else myLiked.delete(subId)
     } catch (e) {
-      if (wasLiked) myLiked.add(subId)
-      else myLiked.delete(subId)
-      likeCounts = { ...likeCounts, [subId]: prevCount }
+      if (!(await refreshReactions())) {
+        if (wasLiked) myLiked.add(subId)
+        else myLiked.delete(subId)
+        likeCounts = { ...likeCounts, [subId]: prevCount }
+      }
       likeError = { ...likeError, [subId]: friendlyEngagementError(e, "Couldn't update the like — try again.") }
     } finally {
       likeBusy = { ...likeBusy, [subId]: false }
+      await restoreFocus(btn)
     }
   }
 
-  async function castVoteFor(sub: SubmissionRow, bonusId: string): Promise<void> {
+  async function castVoteFor(sub: SubmissionRow, bonusId: string, btn?: HTMLButtonElement): Promise<void> {
     const pid = session.personId
     if (!pid || voteBusy[sub.id]) return
     voteBusy = { ...voteBusy, [sub.id]: true }
@@ -260,12 +307,23 @@
       }
     } finally {
       voteBusy = { ...voteBusy, [sub.id]: false }
+      await restoreFocus(btn)
     }
   }
 
   async function postComment(subId: string): Promise<void> {
     const pid = session.personId
-    if (!pid || composerBusy[subId] || composerComposing[subId]) return
+    if (!pid || composerBusy[subId]) return
+    // L4: never swallow the submit silently. A stuck composition flag (the
+    // browser skipped compositionend, e.g. IME canceled by focus loss) gets a
+    // message; blur and a visibility fallback normally clear it first.
+    if (composerComposing[subId]) {
+      composerComposing = { ...composerComposing, [subId]: false }
+      composerError = { ...composerError, [subId]: 'Finish the word you are typing, then post.' }
+      return
+    }
+    // Validation is authoritative on CODE POINTS (each emoji counts once);
+    // the textarea's maxlength is only a coarse UTF-16 guard.
     const raw = composerBody[subId] ?? ''
     if (!isValidCommentBody(raw)) {
       composerError = { ...composerError, [subId]: 'Comment must be 1–500 characters.' }
@@ -283,7 +341,6 @@
         authorName: session.personName ?? 'You',
       }
       threadComments = { ...threadComments, [subId]: [...(threadComments[subId] ?? []), view] }
-      threadLoaded = { ...threadLoaded, [subId]: true }
       threadError = { ...threadError, [subId]: null }
       commentCounts = { ...commentCounts, [subId]: (commentCounts[subId] ?? 0) + 1 }
       composerBody = { ...composerBody, [subId]: '' }
@@ -417,9 +474,20 @@
       onConnected: (c) => (connected = c),
       onReactionChange: () => void loadEngagement(),
       onCommentChange: () => void loadEngagement(),
+      onBonusesChange: () => void refreshBonuses(),
     })
     void load()
     return unsubscribe
+  })
+
+  // L4 fallback: an IME can be torn down without compositionend (tab switch,
+  // app hidden). Clearing the flag on hide keeps Post working next time.
+  $effect(() => {
+    const reset = () => {
+      if (document.visibilityState === 'hidden') composerComposing = {}
+    }
+    document.addEventListener('visibilitychange', reset)
+    return () => document.removeEventListener('visibilitychange', reset)
   })
 
   // Engagement follows the snapshot's submission set (snapshot load,
@@ -628,18 +696,34 @@
                 </div>
 
                 {#if session.personId}
+                  <!--
+                    L6: likes are allowed on flagged/rejected rows — engagement
+                    is social, never scoring, so a hidden/flagged picture can
+                    still collect reactions.
+                    L7: when several open vote bonuses target the same task the
+                    FIRST one wins here; the server accepts a vote for any of
+                    them (it validates the chosen bonus itself).
+                  -->
                   {@const vBonus = voteBonusForSubmission(snap?.bonuses ?? [], sub)}
                   {@const canVote = isVoteEligible(vBonus, sub, session.teamId)}
+                  {@const voted = vBonus ? myVotes[vBonus.id] === sub.id : false}
+                  <!--
+                    M2: the accessible name must contain the visible label.
+                    Visible "Vote"/"Voted" appears verbatim in each branch, as
+                    does "Like"/"Liked · N".
+                  -->
                   <div class="action-row">
                     {#if canVote && vBonus}
                       <button
                         class="act-btn vote-btn"
                         type="button"
                         disabled={voteBusy[sub.id] ?? false}
-                        aria-pressed={myVotes[vBonus.id] === sub.id}
-                        aria-label="Vote for {sub.person_name}'s submission"
-                        onclick={() => castVoteFor(sub, vBonus.id)}
-                      ><BallotIcon /> {myVotes[vBonus.id] === sub.id ? 'Voted' : 'Vote'}</button>
+                        aria-pressed={voted}
+                        aria-label={voted
+                          ? `Voted for ${sub.person_name}'s submission — change vote`
+                          : `Vote for ${sub.person_name}'s submission`}
+                        onclick={(e) => castVoteFor(sub, vBonus.id, e.currentTarget)}
+                      ><BallotIcon /> {voted ? 'Voted' : 'Vote'}</button>
                     {:else}
                       <button
                         class="act-btn like-btn"
@@ -647,8 +731,10 @@
                         type="button"
                         disabled={likeBusy[sub.id] ?? false}
                         aria-pressed={myLiked.has(sub.id)}
-                        aria-label="{myLiked.has(sub.id) ? 'Unlike' : 'Like'} {sub.person_name}'s submission, {likeCounts[sub.id] ?? 0} likes"
-                        onclick={() => toggleLikeFor(sub.id)}
+                        aria-label={myLiked.has(sub.id)
+                          ? `Liked · ${likeCounts[sub.id] ?? 0} likes — unlike ${sub.person_name}'s submission`
+                          : `Like ${sub.person_name}'s submission`}
+                        onclick={(e) => toggleLikeFor(sub.id, e.currentTarget)}
                       >♥ {myLiked.has(sub.id) ? 'Liked' : 'Like'} · {likeCounts[sub.id] ?? 0}</button>
                     {/if}
                     <button
@@ -675,11 +761,16 @@
                     >
                       {#if threadLoading[sub.id]}
                         <p class="muted">Loading comments…</p>
-                      {:else if threadError[sub.id]}
-                        <p class="row-msg" role="status">{threadError[sub.id]}</p>
-                      {:else if (threadComments[sub.id] ?? []).length === 0}
+                      {/if}
+                      <!--
+                        M3: the live region is mounted for every open thread;
+                        only its text changes, so screen readers announce load
+                        failures reliably.
+                      -->
+                      <p class="row-msg thread-status" role="status">{threadError[sub.id] ?? ''}</p>
+                      {#if !threadLoading[sub.id] && !threadError[sub.id] && (threadComments[sub.id] ?? []).length === 0}
                         <p class="muted">No comments yet — say hi!</p>
-                      {:else}
+                      {:else if (threadComments[sub.id] ?? []).length > 0}
                         <ul class="comments">
                           {#each threadComments[sub.id] as c (c.id)}
                             <li class="comment">
@@ -691,7 +782,7 @@
                                     class="comment-del"
                                     type="button"
                                     disabled={composerBusy[sub.id] ?? false}
-                                    aria-label="Delete my comment"
+                                    aria-label="Delete your comment from {fmtFeedTime(c.createdAt, now)}"
                                     onclick={() => deleteCommentFor(sub.id, c.id)}
                                   >Delete</button>
                                 {/if}
@@ -710,6 +801,11 @@
                         }}
                       >
                         <label class="composer-label" for="composer-{sub.id}">Add a comment</label>
+                        <!--
+                          maxlength is only a coarse UTF-16 guard (an emoji is
+                          two units); postComment's 1–500 CODE POINT check is
+                          the authoritative limit, matching the server.
+                        -->
                         <textarea
                           id="composer-{sub.id}"
                           class="composer-input"
@@ -725,11 +821,16 @@
                           oncompositionend={() => {
                             composerComposing = { ...composerComposing, [sub.id]: false }
                           }}
+                          onblur={() => {
+                            if (composerComposing[sub.id]) {
+                              composerComposing = { ...composerComposing, [sub.id]: false }
+                            }
+                          }}
                           disabled={composerBusy[sub.id] ?? false}
                           aria-describedby="composer-meta-{sub.id} composer-error-{sub.id}"
                         ></textarea>
                         <div class="composer-meta" id="composer-meta-{sub.id}">
-                          <span>{commentCodePoints(composerBody[sub.id] ?? '')}/500</span>
+                          <span title="Up to 500 characters — emoji count as one">{commentCodePoints((composerBody[sub.id] ?? '').trim())}/500 characters</span>
                           <button
                             class="act-btn composer-post"
                             type="submit"
@@ -1198,8 +1299,8 @@
     margin-left: auto;
   }
 
+  /* Only .flag-btn animates; .act-btn has no transition, so it needs no rule. */
   @media (prefers-reduced-motion: reduce) {
-    .act-btn,
     .flag-btn {
       transition: none;
     }

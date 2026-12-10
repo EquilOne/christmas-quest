@@ -68,6 +68,18 @@ test('isVoteEligible: approved + rival team qualifies; everything else falls bac
   assert.equal(isVoteEligible(null, sub(), RED), false)
 })
 
+test('voteBonusForSubmission: the first matching open bonus wins (server accepts any)', () => {
+  const first = bonus({ id: 'first' })
+  const second = bonus({ id: 'second' })
+  assert.equal(voteBonusForSubmission([first, second], sub())?.id, 'first')
+  // A closed/judged first entry is skipped in favour of the next open one.
+  assert.equal(
+    voteBonusForSubmission([bonus({ id: 'judged', config: { task_id: TASK_A, judged: true } }), second], sub())?.id,
+    'second',
+  )
+  assert.equal(voteBonusForSubmission([bonus({ id: 'off', active: false }), second], sub())?.id, 'second')
+})
+
 const reaction = (submission_id: string, person_id: string): ReactionRow => ({
   id: `${submission_id}-${person_id}`,
   submission_id,
