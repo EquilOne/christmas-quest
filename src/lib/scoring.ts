@@ -3,11 +3,9 @@ import {
   awardLines,
   effectiveBonusAwards,
   earliestApproved,
-  evaluateFirstTeam,
   evaluateSweeps,
   type BonusAwardRow,
   type BonusRow,
-  type FirstTeamResult,
   type SweepResult,
 } from './bonuses'
 import type { Database } from './database.types'
@@ -16,7 +14,7 @@ export type TaskRow = Database['public']['Tables']['tasks']['Row']
 export type TeamRow = Database['public']['Tables']['teams']['Row']
 export type SubmissionRow = Database['public']['Tables']['submissions']['Row']
 
-export type { BonusRow, BonusAwardRow, SweepResult, FirstTeamResult }
+export type { BonusRow, BonusAwardRow, SweepResult }
 
 export interface TaskScoreLine {
   taskId: string
@@ -31,7 +29,7 @@ export interface TaskScoreLine {
 export interface BonusScoreLine {
   name: string
   points: number
-  source: 'sweep' | 'first_team' | 'first_mover' | 'award'
+  source: 'sweep' | 'first_mover' | 'award'
   detail: string
   voided?: boolean
 }
@@ -50,7 +48,6 @@ export interface TeamScore {
 export interface ScoreboardData {
   scores: TeamScore[]
   sweeps: SweepResult[]
-  firstTeams: FirstTeamResult[]
 }
 
 export interface ScoreInput {
@@ -76,8 +73,9 @@ export function firstMoverPoints(taskPoints: number): number {
 /**
  * Live scoreboard computation. Score = decay-adjusted points from the earliest
  * approved submission per (team, task) + sweep bonuses (derived from the locked
- * formula, never bonuses.points) + first_team bonuses computed from
- * submissions + stored bonus_awards rows. Recompute from scratch on any
+ * formula, never bonuses.points) + the per-task first-mover award (P-1527
+ * task toggle — the ONLY first-team mechanism; first_team bonus rows were
+ * retired in P-1528) + stored bonus_awards rows. Recompute from scratch on any
  * realtime change — bonuses added mid-game apply retroactively for free.
  */
 export function computeScoreboard(input: ScoreInput): ScoreboardData {
@@ -156,39 +154,7 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
     }
   }
 
-  const evaluatedFirst = evaluateFirstTeam(
-    input.bonuses.map((b) => ({ ...b, active: true })),
-    input.submissions,
-    input.gameStart,
-    limits,
-    endedAt,
-  )
-  const winnerKeys = new Set(evaluatedFirst.flatMap((ft) =>
-    ft.winners.map((w) => `${ft.bonusId}:${w.teamId}:${w.submissionId}`)))
-  const revalidate = { submissions: input.submissions, gameStart: input.gameStart, limits, endedAt, winnerKeys }
-  const recorded = new Set(awards.map((a) => `${a.bonus_id}:${a.team_id}:${a.submission_id}`))
-  const active = new Set(input.bonuses.filter((b) => b.active).map((b) => b.id))
-  const firstTeams = evaluatedFirst.filter((ft) => active.has(ft.bonusId)).map((ft) => ({
-    ...ft,
-    winners: ft.winners.filter((w) => !recorded.has(`${ft.bonusId}:${w.teamId}:${w.submissionId}`)),
-  }))
-  for (const ft of firstTeams) {
-    if (ft.winners.length === 0) continue
-    const full = evaluatedFirst.find((r) => r.bonusId === ft.bonusId)!
-    for (const w of ft.winners) {
-      const sc = scores.get(w.teamId)
-      if (!sc) continue
-      // Rank label uses the winner's position in the FULL ordering, persisted
-      // or not — the second of two winners is "#2" even when #1 has a row.
-      const rank = full.winners.findIndex((x) => x.teamId === w.teamId)
-      sc.bonusLines.push({
-        name: ft.name,
-        points: ft.points,
-        source: 'first_team',
-        detail: ft.n > 1 ? `first to submit — #${rank + 1}` : 'first to submit',
-      })
-    }
-  }
+  const revalidate = { submissions: input.submissions, gameStart: input.gameStart, limits, endedAt }
 
   for (const team of input.teams) {
     const sc = scores.get(team.id)
@@ -265,7 +231,7 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
     sc.total = sc.base + sc.bonusTotal - sc.latePenalty
   }
 
-  return { scores: [...scores.values()], sweeps, firstTeams }
+  return { scores: [...scores.values()], sweeps }
 }
 
 export function rankScores(scores: TeamScore[]): TeamScore[] {

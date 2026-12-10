@@ -237,7 +237,7 @@ export interface InsertBonusInput {
   name: string
   description?: string
   points: number
-  ruleType: 'sweep_category' | 'first_team' | 'manual' | 'vote'
+  ruleType: 'sweep_category' | 'manual' | 'vote'
   config?: Record<string, unknown>
   active?: boolean
 }
@@ -264,22 +264,6 @@ export async function updateBonus(
   patch: Record<string, unknown>,
 ): Promise<void> {
   await invoke(supabase, 'update-bonus', { bonusId, patch })
-}
-
-export interface ComputedAward {
-  bonusId: string
-  teamId: string
-  submissionId?: string
-}
-
-// Backfill client-computed first_team winners into bonus_awards. The function
-// validates the payload (bonus exists, rule_type is first_team) server-side.
-export async function awardComputed(
-  supabase: Supabase,
-  awards: ComputedAward[],
-): Promise<{ inserted: number; skipped: number }> {
-  const res = await invoke(supabase, 'award-computed', { awards })
-  return { inserted: Number(res.inserted ?? 0), skipped: Number(res.skipped ?? 0) }
 }
 
 // -------------------------------------------------------------------------

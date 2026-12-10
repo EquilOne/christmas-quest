@@ -15,7 +15,7 @@ const HOST_CODE = Deno.env.get('HOST_CODE') ?? ''
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 
-const RULE_TYPES = ['sweep_category', 'first_team', 'manual', 'vote'] as const
+const RULE_TYPES = ['sweep_category', 'manual', 'vote'] as const
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -140,7 +140,7 @@ async function generateJoinCode(admin: SupabaseClient): Promise<string> {
 // set-team-count bounds: 4-letter codes make any count technically possible,
 // but a family scavenger hunt tops out around 8 — the scoreboard/feed stay
 // readable on a phone and a 16-ish roster splits sensibly. 1 is a legal game
-// (solo run against the clock); sweep/first_team bonuses just degenerate.
+// (solo run against the clock); sweep bonuses just degenerate.
 const MAX_TEAMS = 8
 
 // Colors for teams added by set-team-count: picked in order, skipping any
@@ -215,6 +215,14 @@ async function validateVoteConfig(
   }
   return null
 }
+
+// P-1528: first_team bonus rows are retired. First-mover is a per-task
+// toggle (tasks.first_team, P-1527), not a bonus row — the DB CHECK no
+// longer accepts rule_type 'first_team'. Reject it here with an actionable
+// message instead of a raw constraint error (insert-bonus entry point;
+// update-bonus cannot change rule_type, and seed rejects it before the RPC).
+const FIRST_TEAM_RETIRED =
+  'First-mover is a per-task toggle (Tasks → first-team), not a bonus row — remove the bonus and set the task flag instead'
 
 // M1: durable global rate limiting backed by the rate_limit table (atomic
 // per-key upsert in the DB). X-Forwarded-For is client-supplied and never
@@ -691,6 +699,7 @@ Deno.serve(async (req) => {
           return fail('description must be ≤300 characters')
         }
         if (!isInt(b.points)) return fail('points must be a non-negative integer')
+        if (b.ruleType === 'first_team') return fail(FIRST_TEAM_RETIRED, 400)
         if (typeof b.ruleType !== 'string' || !RULE_TYPES.includes(b.ruleType as never)) {
           return fail(`ruleType must be one of: ${RULE_TYPES.join(', ')}`)
         }
@@ -723,6 +732,9 @@ Deno.serve(async (req) => {
         if (!isUuid(bonusId)) return fail('bonusId must be a uuid')
         if (typeof patch !== 'object' || patch === null) return fail('patch must be an object')
         const p = patch as Record<string, unknown>
+        if (p.rule_type === 'first_team' || p.ruleType === 'first_team') {
+          return fail(FIRST_TEAM_RETIRED, 400)
+        }
         const update: Record<string, unknown> = {}
         if ('name' in p) {
           if (!isStr(p.name, 1, 80)) return fail('name must be 1–80 characters')
@@ -771,21 +783,16 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: 'update-bonus', bonusId, update })
       }
 
-      case 'award-bonus':
-      case 'award-computed': {
-        // Host backfill for awards the scoreboard computes client-side
-        // (first_team winners; sweep results are live-computed every render and
-        // would double-count if persisted, so they are rejected here).
-        const computed = body.action === 'award-computed'
-        const raw = computed ? body.awards : [body]
-        if (!Array.isArray(raw) || raw.length === 0) return fail('awards must be a non-empty array')
-        if (raw.length > 64) return fail('awards limited to 64 per call')
+      case 'award-bonus': {
+        // Single manual/judged award. Computed backfill (the retired
+        // award-computed, which persisted first_team winners) is gone: the
+        // per-task first-mover toggle pays live and is never stored.
+        const raw = [body]
         const awards = raw.map(normalizeAward)
         if (awards.some((a) => a === null)) return fail('each award needs bonusId + teamId (uuids)')
-        const { data: inserted, error } = await admin.rpc('record_awards', { items: awards, computed })
+        const { data: inserted, error } = await admin.rpc('record_awards', { items: awards, computed: false })
         if (error) return fail(error.message, 409)
-        return json(computed ? { ok: true, action: body.action, inserted, skipped: awards.length - inserted }
-          : { ok: true, action: body.action, inserted: !!inserted, alreadyAwarded: !inserted })
+        return json({ ok: true, action: body.action, inserted: !!inserted, alreadyAwarded: !inserted })
       }
 
       // ---------------------------------------------------------------

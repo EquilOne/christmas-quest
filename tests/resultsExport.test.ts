@@ -21,7 +21,7 @@ test('an empty game scores to empty standings', () => {
     trivia_attempts: [],
   }
   const out = withScoreboard(doc)
-  assert.deepEqual(out.scoreboard, { teams: [], sweeps: [], firstTeams: [] })
+  assert.deepEqual(out.scoreboard, { teams: [], sweeps: [] })
   assert.equal(out.scoreboard_error, undefined)
   assert.equal(out.schema_version, '1')
 })

@@ -5,8 +5,8 @@
 // Server-side standings (C6/C18): the function computes standings itself from
 // the DB with the service role — earliest approved submission per (team,
 // task), the same configurable-limit decay as the client scoreboard, sweep
-// bonuses from the locked formula, stored awards, and computed first_team
-// winners not already persisted. The client invokes with ONLY `{ tick }`; any
+// bonuses from the locked formula, the per-task first-mover award, and stored
+// awards. The client invokes with ONLY `{ tick }`; any
 // payload standings are ignored — untrusted input never reaches the prompt.
 //
 // Scheduler (tick-watch): the host panel invokes `frostbyte { tick: 'watch' }`

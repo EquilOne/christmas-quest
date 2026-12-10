@@ -2,10 +2,9 @@
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
   import { colorName, type TeamRow, type TaskRow } from '../../lib/config'
-  import type { BonusRow, ScoreboardData, SubmissionRow } from '../../lib/scoring'
+  import type { BonusRow, SubmissionRow } from '../../lib/scoring'
   import {
     awardBonus,
-    awardComputed,
     castVote,
     insertBonus,
     closeVote,
@@ -25,8 +24,6 @@
     submissions,
     tasks,
     bonuses,
-    scoreboard,
-    clockError,
     onChanged,
     ctx,
     wrap,
@@ -41,8 +38,6 @@
     submissions: SubmissionRow[]
     tasks: TaskRow[]
     bonuses: BonusRow[]
-    scoreboard: ScoreboardData | null
-    clockError: boolean
     onChanged: () => void | Promise<void>
     ctx: HostCtx
     wrap: HostOps['wrap']
@@ -93,7 +88,7 @@
   // -------------------------------------------------------------------------
   let newBonusName = $state('')
   let newBonusPoints = $state(25)
-  let newBonusRule = $state<'manual' | 'vote' | 'first_team' | 'sweep_category'>('manual')
+  let newBonusRule = $state<'manual' | 'vote' | 'sweep_category'>('manual')
   let newBonusDesc = $state('')
   let newBonusConfig = $state('')
 
@@ -187,29 +182,6 @@
   })
 
   // -------------------------------------------------------------------------
-  // Computed-award backfill (first_team): rows win over computed display, so
-  // pushing persists what the board already shows. Sweeps stay live-computed
-  // by design — persisting them would double-count.
-  // -------------------------------------------------------------------------
-  const pendingFirstTeam = $derived(
-    (clockError ? [] : scoreboard?.firstTeams ?? []).flatMap((ft) =>
-      ft.winners.map((w) => ({ bonusId: ft.bonusId, bonusName: ft.name, ...w })),
-    ),
-  )
-
-  const doBackfill = wrapOp(async () => {
-    if (pendingFirstTeam.length === 0) return
-    const lines = pendingFirstTeam.map((p) => `${ctx.teamLabel(p.teamId)} → “${p.bonusName}”`)
-    if (!confirm(`Record these bonus awards?\n${lines.join('\n')}`)) return
-    const { inserted } = await awardComputed(
-      supabase,
-      pendingFirstTeam.map((p) => ({ bonusId: p.bonusId, teamId: p.teamId, submissionId: p.submissionId })),
-    )
-    onChanged()
-    done(`Recorded ${inserted} bonus award${inserted === 1 ? '' : 's'}.`)
-  })
-
-  // -------------------------------------------------------------------------
   // Host proxy vote (backstop for non-app members). The voter is a person
   // id (P-1517) — the name is only a label.
   // -------------------------------------------------------------------------
@@ -279,7 +251,6 @@
         <select bind:value={newBonusRule}>
           <option value="manual">manual</option>
           <option value="vote">vote</option>
-          <option value="first_team">first_team</option>
           <option value="sweep_category">sweep_category</option>
         </select>
       </label>
@@ -390,20 +361,4 @@
     {/if}
   </div>
 
-  {#if pendingFirstTeam.length > 0}
-    <div class="card">
-      <h3 class="sub">Record computed awards</h3>
-      <p class="muted tiny">
-        First-team bonuses are computed live; record them so they persist. Sweeps stay live and need no row.
-      </p>
-      <ul class="pending">
-        {#each pendingFirstTeam as p, i (i)}
-          <li>{ctx.teamLabel(p.teamId)} → {p.bonusName}</li>
-        {/each}
-      </ul>
-      <button class="btn btn-sm btn-primary" type="button" disabled={ctx.busy} onclick={doBackfill}>
-        Record {pendingFirstTeam.length} award{pendingFirstTeam.length === 1 ? '' : 's'}
-      </button>
-    </div>
-  {/if}
 </SectionShell>

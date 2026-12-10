@@ -2,7 +2,6 @@
 import {
   computeScoreboard,
   rankScores,
-  type FirstTeamResult,
   type ScoreboardData,
   type SweepResult,
   type TeamScore,
@@ -53,7 +52,6 @@ export interface ResultsDocument {
 export interface ScoreboardView {
   teams: TeamScore[]
   sweeps: SweepResult[]
-  firstTeams: FirstTeamResult[]
 }
 
 export type ResultsExport = ResultsDocument & {
@@ -62,7 +60,7 @@ export type ResultsExport = ResultsDocument & {
 }
 
 export function toScoreboardView(board: ScoreboardData): ScoreboardView {
-  return { teams: rankScores(board.scores), sweeps: board.sweeps, firstTeams: board.firstTeams }
+  return { teams: rankScores(board.scores), sweeps: board.sweeps }
 }
 
 export function scoreboardFor(doc: ResultsDocument): ScoreboardView {

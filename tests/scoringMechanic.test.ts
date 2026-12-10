@@ -13,7 +13,7 @@ import {
   DEFAULT_LIMITS,
 } from '../src/lib/game'
 import { computeScoreboard, firstMoverPoints } from '../src/lib/scoring'
-import type { TaskRow, TeamRow, SubmissionRow } from '../src/lib/scoring'
+import type { BonusRow, TaskRow, TeamRow, SubmissionRow } from '../src/lib/scoring'
 
 const LIMITS = { soft: 60, hard: 90, maxPenalty: 50 }
 const START = Date.UTC(2026, 11, 23, 18, 0, 0)
@@ -314,4 +314,56 @@ test('scoreboard: no first-mover award when the toggle is off', () => {
   })
   const a = scores.find((s) => s.teamId === 'a')!
   assert.equal(a.bonusLines.filter((l) => l.source === 'first_mover').length, 0)
+})
+
+// --- First-team retirement (P-1528): the toggle is the only mechanism -------
+
+const scoresWith = (
+  tasks: TaskRow[],
+  submissions: SubmissionRow[],
+  bonuses: BonusRow[],
+) =>
+  computeScoreboard({
+    teams: [team('a'), team('b')],
+    tasks,
+    submissions,
+    bonuses,
+    bonusAwards: [],
+    gameStart: START,
+    endedAt: null,
+    limits: LIMITS,
+    now: START + 71 * MIN,
+  }).scores
+
+test('retirement: the flag award pays exactly once', () => {
+  const tasks = [task('t1', 50, { first_team: true })]
+  const submissions = [submission('s1', 't1', 'a', 61)]
+  const scores = scoresWith(tasks, submissions, [])
+  const a = scores.find((s) => s.teamId === 'a')!
+  assert.equal(a.bonusLines.length, 1)
+  assert.equal(a.bonusLines[0].source, 'first_mover')
+  assert.equal(a.bonusLines[0].points, 10)
+  assert.equal(a.bonusTotal, 10)
+})
+
+test('retirement: a legacy-shaped first_team row pays nothing', () => {
+  // Such rows can no longer be inserted (DB CHECK), but scoring must never
+  // pay one if it is handed one: the toggle award is the only first pay.
+  const legacy: BonusRow = {
+    id: 'bonus-ft',
+    name: 'First team',
+    description: '',
+    points: 25,
+    rule_type: 'first_team',
+    active: true,
+    vote_round: 0,
+    config: {},
+  }
+  const tasks = [task('t1', 50, { first_team: true })]
+  const submissions = [submission('s1', 't1', 'a', 61)]
+  const scores = scoresWith(tasks, submissions, [legacy])
+  const a = scores.find((s) => s.teamId === 'a')!
+  assert.equal(a.bonusLines.length, 1)
+  assert.equal(a.bonusLines[0].source, 'first_mover')
+  assert.equal(a.bonusTotal, 10)
 })

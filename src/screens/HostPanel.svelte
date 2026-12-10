@@ -375,7 +375,7 @@
   {:else if section === 'tasks'}
     <TasksSection {supabase} {tasks} {categories} reloadSetup={loadSetup} {...sectionProps} />
   {:else if section === 'bonuses'}
-    <BonusesSection {supabase} {teams} {people} {submissions} {tasks} {bonuses} {scoreboard} {clockError} {...sectionProps} />
+    <BonusesSection {supabase} {teams} {people} {submissions} {tasks} {bonuses} {...sectionProps} />
   {:else if section === 'bugs'}
     <SectionShell title="🐞 Bug reports" {backLabel} onback={goBack}>
       <BugReportQueue {supabase} teamLabel={(id) => teamLabel(id)} taskLabel={(id) => taskTitle(id)} />
