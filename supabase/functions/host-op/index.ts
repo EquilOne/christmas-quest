@@ -1207,6 +1207,18 @@ Deno.serve(async (req) => {
         const { data: existing } = await admin
           .from('tasks')
           .select('id, title, description, category, difficulty, points, lat, lng, is_return, first_team, submissions (id)')
+        // Friendly pre-check for the exclusive roles, including the effective
+        // values when a payload sets only one flag (the SQL CHECK is the
+        // backstop, but its message is not host-readable).
+        const existingByTitle = new Map((existing ?? []).map((t) => [t.title, t]))
+        for (const def of defs) {
+          const row = existingByTitle.get(def.title)
+          const effReturn = def.is_return ?? row?.is_return === true
+          const effFirst = def.first_team ?? row?.first_team === true
+          if (effReturn && effFirst) {
+            return fail(`Task “${def.title}” cannot be both the return task and a first-mover task`, 409)
+          }
+        }
         for (const t of existing ?? []) {
           const subCount = (t as { submissions?: { id: string }[] }).submissions?.length ?? 0
           if (subCount === 0) continue

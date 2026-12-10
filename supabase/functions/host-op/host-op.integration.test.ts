@@ -85,6 +85,10 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('rename_person', req.body ? await req.json() : null)
     return new Response(null, { status: 204 })
   }
+  if (url.pathname === '/rest/v1/rpc/replace_tasks') {
+    record('replace_tasks', req.body ? await req.json() : null)
+    return json({ inserted: 1, updated: 0, removed: 0 })
+  }
   if (url.pathname === '/rest/v1/rpc/host_game_restart') {
     record('host_game_restart', req.body ? await req.json() : null)
     if (restartError) return json(restartError, 400)
@@ -242,6 +246,10 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/people' && ['PATCH', 'DELETE'].includes(req.method)) {
     if (draftError) return json(draftError, 400)
     return json([{ id: UUID, small_team: true }])
+  }
+  if (url.pathname === '/rest/v1/tasks' && req.method === 'GET' && !url.searchParams.has('id')) {
+    // replace-tasks' frozen pre-check reads the existing list (empty here).
+    return json([])
   }
   if (url.pathname === '/rest/v1/tasks' && req.method === 'GET' && url.searchParams.has('id')) {
     const id = url.searchParams.get('id')?.replace(/^eq\./, '') ?? UUID
@@ -1342,6 +1350,35 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     const { status, body } = await post(JSON.stringify({ action: 'clock-start', force: true }), host)
     eq(status, 409)
     ok(String(body.error).includes('scoring-start'))
+  })
+
+  await t.step('replace-tasks forwards the task flags (C1)', async () => {
+    captured.length = 0
+    const { status } = await post(JSON.stringify({
+      action: 'replace-tasks',
+      tasks: [{
+        title: 'Back to base', category: 'challenges', difficulty: 'easy', points: 10,
+        is_return: true,
+      }],
+    }), host)
+    eq(status, 200)
+    const call = captured.find((c) => c.kind === 'replace_tasks')
+    ok(call != null)
+    const row = (call.body as { p_tasks: Record<string, unknown>[] }).p_tasks[0]
+    eq(row.is_return, true)
+    eq(row.first_team, null)
+  })
+
+  await t.step('replace-tasks refuses a payload that is both roles', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'replace-tasks',
+      tasks: [{
+        title: 'Back to base', category: 'challenges', difficulty: 'easy', points: 10,
+        is_return: true, first_team: true,
+      }],
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('cannot be both'))
   })
 
   await t.step('scoring-start restart maps the export guard to 409', async () => {

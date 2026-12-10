@@ -154,12 +154,12 @@
       // since the export) refuses the restart. Offer the explicit bypass
       // only after naming what is lost — never bypass silently.
       if (!restart || !(e instanceof HostOpError) || e.code !== 'results_not_exported') throw e
-      fail(e.message)
       if (
         !confirm(
           "This game's results have not been exported since it ended. Restarting now DISCARDS them permanently. Restart anyway?",
         )
       ) {
+        fail(e.message)
         return
       }
       await start(true)
