@@ -92,9 +92,9 @@ const otherTeam = {
   join_code: 'RIVAL',
 }
 const people = [
-  { id: '33333333-3333-4333-8333-333333333301', name: 'Fixture Player', team_id: team.id, enrollment_status: 'active', small_team: false },
-  { id: '33333333-3333-4333-8333-333333333302', name: 'Second Player', team_id: team.id, enrollment_status: 'active', small_team: false },
-  { id: '33333333-3333-4333-8333-333333333303', name: 'Rival Player', team_id: otherTeam.id, enrollment_status: 'active', small_team: false },
+  { id: '33333333-3333-4333-8333-333333333301', name: 'Fixture Player', name_key: 'fixture player', team_id: team.id, small_team: false },
+  { id: '33333333-3333-4333-8333-333333333302', name: 'Second Player', name_key: 'second player', team_id: team.id, small_team: false },
+  { id: '33333333-3333-4333-8333-333333333303', name: 'Rival Player', name_key: 'rival player', team_id: otherTeam.id, small_team: false },
 ]
 const task = (n) => ({
   id: `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`,
