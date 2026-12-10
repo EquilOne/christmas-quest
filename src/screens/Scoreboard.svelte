@@ -11,6 +11,7 @@
   import TrophyLightIcon from '../lib/icons/TrophyLightIcon.svelte'
   import WarningDarkIcon from '../lib/icons/WarningDarkIcon.svelte'
   import WarningLightIcon from '../lib/icons/WarningLightIcon.svelte'
+  import MedalIcon from '../lib/medals/MedalIcon.svelte'
   import {
     computeScoreboard,
     rankScores,
@@ -185,7 +186,7 @@
     return `${Math.floor(m)} min (decayed)`
   }
 
-  // Champion profile mascot: the team's chosen mascot, else deterministic per team from the icon set.
+  // The team's chosen mascot, else deterministic per team from the icon set.
   // Icons load lazily through lib/mascots.ts so the webp-backed icons stay out of the entry bundle.
   const MASCOT_KEYS = TEAM_MASCOTS
 
@@ -338,6 +339,7 @@
     {@const champ = ranked[0]}
     {@const champTeam = teamById.get(champ.teamId)}
     <section class="card champ-profile" aria-label="First place">
+      <MedalIcon place={1} size={52} decorative />
       <span
         class="champ-avatar"
         style="border-color: {champTeam ? colorHex(champTeam) : 'var(--border)'}"
@@ -347,7 +349,7 @@
         {/if}
       </span>
       <div class="champ-meta">
-        <span class="champ-kicker"><TrophyIcon /> First place</span>
+        <span class="champ-kicker">First place</span>
         <span class="champ-name">{champTeam ? colorName(champTeam) : 'Unknown team'}</span>
         {#if champTeam}
           {@const members = membersByTeam.get(champTeam.id) ?? []}
@@ -366,6 +368,7 @@
     </section>
     {#each ranked as score, i (score.teamId)}
       {@const team = teamById.get(score.teamId)}
+      {@const loadMascot = mascotLoader(mascotKey(score.teamId), darkScheme.current)}
       <div class="card team-card" class:champ={i === 0}>
         <button
           class="team-row"
@@ -373,10 +376,26 @@
           onclick={() => toggle(score.teamId)}
           aria-expanded={expanded.has(score.teamId)}
         >
-          <span class="rank" class:gold={i === 0}>{i + 1}</span>
-          {#if team}
-            <span class="dot" style="background: {colorHex(team)}"></span>
-          {/if}
+          <span class="rank">
+            {#if i < 6}
+              <MedalIcon place={i + 1} />
+            {:else}
+              {i + 1}
+            {/if}
+          </span>
+          <span
+            class="row-avatar"
+            style="border-color: {team ? colorHex(team) : 'var(--border)'}"
+            aria-hidden="true"
+          >
+            {#if loadMascot}
+              {#await loadMascot().catch(() => null) then icon}
+                {#if icon}
+                  <icon.default />
+                {/if}
+              {/await}
+            {/if}
+          </span>
           <span class="name">{team ? colorName(team) : 'Unknown team'}</span>
           {#if score.latePenalty > 0}
             <span class="late-badge" title="Late return penalty">−{score.latePenalty}</span>
@@ -488,22 +507,31 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 10px 14px;
-    border-color: var(--gold);
-    box-shadow: 0 0 0 1px var(--gold), var(--shadow-sm);
   }
 
-  .champ-avatar {
-    width: 56px;
-    height: 56px;
+  .champ-avatar,
+  .row-avatar {
     border-radius: 50%;
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     background: var(--card-soft);
-    border: 3px solid var(--border);
-    font-size: 2.4rem;
+    border: 2px solid var(--border);
     line-height: 1;
+  }
+
+  .champ-avatar {
+    width: 56px;
+    height: 56px;
+    border-width: 3px;
+    font-size: min(2.4rem, 38.4px);
+  }
+
+  .row-avatar {
+    width: 44px;
+    height: 44px;
+    font-size: 32px;
   }
 
   .champ-meta {
@@ -569,12 +597,6 @@
     font-weight: 600;
   }
 
-  /* Champion card — profile-header treatment for first place. */
-  .team-card.champ {
-    border-color: var(--gold);
-    box-shadow: 0 0 0 1px var(--gold), var(--shadow-sm);
-  }
-
   .team-card.champ .total {
     font-size: 1.65rem;
   }
@@ -582,11 +604,11 @@
   .team-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: clamp(4px, 2vw, 10px);
     width: 100%;
     min-height: 60px;
     min-block-size: var(--target-size);
-    padding: 12px 16px;
+    padding: 8px clamp(8px, 3vw, 16px);
     background: none;
     border: none;
     text-align: left;
@@ -600,10 +622,7 @@
   }
 
   .rank {
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    background: light-dark(var(--border), #2f3b37);
+    width: 40px;
     color: var(--muted);
     font-weight: 800;
     font-size: 0.9rem;
@@ -614,26 +633,12 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .rank.gold {
-    background: var(--gold);
-    color: light-dark(#ffffff, #1c0a00);
-    box-shadow: var(--shadow-sm);
-  }
-
-  .dot {
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-
   .name {
     flex: 1;
     font-weight: 700;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
   }
 
   .score {

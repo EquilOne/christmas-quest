@@ -542,8 +542,8 @@ begin
   end if;
 
   if jsonb_typeof(p_setup->'teams') = 'array' then
-    insert into public.teams (join_code, color, name)
-    select t->>'join_code', coalesce(t->>'color', '#374151'), nullif(t->>'name', '')
+    insert into public.teams (join_code, color, name, mascot_key)
+    select t->>'join_code', coalesce(t->>'color', '#374151'), nullif(t->>'name', ''), t->>'mascot_key'
     from jsonb_array_elements(p_setup->'teams') as t;
   end if;
 

@@ -8,6 +8,8 @@
 // Boots a mock Supabase REST/RPC server in-process and spawns the real edge
 // function (`deno run supabase/functions/host-op/index.ts`, default port 8000)
 // against it.
+import { isTeamMascot } from '../_shared/team-identity.ts'
+
 // Tiny assertion helpers (avoid node:assert so no @types/node is needed).
 function ok(cond: unknown, msg?: string): asserts cond {
   if (!cond) throw new Error(msg ?? 'assertion failed')
@@ -1157,27 +1159,79 @@ Deno.test('host-op team identity + free agents: captain or host paths, validatio
     }
   })
 
-  await t.step('create-team: palette color required; optional name bounded', async () => {
-    captured.length = 0
-    eq((await post(JSON.stringify({ action: 'create-team', color: '#123123' }), host)).status, 400)
-    eq((await post(JSON.stringify({ action: 'create-team', color: '#a61b1b', name: 'x'.repeat(41) }), host)).status, 400)
-    eq((await post(JSON.stringify({ action: 'create-team', color: '#A61B1B', name: ' Ok ' }), host)).status, 200)
-  })
-
-  await t.step('set-team-count: added teams use distinct, unused palette colors', async () => {
-    resizeTeams = [{ id: UUID, name: null, join_code: 'XMAS', color: '#A61B1B' }]
-    captured.length = 0
-    try {
-      const resized = await post(JSON.stringify({ action: 'set-team-count', count: 8 }), host)
-      eq(resized.status, 200)
-      eq(resized.body.added, 7)
-      const colors = captured.filter((call) => call.kind === 'teams.insert')
-        .map((call) => (call.body as { color: string }).color)
-      deq(colors, ['#7e1f2e', '#1e4e36', '#2f6b4f', '#5e7f2e', '#a67c00', '#e9d8a6', '#9cc5dc'])
-    } finally {
-      resizeTeams = null
+  await t.step(
+    'create-team: validates identity inputs and defaults to a random mascot',
+    async () => {
+      captured.length = 0
+      eq(
+        (await post(JSON.stringify({ action: 'create-team', color: '#123123' }), host)).status,
+        400
+      )
+      eq(
+        (
+          await post(
+            JSON.stringify({ action: 'create-team', color: '#a61b1b', name: 'x'.repeat(41) }),
+            host
+          )
+        ).status,
+        400
+      )
+      eq(
+        (
+          await post(
+            JSON.stringify({ action: 'create-team', color: '#a61b1b', mascotKey: 'Dragon' }),
+            host
+          )
+        ).status,
+        400
+      )
+      eq(
+        (
+          await post(
+            JSON.stringify({ action: 'create-team', color: '#A61B1B', name: ' Ok ' }),
+            host
+          )
+        ).status,
+        200
+      )
+      eq(
+        (
+          await post(
+            JSON.stringify({ action: 'create-team', color: '#a61b1b', mascotKey: 'Elf' }),
+            host
+          )
+        ).status,
+        200
+      )
+      const inserts = captured
+        .filter((call) => call.kind === 'teams.insert')
+        .map((call) => (call.body as { mascot_key?: string }).mascot_key)
+      eq(inserts.length, 2)
+      ok(isTeamMascot(inserts[0]))
+      eq(inserts[1], 'Elf')
     }
-  })
+  )
+
+  await t.step(
+    'set-team-count: added teams use distinct palette colors and valid mascots',
+    async () => {
+      resizeTeams = [{ id: UUID, name: null, join_code: 'XMAS', color: '#A61B1B' }]
+      captured.length = 0
+      try {
+        const resized = await post(JSON.stringify({ action: 'set-team-count', count: 8 }), host)
+        eq(resized.status, 200)
+        eq(resized.body.added, 7)
+        const inserts = captured
+          .filter((call) => call.kind === 'teams.insert')
+          .map((call) => call.body as { color: string; mascot_key?: string })
+        const colors = inserts.map((team) => team.color)
+        deq(colors, ['#7e1f2e', '#1e4e36', '#2f6b4f', '#5e7f2e', '#a67c00', '#e9d8a6', '#9cc5dc'])
+        ok(inserts.every((team) => isTeamMascot(team.mascot_key)))
+      } finally {
+        resizeTeams = null
+      }
+    }
+  )
 })
 
 const EXPORT_TEAM = '11111111-2222-3333-4444-555555555555'
