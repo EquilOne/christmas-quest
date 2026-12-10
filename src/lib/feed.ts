@@ -208,6 +208,22 @@ export interface FeedRealtimeHandlers {
   onNarratorUpdate: (row: NarratorPostRow) => void
   onResync: () => void
   onConnected: (connected: boolean) => void
+  // P-1515: any like/comment change. Payloads carry no submission scope
+  // (DELETE has no row), so the screen refetches engagement counts.
+  onReactionChange?: () => void
+  onCommentChange?: () => void
+  // P-1515 C1: vote-vs-like reads the bonuses table. Closing a vote without a
+  // winner sets active=false and writes no award, so bonus_awards/onResync
+  // never fires — the table itself must be watched.
+  onBonusesChange?: () => void
+}
+
+export async function fetchBonuses(sb: Supabase): Promise<BonusRow[] | null> {
+  const rows = await pagedAll<BonusRow>(
+    () => sb.from('bonuses').select('*'),
+    tableOrder('bonuses'),
+  )
+  return rows.error ? null : rows.data
 }
 
 // Realtime over the supabase_realtime publication (submissions, media,
@@ -262,6 +278,21 @@ export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void
         const row = payload.new as unknown as NarratorPostRow
         if (row?.id) h.onNarratorUpdate(row)
       },
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'submission_reactions' },
+      () => h.onReactionChange?.(),
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'submission_comments' },
+      () => h.onCommentChange?.(),
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'bonuses' },
+      () => h.onBonusesChange?.(),
     )
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
