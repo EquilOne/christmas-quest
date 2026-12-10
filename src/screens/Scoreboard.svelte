@@ -29,6 +29,7 @@
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
   import type { Supabase } from '../lib/supabase'
+  import { mascotLoader } from '../lib/mascots'
   import { TEAM_MASCOTS, isTeamMascot, type TeamMascot } from '../../supabase/functions/_shared/team-identity.ts'
 
   // Props contract for integration (App.svelte routing is owned by another lane):
@@ -179,12 +180,8 @@
   }
 
   // Champion profile mascot: the team's chosen mascot, else deterministic per team from the icon set.
-  // Loaded through import.meta.glob so the webp-backed icons stay out of the entry bundle.
+  // Icons load lazily through lib/mascots.ts so the webp-backed icons stay out of the entry bundle.
   const MASCOT_KEYS = TEAM_MASCOTS
-
-  const mascotLoaders = import.meta.glob<{ default: Component }>(
-    '../lib/icons/{Santa,Reindeer,Snowman,Elf,Penguin,PolarBear,Gingerbread,Nutcracker}{Dark,Light}Icon.svelte',
-  )
 
   const mascotByTeam = $derived(
     new Map(teams.flatMap((t) => (isTeamMascot(t.mascot_key) ? [[t.id, t.mascot_key] as const] : []))),
@@ -237,7 +234,7 @@
       MascotIcon = null
       shownMascotKey = null
     }
-    const load = mascotLoaders[`../lib/icons/${name}.svelte`]
+    const load = mascotLoader(mascotKey(teamId), darkScheme.current)
     if (!load) {
       MascotIcon = null
       shownMascotKey = null

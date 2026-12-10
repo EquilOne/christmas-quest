@@ -143,7 +143,8 @@ test('scoreboard shows the champion profile without expansion', () => {
   // failed import is caught: the stale icon is dropped, then retried on a
   // bounded timer and on connectivity recovery; a theme change re-imports
   // the other pair's key instead of keeping a stale icon.
-  assert.match(scoreboard, /import\.meta\.glob/)
+  assert.match(scoreboard, /import \{ mascotLoader \} from '\.\.\/lib\/mascots'/)
+  assert.doesNotMatch(scoreboard, /import\.meta\.glob/)
   assert.match(scoreboard, /mascotKey\(teamId\)/)
   for (const mascot of ['Santa', 'Reindeer', 'Snowman', 'Elf', 'Penguin', 'PolarBear', 'Gingerbread', 'Nutcracker']) {
     assert.doesNotMatch(scoreboard, new RegExp(`import ${mascot}(Dark|Light)Icon`))

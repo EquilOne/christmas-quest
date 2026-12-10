@@ -48,6 +48,13 @@ test('every catalog mascot has a light and a dark icon on disk', () => {
   }
 })
 
+test('the scoreboard reads mascot icons through the single loader, not its own glob', () => {
+  const scoreboard = read('src/screens/Scoreboard.svelte')
+  assert.doesNotMatch(scoreboard, /import\.meta\.glob/)
+  assert.doesNotMatch(scoreboard, /\{Santa,/)
+  assert.match(scoreboard, /import \{ mascotLoader \} from '\.\.\/lib\/mascots'/)
+})
+
 test('client icon glob lists exactly the catalog mascots', () => {
   const glob = read('src/lib/mascots.ts').match(/\{([A-Za-z,]+)\}\{Dark,Light\}/)
   assert.ok(glob, 'mascot glob pattern')
