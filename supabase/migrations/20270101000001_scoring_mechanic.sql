@@ -6,7 +6,10 @@
 -- position captured when the host presses Start Game; it is the return
 -- task's GPS anchor and the map star.
 --
--- tasks.is_return: this task is THE return-to-start task. Completion
+-- tasks.is_return: this task is THE return-to-start task. Its own lat/lng
+-- columns are informational only (the map does not draw task locations); the
+-- 150 m validation below uses game_state.start_lat/start_lng, the host phone's
+-- position at clock start, never the task row. Completion
 -- requires a media upload (the storage webhook that links evidence only
 -- fires for an uploaded file, so "requires media" is structural) and
 -- submission GPS within 150 m of the start marker. A team SELFIE is
@@ -32,6 +35,13 @@ alter table public.game_state
 alter table public.tasks
   add column if not exists is_return boolean not null default false,
   add column if not exists first_team boolean not null default false;
+
+-- The two flags model different roles: the return task is the finish line
+-- (GPS-validated, no first-mover) and the first-mover flag marks an ordinary
+-- task. Enforced in the DB so no write path (host-op, replace_tasks, a direct
+-- service-role update) can create both at once.
+alter table public.tasks
+  add constraint tasks_return_not_first_mover check (not (is_return and first_team));
 
 -- The pre-game lock (P-1503) now covers max_penalty too: all three
 -- settings lock once the clock starts on the same game_start.
@@ -148,6 +158,7 @@ declare
   payload_titles text[];
   existing_titles text[];
   frozen_title text;
+  flag_changed int := 0;
 begin
   if jsonb_typeof(p_tasks) <> 'array' then
     raise exception 'tasks must be an array';
@@ -156,6 +167,11 @@ begin
   for _task_json in select * from jsonb_array_elements(p_tasks) loop
     if not exists (select 1 from public.categories where name = _task_json->>'category') then
       raise exception 'Unknown category "%"', _task_json->>'category';
+    end if;
+    if coalesce(nullif(_task_json->>'is_return', '')::boolean, false)
+      and coalesce(nullif(_task_json->>'first_team', '')::boolean, false) then
+      raise exception 'Task "%" cannot be both the return task and a first-mover task',
+        _task_json->>'title';
     end if;
     payload_titles := payload_titles || (_task_json->>'title');
   end loop;
@@ -183,8 +199,10 @@ begin
       is distinct from
         (coalesce(j->>'description', ''), j->>'category', j->>'difficulty',
          (j->>'points')::int, nullif(j->>'lat', '')::numeric, nullif(j->>'lng', '')::numeric,
-         coalesce(nullif(j->>'is_return', '')::boolean, false),
-         coalesce(nullif(j->>'first_team', '')::boolean, false))
+         -- Omitted flags are not a change: a legacy payload keeps the row's
+         -- values (P-1527 C1). Explicit true/false is authoritative.
+         coalesce(nullif(j->>'is_return', '')::boolean, t.is_return),
+         coalesce(nullif(j->>'first_team', '')::boolean, t.first_team))
   limit 1;
   if frozen_title is not null then
     raise exception 'Task "%" has submissions and cannot be modified', frozen_title;
@@ -212,31 +230,43 @@ begin
         difficulty = excluded.difficulty,
         points = excluded.points,
         lat = excluded.lat,
-        lng = excluded.lng,
-        is_return = excluded.is_return,
-        first_team = excluded.first_team
+        lng = excluded.lng
     where (public.tasks.description,
            public.tasks.category,
            public.tasks.difficulty,
            public.tasks.points,
            public.tasks.lat,
-           public.tasks.lng,
-           public.tasks.is_return,
-           public.tasks.first_team)
+           public.tasks.lng)
       is distinct from
           (excluded.description,
            excluded.category,
            excluded.difficulty,
            excluded.points,
            excluded.lat,
-           excluded.lng,
-           excluded.is_return,
-           excluded.first_team);
+           excluded.lng);
 
   get diagnostics inserted = row_count;
   updated := inserted
     - (select count(*) from unnest(payload_titles) t
        where not coalesce(existing_titles, '{}'::text[]) @> array[t]);
+
+  -- Flags: explicit payload values win; an omitted flag keeps the row's
+  -- current value. A bulk replace that predates the flags must never clear
+  -- the return/first-mover roles (P-1527 C1).
+  with flag_fix as (
+    update public.tasks t
+       set is_return = coalesce(nullif(j->>'is_return', '')::boolean, t.is_return),
+           first_team = coalesce(nullif(j->>'first_team', '')::boolean, t.first_team)
+      from jsonb_array_elements(p_tasks) j
+     where j->>'title' = t.title
+       and ((coalesce(nullif(j->>'is_return', '')::boolean, t.is_return) is distinct from t.is_return)
+         or (coalesce(nullif(j->>'first_team', '')::boolean, t.first_team) is distinct from t.first_team))
+    returning t.title
+  )
+  select count(*) into flag_changed from flag_fix;
+  -- `updated` counts touched rows; a row whose content AND flags changed can
+  -- appear in both passing statements, which the host panel toast tolerates.
+  updated := updated + flag_changed;
 
   delete from public.tasks t
   where not (t.title = any(payload_titles))
@@ -249,6 +279,95 @@ $$;
 
 revoke all on function public.replace_tasks(jsonb) from public, anon, authenticated;
 grant execute on function public.replace_tasks(jsonb) to service_role;
+
+-- ---------------------------------------------------------------------------
+-- host_game_restart (P-1527 H1, owner decision): a restart is a NEW game —
+-- it wipes the previous game's records in the same transaction that starts
+-- the clock. The P-1526 guard refuses an ended, unexported game (P17IX)
+-- unless the host explicitly bypasses; the archive is the record, the live
+-- tables start clean. Narrator posts, votes, awards, submissions (with media
+-- rows), and pending evidence reservations all go; setup data (teams, tasks,
+-- bonuses, roster) is never touched. `results_exported_at`/fingerprint are
+-- cleared because they described the previous game.
+--
+-- `p_start_*` are the host phone's marker; the optional settings are NULL to
+-- keep the current values (the client always sends the values it showed).
+-- ---------------------------------------------------------------------------
+create or replace function public.host_game_restart(
+  p_force boolean,
+  p_start_lat numeric,
+  p_start_lng numeric,
+  p_start_accuracy numeric,
+  p_soft int default null,
+  p_hard int default null,
+  p_max_penalty int default null
+) returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  gs public.game_state;
+begin
+  select * into strict gs from public.game_state where id = 1 for update;
+  if gs.ended_at is null then
+    raise exception 'Game is not ended — nothing to restart' using errcode = 'P17XR';
+  end if;
+  if p_force is not true then
+    -- Same lock discipline as reset_game: hold the setup tables while the
+    -- archive fingerprint is re-read, so a concurrent write cannot invalidate
+    -- the export between the check and the wipe.
+    lock table public.teams, public.people, public.categories, public.tasks,
+      public.bonuses, public.submissions, public.media, public.bonus_awards,
+      public.bonus_votes, public.vote_decisions, public.narrator_posts
+      in share row exclusive mode;
+    if gs.results_exported_at is null or gs.results_exported_at < gs.ended_at then
+      raise exception 'Results were not exported after the game ended — export first, or restart with force'
+        using errcode = 'P17IX';
+    elsif gs.results_fingerprint is distinct from md5(public.results_archive()::text) then
+      raise exception 'Results changed after the last export — export again, or restart with force'
+        using errcode = 'P17IX';
+    end if;
+  end if;
+
+  -- The new game starts clean (owner decision): every per-game record goes.
+  delete from public.vote_decisions;
+  delete from public.bonus_awards;
+  delete from public.bonus_votes;
+  delete from public.media;
+  delete from public.submissions;
+  delete from public.narrator_posts;
+  delete from public.evidence_intents;
+
+  update public.game_state set
+    game_start = clock_timestamp(),
+    ended_at = null,
+    start_lat = p_start_lat,
+    start_lng = p_start_lng,
+    start_accuracy = p_start_accuracy,
+    soft_limit_minutes = coalesce(p_soft, soft_limit_minutes),
+    hard_limit_minutes = coalesce(p_hard, hard_limit_minutes),
+    max_penalty = coalesce(p_max_penalty, max_penalty),
+    results_exported_at = null,
+    results_fingerprint = null
+  where id = 1
+  returning * into gs;
+
+  return jsonb_build_object(
+    'game_start', gs.game_start,
+    'soft_limit_minutes', gs.soft_limit_minutes,
+    'hard_limit_minutes', gs.hard_limit_minutes,
+    'max_penalty', gs.max_penalty,
+    'start_lat', gs.start_lat,
+    'start_lng', gs.start_lng,
+    'start_accuracy', gs.start_accuracy);
+end;
+$$;
+
+revoke all on function public.host_game_restart(boolean, numeric, numeric, numeric, int, int, int)
+  from public, anon, authenticated;
+grant execute on function public.host_game_restart(boolean, numeric, numeric, numeric, int, int, int)
+  to service_role;
 
 -- ---------------------------------------------------------------------------
 -- P-1526 results archive, extended (P-1527): the archived game object carries

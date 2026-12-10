@@ -168,4 +168,140 @@ select public.replace_tasks($json$[
 ]$json$::jsonb);
 
 drop function p1527_upload_status(uuid, text, numeric, numeric);
+
+-- ---------------------------------------------------------------------------
+-- C1: a bulk replace carries the flags. An explicit value is authoritative;
+-- an omitted flag keeps the row's value (legacy payloads must not silently
+-- clear the return/first-mover roles on unsubmitted tasks).
+-- ---------------------------------------------------------------------------
+select public.reset_game($json$
+  {"teams":[{"join_code":"BLK1","color":"#111111"}],
+   "categories":["challenges"],
+   "tasks":[
+     {"title":"Keep return","category":"challenges","difficulty":"easy","points":10,"is_return":true},
+     {"title":"Keep first","category":"challenges","difficulty":"easy","points":10,"first_team":true}]}
+$json$::jsonb, true);
+
+-- A legacy-shaped payload (no flag keys at all).
+select public.replace_tasks($json$[
+  {"title":"Keep return","category":"challenges","difficulty":"easy","points":10},
+  {"title":"Keep first","category":"challenges","difficulty":"easy","points":10}
+]$json$::jsonb);
+select p1517_assert(
+  (select is_return and not first_team from public.tasks where title = 'Keep return'),
+  'bulk replace without flags keeps is_return');
+select p1517_assert(
+  (select first_team and not is_return from public.tasks where title = 'Keep first'),
+  'bulk replace without flags keeps first_team');
+
+-- Explicit false clears it (the payload is authoritative when present).
+select public.replace_tasks($json$[
+  {"title":"Keep return","category":"challenges","difficulty":"easy","points":10,"is_return":false},
+  {"title":"Keep first","category":"challenges","difficulty":"easy","points":10,"first_team":false}
+]$json$::jsonb);
+select p1517_assert(
+  not exists (select 1 from public.tasks where is_return or first_team),
+  'an explicit false in the payload clears the flag');
+
+-- L8: the roles are mutually exclusive at the database level.
+select p1517_fails('23514', '',
+  $f$update public.tasks set is_return = true, first_team = true where title = 'Keep first'$f$);
+select p1517_fails('P0001', 'cannot be both the return task and a first-mover task',
+  $f$select public.replace_tasks($json$[
+    {"title":"Keep return","category":"challenges","difficulty":"easy","points":10,
+     "is_return":true,"first_team":true}
+  ]$json$::jsonb)$f$);
+
+-- ---------------------------------------------------------------------------
+-- H1: restart = WIPE over an ENDED game, behind the P-1526 export guard.
+-- ---------------------------------------------------------------------------
+select public.reset_game($json$
+  {"teams":[{"join_code":"RST1","color":"#111111"},{"join_code":"RST2","color":"#222222"}],
+   "categories":["challenges"],
+   "tasks":[
+     {"title":"Return","category":"challenges","difficulty":"easy","points":10,"is_return":true},
+     {"title":"Photo","category":"challenges","difficulty":"easy","points":10}]}
+$json$::jsonb, true);
+insert into public.people (id, name, name_key, team_id)
+  select 'fff00000-0000-0000-0000-000000000001', 'Restart Runner', 'restart runner', id
+  from public.teams where join_code = 'RST1';
+update public.game_state
+  set game_start = now() - interval '30 minutes', ended_at = null,
+      start_lat = 32.7800, start_lng = -96.8000, start_accuracy = 8
+  where id = 1;
+
+insert into public.submissions (id, task_id, team_id, person_id, person_name, status)
+  select 'fff10000-0000-0000-0000-000000000001', t.id, tm.id,
+         'fff00000-0000-0000-0000-000000000001', 'Restart Runner', 'approved'
+  from public.tasks t, public.teams tm
+  where t.title = 'Photo' and tm.join_code = 'RST1';
+insert into public.media (submission_id, type, storage_path)
+  values ('fff10000-0000-0000-0000-000000000001', 'image', 'evidence/x/photo.jpg');
+insert into public.bonuses (id, name, points, rule_type, config)
+  values ('fff20000-0000-0000-0000-000000000001', 'Best restart', 10, 'vote', '{}'::jsonb);
+insert into public.bonus_awards (bonus_id, team_id, submission_id)
+  select 'fff20000-0000-0000-0000-000000000001', id, 'fff10000-0000-0000-0000-000000000001'
+  from public.teams where join_code = 'RST1';
+insert into public.bonus_votes (bonus_id, submission_id, person_id, voter_name)
+  values ('fff20000-0000-0000-0000-000000000001', 'fff10000-0000-0000-0000-000000000001',
+          'fff00000-0000-0000-0000-000000000001', 'Restart Runner');
+insert into public.vote_decisions (bonus_id, round, votes)
+  values ('fff20000-0000-0000-0000-000000000001', 1, 1);
+insert into public.narrator_posts (tick, body, game_start)
+  select 15, 'old game chatter', game_start from public.game_state where id = 1;
+insert into public.evidence_intents (id, task_id, person_id, lat, lng)
+  select 'fff30000-0000-0000-0000-000000000001', id,
+         'fff00000-0000-0000-0000-000000000001', 32.78, -96.8
+  from public.tasks where title = 'Return';
+
+update public.game_state set ended_at = now() where id = 1;
+
+-- Ended + unexported: the guard refuses a plain restart (P17IX).
+select p1517_fails('P17IX', 'not exported',
+  $f$select public.host_game_restart(false, 32.78, -96.8, 8, 45, 75, 25)$f$);
+select p1517_assert(
+  (select count(*) from public.submissions) = 1,
+  'a refused restart wipes nothing');
+
+-- Explicit bypass: one transaction wipes every per-game record and starts
+-- the new game with the supplied settings/marker.
+select public.host_game_restart(true, 32.7800, -96.8000, 8, 45, 75, 25);
+select p1517_assert(
+  (select count(*) from public.submissions) = 0
+  and (select count(*) from public.media) = 0
+  and (select count(*) from public.bonus_votes) = 0
+  and (select count(*) from public.bonus_awards) = 0
+  and (select count(*) from public.vote_decisions) = 0
+  and (select count(*) from public.narrator_posts) = 0
+  and (select count(*) from public.evidence_intents) = 0,
+  'a forced restart wipes submissions/media/votes/awards/decisions/narrator/intents');
+select p1517_assert(
+  (select game_start is not null and ended_at is null
+     and start_lat = 32.78 and start_lng = -96.8 and start_accuracy = 8
+     and soft_limit_minutes = 45 and hard_limit_minutes = 75 and max_penalty = 25
+     and results_exported_at is null
+   from public.game_state where id = 1),
+  'a forced restart starts the new game with the supplied settings and marker');
+-- Setup data is untouched (the same team/task rows are still there).
+select p1517_assert(
+  (select count(*) from public.teams) = 2
+  and (select count(*) from public.tasks) = 2
+  and (select is_return from public.tasks where title = 'Return'),
+  'a restart never touches setup data');
+
+-- A restart of a running game is refused (nothing to restart).
+select p1517_fails('P17XR', 'nothing to restart',
+  $f$select public.host_game_restart(true, 32.78, -96.8, 8, null, null, null)$f$);
+
+-- Guarded restart succeeds after export + acknowledgement (fingerprint
+-- matches), with the same wipe.
+update public.game_state set ended_at = now() where id = 1;
+select public.acknowledge_game_results_export((public.export_game_results() ->> 'fingerprint'));
+select public.host_game_restart(false, 32.7801, -96.8001, 9, null, null, null);
+select p1517_assert(
+  (select ended_at is null and start_lat = 32.7801 and start_accuracy = 9
+     and soft_limit_minutes = 45 and max_penalty = 25
+   from public.game_state where id = 1),
+  'an exported game restarts without force and keeps the current settings');
+
 select public.reset_game('{}'::jsonb, true);
