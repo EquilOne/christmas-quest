@@ -2,23 +2,37 @@ import type { Supabase } from './supabase'
 import type { TeamRow, SubmissionRow } from './config'
 import { colorHex, colorName } from './config'
 import { pagedTable } from './paged'
+import { getGameState } from './game'
 
 // Map shows only where teams checked in (submission GPS). Tasks have no
-// predetermined locations on the map.
+// predetermined locations on the map. The P-1527 start marker is the host
+// phone's position captured at clock start — the return task's anchor,
+// shown as a small star (additive; nothing else on the map moved).
+export interface StartMarker {
+  lat: number
+  lng: number
+}
+
 export interface MapSnapshot {
   teams: TeamRow[]
   submissions: SubmissionRow[]
+  startMarker: StartMarker | null
 }
 
 export async function fetchMapSnapshot(sb: Supabase): Promise<MapSnapshot | null> {
-  const [teams, subs] = await Promise.all([
+  const [teams, subs, gs] = await Promise.all([
     pagedTable<TeamRow>(sb, 'teams'),
     pagedTable<SubmissionRow>(sb, 'submissions'),
+    getGameState(sb),
   ])
   if (teams.error || subs.error) return null
   return {
     teams: teams.data ?? [],
     submissions: subs.data ?? [],
+    // A clock read failure hides the star; it must never hide the map.
+    startMarker: gs.status === 'ok' && gs.startMarker
+      ? { lat: gs.startMarker.lat, lng: gs.startMarker.lng }
+      : null,
   }
 }
 

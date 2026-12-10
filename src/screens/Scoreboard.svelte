@@ -16,7 +16,7 @@
     rankScores,
     type BonusAwardRow,
     type BonusRow,
-    type ScoreboardData,
+    type ScoreInput,
     type SubmissionRow,
     type TaskRow,
   } from '../lib/scoring'
@@ -54,7 +54,10 @@
   let endedAt = $state<number | null>(null)
   let limits = $state<GameLimits | null>(null)
   let clockError = $state(true)
-  let lastBoard = $state.raw<ScoreboardData | null>(null)
+  // Raw inputs, not the computed board: the board is derived with the
+  // ticking clock so the return penalty visibly accrues every second
+  // (P-1527) while a failed reload keeps the last verified numbers.
+  let boardInputs = $state.raw<ScoreInput | null>(null)
   let showHost = $state(false)
   let loading = $state(true)
   let loadError = $state<string | null>(null)
@@ -63,6 +66,7 @@
 
   const ended = $derived(endedAt !== null)
   const minutes = $derived(elapsedMinutes(gameStart, now))
+  const lastBoard = $derived(boardInputs ? computeScoreboard({ ...boardInputs, now }) : null)
   const ranked = $derived(lastBoard ? rankScores(lastBoard.scores) : [])
 
   const membersByTeam = $derived.by(() => {
@@ -154,7 +158,9 @@
       gameStart = gs.gameStart
       endedAt = gs.endedAt
       limits = gs.limits
-      if (!failed) lastBoard = computeScoreboard({ teams, tasks, submissions, bonuses, bonusAwards, gameStart, endedAt, limits })
+      if (!failed) {
+        boardInputs = { teams, tasks, submissions, bonuses, bonusAwards, gameStart, endedAt, limits }
+      }
     }
     loading = false
   })
@@ -355,6 +361,9 @@
             <p class="champ-members muted">{members.join(', ')}</p>
           {/if}
         {/if}
+        {#if champ.latePenalty > 0}
+          <p class="champ-members muted">−{champ.latePenalty} late return</p>
+        {/if}
       </div>
       <span class="champ-score">
         <span class="champ-total">{champScoreLabel(champ.total)}</span>
@@ -375,6 +384,9 @@
             <span class="dot" style="background: {colorHex(team)}"></span>
           {/if}
           <span class="name">{team ? colorName(team) : 'Unknown team'}</span>
+          {#if score.latePenalty > 0}
+            <span class="late-badge" title="Late return penalty">−{score.latePenalty}</span>
+          {/if}
           <span class="score">
             <span class="total">{score.total}</span>
             <span class="pts">pts</span>
@@ -389,6 +401,14 @@
               {#if members.length > 0}
                 <p class="members muted">{members.join(', ')}</p>
               {/if}
+            {/if}
+
+            {#if score.latePenalty > 0}
+              <div class="line late-line">
+                <span class="line-name">Late return penalty</span>
+                <span class="line-detail muted">back to the start stops it</span>
+                <span class="line-pts late">−{score.latePenalty}</span>
+              </div>
             {/if}
 
             <h3 class="section-label">Tasks — {score.base} pts</h3>
@@ -705,6 +725,22 @@
 
   .line-pts.bonus {
     color: var(--gold);
+  }
+
+  .line-pts.late {
+    color: var(--danger, #b3261e);
+  }
+
+  .late-badge {
+    margin-left: 4px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--danger, #b3261e);
+    border: 1px solid currentColor;
+    flex-shrink: 0;
   }
 
   .line-note {

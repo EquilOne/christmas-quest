@@ -37,6 +37,7 @@
   let map: L.Map | null = null
   let tileLayer: L.TileLayer | null = null
   let teamLayer: L.LayerGroup | null = null
+  let startLayer: L.LayerGroup | null = null
   let userLayer: L.LayerGroup | null = null
   let geoWatchId: number | null = null
   let didFitBounds = false
@@ -74,6 +75,7 @@
   })
 
   const teamPaths = $derived(snap ? buildTeamPaths(snap) : [])
+  const startMarker = $derived(snap?.startMarker ?? null)
   const hasCheckIns = $derived(teamPaths.some((p) => p.points.length > 0))
   const lastCheckIns = $derived(teamPaths.filter((p) => p.last))
 
@@ -88,6 +90,7 @@
   function fitOnce(): void {
     if (!map || didFitBounds) return
     const pts: [number, number][] = teamPaths.flatMap((p) => p.points)
+    if (startMarker) pts.push([startMarker.lat, startMarker.lng])
     if (pts.length) {
       didFitBounds = true
       if (userPos) pts.push(userPos)
@@ -106,7 +109,36 @@
     for (const path of teamPaths) addTeamPath(path)
 
     teamLayer.addTo(map)
+    renderStartMarker()
     fitOnce()
+  }
+
+  // P-1527 start marker (additive): the host phone's clock-start position.
+  // A star, not a team path — it is the return-task anchor and the finish
+  // line, and it never participates in check-in geometry.
+  function renderStartMarker(): void {
+    if (!map) return
+    startLayer?.remove()
+    startLayer = null
+    if (!startMarker) return
+    startLayer = L.layerGroup()
+    const pos: [number, number] = [startMarker.lat, startMarker.lng]
+    const icon = L.divIcon({
+      className: 'map-pin-icon',
+      html: '<div class="start-marker" role="img" aria-label="Start">★</div>',
+      iconSize: [30, 30],
+      iconAnchor: [15, 15],
+      popupAnchor: [0, -16],
+    })
+    L.marker(pos, { icon, title: 'Start' })
+      .bindPopup(
+        `<div class="map-popup">
+          <strong>Start / finish</strong>
+          <span class="map-popup-meta">Return here to stop the late penalty.</span>
+        </div>`,
+      )
+      .addTo(startLayer)
+    startLayer.addTo(map)
   }
 
   function addTeamPath(path: TeamPath): void {
@@ -236,6 +268,7 @@
       tileLayer = null
       userLayer = null
       teamLayer = null
+      startLayer = null
       map?.remove()
       map = null
       didFitBounds = false
@@ -248,6 +281,7 @@
   $effect(() => {
     // Rebuild layers whenever the snapshot-derived data changes.
     teamPaths
+    startMarker
     if (map) renderLayers()
   })
 </script>
@@ -430,6 +464,21 @@
     content: '';
     position: absolute;
     inset: -8px;
+  }
+
+  :global(.start-marker) {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--card, #fff);
+    border: 2px solid var(--text, #111);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+    color: var(--text, #111);
+    font-size: 18px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
 
   :global(.map-popup) {
