@@ -221,6 +221,7 @@ export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void
   const channel = sb
     .channel('feed')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, h.onResync)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'teams' }, h.onResync)
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'submissions' },

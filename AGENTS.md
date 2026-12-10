@@ -52,6 +52,22 @@ Static web app (GitHub Pages + Supabase) for Christmas Quest on **Dec 23, 2026**
   result (`game_state.results_exported_at`, P-1526) unless forced
   (`--force` / `GAME_RESET_FORCE=1`).
 
+## Results archive (P-1526)
+
+- Protocol, fields, and the reset guard: `supabase/functions/host-op/README.md`
+  (`export-results`, `acknowledge-results-export`, `clock-reset`). Document type
+  and standings: `supabase/functions/_shared/results.ts`.
+- Export downloads `christmas-quest-<YYYY-MM-DD>.json`, then the client
+  acknowledges the download. Only an acknowledged archive that still matches
+  its fingerprint satisfies the P17IX reset guard.
+- Not archived: award reasons and submission review notes (no columns), per-award
+  points (derived, shown in `scoreboard`), the trivia answer key (private table).
+- Mascot: no separate field. From P-1523 onward `teams.mascot_key` is archived
+  with the team row. Before that the client derived the mascot from the team id.
+- Rebuild standings from a dump, with Deno:
+  `deno eval --allow-read "import { scoreboardFor } from './supabase/functions/_shared/results.ts'; console.log(JSON.stringify(scoreboardFor(JSON.parse(Deno.readTextFileSync('dump.json')))))"`.
+  It reads only `game`, `teams`, `tasks`, `submissions`, `bonuses`, and `bonus_awards`.
+
 ## Hard rules
 
 - **Never commit Supabase keys** — `.env*` is gitignored; keep secrets out of tracked files.

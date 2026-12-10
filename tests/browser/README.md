@@ -23,6 +23,37 @@ engine. Each view must have one top-level main, with an h1 except on Map and
 a banner except on Join. Host Setup must have exactly one main and one banner.
 Chromium also checks native AX counts for main and banner.
 
+# Check-in map pills (P-1512)
+
+`map-pills.browser.mjs` covers the Map screen's pills and details bubble on
+the same fixture build: 44px native-button targets across 320/360/393 at 32px
+text in light and dark, tap and Enter/Space open one bubble, Escape and the
+close control return focus to the pill, the list selects coincident pins,
+the bubble never covers the selected pill, realtime changes to submissions,
+teams and tasks reconcile pills by id (a removed selected check-in closes the
+bubble and moves focus to the list heading), and the tile-failure fallback
+stays usable.
+
+```sh
+node tests/browser/map-pills.browser.mjs
+node tests/browser/map-pills.browser.mjs --browser chromium
+```
+
+# Scoring mechanic (P-1527)
+
+`scoring.browser.mjs` covers the scoring UI on the same fixture build:
+first-mover and return-to-start badges, the live return penalty on the
+scoreboard (row badge, champion note, breakdown), the return task's 150 m +
+team-selfie instructions, and the host clock start with a mocked geolocation
+failure (blocked, actionable message, no host-op call) and success (the
+marker coordinates ride `scoring-start`). 320/360 px at 32px text, light and
+dark; no horizontal overflow on any screen it opens.
+
+```sh
+node tests/browser/scoring.browser.mjs
+node tests/browser/scoring.browser.mjs --browser chromium
+```
+
 ## Requirements
 
 - The fixture build and a Playwright module resolvable by the harness.

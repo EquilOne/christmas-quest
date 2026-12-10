@@ -3,6 +3,15 @@
   import type { Supabase } from '../../lib/supabase'
   import { colorHex, colorName, type TeamRow } from '../../lib/config'
   import {
+    isTeamColor,
+    TEAM_COLORS,
+    type TeamColor,
+  } from '../../../supabase/functions/_shared/team-identity.ts'
+  import ColorSwatches from '../ColorSwatches.svelte'
+  import { getOnboardingState } from '../../lib/trivia'
+  import { assignFreeAgentAsHost } from '../../lib/teamIdentity'
+  import TeamIdentityForm from '../TeamIdentityForm.svelte'
+  import {
     setCaptain,
     createTeam,
     updateTeam,
@@ -90,7 +99,7 @@
   // -------------------------------------------------------------------------
   // Teams.
   // -------------------------------------------------------------------------
-  let newTeamColor = $state('#374151')
+  let newTeamColor = $state<TeamColor>(TEAM_COLORS[0])
   let newTeamName = $state('')
   let teamEdits = $state<Record<string, { color: string; name: string }>>({})
 
@@ -124,7 +133,7 @@
       if (!edit) return
       await updateTeam(supabase, teamId, {
         color: edit.color,
-        name: edit.name.trim() || null,
+        name: edit.name.trim(),
       })
       onChanged()
       done('Team updated.')
@@ -136,6 +145,29 @@
       await deleteTeam(supabase, teamId)
       onChanged()
       done('Team deleted.')
+    })
+
+  // Free agents (P-1523)
+  let phase = $state<string | null>(null)
+  let freeAgentTeam = $state<Record<string, string>>({})
+  const freeAgents = $derived(people.filter((p) => !p.team_id).sort((a, b) => a.name.localeCompare(b.name)))
+
+  $effect(() => {
+    void teams
+    void people
+    void getOnboardingState(supabase).then((state) => {
+      phase = state?.phase ?? null
+    })
+  })
+
+  const doAssignFreeAgent = (personId: string) =>
+    wrap(async () => {
+      const teamId = freeAgentTeam[personId]
+      if (!teamId) return
+      await assignFreeAgentAsHost(supabase, personId, teamId)
+      freeAgentTeam = { ...freeAgentTeam, [personId]: '' }
+      onChanged()
+      done(`Free agent assigned to ${ctx.teamLabel(teamId)}.`)
     })
 
   const doGrowTeams = wrapOp(async () => {
@@ -188,23 +220,30 @@
 
     <h3 class="sub">Teams</h3>
     {#each teams as team (team.id)}
-      <div class="setup-row">
-        <input
-          class="color-input"
-          type="color"
-          bind:value={teamEdits[team.id].color}
-          aria-label="Team color"
+      <div class="team-edit">
+        <ColorSwatches
+          value={isTeamColor(teamEdits[team.id]?.color) ? teamEdits[team.id].color : null}
+          label="Color for {colorName(team)}"
+          onpick={(hex) => (teamEdits[team.id].color = hex)}
         />
-        <input type="text" placeholder="Team name" maxlength="40" bind:value={teamEdits[team.id].name} />
-        <span class="muted tiny">{colorName(team)}{team.name ? ` · ${team.name}` : ''}</span>
-        <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doSaveTeam(team.id)}>Save</button>
-        <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} aria-label={`Delete team ${colorName(team)}`} onclick={doDeleteTeam(team.id)}><CloseIcon /></button>
+        <div class="setup-row">
+          <input type="text" placeholder="Team name" maxlength="40" bind:value={teamEdits[team.id].name} />
+          <span class="muted tiny">{colorName(team)}{team.name ? ` · ${team.name}` : ''}</span>
+          <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy || !isTeamColor(teamEdits[team.id]?.color)} onclick={doSaveTeam(team.id)}>Save</button>
+          <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} aria-label={`Delete team ${colorName(team)}`} onclick={doDeleteTeam(team.id)}><CloseIcon /></button>
+        </div>
       </div>
+      <details class="team-identity">
+        <summary>Identity: {colorName(team)}</summary>
+        <TeamIdentityForm {supabase} {team} onsaved={() => onChanged()} />
+      </details>
     {/each}
-    <div class="setup-row">
-      <input class="color-input" type="color" bind:value={newTeamColor} aria-label="New team color" />
-      <input type="text" placeholder="New team name (optional)" maxlength="40" bind:value={newTeamName} />
-      <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doCreateTeam}>Add team</button>
+    <div class="team-edit">
+      <ColorSwatches value={newTeamColor} label="New team color" onpick={(hex) => (newTeamColor = hex)} />
+      <div class="setup-row">
+        <input type="text" placeholder="New team name (optional)" maxlength="40" bind:value={newTeamName} />
+        <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doCreateTeam}>Add team</button>
+      </div>
     </div>
 
     <h3 class="sub">Captains</h3>
@@ -240,5 +279,50 @@
         {/if}
       </div>
     {/each}
+    {#if phase === 'complete' && freeAgents.length > 0}
+      <h3 class="sub">Free agents</h3>
+      {#each freeAgents as agent (agent.id)}
+        <div class="setup-row">
+          <span class="team-name">{agent.name}</span>
+          <label class="select-field">
+            <span>Team for {agent.name}</span>
+            <select bind:value={freeAgentTeam[agent.id]}>
+              <option value="">Pick team…</option>
+              {#each teams as t (t.id)}
+                <option value={t.id}>{colorName(t)}</option>
+              {/each}
+            </select>
+          </label>
+          <button
+            class="btn btn-sm btn-secondary"
+            type="button"
+            disabled={ctx.busy || !freeAgentTeam[agent.id]}
+            onclick={doAssignFreeAgent(agent.id)}
+          >
+            Assign
+          </button>
+        </div>
+      {/each}
+    {/if}
   </div>
 </SectionShell>
+
+<style>
+  .team-edit {
+    display: grid;
+    gap: 6px;
+    padding: 6px 0;
+  }
+
+  .team-identity {
+    margin: 0 0 0.75rem;
+  }
+
+  .team-identity summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+</style>

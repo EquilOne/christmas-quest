@@ -1,0 +1,405 @@
+// Browser regression for the P-1526 results export and acknowledgement (fixture
+// build, mocked Supabase REST and host-op).
+//
+// Fixture build:
+//   VITE_SUPABASE_URL=http://127.0.0.1:46150 \
+//   VITE_SUPABASE_PUBLISHABLE_KEY=fixture-anon-key \
+//   pnpm build
+// Run:
+//   node tests/browser/results-export.browser.mjs [--browser chromium|firefox]
+import { createServer } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { existsSync, globSync } from 'node:fs'
+import { extname, join, resolve, dirname } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import os from 'node:os'
+
+const repoRoot = (() => {
+  let dir = dirname(fileURLToPath(import.meta.url))
+  while (dir !== dirname(dir) && !existsSync(join(dir, 'package.json'))) dir = dirname(dir)
+  if (!existsSync(join(dir, 'package.json'))) throw new Error('repo root not found')
+  return dir
+})()
+
+const args = process.argv.slice(2)
+const browserFilter = args.includes('--browser') ? args[args.indexOf('--browser') + 1] : null
+if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) {
+  console.error('--browser requires chromium or firefox')
+  process.exit(1)
+}
+
+const distDir = join(repoRoot, 'dist')
+if (!existsSync(join(distDir, 'index.html'))) {
+  console.error('dist/index.html missing: run the fixture-env pnpm build first (see file header)')
+  process.exit(1)
+}
+
+async function loadPlaywright() {
+  if (process.env.PLAYWRIGHT_PATH) return import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href)
+  try {
+    return await import('playwright')
+  } catch {}
+  for (const p of globSync(join(os.homedir(), '.npm/_npx/*/node_modules/playwright/index.mjs'))) {
+    try {
+      return await import(pathToFileURL(p).href)
+    } catch {}
+  }
+  throw new Error('playwright module not found')
+}
+
+const { chromium, firefox } = await loadPlaywright()
+
+const APP_PATH = '/quest/'
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.svg': 'image/svg+xml' }
+const server = createServer(async (req, res) => {
+  const path = req.url?.split('?')[0] ?? '/'
+  if (path === '/') {
+    res.writeHead(302, { location: APP_PATH })
+    res.end()
+    return
+  }
+  if (!path.startsWith(APP_PATH)) {
+    res.writeHead(404)
+    res.end('not found')
+    return
+  }
+  const rel = path.slice(APP_PATH.length)
+  const file = join(distDir, rel === '' ? 'index.html' : rel)
+  try {
+    const body = await readFile(file)
+    res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' })
+    res.end(body)
+  } catch {
+    res.writeHead(404)
+    res.end('not found')
+  }
+})
+await new Promise((r) => server.listen(0, '127.0.0.1', r))
+const origin = `http://127.0.0.1:${server.address().port}`
+const appUrl = `${origin}${APP_PATH}`
+const SUPABASE_ORIGIN = 'http://127.0.0.1:46150'
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+function check(name, value) {
+  if (!value) throw new Error(name)
+}
+
+const HOST_CODE = 'fixture-host-code-123'
+const PERSON_ID = '99999999-4321-4321-4321-432143214321'
+const FP = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+const GUARD_MESSAGE = 'Results were not exported after the game ended — export first, or call reset with force'
+const minutesAgo = (m) => new Date(Date.now() - m * 60_000).toISOString()
+
+// Mutable mock state, reset before every scenario.
+let game = null
+let acked = false
+let guardOn = false
+let exportFailures = 0
+let ackFailures = 0
+let ackChanged = false
+let scoreboardMissing = false
+let capturedOps = []
+
+function resetMockState() {
+  game = null
+  acked = false
+  guardOn = false
+  exportFailures = 0
+  ackFailures = 0
+  ackChanged = false
+  scoreboardMissing = false
+  capturedOps = []
+}
+
+function archive() {
+  return {
+    schema_version: '1',
+    exported_at: new Date().toISOString(),
+    fingerprint: FP,
+    game: {
+      game_start: game?.game_start ?? null,
+      ended_at: game?.ended_at ?? null,
+      soft_limit_minutes: 60,
+      hard_limit_minutes: 90,
+    },
+    teams: [], people: [], categories: [], tasks: [], bonuses: [], submissions: [],
+    bonus_awards: [], bonus_votes: [], vote_decisions: [],
+    scoreboard: scoreboardMissing ? null : { teams: [], sweeps: [], firstTeams: [] },
+  }
+}
+
+function expectedFilename() {
+  const d = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  return `christmas-quest-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.json`
+}
+
+async function hostOp(body, fulfill) {
+  capturedOps.push({ kind: body.action, body })
+  switch (body.action) {
+    case 'join-person':
+      return fulfill({ ok: true, action: body.action, personId: PERSON_ID, name: 'Chase K.', teamId: null, created: true })
+    case 'ping':
+      return fulfill({ ok: true, action: body.action })
+    case 'export-results':
+      if (exportFailures > 0) {
+        exportFailures -= 1
+        return fulfill({ ok: false, error: 'Network hiccup' }, 500)
+      }
+      return fulfill({ ok: true, action: body.action, results: archive() })
+    case 'acknowledge-results-export': {
+      if (ackFailures > 0) {
+        ackFailures -= 1
+        return fulfill({ ok: false, error: 'Network hiccup' }, 500)
+      }
+      if (ackChanged) {
+        return fulfill({ ok: false, error: 'Results changed since the export — export again', code: 'results_changed' }, 409)
+      }
+      if (body.fingerprint !== FP) {
+        return fulfill({ ok: false, error: 'fingerprint must be the md5 returned by export-results' }, 400)
+      }
+      acked = true
+      return fulfill({ ok: true, action: body.action, exported_at: new Date().toISOString(), fingerprint: FP })
+    }
+    case 'clock-reset': {
+      if (guardOn && game?.ended_at && !acked && body.force !== true) {
+        return fulfill({ ok: false, error: GUARD_MESSAGE, code: 'results_not_exported' }, 409)
+      }
+      game = { ...game, game_start: null, ended_at: null, results_exported_at: null }
+      acked = false
+      return fulfill({ ok: true, action: body.action, wiped: body.wipe === true, forced: body.force === true })
+    }
+    default:
+      return fulfill({ ok: false, error: `Unknown action: ${body.action}` })
+  }
+}
+
+async function openFixture(browser, width) {
+  const context = await browser.newContext({
+    viewport: { width, height: 900 },
+    acceptDownloads: true,
+  })
+  context.setDefaultTimeout(10_000)
+  await context.route('**/*', async (route) => {
+    const req = route.request()
+    const u = new URL(req.url())
+    if (u.origin === origin) return route.continue()
+    if (u.origin !== SUPABASE_ORIGIN) return route.abort()
+    const h = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': '*',
+      'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
+    }
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: h })
+    const fulfill = (body, status = 200) =>
+      route.fulfill({ status, headers: h, contentType: 'application/json', body: JSON.stringify(body) })
+    if (u.pathname === '/functions/v1/host-op') return hostOp(req.postDataJSON() ?? {}, fulfill)
+    if (u.pathname === '/rest/v1/rpc/get_onboarding_state') {
+      return fulfill({
+        cycle: 1, phase: 'none', version: 1, teamCount: 0, currentPickIndex: 0,
+        serverTime: new Date().toISOString(), clockRunning: game?.game_start != null && game?.ended_at == null,
+        attempt: null, offer: null, candidatesExhausted: false,
+      })
+    }
+    const single = (req.headers().accept ?? '').includes('vnd.pgrst.object')
+    if (u.pathname === '/rest/v1/game_state') {
+      if (!game) return fulfill(single ? null : [])
+      return fulfill(single ? game : [game])
+    }
+    if (u.pathname === '/rest/v1/people') {
+      const person = { id: PERSON_ID, name: 'Chase K.', team_id: null }
+      return fulfill(single ? person : [person])
+    }
+    return fulfill([])
+  })
+  await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
+    ws.onMessage((raw) => {
+      const m = JSON.parse(raw)
+      const [jref, ref, topic, event] = Array.isArray(m) ? m : [m.join_ref, m.ref, m.topic, m.event]
+      if (Array.isArray(m) || m.event) {
+        const reply = { status: 'ok', response: { status: 'ok', postgres_changes: [] } }
+        ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, topic, 'phx_reply', reply] : { topic, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
+      }
+    })
+  })
+  const page = await context.newPage()
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('csh-results-boot')) {
+      sessionStorage.setItem('csh-results-boot', '1')
+      localStorage.removeItem('csh-session')
+    }
+  })
+  await page.goto(appUrl)
+  return { context, page }
+}
+
+async function joinAndOpenClock(page) {
+  await page.fill('#person-name', 'Chase K.')
+  await page.click('main form button[type="submit"]')
+  await page.waitForFunction(() => localStorage.getItem('csh-session') !== null)
+  await page.getByRole('button', { name: 'Host setup' }).click()
+  await page.locator('input[placeholder="Host code"]').waitFor()
+  await page.fill('input[placeholder="Host code"]', HOST_CODE)
+  await page.getByRole('button', { name: 'Unlock' }).click()
+  await page.getByRole('button', { name: /Game clock/ }).click()
+  await page.getByRole('heading', { name: /Game clock/ }).waitFor()
+}
+
+async function saveDownload(download) {
+  check('download is named by the local export date', download.suggestedFilename() === expectedFilename())
+  const doc = JSON.parse(await readFile(await download.path(), 'utf8'))
+  check('download is the archive document', doc.schema_version === '1' && typeof doc.exported_at === 'string')
+  return doc
+}
+
+async function openGuardDialog(page) {
+  await page.getByRole('button', { name: /Reset for a new game/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Reset for a new game?' })
+  await dialog.waitFor()
+  await dialog.getByRole('button', { name: 'Reset game', exact: true }).click()
+  await dialog.getByText('Results were not exported after the game ended').waitFor()
+  return dialog
+}
+
+async function guardStands(dialog, tag) {
+  check(`${tag}: force is still offered`, await dialog.getByRole('button', { name: 'Reset anyway (force)' }).isVisible())
+  check(`${tag}: the plain reset is not offered`, (await dialog.getByRole('button', { name: 'Reset game', exact: true }).count()) === 0)
+}
+
+async function scenarioExportFromCard(browser, tag) {
+  game = { id: 1, game_start: minutesAgo(30), ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
+  const { context, page } = await openFixture(browser, 393)
+  try {
+    await joinAndOpenClock(page)
+    const downloaded = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Export results', exact: true }).click()
+    const doc = await saveDownload(await downloaded)
+    check(`${tag}: the archive carries the clock`, doc.game.game_start === game.game_start)
+    await page.getByText('Results saved to christmas-quest-').waitFor()
+    const acks = capturedOps.filter((op) => op.kind === 'acknowledge-results-export')
+    check(`${tag}: the download is acknowledged with its fingerprint`, acks.length === 1 && acks[0].body.fingerprint === FP)
+    check(`${tag}: the acknowledgement stamps the game`, acked)
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioGuardExport(browser, tag) {
+  game = { id: 1, game_start: minutesAgo(120), ended_at: minutesAgo(30), soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
+  guardOn = true
+  const { context, page } = await openFixture(browser, 320)
+  try {
+    await joinAndOpenClock(page)
+    const dialog = await openGuardDialog(page)
+    check(`${tag}: the guard offers export beside force`, await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible())
+    await guardStands(dialog, `${tag} (guard open)`)
+
+    await page.evaluate(() => {
+      const real = URL.createObjectURL.bind(URL)
+      URL.createObjectURL = () => {
+        URL.createObjectURL = real
+        throw new Error('Blob download blocked')
+      }
+    })
+    await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await dialog.getByText('Blob download blocked').waitFor()
+    check(`${tag}: a failed download is never acknowledged`, !capturedOps.some((op) => op.kind === 'acknowledge-results-export') && !acked)
+    await guardStands(dialog, `${tag} (after blob failure)`)
+
+    ackFailures = 1
+    const firstDownload = page.waitForEvent('download')
+    await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await firstDownload
+    await dialog.getByText('Network hiccup').waitFor()
+    check(`${tag}: a failed acknowledgement leaves the stamp unset`, !acked)
+    await guardStands(dialog, `${tag} (after ack failure)`)
+
+    ackChanged = true
+    await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await dialog.getByText('Results changed since the export').waitFor()
+    check(`${tag}: a changed archive refuses the acknowledgement`, !acked)
+    await guardStands(dialog, `${tag} (after changed ack)`)
+    ackChanged = false
+
+    const downloaded = page.waitForEvent('download')
+    await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await saveDownload(await downloaded)
+    await dialog.getByText('Results saved to christmas-quest-').waitFor()
+    check(`${tag}: the success notice is inside the dialog`, await dialog.getByText('A reset is allowed now').isVisible())
+    check(`${tag}: the guard prompt clears after acknowledgement`, !(await dialog.getByText('Results were not exported').isVisible()))
+    check(`${tag}: force is no longer offered after acknowledgement`, (await dialog.getByRole('button', { name: 'Reset anyway (force)' }).count()) === 0)
+    check(`${tag}: the plain reset is offered after acknowledgement`, await dialog.getByRole('button', { name: 'Reset game', exact: true }).isVisible())
+
+    await dialog.getByRole('button', { name: 'Reset game', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    const resets = capturedOps.filter((op) => op.kind === 'clock-reset')
+    check(`${tag}: the reset ran unforced after acknowledgement`, resets.length === 2 && resets.every((op) => op.body.force === false))
+    await page.getByText('New game ready — clock cleared').waitFor()
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioStandingsWarning(browser, tag) {
+  game = { id: 1, game_start: minutesAgo(120), ended_at: minutesAgo(30), soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
+  guardOn = true
+  scoreboardMissing = true
+  const { context, page } = await openFixture(browser, 360)
+  try {
+    await joinAndOpenClock(page)
+    const dialog = await openGuardDialog(page)
+    const downloaded = page.waitForEvent('download')
+    await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await saveDownload(await downloaded)
+    await dialog.getByText('the standings could not be computed').waitFor()
+    check(`${tag}: the standings warning is visible inside the dialog`, await dialog.getByText('Results saved to christmas-quest-').isVisible())
+    check(`${tag}: the acknowledged archive still allows the reset`, acked)
+  } finally {
+    await context.close()
+  }
+}
+
+const SCENARIOS = [
+  ['export-from-card', scenarioExportFromCard],
+  ['guard-export', scenarioGuardExport],
+  ['standings-warning', scenarioStandingsWarning],
+]
+
+let failed = 0
+const launchers = [
+  ['chromium', chromium, '/usr/bin/chromium'],
+  ['firefox', firefox, undefined],
+]
+for (const [type, impl, executablePath] of launchers) {
+  if (browserFilter && type !== browserFilter) continue
+  let browser
+  try {
+    browser = await impl.launch(executablePath ? { executablePath } : {})
+  } catch (e) {
+    console.error(`FAIL ${type} launch: ${e.message.split('\n')[0]}`)
+    failed++
+    continue
+  }
+  try {
+    for (const [name, fn] of SCENARIOS) {
+      const tag = `${type} ${name}`
+      resetMockState()
+      try {
+        await fn(browser, tag)
+        console.log(`ok ${tag}`)
+      } catch (e) {
+        failed++
+        console.error(`FAIL ${tag}: ${e.message.split('\n')[0]}`)
+      }
+    }
+  } finally {
+    await browser.close()
+  }
+}
+
+server.close()
+if (failed > 0) {
+  console.error(`${failed} run(s) failed`)
+  process.exit(1)
+}
+console.log('results-export.browser: ALL SCENARIOS PASSED')

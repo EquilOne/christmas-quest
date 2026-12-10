@@ -3,19 +3,14 @@
   import { colorName, colorHex, type SubmissionRow, type TaskRow, type TeamInfo } from '../lib/config'
   import { categoryLabel, earliestApproved } from '../lib/bonuses'
   import { firstMoverPoints } from '../lib/scoring'
+  import { categoryIcon } from '../lib/category-icons'
   import { flagSubmission, type FlagResult } from '../lib/feed'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
-  import BullseyeDarkIcon from '../lib/icons/BullseyeDarkIcon.svelte'
-  import BullseyeLightIcon from '../lib/icons/BullseyeLightIcon.svelte'
-  import ChallengesIcon from '../lib/icons/ChallengesIcon.svelte'
   import ClockDarkIcon from '../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../lib/icons/ClockLightIcon.svelte'
   import FinishFlagDarkIcon from '../lib/icons/FinishFlagDarkIcon.svelte'
   import FinishFlagLightIcon from '../lib/icons/FinishFlagLightIcon.svelte'
   import FlaggedIcon from '../lib/icons/FlaggedIcon.svelte'
-  import PushpinDarkIcon from '../lib/icons/PushpinDarkIcon.svelte'
-  import PushpinLightIcon from '../lib/icons/PushpinLightIcon.svelte'
-  import SightingsIcon from '../lib/icons/SightingsIcon.svelte'
   import WarningDarkIcon from '../lib/icons/WarningDarkIcon.svelte'
   import WarningLightIcon from '../lib/icons/WarningLightIcon.svelte'
   import {
@@ -54,17 +49,10 @@
   type Category = string
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
-  const BullseyeIcon = $derived(darkScheme.current ? BullseyeDarkIcon : BullseyeLightIcon)
   const ClockIcon = $derived(darkScheme.current ? ClockDarkIcon : ClockLightIcon)
   const FinishFlagIcon = $derived(darkScheme.current ? FinishFlagDarkIcon : FinishFlagLightIcon)
-  const PushpinIcon = $derived(darkScheme.current ? PushpinDarkIcon : PushpinLightIcon)
   const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
 
-  const categoryIcons = $derived(new Map([
-    ['fetch', BullseyeIcon],
-    ['sightings', SightingsIcon],
-    ['challenges', ChallengesIcon],
-  ]))
   const FALLBACK_ORDER: Category[] = ['fetch', 'sightings', 'challenges']
 
   let tasks = $state<TaskRow[]>([])
@@ -266,7 +254,7 @@
     <button class="btn btn-secondary" type="button" onclick={load}>Retry</button>
   {:else}
     {#each grouped as group (group.category)}
-      {@const Icon = categoryIcons.get(group.category) ?? PushpinIcon}
+      {@const Icon = categoryIcon(group.category, darkScheme.current)}
       <h2 class="cat-label"><Icon /> {group.label}</h2>
       {#each group.tasks as task (task.id)}
         {@const claim = claimSubmission(task.id)}

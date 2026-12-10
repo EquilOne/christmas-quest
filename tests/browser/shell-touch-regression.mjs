@@ -71,6 +71,7 @@ const tasks = Array.from({ length: 24 }, (_, i) => ({
   points: 10,
 }))
 const tables = {
+  people: [{ id: '33333333-3333-4333-8333-333333333333', name: 'Fixture Player', name_key: 'fixture player', team_id: team.id, small_team: false, created_at: '2026-12-01T00:00:00Z' }],
   teams: [team],
   tasks,
   categories: [{ name: 'sightings', display_order: 1 }],

@@ -10,6 +10,7 @@ export const BUG_REPORT_SCREENS = {
   feed: 'Feed',
   map: 'Map',
   scoreboard: 'Scoreboard',
+  team: 'Team',
 } as const
 
 export type BugReportScreen = keyof typeof BUG_REPORT_SCREENS

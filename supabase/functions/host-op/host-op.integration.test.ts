@@ -43,6 +43,12 @@ let triviaError: { message: string; code: string } | null = null
 // Same pattern for the P-1521 draft RPCs.
 let draftError: { message: string; code: string; details?: string } | null = null
 
+// Same pattern for the P-1523 identity and free-agent RPCs.
+let teamError: { message: string; code: string } | null = null
+
+// When set, teams PATCH answers with these rows (update-team's existence check).
+let teamPatchRows: unknown[] | null = null
+
 // The onboarding phase the mock's get_onboarding_state reports (drives the
 // team-mutation guard tests).
 let onboardingPhase = 'idle'
@@ -78,6 +84,16 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('host_clock_reset', req.body ? await req.json() : null)
     if (clockResetError) return json(clockResetError, 400)
     return new Response(null, { status: 204 })
+  }
+  if (url.pathname === '/rest/v1/rpc/export_game_results') {
+    record('export_game_results', req.body ? await req.json() : null)
+    if (exportError) return json(exportError, 400)
+    return json(exportDocument)
+  }
+  if (url.pathname === '/rest/v1/rpc/acknowledge_game_results_export') {
+    record('acknowledge_game_results_export', req.body ? await req.json() : null)
+    if (ackError) return json(ackError, 400)
+    return json({ exported_at: '2026-12-23T20:01:00.000000+00:00', fingerprint: EXPORT_FINGERPRINT })
   }
   if (url.pathname === '/rest/v1/rpc/get_trivia_questions') {
     record('get_trivia_questions', req.body ? await req.json() : null)
@@ -120,6 +136,16 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('close_trivia', null)
     if (triviaError) return json(triviaError, 400)
     return json({ cycle: 1, ranked: 12, phase: 'offers' })
+  }
+  if (url.pathname === '/rest/v1/rpc/update_team_identity') {
+    record('update_team_identity', req.body ? await req.json() : null)
+    if (teamError) return json(teamError, 400)
+    return json({ teamId: UUID, name: 'Rudolph', mascotKey: 'Reindeer', color: '#2a9d8f' })
+  }
+  if (url.pathname === '/rest/v1/rpc/pickup_free_agent') {
+    record('pickup_free_agent', req.body ? await req.json() : null)
+    if (teamError) return json(teamError, 400)
+    return json({ teamId: UUID, personId: UUID })
   }
   if (url.pathname === '/rest/v1/rpc/draft_pick') {
     record('draft_pick', req.body ? await req.json() : null)
@@ -172,6 +198,10 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     return json([])
   }
   if (url.pathname === '/rest/v1/teams') {
+    if (req.method === 'PATCH' && teamPatchRows) {
+      record('teams.update', req.body ? await req.json() : null)
+      return json(teamPatchRows)
+    }
     if (req.method === 'PATCH' && draftError) return json(draftError, 400)
     const accept = req.headers.get('accept') ?? ''
     if (req.method === 'POST') {
@@ -450,6 +480,7 @@ Deno.test('host-op identity actions bind to person ids and shared normalization 
       })
       eq(guarded.status, 409)
       ok(String(guarded.body.error).includes('export first'))
+      eq(guarded.body.code, 'results_not_exported')
     } finally {
       clockResetError = null
     }
@@ -677,7 +708,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     // Idle: create-team runs its pre-flight (get_onboarding_state) and inserts.
     captured.length = 0
     const happy = await post(
-      JSON.stringify({ action: 'create-team', color: '#123123' }),
+      JSON.stringify({ action: 'create-team', color: '#e63946' }),
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(happy.status, 200)
@@ -688,7 +719,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     onboardingPhase = 'offers'
     captured.length = 0
     const locked = await post(
-      JSON.stringify({ action: 'create-team', color: '#123123' }),
+      JSON.stringify({ action: 'create-team', color: '#e63946' }),
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(locked.status, 409)
@@ -704,7 +735,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     // force=true: the clear RPC runs with p_stop_clock (stops the clock and
     // clears reservations before the chain), then the mutation proceeds.
     const forced = await post(
-      JSON.stringify({ action: 'create-team', color: '#123123', force: true }),
+      JSON.stringify({ action: 'create-team', color: '#e63946', force: true }),
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(forced.status, 200)
@@ -716,7 +747,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     onboardingPhase = 'idle'
     onboardingClockRunning = true
     const liveLocked = await post(
-      JSON.stringify({ action: 'create-team', color: '#123123' }),
+      JSON.stringify({ action: 'create-team', color: '#e63946' }),
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(liveLocked.status, 409)
@@ -860,6 +891,334 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
       }
     } finally {
       draftError = null
+    }
+  })
+})
+
+Deno.test('host-op team identity + free agents: captain or host paths, validation, error mapping (P-1523)', async (t) => {
+  await waitForEdge()
+  const CAPTAIN = '22222222-2222-2222-2222-222222222222'
+  const FREE_AGENT = '33333333-3333-3333-3333-333333333333'
+  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
+  const identity = {
+    action: 'update-team-identity', teamId: UUID, personId: CAPTAIN,
+    name: '  Rudolph  ', mascotKey: 'Reindeer', color: '#2A9D8F',
+  }
+
+  await t.step('captain path: no host code, personId is the captain, identity is normalized', async () => {
+    captured.length = 0
+    const { status, body } = await post(JSON.stringify(identity))
+    eq(status, 200)
+    eq(body.action, 'update-team-identity')
+    eq(captured.length, 1)
+    eq(captured[0].kind, 'update_team_identity')
+    deq(captured[0].body, {
+      p_team: UUID, p_captain: CAPTAIN, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#2a9d8f',
+    })
+  })
+
+  await t.step('captain path: an empty x-host-code header still takes the player path', async () => {
+    captured.length = 0
+    const { status } = await post(JSON.stringify(identity), { 'x-host-code': '' })
+    eq(status, 200)
+    deq(captured[0].body, {
+      p_team: UUID, p_captain: CAPTAIN, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#2a9d8f',
+    })
+  })
+
+  await t.step('captain path without a personId or with a wrong host code is refused before the RPC', async () => {
+    captured.length = 0
+    const { personId: _omit, ...noPerson } = identity
+    eq((await post(JSON.stringify(noPerson))).status, 400)
+    eq((await post(JSON.stringify(identity), { 'x-host-code': 'wrong-code-value-xyz' })).status, 401)
+    eq(captured.length, 0)
+  })
+
+  await t.step('identity validation: mascot, color, and name bounds are refused before the RPC', async () => {
+    captured.length = 0
+    const bad = [
+      { ...identity, mascotKey: 'Dragon' },
+      { ...identity, color: '#000000' },
+      { ...identity, color: 'red' },
+      { ...identity, name: '   ' },
+      { ...identity, name: 'x'.repeat(41) },
+      { ...identity, name: undefined },
+    ]
+    for (const payload of bad) {
+      eq((await post(JSON.stringify(payload))).status, 400)
+    }
+    eq(captured.length, 0)
+  })
+
+  await t.step('host path: a valid host code writes without a captain (p_captain null)', async () => {
+    captured.length = 0
+    const { status } = await post(JSON.stringify({ ...identity, personId: undefined }), host)
+    eq(status, 200)
+    deq(captured[0].body, {
+      p_team: UUID, p_captain: null, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#2a9d8f',
+    })
+  })
+
+  await t.step('identity RPC errors: not-captain is 403, missing team is 404', async () => {
+    teamError = { message: "Only this team's captain can change its identity", code: 'P17AU' }
+    try {
+      const denied = await post(JSON.stringify(identity))
+      eq(denied.status, 403)
+      ok(denied.body.error.includes('captain'))
+    } finally {
+      teamError = null
+    }
+    teamError = { message: 'Team not found', code: 'P0002' }
+    try {
+      eq((await post(JSON.stringify(identity))).status, 404)
+    } finally {
+      teamError = null
+    }
+  })
+
+  await t.step('captain free-agent pickup routes with the captain id and no team override', async () => {
+    captured.length = 0
+    const pickup = { action: 'pickup-free-agent', captainPersonId: CAPTAIN, personId: FREE_AGENT }
+    const { status, body } = await post(JSON.stringify(pickup))
+    eq(status, 200)
+    eq(body.action, 'pickup-free-agent')
+    eq(captured[0].kind, 'pickup_free_agent')
+    deq(captured[0].body, { p_captain: CAPTAIN, p_person: FREE_AGENT, p_team: null })
+  })
+
+  await t.step('free-agent pickup: missing captain or bad person is refused before the RPC', async () => {
+    captured.length = 0
+    eq((await post(JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT }))).status, 400)
+    eq((await post(JSON.stringify({ action: 'pickup-free-agent', captainPersonId: CAPTAIN, personId: 'nope' }))).status, 400)
+    eq((await post(JSON.stringify({ action: 'pickup-free-agent', captainPersonId: CAPTAIN, personId: FREE_AGENT }), { 'x-host-code': 'wrong-code-value-xyz' })).status, 401)
+    eq(captured.length, 0)
+  })
+
+  await t.step('host free-agent assign: explicit team or lowest-count team (p_team null)', async () => {
+    captured.length = 0
+    const explicit = await post(JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT, teamId: UUID }), host)
+    eq(explicit.status, 200)
+    deq(captured[0].body, { p_captain: null, p_person: FREE_AGENT, p_team: UUID })
+    const auto = await post(JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT }), host)
+    eq(auto.status, 200)
+    deq(captured[1].body, { p_captain: null, p_person: FREE_AGENT, p_team: null })
+    eq((await post(JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT, teamId: 'nope' }), host)).status, 400)
+  })
+
+  await t.step('pickup RPC errors: wrong phase, full, and already seated map to 409 with a code', async () => {
+    for (const message of [
+      'wrong_phase: free agents can be added once the draft is complete',
+      'full: this team has no seat for this person',
+      'already_seated: this person already has a team',
+    ]) {
+      teamError = { message, code: 'P17TC' }
+      try {
+        const { status, body } = await post(JSON.stringify({
+          action: 'pickup-free-agent', captainPersonId: CAPTAIN, personId: FREE_AGENT,
+        }))
+        eq(status, 409)
+        eq(body.code, message.split(':')[0])
+        eq(body.error, message)
+      } finally {
+        teamError = null
+      }
+    }
+    teamError = { message: 'Team name must be 1–40 characters', code: '22023' }
+    try {
+      eq((await post(JSON.stringify(identity))).status, 400)
+    } finally {
+      teamError = null
+    }
+  })
+
+  await t.step('update-team: palette colors normalize; non-palette colors and name null/blank/41 are 400', async () => {
+    teamPatchRows = [{ id: UUID }]
+    captured.length = 0
+    try {
+      const accepted = await post(
+        JSON.stringify({ action: 'update-team', teamId: UUID, patch: { color: '#E63946', name: '  Team Rudolph  ' } }),
+        host,
+      )
+      eq(accepted.status, 200)
+      deq(captured[0].body, { color: '#e63946', name: 'Team Rudolph' })
+      for (const patch of [{ color: '#123123' }, { color: '#000000' }, { name: null }, { name: '   ' }, { name: 'x'.repeat(41) }]) {
+        const refused = await post(JSON.stringify({ action: 'update-team', teamId: UUID, patch }), host)
+        eq(refused.status, 400)
+        ok(refused.body.error.includes('must be'))
+      }
+      eq(captured.length, 1)
+    } finally {
+      teamPatchRows = null
+    }
+  })
+
+  await t.step('rename-team: bounds count code points (40 emoji pass, 41 refused before the write)', async () => {
+    teamPatchRows = [{ id: UUID }]
+    captured.length = 0
+    try {
+      const forty = '😀'.repeat(40)
+      const accepted = await post(JSON.stringify({ action: 'rename-team', teamId: UUID, name: forty }), host)
+      eq(accepted.status, 200)
+      deq(captured[0].body, { name: forty })
+      eq((await post(JSON.stringify({ action: 'rename-team', teamId: UUID, name: '😀'.repeat(41) }), host)).status, 400)
+      eq((await post(JSON.stringify({ action: 'rename-team', teamId: UUID, name: 'x'.repeat(41) }), host)).status, 400)
+      eq(captured.length, 1)
+    } finally {
+      teamPatchRows = null
+    }
+  })
+
+  await t.step('create-team: palette color required; optional name bounded', async () => {
+    captured.length = 0
+    eq((await post(JSON.stringify({ action: 'create-team', color: '#123123' }), host)).status, 400)
+    eq((await post(JSON.stringify({ action: 'create-team', color: '#e63946', name: 'x'.repeat(41) }), host)).status, 400)
+    eq((await post(JSON.stringify({ action: 'create-team', color: '#E63946', name: ' Ok ' }), host)).status, 200)
+  })
+})
+
+const EXPORT_TEAM = '11111111-2222-3333-4444-555555555555'
+const EXPORT_PERSON = '22222222-3333-4444-5555-666666666666'
+const EXPORT_TASK = '33333333-4444-5555-6666-777777777777'
+const EXPORT_SUBMISSION = '44444444-5555-6666-7777-888888888888'
+const EXPORT_FINGERPRINT = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+
+let exportError: { message: string; code: string } | null = null
+let ackError: { message: string; code: string } | null = null
+let exportDocument: Record<string, unknown> = {
+  schema_version: '1',
+  fingerprint: EXPORT_FINGERPRINT,
+  exported_at: '2026-12-23T20:00:00.000000+00:00',
+  game: {
+    game_start: '2026-12-23T18:00:00.000000+00:00',
+    ended_at: '2026-12-23T19:40:00.000000+00:00',
+    soft_limit_minutes: 60,
+    hard_limit_minutes: 90,
+  },
+  teams: [{
+    id: EXPORT_TEAM, name: 'Reds', color: '#c0392b', join_code: 'RED1', captain_person_id: null,
+    created_at: '2026-12-09T10:00:00.000000+00:00', members: [{ id: EXPORT_PERSON, name: 'Ada' }],
+  }],
+  people: [{ id: EXPORT_PERSON, name: 'Ada', name_key: 'ada', team_id: EXPORT_TEAM, small_team: false,
+    created_at: '2026-12-09T10:00:00.000000+00:00' }],
+  categories: [{ id: '55555555-6666-7777-8888-999999999999', name: 'fetch', display_order: 1 }],
+  tasks: [{ id: EXPORT_TASK, title: 'Snowball', description: '', category: 'fetch', difficulty: 'easy',
+    points: 10, lat: null, lng: null, created_at: '2026-12-09T10:00:00.000000+00:00' }],
+  bonuses: [],
+  submissions: [{ id: EXPORT_SUBMISSION, task_id: EXPORT_TASK, team_id: EXPORT_TEAM, person_id: EXPORT_PERSON,
+    person_name: 'Ada', status: 'approved', created_at: '2026-12-23T18:20:00.000000+00:00', lat: null, lng: null,
+    revision: 1, task_title: 'Snowball', team_name: 'Reds', media: [] }],
+  bonus_awards: [],
+  bonus_votes: [],
+  vote_decisions: [],
+}
+
+Deno.test('host-op export-results: host-code gated, standings recomputed from the archive (P-1526)', async (t) => {
+  await waitForEdge()
+  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-x' }
+  const exportBody = JSON.stringify({ action: 'export-results' })
+  const exportCalls = () => captured.filter((c) => c.kind === 'export_game_results').length
+
+  await t.step('host code is required; players and wrong codes cannot export', async () => {
+    captured.length = 0
+    eq((await post(exportBody)).status, 401)
+    eq((await post(exportBody, { 'x-host-code': 'wrong-host-code-000', 'x-host-instance': 'inst-x' })).status, 401)
+    eq(exportCalls(), 0)
+  })
+
+  await t.step('the host gets the archive with standings recomputed from it', async () => {
+    captured.length = 0
+    const { status, body } = await post(exportBody, host)
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.action, 'export-results')
+    eq(body.results.schema_version, '1')
+    eq(body.results.submissions.length, 1)
+    eq(body.results.scoreboard.teams.length, 1)
+    eq(body.results.scoreboard.teams[0].teamId, EXPORT_TEAM)
+    eq(body.results.scoreboard.teams[0].total, 10)
+    eq(body.results.scoreboard_error, undefined)
+    eq(body.results.fingerprint, EXPORT_FINGERPRINT)
+    eq(exportCalls(), 1)
+  })
+
+  await t.step('an RPC failure is a 400 with no document', async () => {
+    exportError = { message: 'permission denied for function export_game_results', code: '42501' }
+    try {
+      const { status, body } = await post(exportBody, host)
+      eq(status, 400)
+      ok(String(body.error).includes('permission denied'))
+      ok(body.results === undefined)
+    } finally {
+      exportError = null
+    }
+  })
+
+  await t.step('a scoring failure still ships the raw archive', async () => {
+    const good = exportDocument
+    exportDocument = { ...good, game: null }
+    try {
+      const { status, body } = await post(exportBody, host)
+      eq(status, 200)
+      eq(body.results.scoreboard, null)
+      ok(String(body.results.scoreboard_error).length > 0)
+      eq(body.results.submissions.length, 1)
+    } finally {
+      exportDocument = good
+    }
+  })
+})
+
+Deno.test('host-op acknowledge-results-export: host-code gated, fingerprint-checked stamp (P-1526)', async (t) => {
+  await waitForEdge()
+  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-ack' }
+  const ackBody = (fingerprint: unknown) => JSON.stringify({ action: 'acknowledge-results-export', fingerprint })
+  const ackCalls = () => captured.filter((c) => c.kind === 'acknowledge_game_results_export')
+
+  await t.step('host code is required; malformed fingerprints never reach the RPC', async () => {
+    captured.length = 0
+    eq((await post(ackBody(EXPORT_FINGERPRINT))).status, 401)
+    eq((await post(ackBody(EXPORT_FINGERPRINT), { 'x-host-code': 'wrong-host-code-000', 'x-host-instance': 'inst-ack' })).status, 401)
+    for (const bad of [undefined, '', 'not-a-hash', EXPORT_FINGERPRINT.toUpperCase(), EXPORT_FINGERPRINT + '0']) {
+      const res = await post(ackBody(bad), host)
+      eq(res.status, 400)
+      ok(String(res.body.error).includes('md5'))
+    }
+    eq(ackCalls().length, 0)
+  })
+
+  await t.step('an acknowledged export returns the stamp and the fingerprint it stored', async () => {
+    captured.length = 0
+    const { status, body } = await post(ackBody(EXPORT_FINGERPRINT), host)
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.action, 'acknowledge-results-export')
+    eq(body.fingerprint, EXPORT_FINGERPRINT)
+    eq(body.exported_at, '2026-12-23T20:01:00.000000+00:00')
+    eq(ackCalls().length, 1)
+    deq(ackCalls()[0].body, { p_fingerprint: EXPORT_FINGERPRINT })
+  })
+
+  await t.step('a changed archive is a 409 with a machine code and stamps nothing', async () => {
+    ackError = { message: 'Results changed since the export — export again', code: 'P17XC' }
+    try {
+      const { status, body } = await post(ackBody(EXPORT_FINGERPRINT), host)
+      eq(status, 409)
+      eq(body.code, 'results_changed')
+      ok(String(body.error).includes('export again'))
+    } finally {
+      ackError = null
+    }
+  })
+
+  await t.step('other RPC failures are plain 400s', async () => {
+    ackError = { message: 'permission denied for function acknowledge_game_results_export', code: '42501' }
+    try {
+      const { status, body } = await post(ackBody(EXPORT_FINGERPRINT), host)
+      eq(status, 400)
+      eq(body.code, undefined)
+      ok(String(body.error).includes('permission denied'))
+    } finally {
+      ackError = null
     }
   })
 })

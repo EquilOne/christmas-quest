@@ -250,11 +250,119 @@ $$;
 revoke all on function public.replace_tasks(jsonb) from public, anon, authenticated;
 grant execute on function public.replace_tasks(jsonb) to service_role;
 
--- reset_game with the new flags: the payload's is_return/first_team land
--- on the seeded tasks, and the clock line clears the start marker and
--- resets max_penalty alongside the limits (seed = reset). Body tracks the
--- current definition (20261230000001_draft_picks) — trivia/draft state is
--- truncated and the teams guard stands aside for this one transaction.
+-- ---------------------------------------------------------------------------
+-- P-1526 results archive, extended (P-1527): the archived game object carries
+-- the three scoring settings and the start marker, so a dump reproduces the
+-- decay, the return penalty, and the GPS anchor. Submissions/tasks ride
+-- to_jsonb(rows), so is_return/first_team and the submission GPS are already
+-- in the archive; the recomputed scoreboard adds each task line's decayed
+-- points and each team's latePenalty.
+-- ---------------------------------------------------------------------------
+create or replace function public.results_archive()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+set timezone = 'UTC'
+as $$
+  select jsonb_build_object(
+    'schema_version', '1',
+    'game', (
+      select jsonb_build_object(
+        'game_start', gs.game_start,
+        'ended_at', gs.ended_at,
+        'soft_limit_minutes', gs.soft_limit_minutes,
+        'hard_limit_minutes', gs.hard_limit_minutes,
+        'max_penalty', gs.max_penalty,
+        'start_lat', gs.start_lat,
+        'start_lng', gs.start_lng,
+        'start_accuracy', gs.start_accuracy)
+      from public.game_state gs
+      where gs.id = 1),
+    'teams', (
+      select coalesce(jsonb_agg(
+        to_jsonb(t) || jsonb_build_object('members', (
+          select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name)
+            order by p.created_at, p.id), '[]'::jsonb)
+          from public.people p
+          where p.team_id = t.id))
+        order by t.created_at, t.id), '[]'::jsonb)
+      from public.teams t),
+    'people', (
+      select coalesce(jsonb_agg(to_jsonb(p) order by p.created_at, p.id), '[]'::jsonb)
+      from public.people p),
+    'categories', (
+      select coalesce(jsonb_agg(to_jsonb(c) order by c.display_order, c.id), '[]'::jsonb)
+      from public.categories c),
+    'tasks', (
+      select coalesce(jsonb_agg(to_jsonb(tk) order by tk.created_at, tk.id), '[]'::jsonb)
+      from public.tasks tk),
+    'bonuses', (
+      select coalesce(jsonb_agg(to_jsonb(b) order by b.name, b.id), '[]'::jsonb)
+      from public.bonuses b),
+    'submissions', (
+      select coalesce(jsonb_agg(
+        to_jsonb(s) || jsonb_build_object(
+          'task_title', tk.title,
+          'team_name', tm.name,
+          'media', (
+            select coalesce(jsonb_agg(to_jsonb(m) - 'submission_id'
+              order by m.created_at, m.id), '[]'::jsonb)
+            from public.media m
+            where m.submission_id = s.id))
+        order by s.created_at, s.id), '[]'::jsonb)
+      from public.submissions s
+        left join public.tasks tk on tk.id = s.task_id
+        left join public.teams tm on tm.id = s.team_id),
+    'bonus_awards', (
+      select coalesce(jsonb_agg(
+        to_jsonb(a) || jsonb_build_object('bonus_name', b.name, 'team_name', tm.name)
+        order by a.awarded_at, a.id), '[]'::jsonb)
+      from public.bonus_awards a
+        left join public.bonuses b on b.id = a.bonus_id
+        left join public.teams tm on tm.id = a.team_id),
+    'bonus_votes', (
+      select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at, v.id), '[]'::jsonb)
+      from public.bonus_votes v),
+    'vote_decisions', (
+      select coalesce(jsonb_agg(to_jsonb(d) order by d.closed_at, d.bonus_id, d.round), '[]'::jsonb)
+      from public.vote_decisions d),
+    'narrator_posts', (
+      select coalesce(jsonb_agg(to_jsonb(n) order by n.tick, n.id), '[]'::jsonb)
+      from public.narrator_posts n
+      where n.body <> ''),
+    'draft_state', (
+      select coalesce(jsonb_agg(to_jsonb(ds) order by ds.cycle), '[]'::jsonb)
+      from public.draft_state ds),
+    'draft_order', (
+      select coalesce(jsonb_agg(to_jsonb(dord) order by dord.cycle, dord.ordinal, dord.team_id), '[]'::jsonb)
+      from public.draft_order dord),
+    'draft_log', (
+      select coalesce(jsonb_agg(to_jsonb(dl) order by dl.cycle, dl.seq), '[]'::jsonb)
+      from public.draft_log dl),
+    'draft_pool', (
+      select coalesce(jsonb_agg(to_jsonb(dp) order by dp.cycle, dp.person_id), '[]'::jsonb)
+      from public.draft_pool dp),
+    'captain_offers', (
+      select coalesce(jsonb_agg(to_jsonb(co) order by co.cycle, co.rank, co.id), '[]'::jsonb)
+      from public.captain_offers co),
+    'trivia_questions', (
+      select coalesce(jsonb_agg(to_jsonb(q) order by q.cycle, q.ordinal, q.id), '[]'::jsonb)
+      from public.trivia_questions q),
+    'trivia_attempts', (
+      select coalesce(jsonb_agg(to_jsonb(ta) order by ta.cycle, ta.person_id, ta.id), '[]'::jsonb)
+      from public.trivia_attempts ta)
+  );
+$$;
+
+revoke all on function public.results_archive()
+  from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- reset_game, rebased on the P-1526 fingerprint guard: seed = reset also
+-- seeds the task flags and clears the marker + restores the seeded settings.
+-- ---------------------------------------------------------------------------
 create or replace function public.reset_game(p_setup jsonb, p_force boolean default false)
 returns jsonb
 language plpgsql
@@ -274,10 +382,15 @@ begin
   -- either commit before this wipe (their rows go with it) or run after it
   -- (prepare finds no person; the webhook's admission trigger rejects
   -- against the cleared clock) — never straddle it.
-  if gs.ended_at is not null and p_force is not true
-    and (gs.results_exported_at is null or gs.results_exported_at < gs.ended_at) then
-    raise exception 'Results were not exported after the game ended — export first, or call reset with force'
-      using errcode = 'P17IX';
+  if gs.ended_at is not null and p_force is not true then
+    lock table public.teams, public.people, public.categories, public.tasks, public.bonuses, public.submissions, public.media, public.bonus_awards, public.bonus_votes, public.vote_decisions, public.narrator_posts, public.draft_state, public.draft_order, public.draft_log, public.draft_pool, public.captain_offers, public.trivia_attempts, public.trivia_questions in share row exclusive mode;
+    if gs.results_exported_at is null or gs.results_exported_at < gs.ended_at then
+      raise exception 'Results were not exported after the game ended — export first, or call reset with force'
+        using errcode = 'P17IX';
+    elsif gs.results_fingerprint is distinct from md5(public.results_archive()::text) then
+      raise exception 'Results changed after the last export — export again, or call reset with force'
+        using errcode = 'P17IX';
+    end if;
   end if;
 
   -- The full reseed is the sanctioned way to change teams during a live
@@ -288,6 +401,8 @@ begin
   -- FK-safe wipe (same shape as section (a)): an explicit null of the
   -- captains clears the only people back-reference, and the ordered DELETEs
   -- let bug_reports survive (task_id/team_id land on SET NULL).
+  -- player_pairs is deliberately absent: P-1518's 20261229000001 drops the
+  -- table, so a truncate here would break the fresh-DB chain.
   truncate public.draft_state, public.vote_decisions, public.bonus_awards, public.bonus_votes,
     public.media, public.submissions, public.evidence_intents,
     public.narrator_posts,
@@ -363,7 +478,8 @@ begin
     start_lat = null,
     start_lng = null,
     start_accuracy = null,
-    results_exported_at = null
+    results_exported_at = null,
+    results_fingerprint = null
   where id = 1;
 
   return jsonb_build_object(
@@ -374,8 +490,10 @@ begin
 end;
 $$;
 
--- host_clock_reset clears the start marker with the clock: a fresh game
--- must never validate a return against the previous game's wall.
+-- ---------------------------------------------------------------------------
+-- host_clock_reset, rebased on the P-1526 guard: clearing the clock clears
+-- the start marker too (a fresh game never validates against the old wall).
+-- ---------------------------------------------------------------------------
 create or replace function public.host_clock_reset(p_wipe boolean, p_force boolean)
 returns void
 language plpgsql
@@ -385,14 +503,22 @@ as $$
 declare
   gs public.game_state;
 begin
+  -- FOR UPDATE = the exclusive side of the reset/prepare handshake (see
+  -- prepare_evidence): in-flight prepares and uploads commit first (their
+  -- rows are wiped below) or run after (no person / admission rejects).
   select * into strict gs from public.game_state where id = 1 for update;
   if gs.game_start is null then
     raise exception 'No game to reset — the clock is already cleared';
   end if;
-  if gs.ended_at is not null and p_force is not true
-    and (gs.results_exported_at is null or gs.results_exported_at < gs.ended_at) then
-    raise exception 'Results were not exported after the game ended — export first, or reset with force'
-      using errcode = 'P17IX';
+  if gs.ended_at is not null and p_force is not true then
+    lock table public.teams, public.people, public.categories, public.tasks, public.bonuses, public.submissions, public.media, public.bonus_awards, public.bonus_votes, public.vote_decisions, public.narrator_posts, public.draft_state, public.draft_order, public.draft_log, public.draft_pool, public.captain_offers, public.trivia_attempts, public.trivia_questions in share row exclusive mode;
+    if gs.results_exported_at is null or gs.results_exported_at < gs.ended_at then
+      raise exception 'Results were not exported after the game ended — export first, or reset with force'
+        using errcode = 'P17IX';
+    elsif gs.results_fingerprint is distinct from md5(public.results_archive()::text) then
+      raise exception 'Results changed after the last export — export again, or reset with force'
+        using errcode = 'P17IX';
+    end if;
   end if;
   update public.game_state set game_start = null, ended_at = null,
     start_lat = null, start_lng = null, start_accuracy = null where id = 1;

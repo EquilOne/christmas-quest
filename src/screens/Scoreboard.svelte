@@ -29,6 +29,8 @@
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
   import type { Supabase } from '../lib/supabase'
+  import { mascotLoader } from '../lib/mascots'
+  import { TEAM_MASCOTS, isTeamMascot, type TeamMascot } from '../../supabase/functions/_shared/team-identity.ts'
 
   // Props contract for integration (App.svelte routing is owned by another lane):
   //   <Scoreboard supabase={supabase} />
@@ -113,6 +115,7 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bonuses' }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'people' }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'teams' }, scheduleRefresh)
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') scheduleRefresh()
       })
@@ -182,26 +185,17 @@
     return `${Math.floor(m)} min (decayed)`
   }
 
-  // Champion profile mascot: deterministic per team from the existing icon
-  // set (src/lib/icons is user-owned — referenced, not modified). Loaded
-  // through import.meta.glob so the webp-backed icons stay out of the entry
-  // bundle; exactly one icon is fetched, when a champion is on screen.
-  const MASCOT_KEYS = [
-    'Santa',
-    'Reindeer',
-    'Snowman',
-    'Elf',
-    'Penguin',
-    'PolarBear',
-    'Gingerbread',
-    'Nutcracker',
-  ] as const
+  // Champion profile mascot: the team's chosen mascot, else deterministic per team from the icon set.
+  // Icons load lazily through lib/mascots.ts so the webp-backed icons stay out of the entry bundle.
+  const MASCOT_KEYS = TEAM_MASCOTS
 
-  const mascotLoaders = import.meta.glob<{ default: Component }>(
-    '../lib/icons/{Santa,Reindeer,Snowman,Elf,Penguin,PolarBear,Gingerbread,Nutcracker}{Dark,Light}Icon.svelte',
+  const mascotByTeam = $derived(
+    new Map(teams.flatMap((t) => (isTeamMascot(t.mascot_key) ? [[t.id, t.mascot_key] as const] : []))),
   )
 
-  function mascotKey(teamId: string): (typeof MASCOT_KEYS)[number] {
+  function mascotKey(teamId: string): TeamMascot {
+    const chosen = mascotByTeam.get(teamId)
+    if (chosen) return chosen
     let h = 0
     for (let i = 0; i < teamId.length; i++) h = (Math.imul(h, 31) + teamId.charCodeAt(i)) | 0
     return MASCOT_KEYS[Math.abs(h) % MASCOT_KEYS.length]
@@ -246,7 +240,7 @@
       MascotIcon = null
       shownMascotKey = null
     }
-    const load = mascotLoaders[`../lib/icons/${name}.svelte`]
+    const load = mascotLoader(mascotKey(teamId), darkScheme.current)
     if (!load) {
       MascotIcon = null
       shownMascotKey = null

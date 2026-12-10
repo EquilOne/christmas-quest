@@ -248,7 +248,9 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
   const evalAt = input.now ?? Date.now()
   for (const sc of scores.values()) {
     const atReturn = returnAt.get(sc.teamId)
-    if (input.gameStart == null) {
+    // No return task configured = nothing can stop the clock, so there is no
+    // penalty to apply (a game without the mechanic must not lose points).
+    if (input.gameStart == null || returnTaskIds.size === 0) {
       sc.latePenalty = 0
     } else if (atReturn != null) {
       sc.latePenalty = teamLatePenalty(

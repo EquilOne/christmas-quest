@@ -2,7 +2,7 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2'
 
 export const REPORT_BODY_LIMIT = 32 * 1024
 export const HOST_BODY_LIMIT = 1024 * 1024
-const SCREENS = ['join', 'team_load', 'tasks', 'task_detail', 'feed', 'map', 'scoreboard']
+const SCREENS = ['join', 'team_load', 'tasks', 'task_detail', 'feed', 'map', 'scoreboard', 'team']
 const STATUSES = ['new', 'resolved', 'dismissed']
 const SUBMIT_KEYS = new Set(['action', 'id', 'description', 'screen', 'taskId', 'teamId', 'reporterName', 'buildId'])
 const BUILD_ID = /^[A-Za-z0-9._-]{1,64}$/

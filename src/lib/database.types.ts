@@ -148,6 +148,7 @@ export type Database = {
           id: number;
           max_penalty: number;
           results_exported_at: string | null;
+          results_fingerprint: string | null;
           soft_limit_minutes: number;
           start_accuracy: number | null;
           start_lat: number | null;
@@ -161,6 +162,7 @@ export type Database = {
           id?: number;
           max_penalty?: number;
           results_exported_at?: string | null;
+          results_fingerprint?: string | null;
           soft_limit_minutes?: number;
           start_accuracy?: number | null;
           start_lat?: number | null;
@@ -173,6 +175,7 @@ export type Database = {
           id?: number;
           max_penalty?: number;
           results_exported_at?: string | null;
+          results_fingerprint?: string | null;
           soft_limit_minutes?: number;
           start_accuracy?: number | null;
           start_lat?: number | null;
@@ -583,6 +586,7 @@ export type Database = {
           created_at: string;
           id: string;
           join_code: string;
+          mascot_key: string | null;
           name: string | null;
         };
         ComputedFields: never;
@@ -592,6 +596,7 @@ export type Database = {
           created_at?: string;
           id?: string;
           join_code: string;
+          mascot_key?: string | null;
           name?: string | null;
         };
         Update: {
@@ -600,6 +605,7 @@ export type Database = {
           created_at?: string;
           id?: string;
           join_code?: string;
+          mascot_key?: string | null;
           name?: string | null;
         };
         Relationships: [
@@ -1060,6 +1066,18 @@ export type Database = {
       };
       draft_auto_pick: {
         Args: { p_turn_seq: number };
+        Returns: Json;
+      };
+      export_game_results: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      acknowledge_game_results_export: {
+        Args: { p_fingerprint: string };
+        Returns: Json;
+      };
+      results_archive: {
+        Args: Record<string, never>;
         Returns: Json;
       };
     };

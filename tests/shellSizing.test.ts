@@ -51,7 +51,7 @@ test('map surface has a dvh-capped rem floor and the empty state is outside it',
   const mapRules = [...map.matchAll(/(^|\n)\s*\.map-wrap \{([^}]*)\}/g)]
   assert.equal(mapRules.length, 1)
   assert.match(mapRules[0][2], /min-height: min\(12rem, 50dvh\);/)
-  assert.match(map, /<div class="map-wrap">\s*<div class="map-canvas" [^>]*><\/div>\s*<\/div>/)
+  assert.match(map, /<div class="map-wrap">\s*<div class="map-canvas" [^>]*><\/div>/)
   assert.match(map, /<p class="map-note muted" role="status">No check-ins yet/)
 })
 
@@ -71,7 +71,7 @@ test('shell views and standalone host setup have one main and one banner', async
     /\{:else if hostSetup\}\s*<header class="setup-bar">\s*<button class="btn btn-secondary"[\s\S]*?<\/header>\s*<main class="screen-body">\s*<Scoreboard supabase=\{supabase!\} setup \/>\s*<\/main>\s*<div class="report-footer">\{@render reportButton\('scoreboard'\)\}<\/div>\s*\{:else if !joined\}/,
   )
   const wrappers = [...app.matchAll(/<(section|main|div)\s+class="screen-body/g)]
-  assert.equal(wrappers.length, 5)
+  assert.equal(wrappers.length, 6)
   assert.ok(wrappers.every(([, el]) => el === 'main'), 'every screen body must be the shell <main>')
   assert.equal([...app.matchAll(/<section\s+class="screen-body/g)].length, 0)
   // The shell main hosts the screens' own content shells, which are <div>s
@@ -143,7 +143,8 @@ test('scoreboard shows the champion profile without expansion', () => {
   // failed import is caught: the stale icon is dropped, then retried on a
   // bounded timer and on connectivity recovery; a theme change re-imports
   // the other pair's key instead of keeping a stale icon.
-  assert.match(scoreboard, /import\.meta\.glob/)
+  assert.match(scoreboard, /import \{ mascotLoader \} from '\.\.\/lib\/mascots'/)
+  assert.doesNotMatch(scoreboard, /import\.meta\.glob/)
   assert.match(scoreboard, /mascotKey\(teamId\)/)
   for (const mascot of ['Santa', 'Reindeer', 'Snowman', 'Elf', 'Penguin', 'PolarBear', 'Gingerbread', 'Nutcracker']) {
     assert.doesNotMatch(scoreboard, new RegExp(`import ${mascot}(Dark|Light)Icon`))

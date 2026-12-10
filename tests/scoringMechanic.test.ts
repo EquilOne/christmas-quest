@@ -162,7 +162,8 @@ test('scoreboard: decayed submission value is what lands in the score', () => {
 })
 
 test('scoreboard: a team that has not returned accrues the penalty live', () => {
-  const scores = scoresFor([task('t1', 50)], [submission('s1', 't1', 'a', 70)], {
+  const tasks = [task('t1', 50), task('ret', 10, { is_return: true })]
+  const scores = scoresFor(tasks, [submission('s1', 't1', 'a', 70)], {
     now: START + 75 * MIN,
   })
   const a = scores.find((s) => s.teamId === 'a')!
@@ -192,7 +193,8 @@ test('scoreboard: a flagged return does not stop the penalty (approved only)', (
 })
 
 test('scoreboard: the penalty freezes at ended_at', () => {
-  const scores = scoresFor([task('t1', 10)], [], {
+  const tasks = [task('t1', 10), task('ret', 10, { is_return: true })]
+  const scores = scoresFor(tasks, [], {
     now: START + 300 * MIN,
     endedAt: START + 90 * MIN,
   })
@@ -213,6 +215,14 @@ test('scoreboard: first-mover goes to the first APPROVED submission only', () =>
   assert.equal(a.bonusLines.filter((l) => l.source === 'first_mover').length, 0)
   assert.equal(b.bonusLines.filter((l) => l.source === 'first_mover').length, 1)
   assert.equal(b.bonusLines.find((l) => l.source === 'first_mover')!.points, 10)
+})
+
+test('scoreboard: no return task means no penalty', () => {
+  const scores = scoresFor([task('t1', 50)], [submission('s1', 't1', 'a', 70)], {
+    now: START + 120 * MIN,
+  })
+  const a = scores.find((s) => s.teamId === 'a')!
+  assert.equal(a.latePenalty, 0)
 })
 
 test('scoreboard: no first-mover award when the toggle is off', () => {

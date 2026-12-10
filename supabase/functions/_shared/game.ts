@@ -50,7 +50,7 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
       .select('game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty, start_lat, start_lng, start_accuracy')
       .limit(1)
       .maybeSingle()
-    if (error) return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, startMarker: null, status: 'error' }
+    if (error || !data) return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, startMarker: null, status: 'error' }
     const start = data.game_start ? preciseTimestamp(data.game_start) : NaN
     const end = data.ended_at ? preciseTimestamp(data.ended_at) : NaN
     const soft = Number(data?.soft_limit_minutes)
