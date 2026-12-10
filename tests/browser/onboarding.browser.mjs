@@ -1,24 +1,11 @@
-// Browser regression for the P-1520 onboarding UI (trivia, captain offers,
-// host selection controls), following tests/browser/welcome-pool.browser.mjs:
-// fixture build + mocked Supabase REST/RPC/functions/realtime. Checks what
-// the static suite cannot:
-//   - trivia flow: 8 questions one per screen with progress, tap targets
-//     ≥44px, answers submitted ALL AT ONCE (one submit payload with 8 keys),
-//     then the waiting screen; resume-safe boot (submitted attempt → waiting
-//     without fetching questions); keyboard play (Tab + Enter advances).
-//   - captain offer: countdown from server expires_at, Accept →
-//     respond-captain-offer accept:true → seated via a live people UPDATE,
-//     Pass → accept:false, expired window (backdated expires_at) → expired
-//     card with no Accept.
-//   - onboarding routing: draft phase shows the waiting card, complete shows
-//     the pool card.
-//   - host controls: unlock → Trivia & captains section — open trivia
-//     (start-trivia), close + offers (close-trivia), skip (expire-captain-
-//     offers), restart (restart-captains, confirmed), team-count override
-//     (set-team-count), small-team flag (people PATCH), pool overview;
-//     layout at 320/393 @200% text, light/dark, no horizontal overflow.
+// Browser regression for the P-1520 onboarding UI: trivia, captain offers,
+// onboarding routing, and the host trivia and captain controls. Fixture build
+// plus mocked Supabase REST/RPC/functions/realtime (no live backend). Every
+// scenario runs at 320, 360, and 393 CSS px with 32px root text (200%),
+// alternating light and dark; keyboard-only trivia runs too. Layout checks
+// compare documentElement.scrollWidth with clientWidth.
 //
-// Fixture build (env intercepted by the harness; Vite base is './'):
+// Fixture build (the harness intercepts Supabase; Vite base is './'):
 //   VITE_SUPABASE_URL=http://127.0.0.1:46150 \
 //   VITE_SUPABASE_PUBLISHABLE_KEY=fixture-anon-key \
 //   pnpm build
@@ -27,16 +14,14 @@
 //   node tests/browser/onboarding.browser.mjs --browser chromium|firefox
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, globSync } from 'node:fs'
 import { extname, join, resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import os from 'node:os'
 
 const repoRoot = (() => {
   let dir = dirname(fileURLToPath(import.meta.url))
-  while (dir !== dirname(dir) && !existsSync(join(dir, 'package.json'))) {
-    dir = dirname(dir)
-  }
+  while (dir !== dirname(dir) && !existsSync(join(dir, 'package.json'))) dir = dirname(dir)
   if (!existsSync(join(dir, 'package.json'))) throw new Error('repo root not found')
   return dir
 })()
@@ -50,26 +35,21 @@ if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) 
 
 const distDir = join(repoRoot, 'dist')
 if (!existsSync(join(distDir, 'index.html'))) {
-  console.error('dist/index.html missing — fixture-env pnpm build first (see file header)')
+  console.error('dist/index.html missing: run the fixture-env pnpm build first (see file header)')
   process.exit(1)
 }
 
 async function loadPlaywright() {
-  if (process.env.PLAYWRIGHT_PATH) {
-    return import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href)
-  }
+  if (process.env.PLAYWRIGHT_PATH) return import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href)
   try {
     return await import('playwright')
   } catch {}
-  const candidates = (await import('node:fs')).globSync
-    ? (await import('node:fs')).globSync(join(os.homedir(), '.npm/_npx/*/node_modules/playwright/index.mjs'))
-    : []
-  for (const p of candidates) {
+  for (const p of globSync(join(os.homedir(), '.npm/_npx/*/node_modules/playwright/index.mjs'))) {
     try {
       return await import(pathToFileURL(p).href)
     } catch {}
   }
-  throw new Error('playwright module not found — see the loader in restyle.browser.mjs')
+  throw new Error('playwright module not found')
 }
 
 const { chromium, firefox } = await loadPlaywright()
@@ -100,14 +80,15 @@ const server = createServer(async (req, res) => {
   }
 })
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
-process.on('SIGTERM', () => server.close())
 const origin = `http://127.0.0.1:${server.address().port}`
 const appUrl = `${origin}${APP_PATH}`
-const SUPABASE_ORIGIN = 'http://127.0.0.1:46150' // baked into the fixture build
+const SUPABASE_ORIGIN = 'http://127.0.0.1:46150'
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 function check(name, value) {
   if (!value) throw new Error(name)
 }
+const sameIds = (a, b) => a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|')
 
 const TEAM = {
   id: '11111111-4321-4321-4321-432143214321',
@@ -118,41 +99,178 @@ const TEAM = {
   created_at: '2026-12-01T00:00:00Z',
 }
 const CHASE_ID = '99999999-4321-4321-4321-432143214321'
+const PAT_ID = '99999999-4321-4321-4321-432143214322'
+const LONG_ID = '99999999-4321-4321-4321-432143214323'
+const OFFER_ROW_ID = '33333333-3333-3333-3333-333333333331'
 const HOST_CODE = 'fixture-host-code-123'
-
 const QUESTIONS = Array.from({ length: 8 }, (_, i) => ({
   id: `22222222-2222-4222-8222-2222222222${String(i + 1).padStart(2, '0')}`,
   ordinal: i + 1,
   prompt: `Fixture question ${i + 1}?`,
   options: ['Red', 'Green', 'Blue'],
 }))
+const QUESTION_IDS = QUESTIONS.map((q) => q.id)
 
-// Mutable script state, reset per scenario.
+// Mutable mock state, reset before every run.
 let peopleRows = new Map()
-let ob = { phase: 'none', attempt: null, offer: null }
-let capturedOps = [] // { kind, body } from host-op actions + REST writes
-let respondResult = { status: 'accepted', teamId: TEAM.id }
-let smallTeamRows = new Map() // person id → boolean flag the PATCH wrote
+let ob = blankOnboarding()
+let teamCaptain = null
+let capturedOps = []
+let faults = blankFaults()
 
-function makePerson(id, name, extra = {}) {
+function blankOnboarding() {
+  return { cycle: 1, phase: 'none', attempt: null, offer: null, candidatesExhausted: false, clockRunning: false }
+}
+function blankFaults() {
   return {
-    id, name, name_key: name.toLowerCase(), team_id: null, small_team: false,
-    created_at: '2026-12-09T00:00:00Z', ...extra,
+    state: 0,
+    fetch: null,
+    submit: 0,
+    submitDelayMs: 0,
+    submitConflict: null,
+    respond: 0,
+    respondDelayMs: 0,
+    respondResult: null,
+    skip: false,
+    teamCount: 'ok',
+    smallTeamReject: null,
+  }
+}
+function resetMockState() {
+  peopleRows = new Map()
+  ob = blankOnboarding()
+  teamCaptain = null
+  capturedOps = []
+  faults = blankFaults()
+}
+const captured = (kind) => capturedOps.filter((c) => c.kind === kind)
+const mkPerson = (id, name, extra = {}) => ({
+  id,
+  name,
+  name_key: name.toLowerCase(),
+  team_id: null,
+  small_team: false,
+  created_at: '2026-12-09T00:00:00Z',
+  ...extra,
+})
+const eqParam = (url, key) => {
+  const v = url.searchParams.get(key)
+  return v?.startsWith('eq.') ? v.slice(3) : null
+}
+function setOfferPending(expiresInMs) {
+  const now = Date.now()
+  ob = {
+    ...ob,
+    phase: 'offers',
+    attempt: {
+      startedAt: new Date(now - 120000).toISOString(),
+      submittedAt: new Date(now - 60000).toISOString(),
+      rank: 2,
+    },
+    offer: {
+      status: 'pending',
+      teamId: null,
+      offeredAt: new Date(now - 5000).toISOString(),
+      expiresAt: new Date(now + expiresInMs).toISOString(),
+    },
   }
 }
 
-function resetMockState() {
-  peopleRows = new Map()
-  ob = { phase: 'none', attempt: null, offer: null }
-  capturedOps = []
-  respondResult = { status: 'accepted', teamId: TEAM.id }
-  smallTeamRows = new Map()
+// Host-op edge function: mirrors the response shapes the app consumes.
+async function hostOp(body, fulfill) {
+  capturedOps.push({ kind: body.action, body })
+  const pause = (ms) => (ms ? sleep(ms) : Promise.resolve())
+  switch (body.action) {
+    case 'join-person': {
+      const row = peopleRows.get(CHASE_ID) ?? mkPerson(CHASE_ID, 'Chase K.')
+      peopleRows.set(CHASE_ID, row)
+      return fulfill({ ok: true, action: body.action, personId: row.id, name: row.name, teamId: row.team_id, created: true })
+    }
+    case 'ping':
+      return fulfill({ ok: true, action: body.action })
+    case 'trivia-questions': {
+      if (faults.fetch) {
+        const message = faults.fetch
+        faults.fetch = null
+        return fulfill({ ok: false, error: message }, 409)
+      }
+      if (ob.attempt?.submittedAt) {
+        return fulfill({ ok: false, error: 'Trivia already submitted — one attempt per person' }, 409)
+      }
+      if (ob.phase === 'idle' && !ob.attempt) {
+        ob = { ...ob, attempt: { startedAt: new Date().toISOString(), submittedAt: null } }
+      }
+      return fulfill({ ok: true, action: body.action, personId: body.personId, cycle: ob.cycle, questions: QUESTIONS })
+    }
+    case 'submit-trivia': {
+      await pause(faults.submitDelayMs)
+      if (faults.submit > 0) {
+        faults.submit -= 1
+        return fulfill({ ok: false, error: 'Network hiccup' }, 500)
+      }
+      if (faults.submitConflict) {
+        const message = faults.submitConflict
+        faults.submitConflict = null
+        return fulfill({ ok: false, error: message }, 409)
+      }
+      const submittedAt = new Date().toISOString()
+      ob = { ...ob, attempt: { startedAt: ob.attempt?.startedAt ?? submittedAt, submittedAt } }
+      return fulfill({ ok: true, action: body.action, personId: body.personId, status: 'submitted', submittedAt })
+    }
+    case 'respond-captain-offer': {
+      await pause(faults.respondDelayMs)
+      if (faults.respond > 0) {
+        faults.respond -= 1
+        return fulfill({ ok: false, error: 'Network hiccup' }, 500)
+      }
+      const result = faults.respondResult ?? { status: 'accepted', teamId: TEAM.id }
+      if (result.status === 'accepted') ob = { ...ob, offer: { ...ob.offer, status: 'accepted', teamId: TEAM.id } }
+      if (result.status === 'passed' || result.status === 'expired') ob = { ...ob, offer: null }
+      return fulfill({ ok: true, action: body.action, personId: body.personId, ...result })
+    }
+    case 'skip-current-offer': {
+      if (faults.skip || ob.offer?.status !== 'pending') {
+        faults.skip = false
+        return fulfill({ ok: false, error: 'No pending offer for this player' }, 409)
+      }
+      ob = { ...ob, offer: null }
+      return fulfill({ ok: true, action: body.action, expired: 1, offered: 0, pending: 0, captainless: 3, phase: ob.phase, candidatesExhausted: false })
+    }
+    case 'start-trivia':
+      ob = { ...ob, phase: 'idle', attempt: null, offer: null }
+      return fulfill({ ok: true, action: body.action, status: 'created', cycle: 1, phase: 'idle', teamCount: 4 })
+    case 'close-trivia':
+      ob = { ...ob, phase: 'offers' }
+      return fulfill({ ok: true, action: body.action, cycle: 1, ranked: 6, phase: 'offers' })
+    case 'restart-captains':
+      ob = { ...ob, phase: 'idle', attempt: null, offer: null }
+      return fulfill({ ok: true, action: body.action, status: 'restarted', cycle: 1, phase: 'idle', teamCount: 4 })
+    case 'set-team-count': {
+      if (faults.teamCount === 'locked' && !body.force) {
+        return fulfill({ ok: false, error: 'Teams are locked while captain offers, the draft, or a live game are running', code: 'team_count_locked' }, 409)
+      }
+      if (faults.teamCount === 'artifact') {
+        return fulfill({ ok: false, error: "Can't shrink to 2 teams — Fixture Team has submissions — they must be preserved for scoring" }, 409)
+      }
+      if (body.force) faults.teamCount = 'ok'
+      return fulfill({ ok: true, action: body.action, added: 1, removed: 0, joinCodes: ['NEWA'], removedCodes: [] })
+    }
+    case 'set-small-team': {
+      if (faults.smallTeamReject) {
+        const message = faults.smallTeamReject
+        faults.smallTeamReject = null
+        return fulfill({ ok: false, error: message }, 409)
+      }
+      const row = peopleRows.get(body.personId)
+      if (row) row.small_team = body.small === true
+      return fulfill({ ok: true, action: body.action, personId: body.personId, smallTeam: body.small === true })
+    }
+    default:
+      return fulfill({ ok: false, error: `Unknown action: ${body.action}` })
+  }
 }
 
-const captured = (kind) => capturedOps.filter((c) => c.kind === kind)
-const capturedOnce = (kind) => captured(kind).length === 1
-
-async function openFixture(browserType, browser, width, rootFont, colorScheme) {
+async function openFixture(browserType, browser, width, colorScheme) {
   const context = await browser.newContext({
     viewport: { width, height: 900 },
     isMobile: browserType === 'chromium',
@@ -172,109 +290,44 @@ async function openFixture(browserType, browser, width, rootFont, colorScheme) {
       'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
     }
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: h })
-    const method = req.method()
     const fulfill = (body, status = 200) =>
       route.fulfill({ status, headers: h, contentType: 'application/json', body: JSON.stringify(body) })
-
-    if (u.pathname === '/functions/v1/host-op') {
-      const body = req.postDataJSON() ?? {}
-      const capture = (kind, payload) => capturedOps.push({ kind, body: payload ?? body })
-      if (body.action === 'join-person') {
-        let row = peopleRows.get(CHASE_ID) ?? makePerson(CHASE_ID, 'Chase K.')
-        peopleRows.set(CHASE_ID, row)
-        return fulfill({ ok: true, action: 'join-person', personId: row.id, name: row.name, teamId: row.team_id, created: true })
-      }
-      if (body.action === 'ping') return fulfill({ ok: true, action: 'ping' })
-      if (body.action === 'start-trivia') {
-        capture('start-trivia')
-        ob = { ...ob, phase: 'idle' }
-        return fulfill({ ok: true, action: 'start-trivia', status: 'created', cycle: 1, phase: 'idle', teamCount: 4 })
-      }
-      if (body.action === 'close-trivia') {
-        capture('close-trivia')
-        ob = { ...ob, phase: 'offers' }
-        return fulfill({ ok: true, action: 'close-trivia', cycle: 1, ranked: 6, phase: 'offers' })
-      }
-      if (body.action === 'expire-captain-offers') {
-        capture('expire-captain-offers')
-        return fulfill({ ok: true, action: 'expire-captain-offers', expired: 1, offered: 1, pending: 1, captainless: 3, phase: 'offers', candidatesExhausted: false })
-      }
-      if (body.action === 'restart-captains') {
-        capture('restart-captains')
-        ob = { ...ob, phase: 'idle', attempt: null, offer: null }
-        return fulfill({ ok: true, action: 'restart-captains', status: 'restarted', cycle: 1, phase: 'idle', teamCount: 4 })
-      }
-      if (body.action === 'set-team-count') {
-        capture('set-team-count')
-        return fulfill({ ok: true, action: 'set-team-count', added: 1, removed: 0, joinCodes: ['NEWA'], removedCodes: [] })
-      }
-      if (body.action === 'set-small-team') {
-        capture('set-small-team')
-        // The real action performs this people PATCH service-side.
-        capturedOps.push({ kind: 'people.update', body: { small_team: body.small === true } })
-        smallTeamRows.set(String(body.personId ?? ''), body.small === true)
-        return fulfill({ ok: true, action: 'set-small-team', personId: body.personId, smallTeam: body.small === true })
-      }
-      if (body.action === 'trivia-questions') {
-        capture('trivia-questions')
-        return fulfill({ ok: true, action: 'trivia-questions', personId: CHASE_ID, cycle: 1, questions: QUESTIONS })
-      }
-      if (body.action === 'submit-trivia') {
-        capture('submit-trivia')
-        return fulfill({ ok: true, action: 'submit-trivia', personId: CHASE_ID, status: 'submitted', submittedAt: new Date().toISOString() })
-      }
-      if (body.action === 'respond-captain-offer') {
-        capture('respond-captain-offer')
-        return fulfill({ ok: true, action: 'respond-captain-offer', personId: CHASE_ID, ...respondResult })
-      }
-      return fulfill({ ok: false, error: `Unknown action: ${body.action}` }, 200)
-    }
-
+    if (u.pathname === '/functions/v1/host-op') return hostOp(req.postDataJSON() ?? {}, fulfill)
     if (u.pathname === '/rest/v1/rpc/get_onboarding_state') {
+      if (faults.state > 0) {
+        faults.state -= 1
+        return fulfill({ message: 'mock state down', code: 'P0001' }, 500)
+      }
       return fulfill({
-        cycle: 1, phase: ob.phase, version: 1, teamCount: 4, currentPickIndex: 0,
-        serverTime: new Date().toISOString(), clockRunning: false,
-        attempt: ob.attempt, offer: ob.offer, candidatesExhausted: false,
+        cycle: ob.cycle,
+        phase: ob.phase,
+        version: 1,
+        teamCount: 4,
+        currentPickIndex: 0,
+        serverTime: new Date().toISOString(),
+        clockRunning: ob.clockRunning,
+        attempt: ob.attempt,
+        offer: ob.offer,
+        candidatesExhausted: ob.candidatesExhausted,
       })
     }
-    if (u.pathname === '/rest/v1/rpc/get_trivia_questions') {
-      capture('get_trivia_questions')
-      return fulfill({ cycle: 1, questions: QUESTIONS })
-    }
-
     if (u.pathname === '/rest/v1/people') {
-      if (method === 'PATCH') {
-        const patch = req.postDataJSON() ?? {}
-        capturedOps.push({ kind: 'people.update', body: patch })
-        const pid = u.searchParams.get('id')?.startsWith('eq.') ? u.searchParams.get('id').slice(3) : null
-        smallTeamRows.set(pid ?? '', patch.small_team === true)
-        return fulfill([{ id: pid, small_team: patch.small_team === true }])
-      }
-      const pid = u.searchParams.get('id')?.startsWith('eq.') ? u.searchParams.get('id').slice(3) : null
-      if (pid) {
-        let row = peopleRows.get(pid)
-        if (row && smallTeamRows.has(pid)) row = { ...row, small_team: smallTeamRows.get(pid) }
-        return fulfill(row ?? null)
-      }
-      // pagedAll keys past the cursor: an `or=` request is page 2 → empty.
+      const pid = eqParam(u, 'id')
+      if (pid) return fulfill(peopleRows.get(pid) ?? null)
       if (u.searchParams.has('or')) return fulfill([])
-      const all = Array.from(peopleRows.values()).map(
-        (row) => smallTeamRows.has(row.id) ? { ...row, small_team: smallTeamRows.get(row.id) } : row,
-      )
-      return fulfill(all)
+      return fulfill([...peopleRows.values()])
     }
-
     if (u.pathname === '/rest/v1/captain_offers') {
       return fulfill(
-        ob.offer
-          ? [{ id: '33333333-3333-3333-3333-333333333331', person_id: CHASE_ID, rank: 2, status: 'pending', team_id: null, expires_at: ob.offer.expires_at }]
+        ob.offer?.status === 'pending'
+          ? [{ id: OFFER_ROW_ID, person_id: CHASE_ID, rank: 2, status: 'pending', team_id: null, expires_at: ob.offer.expiresAt }]
           : [],
       )
     }
     if (u.pathname === '/rest/v1/teams') {
-      // Keyset cursor (or=) is page 2 of pagedAll → exhausted.
       if (u.searchParams.has('or')) return fulfill([])
-      return fulfill(u.searchParams.get('id')?.startsWith('eq.') ? TEAM : [TEAM])
+      const team = { ...TEAM, captain_person_id: teamCaptain }
+      return fulfill(eqParam(u, 'id') ? team : [team])
     }
     if (u.pathname === '/rest/v1/game_state') {
       return fulfill([{ id: 1, game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }])
@@ -293,9 +346,6 @@ async function openFixture(browserType, browser, width, rootFont, colorScheme) {
         const reply = { status: 'ok', response: { status: 'ok', postgres_changes: bindings } }
         ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, tpc, 'phx_reply', reply] : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
         return
-      }
-      if (event === 'phx_leave') {
-        // Leave frames are only used for debugging the harness itself.
       }
       if (Array.isArray(m) || m.event) {
         const reply = { status: 'ok', response: {} }
@@ -317,8 +367,8 @@ async function openFixture(browserType, browser, width, rootFont, colorScheme) {
   })
   const page = await context.newPage()
   await page.addInitScript(({ font }) => {
-    // Clear the session only on the FIRST navigation of this context — the
-    // reload scenarios exist precisely to prove the stored session survives.
+    // The session is cleared only on the first navigation of a context; the
+    // reload scenarios depend on the stored session surviving.
     if (!sessionStorage.getItem('csh-onboarding-boot')) {
       sessionStorage.setItem('csh-onboarding-boot', '1')
       localStorage.removeItem('csh-session')
@@ -326,100 +376,486 @@ async function openFixture(browserType, browser, width, rootFont, colorScheme) {
     document.addEventListener('DOMContentLoaded', () => {
       document.documentElement.style.fontSize = `${font}px`
     })
-  }, { font: rootFont })
+  }, { font: 32 })
   await page.goto(appUrl)
   return { context, page, getDeliver: () => deliver }
 }
 
-const targetOk = (page, sel) =>
-  page.$eval(sel, (el) => {
-    const r = el.getBoundingClientRect()
-    return r.height >= 44 && r.width >= 44
+async function open(env) {
+  const opened = await openFixture(env.type, env.browser, env.width, env.theme)
+  opened.page.on('dialog', (d) => {
+    env.dialogs += 1
+    void d.accept()
   })
-
-const noOverflow = (page) =>
-  page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
-
-async function layoutChecks(page, tag) {
-  const m = await page.evaluate(() => ({
-    root: parseFloat(getComputedStyle(document.documentElement).fontSize),
-    scroll: document.documentElement.scrollWidth,
-    inner: window.innerWidth,
-  }))
-  check(`${tag}: root font is 32px (200% on 16px)`, Math.abs(m.root - 32) < 0.5)
-  check(`${tag}: no horizontal overflow (${m.scroll} > ${m.inner})`, m.scroll <= m.inner)
+  return opened
 }
 
-async function joinAs(page, tag) {
+const focusedText = (page) => page.evaluate(() => document.activeElement?.textContent ?? '')
+const liveText = (page) => page.evaluate(() => document.querySelector('.sr-only')?.textContent ?? '')
+const statusText = (page) =>
+  page.evaluate(() => document.querySelector('main [role="status"]:not(.sr-only)')?.textContent?.trim() ?? '')
+const questionHeading = (page, n) => page.getByRole('heading', { name: new RegExp(`Fixture question ${n}\\?`) })
+
+async function waitFocus(page, text) {
+  await page.waitForFunction((t) => (document.activeElement?.textContent ?? '').includes(t), text)
+}
+
+async function waitQuestion(page, n) {
+  await questionHeading(page, n).waitFor()
+  await waitFocus(page, `Fixture question ${n}?`)
+}
+
+async function answerAll(page, pick = () => 'Red') {
+  for (let n = 1; n <= QUESTIONS.length; n++) {
+    await waitQuestion(page, n)
+    await page.getByRole('button', { name: pick(n), exact: true }).click()
+  }
+}
+
+async function sendAll(page, pick) {
+  await answerAll(page, pick)
+  await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
+  await page.getByRole('button', { name: 'Send my answers' }).click()
+  await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
+}
+
+async function targetsOk(page, selector) {
+  return page.$$eval(selector, (els) =>
+    els.length > 0 && els.every((el) => {
+      const r = el.getBoundingClientRect()
+      return r.height >= 44 && r.width >= 44
+    }),
+  )
+}
+
+async function fits(page, where) {
+  const r = await page.evaluate(() => {
+    const limit = document.documentElement.clientWidth
+    const over = [...document.querySelectorAll('body *')]
+      .filter((el) => {
+        const b = el.getBoundingClientRect()
+        return b.width > 0 && b.right > limit + 0.5
+      })
+      .slice(0, 3)
+      .map((el) => `${el.tagName.toLowerCase()}.${String(el.getAttribute('class') ?? '').split(' ')[0]}`)
+    return { scroll: document.documentElement.scrollWidth, client: limit, over }
+  })
+  check(`${where}: no horizontal overflow (scrollWidth ${r.scroll}, clientWidth ${r.client}; ${r.over.join(' ')})`, r.scroll <= r.client)
+}
+
+async function joinChase(page, where) {
   await page.fill('#person-name', 'Chase K.')
   await page.click('main form button[type="submit"]')
-  await page.getByRole('heading', { name: /pool|Trivia|captain|Offers/i }).waitFor()
-  await layoutChecks(page, tag)
-  check(`${tag}: joined as Chase K.`, true)
+  await page.waitForFunction(() => localStorage.getItem('csh-session') !== null)
+  await fits(page, `${where}: joined`)
 }
 
-async function triviaFlow(page, tag) {
-  await page.getByRole('heading', { name: /Fixture question 1\?/ }).waitFor()
-  check(`${tag}: progress shows 1 / 8`, (await page.getByText('Question 1 / 8').count()) === 1)
-  check(`${tag}: 8 dots`, (await page.locator('.dots .dot').count()) === 8)
-  check(`${tag}: option target ≥44px`, await targetOk(page, '.option'))
-  for (let i = 1; i <= 8; i++) {
-    await page.getByRole('heading', { name: new RegExp(`Fixture question ${i}\\?`) }).waitFor()
-    check(`${tag}: progress shows ${i} / 8`, (await page.getByText(`Question ${i} / 8`).count()) === 1)
-    await page.getByRole('button', { name: i === 3 ? 'Green' : 'Red' }).click()
-  }
-  await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
-  check(`${tag}: review lists 8 answers`, (await page.locator('.review-row').count()) === 8)
-  check(`${tag}: no overflow on review`, await noOverflow(page))
-  // One wrong step back, then re-answer and send.
-  await page.getByRole('button', { name: /Fixture question 8/ }).click()
-  await page.getByRole('heading', { name: /Fixture question 8\?/ }).waitFor()
-  await page.getByRole('button', { name: 'Blue' }).click()
-  await page.getByRole('button', { name: 'Send my answers' }).click()
-  await page.getByRole('heading', { name: /Answers in!/ }).waitFor()
-  check(`${tag}: waiting screen after submit`, true)
-  const subs = captured('submit-trivia')
-  check(`${tag}: exactly one submit`, subs.length === 1)
-  const answers = subs[0]?.body?.answers ?? {}
-  check(`${tag}: answers payload has all 8 questions`, Object.keys(answers).length === 8 && Object.values(answers).every((v) => typeof v === 'string'))
-  check(`${tag}: changed answer is in the payload`, answers[QUESTIONS[7].id] === 'Blue')
-  check(`${tag}: no overflow on waiting`, await noOverflow(page))
-}
+// -------------------------------------------------------------------------
+// Scenarios. Each receives env { type, browser, width, theme, tag, dialogs }.
+// -------------------------------------------------------------------------
 
-async function offerScenario(page, tag, mode) {
-  await page.getByRole('heading', { name: /be a captain\?|Offer expired/i }).waitFor()
-  if (mode === 'expired') {
-    await page.getByRole('heading', { name: 'Offer expired' }).waitFor()
-    check(`${tag}: expired card has no Accept`, (await page.getByRole('button', { name: 'Accept' }).count()) === 0)
-    return
-  }
-  check(`${tag}: rank line`, (await page.getByRole('heading', { name: /#2/ }).count()) === 1)
-  check(`${tag}: countdown ticking`, (await page.locator('.countdown').textContent()).match(/s left/) !== null)
-  check(`${tag}: accept target ≥44px`, await targetOk(page, '.accept'))
-  check(`${tag}: no overflow on offer`, await noOverflow(page))
-  respondResult = mode === 'pass' ? { status: 'passed' } : { status: 'accepted', teamId: TEAM.id }
-  await page.getByRole('button', { name: mode === 'pass' ? 'Pass' : 'Accept' }).click()
-  await page.getByRole('heading', { name: mode === 'pass' ? /Maybe next time/ : /You.re the captain!/ }).waitFor()
-  const resps = captured('respond-captain-offer')
-  check(`${tag}: exactly one respond call`, resps.length === 1)
-  check(`${tag}: accept flag is ${mode === 'pass'}`, resps[0]?.body?.accept === (mode !== 'pass'))
-}
-
-function setOfferPending(expiresInMs) {
-  const now = Date.now()
-  ob = {
-    ...ob,
-    phase: 'offers',
-    attempt: { startedAt: new Date(now - 120000).toISOString(), submittedAt: new Date(now - 60000).toISOString(), score: 7, rank: 2 },
-    offer: {
-      status: 'pending', teamId: null,
-      offeredAt: new Date(now - 5000).toISOString(),
-      expiresAt: new Date(now + expiresInMs).toISOString(),
-    },
+async function scenarioTrivia(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    ob = { ...ob, phase: 'idle' }
+    await joinChase(page, tag)
+    await waitQuestion(page, 1)
+    check(`${tag}: progress reads 1 / 8`, (await page.getByText('Question 1 / 8', { exact: true }).count()) === 1)
+    check(`${tag}: eight progress dots`, (await page.locator('.dot').count()) === 8)
+    check(`${tag}: option targets are at least 44px`, await targetsOk(page, '.option'))
+    await fits(page, `${tag}: question`)
+    for (let n = 1; n <= 8; n++) {
+      await waitQuestion(page, n)
+      check(`${tag}: progress reads ${n} / 8`, (await page.getByText(`Question ${n} / 8`, { exact: true }).count()) === 1)
+      await page.getByRole('button', { name: n === 3 ? 'Green' : 'Red', exact: true }).click()
+      await page.waitForFunction((t) => document.querySelector('.sr-only')?.textContent === t, `Answer ${n} saved.`)
+    }
+    await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
+    check(`${tag}: review lists eight rows`, (await page.locator('.review-row').count()) === 8)
+    await fits(page, `${tag}: review`)
+    await page.getByRole('button', { name: /Fixture question 3\?/ }).click()
+    await waitQuestion(page, 3)
+    await page.getByRole('button', { name: 'Blue', exact: true }).click()
+    await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
+    check(`${tag}: an edit from review returns to review`, true)
+    await page.getByRole('button', { name: 'Send my answers' }).click()
+    await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
+    await fits(page, `${tag}: waiting`)
+    const subs = captured('submit-trivia')
+    check(`${tag}: exactly one submit`, subs.length === 1)
+    const answers = subs[0].body.answers
+    check(`${tag}: payload keys are exactly the eight question ids`, sameIds(Object.keys(answers), QUESTION_IDS))
+    check(`${tag}: the edited answer is in the payload`, answers[QUESTIONS[2].id] === 'Blue')
+    check(`${tag}: the other answers match the picks`, QUESTIONS.every((q, i) => i === 2 || answers[q.id] === 'Red'))
+    await page.reload()
+    await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
+    check(`${tag}: resume lands on waiting without refetching`, captured('trivia-questions').length === 1)
+  } finally {
+    await context.close()
   }
 }
 
-const dark = (scheme) => scheme === 'dark'
+async function scenarioTriviaRetry(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    ob = { ...ob, phase: 'idle' }
+    faults.submit = 1
+    faults.submitDelayMs = 900
+    await joinChase(page, tag)
+    await answerAll(page, (n) => (n === 5 ? 'Blue' : 'Red'))
+    await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
+    await page.getByRole('button', { name: 'Send my answers' }).click()
+    const sending = page.getByRole('button', { name: 'Sending…' })
+    await sending.waitFor()
+    check(`${tag}: send is disabled in flight`, await sending.isDisabled())
+    check(`${tag}: review rows are locked in flight`, await page.$$eval('.review-row', (els) => els.every((el) => el.disabled)))
+    check(`${tag}: change-answer is locked in flight`, await page.getByRole('button', { name: /Change last answer/ }).isDisabled())
+    await page.locator('.submit').click({ force: true, timeout: 1500 }).catch(() => {})
+    check(`${tag}: a forced click in flight sends nothing new`, captured('submit-trivia').length === 1)
+    await page.getByText('Network hiccup').waitFor()
+    check(`${tag}: rows stay locked after a failed send`, await page.$$eval('.review-row', (els) => els.every((el) => el.disabled)))
+    faults.submitDelayMs = 0
+    await page.getByRole('button', { name: 'Try again', exact: true }).click()
+    await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
+    const subs = captured('submit-trivia')
+    check(`${tag}: the retry is a second request`, subs.length === 2)
+    check(`${tag}: the retry re-sends the identical payload`, JSON.stringify(subs[0].body.answers) === JSON.stringify(subs[1].body.answers))
+    check(`${tag}: payload keys are exactly the eight question ids`, sameIds(Object.keys(subs[1].body.answers), QUESTION_IDS))
+    check(`${tag}: the retried payload carries the edit`, subs[1].body.answers[QUESTIONS[4].id] === 'Blue')
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioTriviaConflicts(env) {
+  const { tag } = env
+  const cases = [
+    ['already submitted on fetch', 'Trivia already submitted — one attempt per person', 'Answers in!', 'Trivia is closed'],
+    ['round closed on fetch', 'Trivia is closed (phase: offers)', 'Trivia is closed', 'Answers in!'],
+  ]
+  for (const [label, message, expected, forbidden] of cases) {
+    const { context, page } = await open(env)
+    try {
+      ob = { ...ob, phase: 'idle' }
+      faults.fetch = message
+      await joinChase(page, `${tag} ${label}`)
+      await page.getByRole('heading', { name: expected }).waitFor()
+      check(`${tag} ${label}: shows ${expected}`, true)
+      check(`${tag} ${label}: never shows ${forbidden}`, (await page.getByRole('heading', { name: forbidden }).count()) === 0)
+    } finally {
+      await context.close()
+    }
+  }
+  const { context, page } = await open(env)
+  try {
+    ob = { ...ob, phase: 'idle' }
+    await joinChase(page, `${tag} submit conflict`)
+    await answerAll(page)
+    await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
+    faults.submitConflict = 'Trivia answers already submitted — one attempt per person'
+    await page.getByRole('button', { name: 'Send my answers' }).click()
+    await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
+    check(`${tag} submit conflict: answers in, not closed`, (await page.getByRole('heading', { name: 'Trivia is closed' }).count()) === 0)
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioPollFailure(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    ob = { ...ob, phase: 'idle' }
+    await joinChase(page, tag)
+    await waitQuestion(page, 1)
+    await page.getByRole('button', { name: 'Red', exact: true }).click()
+    await waitQuestion(page, 2)
+    faults.state = 2
+    await sleep(7500)
+    await waitQuestion(page, 2)
+    check(`${tag}: still on question 2 after failed polls`, (await page.getByText('Question 2 / 8', { exact: true }).count()) === 1)
+    check(`${tag}: no pool fallback after failed polls`, (await page.getByRole('heading', { name: /in the pool/ }).count()) === 0)
+    for (let n = 2; n <= 8; n++) {
+      await waitQuestion(page, n)
+      await page.getByRole('button', { name: 'Red', exact: true }).click()
+    }
+    await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
+    check(`${tag}: the answer given before the failure is kept`, (await page.locator('.review-row').first().innerText()).includes('Red'))
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioRoundReset(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    ob = { ...ob, phase: 'idle' }
+    await joinChase(page, tag)
+    await sendAll(page)
+    await sleep(3500)
+    ob = { ...blankOnboarding(), phase: 'idle' }
+    await waitQuestion(page, 1)
+    check(`${tag}: a restart between reads returns to question 1`, true)
+    await sendAll(page, () => 'Blue')
+    ob = { ...blankOnboarding(), phase: 'idle' }
+    await waitQuestion(page, 1)
+    check(`${tag}: an immediate restart after submit returns to question 1`, true)
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioKeyboard(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    ob = { ...ob, phase: 'idle' }
+    await joinChase(page, tag)
+    for (let n = 1; n <= 8; n++) {
+      await waitQuestion(page, n)
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('Enter')
+    }
+    await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
+    await waitFocus(page, 'Ready to send?')
+    await page.getByRole('button', { name: 'Send my answers' }).focus()
+    await page.keyboard.press('Enter')
+    await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
+    check(`${tag}: keyboard-only play submits all eight`, sameIds(Object.keys(captured('submit-trivia')[0].body.answers), QUESTION_IDS))
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioAccept(env, viaRealtime) {
+  const { tag } = env
+  const { context, page, getDeliver } = await open(env)
+  try {
+    setOfferPending(25000)
+    await joinChase(page, tag)
+    await page.getByRole('heading', { name: /be a captain\?/ }).waitFor()
+    await waitFocus(page, 'be a captain?')
+    check(`${tag}: countdown is shown`, /\d+s left/.test(await page.locator('.countdown').innerText()))
+    check(`${tag}: accept target is at least 44px`, await targetsOk(page, '.accept'))
+    await fits(page, `${tag}: offer`)
+    await page.getByRole('button', { name: 'Accept', exact: true }).click()
+    await page.getByRole('heading', { name: /You.re the captain!/ }).waitFor()
+    check(`${tag}: captain copy is announced`, (await statusText(page)).includes('Setting up your team'))
+    const resps = captured('respond-captain-offer')
+    check(`${tag}: one accept request with accept=true`, resps.length === 1 && resps[0].body.accept === true)
+    await sleep(1200)
+    const row = { ...mkPerson(CHASE_ID, 'Chase K.'), team_id: TEAM.id }
+    peopleRows.set(CHASE_ID, row)
+    if (viaRealtime) getDeliver()(CHASE_ID, row)
+    await page.locator('.bottom-nav').waitFor({ timeout: 12000 })
+    check(`${tag}: the seat lands in the game shell (${viaRealtime ? 'realtime' : 'poll'})`, true)
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioPassRetry(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    setOfferPending(25000)
+    faults.respond = 1
+    faults.respondResult = { status: 'passed' }
+    await joinChase(page, tag)
+    await page.getByRole('button', { name: 'Pass', exact: true }).click()
+    await page.getByText('Network hiccup').waitFor()
+    check(`${tag}: a failed pass offers a retry, not accept`, (await page.getByRole('button', { name: 'Accept', exact: true }).count()) === 0)
+    await page.getByRole('button', { name: 'Try again', exact: true }).click()
+    await page.getByRole('heading', { name: 'Maybe next time' }).waitFor()
+    const resps = captured('respond-captain-offer')
+    check(`${tag}: two pass requests`, resps.length === 2)
+    check(`${tag}: the retry resends accept=false both times`, resps.every((r) => r.body.accept === false))
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioLocalZero(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    setOfferPending(2500)
+    await joinChase(page, tag)
+    await page.getByRole('heading', { name: /be a captain\?/ }).waitFor()
+    await sleep(4200)
+    check(`${tag}: countdown shows zero`, (await page.locator('.countdown').innerText()).startsWith('0s'))
+    check(`${tag}: controls stay enabled at zero`, (await page.getByRole('button', { name: 'Accept', exact: true }).isEnabled()) && (await page.getByRole('button', { name: 'Pass', exact: true }).isEnabled()))
+    check(`${tag}: the local timer shows no expired card`, (await page.getByRole('heading', { name: 'Offer expired' }).count()) === 0)
+    await page.getByRole('button', { name: 'Accept', exact: true }).click()
+    await page.getByRole('heading', { name: /You.re the captain!/ }).waitFor()
+    check(`${tag}: the server decides, so the accept was sent at zero`, captured('respond-captain-offer').length === 1)
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioServerExpiry(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    setOfferPending(25000)
+    await joinChase(page, tag)
+    await page.getByRole('heading', { name: /be a captain\?/ }).waitFor()
+    ob = { ...ob, offer: null }
+    await page.getByRole('heading', { name: 'Offer expired' }).waitFor({ timeout: 8000 })
+    check(`${tag}: expired copy is shown once`, (await statusText(page)).includes('next player'))
+    check(`${tag}: no accept after the server expiry`, (await page.getByRole('button', { name: 'Accept', exact: true }).count()) === 0)
+    await page.getByRole('heading', { name: /in the pool/ }).waitFor({ timeout: 12000 })
+    check(`${tag}: the expired notice gives way to the pool card`, true)
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioFull(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    setOfferPending(25000)
+    faults.respondResult = { status: 'full' }
+    await joinChase(page, tag)
+    await page.getByRole('button', { name: 'Accept', exact: true }).click()
+    await page.getByRole('heading', { name: 'All teams are set' }).waitFor()
+    check(`${tag}: full copy replaces the offer`, true)
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioRoutingChrome(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    ob = { ...ob, phase: 'draft' }
+    await joinChase(page, tag)
+    await page.getByText('The host is drafting teams').waitFor()
+    check(`${tag}: draft phase shows the waiting card`, true)
+    ob = { ...ob, phase: 'complete' }
+    await page.getByText('host can seat you from the pool').waitFor()
+    check(`${tag}: complete phase shows the pool card`, true)
+    ob = { ...ob, phase: 'idle' }
+    await waitQuestion(page, 1)
+    check(`${tag}: trivia keeps Leave game`, (await page.getByRole('button', { name: 'Leave game', exact: true }).count()) === 1)
+    check(`${tag}: trivia keeps Report a bug`, (await page.getByRole('button', { name: 'Report a bug' }).count()) === 1)
+    await fits(page, `${tag}: trivia header`)
+    setOfferPending(25000)
+    await page.getByRole('heading', { name: /be a captain\?/ }).waitFor()
+    check(`${tag}: the offer route keeps Leave game`, (await page.getByRole('button', { name: 'Leave game', exact: true }).count()) === 1)
+    check(`${tag}: the offer route keeps Report a bug`, (await page.getByRole('button', { name: 'Report a bug' }).count()) === 1)
+    await fits(page, `${tag}: offer header`)
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioHost(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    peopleRows.set(PAT_ID, mkPerson(PAT_ID, 'Pat M.', { team_id: TEAM.id }))
+    peopleRows.set(LONG_ID, mkPerson(LONG_ID, 'Maximilianusbartholomewjohnsonsmithington'))
+    await joinChase(page, tag)
+    await page.getByRole('button', { name: 'Host setup' }).click()
+    await page.locator('input[placeholder="Host code"]').waitFor()
+    await fits(page, `${tag}: host gate`)
+    await page.fill('input[placeholder="Host code"]', HOST_CODE)
+    await page.getByRole('button', { name: 'Unlock' }).click()
+    await page.getByRole('button', { name: /Trivia & captains/ }).click()
+    await page.getByRole('heading', { name: 'Trivia & captains' }).waitFor()
+    await fits(page, `${tag}: section`)
+
+    const patRow = page.locator('label.player-row', { hasText: 'Pat M.' })
+    await patRow.waitFor()
+    faults.smallTeamReject = 'Small-team flags are locked after draft start'
+    await patRow.click()
+    await page.getByText('Small-team flags are locked after draft start').waitFor()
+    check(`${tag}: a rejected write restores the checkbox`, !(await patRow.locator('input').isChecked()))
+    await patRow.click()
+    await sleep(900)
+    check(`${tag}: an accepted write keeps the new value`, await patRow.locator('input').isChecked())
+    check(`${tag}: both small-team writes were sent`, captured('set-small-team').length === 2)
+    await fits(page, `${tag}: long player name`)
+
+    await page.getByRole('button', { name: 'Open trivia' }).click()
+    await page.locator('strong', { hasText: 'Trivia open' }).waitFor()
+    await page.getByRole('button', { name: 'Close & issue offers' }).click()
+    await page.locator('strong', { hasText: 'Offers out' }).waitFor()
+    setOfferPending(25000)
+    const skip = page.getByRole('button', { name: 'Skip the offer to Chase K.' })
+    await skip.waitFor()
+    faults.skip = true
+    await skip.click()
+    await page.getByText('No pending offer for this player').waitFor()
+    check(`${tag}: a rejected skip keeps the offer listed`, await skip.isVisible())
+    await skip.click()
+    await skip.waitFor({ state: 'detached' })
+    const skips = captured('skip-current-offer')
+    check(`${tag}: skip targets the pending person`, skips.length === 2 && skips.at(-1).body.personId === CHASE_ID)
+
+    teamCaptain = PAT_ID
+    await patRow.click()
+    await sleep(900)
+    await page.locator('.setup-row', { hasText: 'Fixture Team' }).filter({ hasText: 'Pat M.' }).waitFor()
+    check(`${tag}: captains come from team rows, not offers`, true)
+
+    ob = { ...ob, candidatesExhausted: true }
+    await page.getByText('No eligible ranked candidates remain').waitFor()
+    ob = { ...ob, candidatesExhausted: false }
+
+    await page.getByRole('button', { name: 'Restart captains' }).click()
+    await page.getByText('Trivia reopened').waitFor()
+    check(`${tag}: restart sent once`, captured('restart-captains').length === 1)
+
+    faults.teamCount = 'locked'
+    await page.getByLabel('Team count').fill('3')
+    await page.getByRole('button', { name: 'Apply', exact: true }).click()
+    await page.getByText(/Added 1 team/).waitFor()
+    const counts = captured('set-team-count')
+    check(`${tag}: a locked count confirms, then retries forced`, env.dialogs >= 1 && counts.some((c) => !c.body.force) && counts.at(-1).body.force === true)
+
+    const dialogsBefore = env.dialogs
+    faults.teamCount = 'artifact'
+    await page.getByLabel('Team count').fill('2')
+    await page.getByRole('button', { name: 'Apply', exact: true }).click()
+    await page.getByText('has submissions').waitFor()
+    check(`${tag}: an artifact blocker shows the real error with no force prompt`, env.dialogs === dialogsBefore && captured('set-team-count').at(-1).body.force !== true)
+    await fits(page, `${tag}: after the controls ran`)
+  } finally {
+    await context.close()
+  }
+}
+
+const SCENARIOS = [
+  ['trivia', scenarioTrivia],
+  ['trivia-retry', scenarioTriviaRetry],
+  ['trivia-conflicts', scenarioTriviaConflicts],
+  ['trivia-poll-failure', scenarioPollFailure],
+  ['trivia-round-reset', scenarioRoundReset],
+  ['trivia-keyboard', scenarioKeyboard],
+  ['offer-accept-realtime', (env) => scenarioAccept(env, true)],
+  ['offer-accept-poll', (env) => scenarioAccept(env, false)],
+  ['offer-pass-retry', scenarioPassRetry],
+  ['offer-local-zero', scenarioLocalZero],
+  ['offer-server-expiry', scenarioServerExpiry],
+  ['offer-full', scenarioFull],
+  ['routing-chrome', scenarioRoutingChrome],
+  ['host-controls', scenarioHost],
+]
+const CHROMIUM_RUNS = [
+  { width: 320, theme: 'light' },
+  { width: 360, theme: 'dark' },
+  { width: 393, theme: 'light' },
+]
+const FIREFOX_SCENARIOS = new Set(['trivia', 'trivia-keyboard', 'offer-accept-poll', 'host-controls'])
+const FIREFOX_RUNS = [{ width: 320, theme: 'light' }]
 
 let failed = 0
 const launchers = [
@@ -428,7 +864,7 @@ const launchers = [
 ]
 for (const [type, impl, executablePath] of launchers) {
   if (browserFilter && type !== browserFilter) continue
-  let browser = null
+  let browser
   try {
     browser = await impl.launch(executablePath ? { executablePath } : {})
   } catch (e) {
@@ -437,148 +873,19 @@ for (const [type, impl, executablePath] of launchers) {
     continue
   }
   try {
-    const matrix = type === 'chromium'
-      ? [
-          { w: 320, font: 32, theme: 'light', flow: 'trivia' },
-          { w: 320, font: 32, theme: 'dark', flow: 'offer-accept' },
-          { w: 393, font: 32, theme: 'light', flow: 'offer-expired' },
-          { w: 360, font: 32, theme: 'light', flow: 'offer-pass' },
-          { w: 360, font: 32, theme: 'dark', flow: 'host' },
-          { w: 393, font: 32, theme: 'light', flow: 'routing' },
-        ]
-      : [{ w: 320, font: 32, theme: 'light', flow: 'trivia-kbd' }]
-    for (const { w, font, theme, flow } of matrix) {
-      const label = `${type} ${w}px ${theme} ${flow}`
-      try {
+    for (const [name, fn] of SCENARIOS) {
+      if (type === 'firefox' && !FIREFOX_SCENARIOS.has(name)) continue
+      for (const run of type === 'chromium' ? CHROMIUM_RUNS : FIREFOX_RUNS) {
+        const tag = `${type} ${run.width}px ${run.theme} ${name}`
         resetMockState()
-        {
-          const { context, page } = await openFixture(type, browser, w, font, theme)
-          page.on('dialog', (d) => void d.accept())
-          const tag = label
-          await joinAs(page, tag)
-
-          if (flow === 'trivia' || flow === 'trivia-kbd') {
-            ob = { ...ob, phase: 'idle' }
-            if (flow === 'trivia') {
-              await triviaFlow(page, tag)
-              // Resume-safe boot: a submitted attempt goes straight to waiting.
-              ob = { ...ob, attempt: { startedAt: new Date().toISOString(), submittedAt: new Date().toISOString() } }
-              await page.reload()
-              await page.getByRole('heading', { name: /Answers in!/ }).waitFor()
-              check(`${tag}: resume shows waiting without refetching`, captured('trivia-questions').length === 1)
-            } else {
-              // Keyboard: Tab to the first option, Enter selects it, then
-              // hammer through the rest with clicks.
-              await page.getByRole('heading', { name: /Fixture question 1\?/ }).waitFor()
-              await page.keyboard.press('Tab')
-              await page.keyboard.press('Enter')
-              await page.getByRole('heading', { name: /Fixture question 2\?/ }).waitFor()
-              check(`${tag}: keyboard select advances`, true)
-              for (let i = 2; i <= 8; i++) {
-                await page.getByRole('button', { name: 'Red' }).click()
-              }
-              await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
-              await page.getByRole('button', { name: 'Send my answers' }).click()
-              await page.getByRole('heading', { name: /Answers in!/ }).waitFor()
-              check(`${tag}: keyboard flow submitted 8 answers`, Object.keys(captured('submit-trivia')[0]?.body?.answers ?? {}).length === 8)
-            }
-          }
-
-          if (flow === 'offer-accept') {
-            setOfferPending(25_000)
-            await offerScenario(page, tag, 'accept')
-            // The seat lands through the app's people sync — here via the
-            // documented reconcile path (visibilitychange → fresh snapshot),
-            // the same recovery a phone uses when realtime drops.
-            peopleRows.set(CHASE_ID, { ...makePerson(CHASE_ID, 'Chase K.'), team_id: TEAM.id })
-            await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-            await page.locator('.bottom-nav').waitFor()
-            check(`${tag}: seated player lands in the game shell`, true)
-          }
-
-          if (flow === 'offer-expired') {
-            setOfferPending(-4_000) // backdated expires_at
-            await offerScenario(page, tag, 'expired')
-          }
-
-          if (flow === 'offer-pass') {
-            setOfferPending(25_000)
-            await offerScenario(page, tag, 'pass')
-          }
-
-          if (flow === 'routing') {
-            // Draft phase → waiting card placeholder (P-1522 owns the screen).
-            ob = { ...ob, phase: 'draft' }
-            await page.getByText(/The host is drafting teams/).waitFor()
-            check(`${tag}: draft phase shows waiting card`, true)
-            check(`${tag}: no overflow on waiting card`, await noOverflow(page))
-            // Complete phase without a seat → pool card.
-            ob = { ...ob, phase: 'complete' }
-            await page.getByText(/host can seat you from the pool/).waitFor()
-            check(`${tag}: complete phase shows pool card`, true)
-          }
-
-          if (flow === 'host') {
-            ob = { ...ob, phase: 'none' }
-            await page.getByRole('button', { name: 'Host setup' }).click()
-            await page.locator('input[placeholder="Host code"]').waitFor()
-            check(`${tag}: no overflow on gate`, await noOverflow(page))
-            await page.fill('input[placeholder="Host code"]', HOST_CODE)
-            await page.getByRole('button', { name: 'Unlock' }).click()
-            await page.getByRole('button', { name: /Trivia & captains/ }).click()
-            await page.getByRole('heading', { name: /Trivia & captains/ }).waitFor()
-            check(`${tag}: no overflow on section`, await noOverflow(page))
-
-            // Small-team flag toggle FIRST — no other op in flight, so the
-            // busy-guard can't drop the change (mirrors the disabled state).
-            const poolRows = page.locator('.pool-row')
-            await poolRows.first().waitFor()
-            const box = poolRows.first().getByRole('checkbox')
-            await box.check()
-            for (let i = 0; i < 30 && captured('set-small-team').length === 0; i++) await page.waitForTimeout(250)
-            const patches = captured('people.update')
-            check(`${tag}: small-team PATCH captured`, patches.length === 1 && patches[0].body.small_team === true)
-
-            // Open trivia (phase none → button enabled).
-            await page.getByRole('button', { name: 'Open trivia' }).click()
-            await page.getByText('Trivia open').waitFor()
-            check(`${tag}: start-trivia captured`, capturedOnce('start-trivia'))
-
-            // Close + offers (mock flips phase to idle on start).
-            await page.getByRole('button', { name: 'Close & issue offers' }).click()
-            await page.getByText('Offers out').waitFor()
-            check(`${tag}: close-trivia captured`, capturedOnce('close-trivia'))
-
-            // Skip current offer: seed a live pending offer first (the mock
-            // reports one for Chase — the section reads captain_offers).
-            setOfferPending(25_000)
-            await page.getByText(/Offers out: Chase K\./).waitFor()
-            await page.getByRole('button', { name: 'Skip current offer' }).click()
-            await page.waitForTimeout(400)
-            check(`${tag}: expire-captain-offers captured`, capturedOnce('expire-captain-offers'))
-
-            // Restart captains (confirm dialog auto-accepted).
-            await page.getByRole('button', { name: 'Restart captains' }).click()
-            await page.waitForTimeout(300)
-            check(`${tag}: restart-captains captured`, capturedOnce('restart-captains'))
-
-            // Team-count override.
-            await page.fill('input[aria-label="Team count"]', '3')
-            await page.getByRole('button', { name: 'Apply' }).click()
-            await page.waitForTimeout(300)
-            const counts = captured('set-team-count')
-            check(`${tag}: set-team-count captured with count 3`, counts.length === 1 && counts[0].body.count === 3)
-
-            check(`${tag}: dark theme section renders`, dark(theme))
-          }
-          await context.close()
+        try {
+          await fn({ type, browser, width: run.width, theme: run.theme, tag, dialogs: 0 })
+          console.log(`ok ${tag}`)
+        } catch (e) {
+          failed++
+          console.error(`FAIL ${tag}: ${e.message.split('\n')[0]}`)
         }
-      } catch (e) {
-        console.error(`FAIL ${label}: ${e.message.split('\n')[0]}\n${String(e.stack).split('\n').slice(1, 4).join('\n')}`)
-        failed++
-        continue
       }
-      console.log(`ok ${label}`)
     }
   } finally {
     await browser.close()
@@ -587,7 +894,7 @@ for (const [type, impl, executablePath] of launchers) {
 
 server.close()
 if (failed > 0) {
-  console.error(`${failed} scenario(s) failed`)
+  console.error(`${failed} run(s) failed`)
   process.exit(1)
 }
 console.log('onboarding.browser: ALL SCENARIOS PASSED')
