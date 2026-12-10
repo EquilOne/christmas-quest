@@ -310,4 +310,7 @@ psqlq -c "select public.reset_game('{}'::jsonb, true)" >/dev/null
 psqlq -c "select p1517_assert(not exists (select 1 from public.draft_pool)
   and not exists (select 1 from public.draft_log), 'full reset clears the locked snapshot and log')"
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races)"
+# P-1512: map realtime publication.
+psqlq -f tests/map.sql >/dev/null
+
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + map publication)"
