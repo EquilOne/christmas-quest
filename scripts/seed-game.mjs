@@ -21,6 +21,7 @@
 // message, detail, and hint, then exit 1.
 
 import { readFileSync } from 'node:fs'
+import { seedTrivia } from './seed-trivia.mjs'
 
 export async function seedGame(definition, { baseUrl, apiKey, force = false, transport } = {}) {
   // reset_game wipes everything it is given and seeds from the payload — a
@@ -90,6 +91,17 @@ export async function seedGame(definition, { baseUrl, apiKey, force = false, tra
   return { ok: true, counts: body }
 }
 
+async function seedConfiguredTrivia(options) {
+  let json
+  try {
+    json = readFileSync(new URL('../config/trivia.json', import.meta.url), 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') return { ok: true, counts: null }
+    throw error
+  }
+  return seedTrivia(JSON.parse(json), options)
+}
+
 // Main block: skip when bundled for tests (run-tests.mjs defines the marker)
 // or when imported by anything else — only `node scripts/seed-game.mjs` seeds.
 // globalThis (not a local const) so the esbuild define can rewrite it.
@@ -127,10 +139,29 @@ if (isMain) {
     if (result.error.hint) console.error(`HINT: ${result.error.hint}`)
     process.exit(1)
   }
+
+  const trivia = await seedConfiguredTrivia({ baseUrl: url, apiKey: key }).catch((error) => ({
+    ok: false,
+    error,
+  }))
+  if (!trivia.ok) {
+    console.error(
+      `SEED ERROR: Game reset succeeded, but trivia seeding failed: ${trivia.error.message}`
+    )
+    if (trivia.error.details) console.error(`DETAIL: ${trivia.error.details}`)
+    if (trivia.error.hint) console.error(`HINT: ${trivia.error.hint}`)
+    console.error(
+      'Fix the error, then run node scripts/seed-trivia.mjs to retry trivia without another game reset.'
+    )
+    process.exit(1)
+  }
+
   const c = result.counts ?? {}
+  const triviaSummary =
+    trivia.counts == null ? '' : `, trivia: ${trivia.counts.questions ?? 0} questions`
   console.log(
     `Seed complete (reset) — teams: ${c.teams ?? 0}, categories: ${c.categories ?? 0}, ` +
-      `tasks: ${c.tasks ?? 0}, bonuses: ${c.bonuses ?? 0}. ` +
-      `Source: ${process.env.GAME_CONFIG_JSON ? 'GAME_CONFIG_JSON' : 'config/game.json'}`,
+      `tasks: ${c.tasks ?? 0}, bonuses: ${c.bonuses ?? 0}${triviaSummary}. ` +
+      `Source: ${process.env.GAME_CONFIG_JSON ? 'GAME_CONFIG_JSON' : 'config/game.json'}`
   )
 }

@@ -51,7 +51,11 @@ Static web app (GitHub Pages + Supabase) for Christmas Quest on **Dec 23, 2026**
 - `scripts/seed-game.mjs` posts `config/game.json` to `rpc/reset_game` — one
   transaction truncates setup + scoring tables and rebuilds
   teams/categories/tasks/bonuses (bonus `config.taskTitle` → `task_id`
-  resolved inside SQL). People are never seeded; joining creates them.
+  resolved inside SQL). It then seeds `config/trivia.json`, if present, via
+  `rpc/reset_trivia`. People are never seeded; joining creates them.
+- If trivia seeding fails, the command exits nonzero; the game reset has
+  already succeeded. Fix the error and run `scripts/seed-trivia.mjs` for
+  a trivia-only reseed.
 - Hosted databases are RECREATED, not upgraded (no backward compatibility).
 - `reset_game` refuses to destroy a game that ENDED without an exported
   result (`game_state.results_exported_at`, P-1526) unless forced

@@ -123,9 +123,9 @@ Verify:
 
 ---
 
-## 5. Seed the game data
+## 5. Seed the game and trivia
 
-The seeder is `scripts/seed-game.mjs`. It needs two env vars — exact names from the script: `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. It reads game definition from `config/game.json` unless `GAME_CONFIG_JSON` overrides it (we use the checked-in file).
+The seeder is `scripts/seed-game.mjs`. It needs two env vars: `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. It reads the game definition from `config/game.json` unless `GAME_CONFIG_JSON` overrides it. After the game reset succeeds, it seeds trivia from `config/trivia.json` if that file is present.
 
 1. In the dashboard: **Project Settings → API Keys**, click **reveal/copy** next to the **Secret key** (`sb_secret_...`). Set the two env vars the seeder needs — but never paste a secret value into a shell command, because typed/pasted commands land in your shell history. Inject it from Proton Pass instead, via `pass-cli item view` with the exact vault/item/field:
 
@@ -149,18 +149,12 @@ The seeder is `scripts/seed-game.mjs`. It needs two env vars — exact names fro
    ```
    Expected output:
    ```
-   Seed complete — categories: 4, teams: +4, people: +4, team assignments: +4, pairs: +0, tasks: +10, bonuses: +1, updated rows: 0. Source: config/game.json.
+   Seed complete (reset) — teams: 4, categories: 4, tasks: 10, bonuses: 1, trivia: 8 questions. Source: config/game.json
    ```
-   Notes on the numbers:
-   - **Test config** (commit `b254988`): **4 teams** (join codes `XMAS`, `SNOW`, `ELFS`, `BELL`), **4 people** — one tester per team via `teamAssignments` in `config/game.json` (Chase K.→XMAS, Liz K.→SNOW, Naomi A.→ELFS, Katy O.→BELL), **no pairs**, **4 categories** (`fetch`, `sightings`, `challenges`, `test`). The team count is flexible: edit the `teams` array in `config/game.json` before seeding, or set it later in the host panel (**⚙️ Setup → Number of teams**, 1–8: growing adds teams with fresh 4-letter codes; shrinking removes the newest teams, blocked while a team still has members, submissions, or bonus awards).
-   - **Counts vary if rows already exist** — the seeder is idempotent and only fills gaps: people already seeded report `people: +0`, and people seeded before `teamAssignments` existed (teamless) get their team filled, reporting `team assignments: +4`. A team the host already assigned is never overridden.
-   - **tasks and bonuses** — the 10 test tasks and the "Best decoration vote" bonus come from `config/game.json`, seeded by the script with deterministic uuidv5 ids. The 13 placeholder tasks from migration `20261119000001_placeholder_tasks.sql` remain as separate rows (23 total in `tasks`).
-   - **Initial test roster** — the four testers are already in the roster and appear on the join screen as `Chase K.`, `Liz K.`, `Naomi A.`, `Katy O.` (join matches `people.name` exactly). The seeder pre-assigns each to a team via `teamAssignments` (only filling null `team_id`s); extra testers can be added from the host panel.
-3. The script is **idempotent** — safe to re-run. It upserts by join_code/name and skips existing rows. It aborts non-zero with a `SEED ERROR: ...` line if any REST call fails.
+3. Seeding **resets** setup and scoring data. People are not seeded; they join by name. Export an ended game's results before reseeding.
+4. To reseed only trivia, run `node scripts/seed-trivia.mjs` with the same credentials. If a game reset succeeds but trivia seeding fails, `seed-game.mjs` exits nonzero and reports the partial failure. Fix the error and run the trivia-only command rather than resetting the game again.
 
-Verify: dashboard → **Table Editor** → row counts: `teams` = the number of entries in `config/game.json`'s `teams` array (4 in the test config), `people` 4, `player_pairs` 0, `categories` 4, `tasks` 23. Also confirm each of the 4 people has a non-null `team_id`, one per team.
-
-✅ Verify: all counts match, and `teams` shows join codes XMAS/SNOW/ELFS/BELL.
+✅ Verify: dashboard → **Table Editor** → `teams`, `categories`, `tasks`, `bonuses`, and `trivia_questions` row counts match the seed output.
 
 When done with this step, `unset SUPABASE_SERVICE_ROLE_KEY` (you'll re-export for nothing else — the Edge Functions get it injected automatically).
 
@@ -347,7 +341,7 @@ Run through this before touching the hosted stack, and confirm each item with th
 - [ ] **Operator approval recorded** for the staging environment and every destructive action below (restart with wipe, data resets).
 - [ ] The rehearsal runs against a **disposable, isolated staging project** (its own Supabase project ref) — never against the game-day production project. Destructive drills belong here, not in production.
 - [ ] Migrations applied and current (`pnpm exec supabase migration list` shows nothing pending).
-- [ ] Game data seeded (`scripts/seed-game.mjs` run against the staging ref; join screen shows the roster).
+- [ ] Game and trivia data seeded (`scripts/seed-game.mjs` run against the staging ref; output includes `trivia: 8 questions`).
 - [ ] Secrets set (`pnpm exec supabase secrets list`: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, plus bug-report secrets if rehearsing reports) and step 7 curls pass.
 - [ ] `.env` points at the **staging** project URL and publishable key, and the deployed build was produced from that `.env`.
 - [ ] Clock state is known before starting: fresh (not started), running, or ended — because restart and reset behave differently in each state.
