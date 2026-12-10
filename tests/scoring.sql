@@ -305,3 +305,20 @@ select p1517_assert(
   'an exported game restarts without force and keeps the current settings');
 
 select public.reset_game('{}'::jsonb, true);
+
+-- ---------------------------------------------------------------------------
+-- First-team retirement (P-1528): the per-task toggle is the only
+-- first-mover mechanism; rule_type 'first_team' is rejected by the CHECK.
+-- ---------------------------------------------------------------------------
+select p1517_fails('23514', 'bonuses_rule_type_check',
+  $f$insert into public.bonuses (name, points, rule_type) values ('First in', 5, 'first_team')$f$);
+select p1517_fails('23514', '',
+  $f$insert into public.bonuses (name, points, rule_type) values ('Bogus', 5, 'descriptive')$f$);
+select p1517_assert(
+  (select count(*) from public.bonuses where rule_type in ('sweep_category', 'manual', 'vote')) = 0
+  and (select count(*) from public.bonuses where rule_type = 'first_team') = 0,
+  'no first_team rows exist and the remaining rule types are accepted pieces');
+insert into public.bonuses (name, points, rule_type) values ('Manual ok', 5, 'manual');
+select p1517_assert(
+  (select count(*) from public.bonuses where name = 'Manual ok' and rule_type = 'manual') = 1,
+  'the remaining rule types still insert');

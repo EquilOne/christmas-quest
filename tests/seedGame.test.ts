@@ -76,6 +76,23 @@ test('a non-JSON failure is an error, not a crash', async () => {
   assert.match(result.error.message, /Non-JSON response/)
 })
 
+test('a first_team bonus row never reaches reset_game (P-1528: retired)', async () => {
+  for (const bad of [
+    { ...definition, bonuses: [{ name: 'First', points: 5, ruleType: 'first_team', config: {} }] },
+    { ...definition, bonuses: [{ name: 'First', points: 5, rule_type: 'first_team', config: {} }] },
+  ]) {
+    calls.length = 0
+    const result = await seedGame(bad, {
+      baseUrl: 'http://mock',
+      apiKey: 'k',
+      transport: transportOf(200, {}),
+    })
+    assert.equal(result.ok, false)
+    assert.match(result.error.message, /per-task toggle/)
+    assert.equal(calls.length, 0, 'nothing may be posted for a retired first_team row')
+  }
+})
+
 test('a bare JSON array (or any payload without teams) never reaches reset_game', async () => {
   // reset_game wipes first and seeds from the payload — an array payload
   // would destroy an active game while seeding nothing.

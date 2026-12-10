@@ -1448,6 +1448,30 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     }
   })
 
+  await t.step('insert-bonus rejects first_team rows (P-1528: retired)', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'insert-bonus', name: 'First', points: 5, ruleType: 'first_team', config: {},
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('per-task toggle'))
+  })
+
+  await t.step('update-bonus rejects moving a bonus to first_team (P-1528)', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'update-bonus', bonusId: UUID, patch: { rule_type: 'first_team' },
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('per-task toggle'))
+  })
+
+  await t.step('insert-bonus still rejects unknown rule types', async () => {
+    const { status, body } = await post(JSON.stringify({
+      action: 'insert-bonus', name: 'Weird', points: 5, ruleType: 'nope', config: {},
+    }), host)
+    eq(status, 400)
+    ok(String(body.error).includes('ruleType'))
+  })
+
   await t.step('scoring-start restart with the explicit bypass wipes through the RPC', async () => {
     captured.length = 0
     const { status, body } = await post(JSON.stringify({

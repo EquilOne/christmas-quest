@@ -62,7 +62,7 @@ const red = dumpBoard.teams.find((t) => t.teamId === teamId('Reds'))
 const blue = dumpBoard.teams.find((t) => t.teamId === teamId('Blues'))
 if (!red || !blue) fail('scored teams missing')
 assertEqual(dumpBoard.teams.map((t) => t.teamId), [red.teamId, blue.teamId], 'ranking is by total')
-assertEqual([red.base, red.bonusTotal, red.total], [81, 86, 167], 'Reds: base, bonus, total')
+assertEqual([red.base, red.bonusTotal, red.total], [81, 81, 162], 'Reds: base, bonus, total')
 assertEqual([blue.base, blue.bonusTotal, blue.total], [75, 20, 95], 'Blues: base, bonus, total')
 assertEqual(dumpBoard.sweeps.map((s) => [s.category, s.teams[0]?.teamId]), [['fetch', red.teamId]], 'fetch sweep to Reds')
 

@@ -1,9 +1,7 @@
 // VENDORED from src/lib/bonuses.ts — keep in sync.
 // CANONICAL bonus logic (re-review #21) shared by the client scoreboard and
-// Frostbyte's standings; task_ids semantics here are the ones the server's
-// award-computed validation enforces (#10). Sync check: diff against
-// src/lib/bonuses.ts; only import specifiers may differ (Deno needs explicit
-// .ts extensions).
+// Frostbyte's standings. Sync check: diff against src/lib/bonuses.ts; only
+// import specifiers may differ (Deno needs explicit .ts extensions).
 import type { Database } from '../../../src/lib/database.types.ts'
 import type { GameLimits } from './game.ts'
 import { DEFAULT_LIMITS, preciseTimestamp } from './game.ts'
@@ -57,7 +55,7 @@ function rawAfter(a: string, b: string): boolean {
 }
 
 // A submission at/after the configured hard limit earns nothing: it scores 0
-// base and must not contribute to sweep/first_team coverage either.
+// base and must not contribute to sweep coverage either.
 function earnsBonus(
   createdAt: string,
   gameStart: number | null | undefined,
@@ -237,99 +235,16 @@ export function evaluateSweeps(
   return results
 }
 
-// ---------------------------------------------------------------------------
-// first_team bonuses: config { n, task_ids? }. Points come from
-// bonuses.points. Computed live for display — actual bonus_awards insertion is
-// a host/edge-function op (RLS blocks anon inserts).
-//
-// Inactive bonuses (M32): active=false stops creating NEW projected points.
-// Existing bonus_awards rows stay authoritative and keep displaying through
-// awardLines regardless of the active flag.
-//
-// task_ids semantics (m16, CANONICAL — agreed with the server's award-computed
-// validation, do not fork): each entry in task_ids contributes AT MOST ONE
-// winner — the earliest team with an approved submission in that task that
-// hasn't already won the bonus. Teams dedupe across entries, so a bonus with
-// k entries has at most k winners, independent of config.n. When task_ids is
-// omitted the whole task set is one pool with n winners, as before. The
-// server (host-op validateAward) enforces the same per-entry cap.
-// ---------------------------------------------------------------------------
-
-export interface FirstTeamResult {
-  bonusId: string
-  name: string
-  points: number
-  n: number
-  winners: { teamId: string; at: number; submissionId: string }[]
-}
-
-export function evaluateFirstTeam(
-  bonuses: BonusRow[],
-  subs: SubmissionRow[],
-  gameStart?: number | null,
-  limits?: GameLimits | null,
-  endedAt?: number | null,
-): FirstTeamResult[] {
-  const approved = subs
-    .map((sub) => ({ sub, at: preciseTimestamp(sub.created_at) }))
-    .filter(({ sub, at }) => sub.status === 'approved' && Number.isFinite(at) &&
-      gameStart != null && at < gameStart + (limits ?? DEFAULT_LIMITS).hard * 60_000 &&
-      (endedAt == null || at <= endedAt))
-    .sort((a, b) => a.at - b.at || (a.sub.id < b.sub.id ? -1 : a.sub.id > b.sub.id ? 1 : 0))
-
-  const results: FirstTeamResult[] = []
-  for (const b of bonuses) {
-    if (b.rule_type !== 'first_team') continue
-    // M32: an inactive bonus stops projecting new winners live. Rows already
-    // persisted remain authoritative and display via awardLines.
-    if (!b.active) continue
-    const cfg = b.config as { n?: unknown; task_ids?: unknown } | null
-    const nRaw = typeof cfg?.n === 'number' && !Number.isNaN(cfg.n) ? cfg.n : 1
-    const taskIds = (Array.isArray(cfg?.task_ids) ? cfg.task_ids : [])
-      .filter((id): id is string => typeof id === 'string' &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
-      .map((id) => id.toLowerCase())
-    // Effective winner count (#10): with task_ids the cap is per ENTRY (one
-    // winner per entry, teams dedupe across entries), not config.n — the
-    // display logic keys off this same number, so a task_ids bonus with one
-    // entry still shows "first to submit", never a phantom rank.
-    const n = taskIds.length || Math.min(2147483647, Math.max(1, Math.floor(nRaw)))
-
-    const winners: FirstTeamResult['winners'] = []
-    const seenTeams = new Set<string>()
-    if (taskIds?.length) {
-      // One winner per task_ids entry (m16): the earliest team (that hasn't
-      // already won the bonus) with an approved submission in each listed
-      // task. Teams dedupe across entries.
-      for (const taskId of taskIds) {
-        const winner = approved.find(({ sub }) => sub.task_id === taskId && !seenTeams.has(sub.team_id))
-        if (!winner) continue
-        seenTeams.add(winner.sub.team_id)
-        winners.push({
-          teamId: winner.sub.team_id,
-          at: winner.at,
-          submissionId: winner.sub.id,
-        })
-      }
-    } else {
-      for (const { sub: s, at } of approved) {
-        if (seenTeams.has(s.team_id)) continue
-        seenTeams.add(s.team_id)
-        winners.push({ teamId: s.team_id, at, submissionId: s.id })
-        if (winners.length >= n) break
-      }
-    }
-    results.push({ bonusId: b.id, name: b.name, points: b.points, n, winners })
-  }
-  return results
-}
+// First-movers are a per-task toggle only (tasks.first_team, paid by the
+// scoring module) — first_team bonus rows were retired in P-1528, so there
+// is no computed-winner evaluation here.
 
 // ---------------------------------------------------------------------------
-// Stored bonus_awards rows (manual / vote / first_team inserted by the host
-// path). Points come from the referenced bonuses row — except sweeps, whose
-// amount is always the live formula. C11: eligibility is REVALIDATED live —
-// when the underlying submission is no longer approved or now sits at/after
-// the configured hard limit, the award displays 0 pts with a "voided" note
+// Stored bonus_awards rows (manual / vote inserted by the host path). Points
+// come from the referenced bonuses row — except sweeps, whose amount is
+// always the live formula. C11: eligibility is REVALIDATED live — when the
+// underlying submission is no longer approved or now sits at/after the
+// configured hard limit, the award displays 0 pts with a "voided" note
 // instead of its original amount.
 // ---------------------------------------------------------------------------
 
@@ -344,7 +259,6 @@ export interface AwardLine {
 
 export interface AwardRevalidation {
   endedAt?: number | null
-  winnerKeys?: Set<string>
   submissions?: SubmissionRow[]
   gameStart?: number | null
   limits?: GameLimits | null
@@ -368,8 +282,7 @@ export function awardLines(
 
     // Re-derive eligibility from the referenced submission (C11). Awards with
     // no submission attached (pure manual) stay authoritative.
-    let voided = b.rule_type === 'first_team' && revalidate?.winnerKeys != null &&
-      !revalidate.winnerKeys.has(`${b.id}:${teamId}:${a.submission_id}`)
+    let voided = false
     const sub = subById && a.submission_id ? (subById.get(a.submission_id) ?? null) : null
     if (a.submission_id && subById && !sub) voided = true
     if (sub) {

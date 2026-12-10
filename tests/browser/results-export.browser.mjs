@@ -124,7 +124,7 @@ function archive() {
     },
     teams: [], people: [], categories: [], tasks: [], bonuses: [], submissions: [],
     bonus_awards: [], bonus_votes: [], vote_decisions: [],
-    scoreboard: scoreboardMissing ? null : { teams: [], sweeps: [], firstTeams: [] },
+    scoreboard: scoreboardMissing ? null : { teams: [], sweeps: [] },
   }
 }
 
