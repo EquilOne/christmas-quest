@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { Supabase } from '../../lib/supabase'
   import { colorName, type TeamRow } from '../../lib/config'
-  import { HostOpError, setTeamCount } from '../../lib/host'
+  import { HostOpError, setTeamCount, type SetTeamCountResult } from '../../lib/host'
+  import { serializeRefresh } from '../../lib/refresh'
   import {
     getOnboardingState,
     startTrivia,
@@ -44,44 +45,45 @@
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const ElfIcon = $derived(darkScheme.current ? ElfDarkIcon : ElfLightIcon)
 
-  interface OfferRow {
+  interface PlayerRow {
+    id: string
+    name: string
+    team_id: string | null
+    small_team: boolean
+  }
+
+  interface PendingOffer {
     id: string
     person_id: string
     rank: number
-    status: 'pending' | 'accepted' | 'passed' | 'expired'
-    team_id: string | null
-    expires_at: string
   }
+
+  const MAX_TEAMS = 8
 
   let onboarding = $state<OnboardingState | null>(null)
-  let roster = $state<{ id: string; name: string; team_id: string | null; small_team: boolean }[]>([])
-  let offers = $state<OfferRow[]>([])
+  let players = $state<PlayerRow[]>([])
+  let pendingOffers = $state<PendingOffer[]>([])
   let loadError = $state<string | null>(null)
-  let teamCountInput = $state('4')
+  let teamCountInput = $state<number | null>(null)
   let countTouched = $state(false)
 
-  // Server truth for the section display; the poll also advances the lazy
-  // offer-expiry chain while the host panel is open (same as the player poll).
-  async function refresh(): Promise<void> {
-    loadError = null
-    const [stateRes, rosterRes, offersRes] = await Promise.all([
-      getOnboardingState(supabase, null),
+  const refresh = serializeRefresh(async () => {
+    const [stateRes, playersRes, offersRes] = await Promise.all([
+      getOnboardingState(supabase),
       supabase.from('people').select('id, name, team_id, small_team').order('name'),
-      supabase.from('captain_offers').select('id, person_id, rank, status, team_id, expires_at').order('rank'),
+      supabase.from('captain_offers').select('id, person_id, rank').eq('status', 'pending').order('rank'),
     ])
-    onboarding = stateRes
-    if (rosterRes.error || offersRes.error) {
-      loadError = "Couldn't load onboarding data — check the connection."
-    } else {
-      roster = rosterRes.data ?? []
-      offers = (offersRes.data ?? []) as OfferRow[]
+    if (stateRes) {
+      onboarding = stateRes
+      if (!countTouched) teamCountInput = stateRes.teamCount ?? teams.length
     }
-    if (!countTouched && onboarding?.teamCount != null) teamCountInput = String(onboarding.teamCount)
-  }
+    if (playersRes.data) players = playersRes.data
+    if (offersRes.data) pendingOffers = offersRes.data
+    loadError =
+      stateRes && !playersRes.error && !offersRes.error ? null : "Couldn't load trivia controls. Check the connection."
+  })
 
   $effect(() => {
-    // The roster prop reassigns whenever the scoreboard reloads (our own ops
-    // call onChanged) — resync the section's own copies with it.
     void people
     void refresh()
   })
@@ -112,38 +114,38 @@
     }
   })
 
-  const pendingOffers = $derived(offers.filter((o) => o.status === 'pending'))
-  const acceptedOffers = $derived(offers.filter((o) => o.status === 'accepted'))
-  const pool = $derived(roster.filter((p) => !p.team_id))
-  const captainless = $derived(teams.filter((t) => !t.captain_person_id).length)
   const liveTeams = $derived(onboarding?.teamCount ?? teams.length)
+  const captainless = $derived(teams.filter((t) => !t.captain_person_id).length)
+  const pool = $derived(players.filter((p) => !p.team_id))
+  const seated = $derived(players.filter((p) => p.team_id))
+
+  function nameOf(personId: string | null): string | null {
+    if (!personId) return null
+    return players.find((p) => p.id === personId)?.name ?? null
+  }
 
   const doStart = wrapOp(async () => {
     const r = await startTrivia(supabase)
     await refresh()
     onChanged()
-    if (r.status === 'already_started') done(`Trivia is already open (phase: ${r.phase}).`)
-    else done(`Trivia is open — ${r.teamCount ?? liveTeams} teams in the round.`)
+    done(
+      r.status === 'already_started'
+        ? `Trivia is already open (phase: ${r.phase}).`
+        : `Trivia is open: ${r.teamCount ?? liveTeams} teams in the round.`,
+    )
   })
 
   const doClose = wrapOp(async () => {
     const r = await closeTrivia(supabase)
     await refresh()
     onChanged()
-    done(r.ranked != null ? `Round closed — ${r.ranked} ranked, captain offers going out.` : 'Round closed.')
-  })
-
-  const doSkip = wrapOp(async () => {
-    const r = await skipCurrentOffer(supabase)
-    await refresh()
-    onChanged()
-    done(r.expired ? `Offer skipped — ${r.offered ?? 0} new offer(s) out.` : 'Nothing to skip — the chain is current.')
+    done(r.ranked != null ? `Round closed: ${r.ranked} ranked. Captain offers are going out.` : 'Round closed.')
   })
 
   const doRestart = wrapOp(async () => {
     if (
       !confirm(
-        'Restart captain selection? Every seat clears — captains, offers, and trivia answers are wiped and trivia reopens. Teams, tasks, and questions stay.',
+        'Restart captain selection? Captains, offers, and trivia answers are cleared and trivia reopens. Teams, tasks, and questions stay.',
       )
     ) {
       return
@@ -151,83 +153,123 @@
     await restartCaptains(supabase)
     await refresh()
     onChanged()
-    done('Trivia reopened — everyone replays the round.')
+    done('Trivia reopened. Everyone replays the round.')
   })
 
-  const MAX_TEAMS = 8
+  const doSkip = (personId: string, name: string) =>
+    wrapOp(async () => {
+      try {
+        await skipCurrentOffer(supabase, personId)
+        done(`Skipped the offer to ${name}.`)
+      } finally {
+        await refresh()
+        onChanged()
+      }
+    })
 
   const doSetTeamCount = wrapOp(async () => {
     const target = Number(teamCountInput)
     if (!Number.isInteger(target) || target < 1 || target > MAX_TEAMS) {
-      fail(`Team count must be an integer between 1 and ${MAX_TEAMS}.`)
+      fail(`Team count must be a whole number from 1 to ${MAX_TEAMS}.`)
       return
     }
-    if (target === teams.length) {
+    if (target === liveTeams) {
       done(`Already at ${target} teams.`)
       return
     }
+    let result: SetTeamCountResult | null = null
+    let forced = false
     try {
-      const r = await setTeamCount(supabase, target)
-      await refresh()
-      onChanged()
-      done(
-        r.added > 0
-          ? `Added ${r.added} team(s) — codes: ${r.joinCodes.join(', ')}.`
-          : r.removed > 0
-            ? `Removed ${r.removed} team(s).`
-            : 'Team count unchanged.',
-      )
+      result = await setTeamCount(supabase, target)
     } catch (e) {
-      if (e instanceof HostOpError && e.status === 409) {
-        if (confirm(`${e.message}. Force the change? This stops the clock, clears pending evidence, and clears every seat (captains and teams).`)) {
-          const r = await setTeamCount(supabase, target, true)
-          await refresh()
-          onChanged()
-          done(`Forced — ${r.added} added, ${r.removed} removed. Reopen trivia when ready.`)
-          return
-        }
+      if (!(e instanceof HostOpError) || e.code !== 'team_count_locked') throw e
+      if (
+        !confirm(
+          `${e.message}.\n\nForce the change? This stops the game clock, clears pending evidence, and unseats every player.`,
+        )
+      ) {
+        return
       }
-      throw e
+      result = await setTeamCount(supabase, target, true)
+      forced = true
     }
+    if (!result) return
+    await refresh()
+    onChanged()
+    const summary =
+      result.added > 0
+        ? `Added ${result.added} team(s). Codes: ${result.joinCodes.join(', ')}.`
+        : result.removed > 0
+          ? `Removed ${result.removed} team(s).`
+          : 'Team count unchanged.'
+    done(forced ? `${summary} Reopen trivia when ready.` : summary)
   })
 
-  const doSetSmall = (id: string, name: string, value: boolean) =>
-    wrap(async () => {
-      await setSmallTeam(supabase, id, value)
-      await refresh()
-      onChanged()
-      done(`${name}: small-team flag ${value ? 'on (4-max)' : 'off (5-max)'}.`)
+  function toggleSmallTeam(person: PlayerRow, input: HTMLInputElement) {
+    const before = person.small_team
+    const requested = input.checked
+    if (ctx.busy) {
+      input.checked = before
+      return
+    }
+    void wrap(async () => {
+      try {
+        await setSmallTeam(supabase, person.id, requested)
+        done(`${person.name}: ${requested ? 'small team, max 4 players' : 'standard team, max 5 players'}.`)
+      } catch (e) {
+        input.checked = before
+        throw e
+      } finally {
+        await refresh()
+        onChanged()
+      }
     })()
+  }
 </script>
+
+{#snippet playerRow(person: PlayerRow)}
+  <label class="player-row">
+    <input
+      type="checkbox"
+      checked={person.small_team}
+      disabled={ctx.busy}
+      onchange={(e) => toggleSmallTeam(person, e.currentTarget)}
+    />
+    <span class="player-text">
+      <strong>{person.name}</strong>
+      <span class="muted tiny">{person.team_id ? ctx.teamLabel(person.team_id) : 'In the pool'} · small team (max 4)</span>
+    </span>
+  </label>
+{/snippet}
 
 <SectionShell title="Trivia & captains" {backLabel} {onback}>
   {#snippet icon()}
     <ElfIcon />
   {/snippet}
-  <div class="card">
+  <div class="card onboarding-card">
     <h3 class="sub">Status</h3>
     <p class="muted tiny">
       Phase: <strong>{phaseLabel}</strong>
-      {#if onboarding?.cycle != null} · cycle {onboarding.cycle}{/if}
-      · {liveTeams} team{liveTeams === 1 ? '' : 's'} · {captainless} captainless
-      {#if onboarding?.phase === 'offers'} · {pendingOffers.length} offer{pendingOffers.length === 1 ? '' : 's'} out{/if}
+      {#if onboarding?.cycle != null} · round {onboarding.cycle}{/if}
+      · {liveTeams} team{liveTeams === 1 ? '' : 's'}
+      · {captainless} without a captain
     </p>
     {#if onboarding?.candidatesExhausted}
       <p class="warn-box" role="status">
-        Out of ranked candidates — more teams than ranked players. Restart captain selection (everyone replays trivia) or resize teams with force.
+        No eligible ranked candidates remain. Restart captain selection (everyone replays trivia) or resize teams with force.
       </p>
     {/if}
     {#if onboarding?.clockRunning}
-      <p class="muted tiny">Live game clock is running — team changes need force.</p>
+      <p class="muted tiny">The game clock is running. Team changes need force.</p>
     {/if}
-    {#if loadError}<p class="error-box">{loadError}</p>{/if}
+    {#if loadError}<p class="error-box" role="alert">{loadError}</p>{/if}
 
     <h3 class="sub">Trivia round</h3>
-    <div class="setup-row">
+    <div class="round-actions">
       <button
         class="btn btn-sm btn-primary"
         type="button"
-        disabled={ctx.busy || (onboarding != null && onboarding.phase !== 'none')}
+        disabled={ctx.busy || onboarding?.phase !== 'none'}
         onclick={doStart}
       >
         Open trivia
@@ -241,26 +283,36 @@
         Close & issue offers
       </button>
       <button
-        class="btn btn-sm btn-secondary"
-        type="button"
-        disabled={ctx.busy || onboarding?.phase !== 'offers' || pendingOffers.length === 0}
-        onclick={doSkip}
-      >
-        Skip current offer
-      </button>
-      <button
         class="btn btn-sm btn-danger"
         type="button"
-        disabled={ctx.busy || onboarding?.phase === 'none' || onboarding?.phase === 'idle'}
+        disabled={ctx.busy || !onboarding || onboarding.phase === 'none' || onboarding.phase === 'idle'}
         onclick={doRestart}
       >
         Restart captains
       </button>
     </div>
-    <p class="muted tiny">Offers expire 30s after they go out; skipping moves to the next ranked player.</p>
 
-    <h3 class="sub">Team count override</h3>
-    <div class="setup-row">
+    {#if pendingOffers.length > 0}
+      <h3 class="sub">Offers out</h3>
+      {#each pendingOffers as offer (offer.id)}
+        {@const name = nameOf(offer.person_id) ?? 'Player'}
+        <div class="setup-row">
+          <span class="row-label">{name}, rank {offer.rank}</span>
+          <button
+            class="btn btn-sm btn-secondary"
+            type="button"
+            disabled={ctx.busy}
+            aria-label={`Skip the offer to ${name}`}
+            onclick={doSkip(offer.person_id, name)}
+          >
+            Skip
+          </button>
+        </div>
+      {/each}
+    {/if}
+
+    <h3 class="sub">Team count</h3>
+    <div class="setup-row count-row">
       <input
         type="number"
         min="1"
@@ -272,48 +324,66 @@
       <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doSetTeamCount}>
         Apply
       </button>
-      <span class="muted tiny">live: {teams.length}</span>
+      <span class="muted tiny">Live: {liveTeams}</span>
     </div>
-    <p class="muted tiny">Locked while offers, the draft, or a live game run — the app offers the force path.</p>
+    <p class="muted tiny">Locked while offers, the draft, or a live game run. A locked change can be forced.</p>
 
-    <h3 class="sub">Captain list</h3>
-    {#if acceptedOffers.length === 0 && captainless === teams.length}
-      <p class="muted tiny">No captains yet.</p>
-    {/if}
+    <h3 class="sub">Captains</h3>
     {#each teams as team (team.id)}
-      {@const captain = acceptedOffers.find((o) => o.team_id === team.id)}
       <div class="setup-row">
-        <span>{colorName(team)}{team.name ? ` · ${team.name}` : ''}</span>
-        <span class="muted tiny">{captain ? (people.find((p) => p.id === captain.person_id)?.name ?? 'captain') : 'no captain'}</span>
+        <span class="row-label">{colorName(team)}{team.name ? ` · ${team.name}` : ''}</span>
+        <span class="muted tiny">
+          {team.captain_person_id ? (nameOf(team.captain_person_id) ?? 'Captain set') : 'No captain yet'}
+        </span>
       </div>
     {/each}
-    {#if pendingOffers.length > 0}
-      <p class="muted tiny">
-        Offers out: {pendingOffers.map((o) => `${people.find((p) => p.id === o.person_id)?.name ?? '?'} (#${o.rank})`).join(', ')}
-      </p>
-    {/if}
 
-    <h3 class="sub">Pool — waiting for a team</h3>
-    {#if pool.length === 0}
-      <p class="muted tiny">Nobody is waiting — every player has a seat.</p>
+    <h3 class="sub">Pool and seats</h3>
+    {#if players.length === 0}
+      <p class="muted tiny">No players have joined yet.</p>
     {/if}
-    {#each pool as p (p.id)}
-      <label class="pool-row">
-        <input
-          type="checkbox"
-          checked={p.small_team}
-          disabled={ctx.busy}
-          onchange={(e) => doSetSmall(p.id, p.name, (e.currentTarget as HTMLInputElement).checked)}
-        />
-        <span class="pool-name">{p.name}</span>
-        <span class="muted tiny">small team (4-max)</span>
-      </label>
+    {#each pool as person (person.id)}
+      {@render playerRow(person)}
     {/each}
-    <p class="muted tiny">Small-team flags cap a player's draft team at 4 instead of 5.</p>
+    {#each seated as person (person.id)}
+      {@render playerRow(person)}
+    {/each}
+    <p class="muted tiny">Small-team flags cap a player's team at 4 instead of 5. They can change until the draft starts.</p>
   </div>
 </SectionShell>
 
 <style>
+  .onboarding-card {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .onboarding-card .setup-row {
+    flex-wrap: wrap;
+  }
+
+  .row-label {
+    flex: 1 1 8rem;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .round-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .round-actions .btn {
+    max-inline-size: 100%;
+    white-space: normal;
+  }
+
+  .count-row input {
+    inline-size: 6rem;
+    flex: 0 0 auto;
+  }
+
   .warn-box {
     background: var(--warn-bg);
     color: var(--warn-text);
@@ -321,24 +391,28 @@
     border-radius: var(--radius-sm);
     padding: 0.6rem 0.9rem;
     font-weight: 500;
+    overflow-wrap: anywhere;
   }
 
-  .pool-row {
-    display: flex;
+  .player-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     gap: 10px;
-    min-height: var(--target-size);
+    min-block-size: var(--target-size);
     padding: 4px 0;
   }
 
-  .pool-row input {
+  .player-row input {
     inline-size: 22px;
     block-size: 22px;
-    flex-shrink: 0;
+    margin: 0;
   }
 
-  .pool-name {
-    font-weight: 600;
-    overflow-wrap: break-word;
+  .player-text {
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
   }
 </style>

@@ -46,6 +46,7 @@ let onboardingPhase = 'idle'
 
 // Whether the mock reports a live game clock (locks team mutations).
 let onboardingClockRunning = false
+let shrinkArtifact: 'submissions' | 'bonus_awards' | null = null
 
 function json(v: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } })
@@ -125,6 +126,11 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('expire_captain_offers', null)
     return json({ expired: 1, offered: 1, pending: 4, captainless: 4, phase: 'offers', candidatesExhausted: false })
   }
+  if (url.pathname === '/rest/v1/rpc/skip_current_offer') {
+    record('skip_current_offer', await req.json())
+    if (triviaError) return json(triviaError, 400)
+    return json({ expired: 1, offered: 1 })
+  }
   if (url.pathname === '/rest/v1/bug_reports') {
     // countNew() issues a HEAD with Prefer: count=exact; count comes from content-range.
     if (prefer.includes('count=exact')) return new Response(null, { headers: { 'content-range': '*/0' } })
@@ -136,7 +142,13 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
       const row = { id: UUID, join_code: 'NEWA' }
       return accept.includes('vnd.pgrst.object') ? json(row) : json([row])
     }
-    return json([])
+    return json(shrinkArtifact ? [
+      { id: UUID, name: 'Newest team', join_code: 'NEWA', color: '#123123' },
+      { id: '22222222-2222-2222-2222-222222222222', name: 'Older team', join_code: 'OLDA', color: '#321321' },
+    ] : [])
+  }
+  if (shrinkArtifact && ['/rest/v1/submissions', '/rest/v1/bonus_awards'].includes(url.pathname)) {
+    return json(url.pathname.endsWith(shrinkArtifact) ? [{ id: UUID }] : [])
   }
   if (url.pathname === '/rest/v1/people' && req.method === 'PATCH') {
     const patch = req.body ? await req.json() : {}
@@ -579,6 +591,45 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     eq(missing.body.error, 'Person not found')
   })
 
+  await t.step('skip-current-offer: host-only, targets one person and maps missing pending offer to 409', async () => {
+    const body = JSON.stringify({ action: 'skip-current-offer', personId: UUID })
+    const headers = { 'x-host-code': HOST_CODE }
+    captured.length = 0
+    eq((await post(body)).status, 401)
+    eq((await post(JSON.stringify({ action: 'skip-current-offer', personId: 'no' }), headers)).status, 400)
+    eq(captured.length, 0)
+    eq((await post(body, headers)).status, 200)
+    deq(captured, [{ kind: 'skip_current_offer', body: { p_person: UUID } }])
+    triviaError = { code: 'P17TC', message: 'No pending offer for this player' }
+    try {
+      eq((await post(body, headers)).status, 409)
+    } finally {
+      triviaError = null
+    }
+  })
+
+  await t.step('forced shrink checks artifacts before clearing the clock or seats', async () => {
+    onboardingClockRunning = true
+    try {
+      for (const artifact of ['submissions', 'bonus_awards'] as const) {
+        shrinkArtifact = artifact
+        for (const force of [false, true]) {
+          captured.length = 0
+          const reply = await post(JSON.stringify({ action: 'set-team-count', count: 1, force }), {
+            'x-host-code': HOST_CODE,
+          })
+          eq(reply.status, 409)
+          ok(reply.body.error.includes(artifact.replace('_', ' ')))
+          eq(reply.body.code, undefined)
+          ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+        }
+      }
+    } finally {
+      shrinkArtifact = null
+      onboardingClockRunning = false
+    }
+  })
+
   await t.step('team mutations lock during offers/draft; force clears the chain first', async () => {
     // Idle: create-team runs its pre-flight (get_onboarding_state) and inserts.
     captured.length = 0
@@ -605,6 +656,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(lockedCount.status, 409)
+    eq(lockedCount.body.code, 'team_count_locked')
 
     // force=true: the clear RPC runs with p_stop_clock (stops the clock and
     // clears reservations before the chain), then the mutation proceeds.

@@ -141,11 +141,12 @@ function nextTeamColor(usedColors: Set<string>): string {
 async function teamRemovalBlocker(
   admin: SupabaseClient,
   teams: { id: string; name: string | null; color: string }[],
+  checkMembers = true,
 ): Promise<string | null> {
   const label = (t: { name: string | null; color: string }) => t.name ?? `the ${t.color} team`
   for (const team of teams) {
     const [{ data: members }, { data: subs }, { data: awards }] = await Promise.all([
-      admin.from('people').select('id').eq('team_id', team.id).limit(1).throwOnError(),
+      checkMembers ? admin.from('people').select('id').eq('team_id', team.id).limit(1).throwOnError() : { data: null },
       admin.from('submissions').select('id').eq('team_id', team.id).limit(1).throwOnError(),
       admin.from('bonus_awards').select('id').eq('team_id', team.id).limit(1).throwOnError(),
     ])
@@ -259,14 +260,16 @@ async function teamChangeGuard(admin: SupabaseClient, force: boolean): Promise<R
   const state = data as { phase?: string; clockRunning?: boolean }
   const locked = state.phase === 'offers' || state.phase === 'draft' || state.clockRunning === true
   if (!locked) return null
-  if (!force) {
-    return fail('Teams are locked while captain offers, the draft, or a live game are running — use restart-captains or force', 409)
-  }
+  if (!force) return teamCountLocked('Teams are locked while captain offers, the draft, or a live game are running')
   const { error: clearError } = await admin.rpc('clear_onboarding_for_team_change', {
     p_stop_clock: true,
   })
   if (clearError) return fail(clearError.message, 409)
   return null
+}
+
+function teamCountLocked(error: string): Response {
+  return json({ ok: false, error, code: 'team_count_locked' }, 409)
 }
 
 Deno.serve(async (req) => {
@@ -812,6 +815,9 @@ Deno.serve(async (req) => {
         if (teams.length === target) {
           return json({ ok: true, action: 'set-team-count', added: 0, removed: 0, joinCodes: [], removedCodes: [] })
         }
+        const victims = teams.slice(0, Math.max(0, teams.length - target))
+        const artifacts = await teamRemovalBlocker(admin, victims, false)
+        if (artifacts) return fail(`Can't shrink to ${target} teams — ${artifacts}`, 409)
         // Guard AFTER the teams fetch: a no-op resize (equal count) never
         // trips the onboarding lock, and the lock check sees the real roster.
         const guard = await teamChangeGuard(admin, force === true)
@@ -828,6 +834,7 @@ Deno.serve(async (req) => {
               .insert({ join_code: joinCode, color, name: null })
               .select('join_code')
               .single()
+            if (insertError?.code === 'P17TC') return teamCountLocked(insertError.message)
             if (insertError) return fail(insertError.message, 400)
             joinCodes.push(data!.join_code)
           }
@@ -842,12 +849,12 @@ Deno.serve(async (req) => {
         }
         // Shrink: all-or-nothing — one occupied team blocks the whole resize,
         // never a partial removal that leaves the count off-target.
-        const victims = teams.slice(0, teams.length - target)
         const blocked = await teamRemovalBlocker(admin, victims)
         if (blocked) return fail(`Can't shrink to ${target} teams — ${blocked}`, 409)
         const removedCodes: string[] = []
         for (const team of victims) {
           const { error: deleteError } = await admin.from('teams').delete().eq('id', team.id)
+          if (deleteError?.code === 'P17TC') return teamCountLocked(deleteError.message)
           if (deleteError) return fail(deleteError.message, 400)
           removedCodes.push(team.join_code)
         }
@@ -1215,6 +1222,14 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: 'close-trivia', ...(data as object) })
       }
 
+      case 'skip-current-offer': {
+        const { personId } = body
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        const { data, error } = await admin.rpc('skip_current_offer', { p_person: personId })
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: body.action, ...data })
+      }
+
       case 'issue-captain-offers':
       case 'expire-captain-offers': {
         const { teamCount } = body as { teamCount?: unknown }
@@ -1228,13 +1243,8 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: body.action, ...(data as object) })
       }
 
-      // -------------------------------------------------------------
-      // P-1520: the small-team flag shapes the draft's team-size math
-      // (4-max vs 5-max). Host-only flip of people.small_team for one
-      // person — safe any time, it constrains the draft, not live scoring.
-      // -------------------------------------------------------------
       case 'set-small-team': {
-        const { personId, small } = body as { personId?: unknown; small?: unknown }
+        const { personId, small } = body
         if (!isUuid(personId)) return fail('personId must be a uuid')
         if (typeof small !== 'boolean') return fail('small must be a boolean')
         const { data, error } = await admin
@@ -1242,14 +1252,9 @@ Deno.serve(async (req) => {
           .update({ small_team: small })
           .eq('id', personId)
           .select('id, small_team')
-        if (error) return fail(error.message, 400)
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
         if (!data?.length) return fail('Person not found', 404)
-        return json({
-          ok: true,
-          action: 'set-small-team',
-          personId,
-          smallTeam: (data[0] as { small_team: boolean }).small_team,
-        })
+        return json({ ok: true, action: body.action, personId, smallTeam: data[0].small_team })
       }
 
       default:

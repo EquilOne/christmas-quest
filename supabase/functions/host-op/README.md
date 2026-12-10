@@ -63,7 +63,8 @@ person's `people.small_team` flag — shapes the draft's 4-max/5-max sizing),
 `update-task`, `delete-task`, `replace-tasks`, the P-1519 trivia actions
 `start-trivia`, `close-trivia`, `restart-captains`, `issue-captain-offers`
 (optional `teamCount`, advisory — the captainless teams in the DB are the
-truth), `expire-captain-offers`, and the bug-report triage
+truth), `expire-captain-offers`, `skip-current-offer` (`personId`, expires
+that pending offer immediately and advances the queue), and the bug-report triage
 actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and
 `retry-bug-report-github`.
 
