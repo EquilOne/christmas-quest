@@ -1,7 +1,13 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
-  import type { DraftPerson, DraftStore, DraftTeam } from '../lib/draft.svelte'
-  import { callFn, clearHostCode, getHostCode, invoke, setHostCode, verifyHostCode } from '../lib/host'
+  import {
+    draftFailure,
+    draftMove,
+    type DraftLogEntry,
+    type DraftPerson,
+    type DraftStore,
+    type DraftTeam,
+  } from '../lib/draft.svelte'
   import type { Supabase } from '../lib/supabase'
 
   let { supabase, store, personId, seatReady, oncontinue, onleave, onhostsetup }: {
@@ -14,6 +20,8 @@
     onhostsetup: () => void
   } = $props()
 
+  let blockedTurn = $state<number>()
+
   const board = $derived(store.view)
   const turn = $derived(board?.state)
   const complete = $derived(turn?.phase === 'complete')
@@ -25,151 +33,153 @@
   const poolFlags = $derived(new Map(board?.pool.map(({ person_id, small_team }) => [person_id, small_team])))
   const available = $derived(board?.people.filter((person) => !person.team_id && poolFlags.has(person.id)) ?? [])
   const matches = $derived(available.filter(({ name }) => name.toLowerCase().includes(search.trim().toLowerCase())))
+  const turnOpen = $derived(Boolean(!complete && turn?.started_at && picking && turn.turn_seq !== blockedTurn))
+  const canPick = $derived(turnOpen && picking?.captain_person_id === personId)
+  const completeCopy = $derived(
+    !seatReady ? 'Syncing your seat…'
+      : amCaptain ? 'Your team is set.'
+      : myTeam ? `You're on ${teamName(myTeam)}. Taking you to the game…`
+      : 'The draft is over. You are in the pool.',
+  )
+  const poolCopy = $derived(
+    canPick ? 'Your turn: choose a player.'
+      : turnOpen && picking ? `Waiting for ${teamName(picking)}.`
+      : 'Updating the turn…',
+  )
 
   let search = $state('')
   let searchField = $state<HTMLInputElement>()
-  let heading: HTMLHeadingElement
-  let completion = $state<HTMLHeadingElement>()
-  let dialog: HTMLDialogElement
-  let cancelButton: HTMLButtonElement
+  let heading = $state<HTMLHeadingElement>()
+  let dialog = $state<HTMLDialogElement>()
+  let firstButton = $state<HTMLButtonElement>()
   let opener: HTMLButtonElement | null = null
-  let unlocked = $state(getHostCode() !== null)
-  let code = $state('')
-  let checking = $state(false)
-  let busy = $state(false)
-  let notice = $state('')
-  let reason = $state('')
-  let blockedTurn = $state<number>()
   let live = true
   onDestroy(() => { live = false })
 
-  const turnOpen = $derived(Boolean(!complete && turn?.started_at && picking && turn.turn_seq !== blockedTurn))
-  const canPick = $derived(turnOpen && picking?.captain_person_id === personId)
-
-  type Move = 'draft-pick' | 'draft-skip' | 'draft-auto-pick' | 'start-draft'
-  let pending = $state<{ action: Move; turnSeq: number; prompt: string; pickPersonId?: string }>()
-
-  const teamName = (team: DraftTeam) => team.name ?? `Team ${team.join_code}`
-  const initial = (name: string) => Array.from(name)[0]?.toUpperCase()
-
-  let lastLog: { turn: string | null; seq: number } | undefined
+  let busy = $state(false)
+  let pending = $state<{ turnSeq: number; person: DraftPerson; prompt: string; announce: string } | null>(null)
+  let dialogError = $state('')
+  let dialogRetryable = $state(false)
+  let poolError = $state('')
   let announcement = $state('')
   let arrivals = $state<Set<string>>(new Set())
+  let seen: { run: string; drawn: number; spoken: number } | null = null
+
+  function teamName(team: DraftTeam): string {
+    return team.name ?? `Team ${team.join_code}`
+  }
+
+  const initial = (name: string) => Array.from(name)[0]?.toUpperCase()
+
+  function reveal(node: HTMLElement) {
+    node.scrollIntoView({ block: 'nearest' })
+  }
+
+  function describe(entry: DraftLogEntry, names: Map<string, string>, teams: DraftTeam[]): string | null {
+    const team = teams.find(({ id }) => id === entry.team_id)
+    if (!team) return null
+    if (entry.action === 'skip') return `The host skipped ${teamName(team)}'s pick.`
+    const player = entry.person_id ? names.get(entry.person_id) : undefined
+    if (!player) return null
+    if (entry.action === 'pick') return `${entry.actor} picked ${player} for ${teamName(team)}.`
+    if (entry.action === 'auto') return `The host picked ${player} for ${teamName(team)}.`
+    return null
+  }
+
+  function heard(seq: number | undefined) {
+    if (seen && seq !== undefined) seen = { ...seen, spoken: Math.max(seen.spoken, seq) }
+  }
 
   $effect(() => {
-    if (!board) return
-    const started = board.state.started_at
-    const previous = lastLog
-    lastLog = { turn: started, seq: board.log.at(-1)?.seq ?? 0 }
-    if (!started || !previous || previous.turn !== started) return
-    const names = new Map(board.people.map(({ id, name }) => [id, name]))
-    const picks = board.log.flatMap((entry) => {
-      if (entry.seq <= previous.seq || !entry.person_id || !entry.team_id ||
-        !['pick', 'auto'].includes(entry.action)) return []
-      const player = names.get(entry.person_id)
-      const team = board.teams.find(({ id }) => id === entry.team_id)
-      return player && team ? [{ id: entry.person_id, text: `${entry.action === 'auto' ? 'The host' : entry.actor} picked ${player} for ${teamName(team)}.` }] : []
-    })
-    if (picks.length) {
-      announcement = picks.map(({ text }) => text).join(' ')
-      arrivals = new Set(picks.map(({ id }) => id))
-    }
+    const current = board
+    if (!current?.state.started_at) return
+    const run = current.state.started_at
+    const top = current.log.at(-1)?.seq ?? 0
+    const base = seen
+    seen = { run, drawn: top, spoken: base?.run === run ? base.spoken : top }
+    if (!base || base.run !== run) return
+    const names = new Map(current.people.map(({ id, name }) => [id, name]))
+    const fresh = current.log.filter(({ seq }) => seq > base.drawn)
+    const placed = fresh.flatMap((entry) =>
+      entry.person_id && (entry.action === 'pick' || entry.action === 'auto') ? [entry.person_id] : [])
+    if (placed.length) arrivals = new Set(placed)
+    const lines = current.log
+      .filter(({ seq }) => seq > base.spoken)
+      .flatMap((entry) => describe(entry, names, current.teams) ?? [])
+    if (lines.length) announcement = lines.join(' ')
   })
 
   $effect(() => {
-    if (!complete) heading?.focus()
-    else completion?.focus()
+    void complete
+    heading?.focus()
   })
 
   $effect(() => {
-    if (!complete || busy) return
-    if (dialog.open) dismiss()
-    if (!seatReady || amCaptain) return
+    if (complete && dialog?.open) void dismiss()
+  })
+
+  $effect(() => {
+    if (!complete || busy || !seatReady || amCaptain) return
     const timer = setTimeout(oncontinue, 1_800)
     return () => clearTimeout(timer)
   })
 
-  async function unlock(event: SubmitEvent) {
-    event.preventDefault()
-    if (checking) return
-    const candidate = code.trim()
-    checking = true
-    reason = ''
-    try {
-      await verifyHostCode(supabase, candidate)
-      if (!live || !store.isCurrent()) return
-      setHostCode(candidate)
-      code = ''
-      unlocked = true
-    } catch (error) {
-      reason = error instanceof Error ? error.message : 'Could not unlock draft controls.'
-    } finally {
-      checking = false
-    }
-  }
-
-  function lock() {
-    clearHostCode()
-    unlocked = false
-  }
-
-  async function ask(action: Move, trigger: HTMLButtonElement, person?: DraftPerson) {
-    if (busy || pending || !turn || !store.isCurrent()) return
-    if (action === 'draft-pick' ? !canPick : !unlocked || (action !== 'start-draft' && !turnOpen)) return
-    if (action !== 'start-draft' && !picking) return
-    const team = picking ? teamName(picking) : ''
-    const prompt = action === 'draft-pick' ? `Pick ${person?.name} for ${team}?`
-      : action === 'draft-auto-pick' ? `Auto-pick for ${team}?`
-      : action === 'draft-skip' ? `Skip ${team}'s pick?`
-      : 'Start the draft and lock the pool?'
+  async function ask(person: DraftPerson, trigger: HTMLButtonElement) {
+    if (busy || pending || !turn || !canPick || !picking || !captain || !store.isCurrent()) return
     opener = trigger
-    pending = { action, turnSeq: turn.turn_seq, prompt, pickPersonId: person?.id }
-    reason = ''
-    notice = ''
+    poolError = ''
+    pending = {
+      turnSeq: turn.turn_seq,
+      person,
+      prompt: `Pick ${person.name} for ${teamName(picking)}?`,
+      announce: `${captain.name} picked ${person.name} for ${teamName(picking)}.`,
+    }
     await tick()
     if (!live) return
-    dialog.showModal()
-    cancelButton.focus()
+    dialog?.showModal()
+    firstButton?.focus()
   }
 
   async function dismiss() {
     const target = opener
-    dialog.close()
-    pending = undefined
+    dialog?.close()
+    pending = null
+    dialogError = ''
     opener = null
     await tick()
-    if (!live || !store.isCurrent() || pending) return
+    if (!live || !store.isCurrent()) return
     if (target?.isConnected && !target.disabled) target.focus()
-    else (complete ? completion : searchField ?? heading)?.focus()
+    else (complete ? heading : searchField ?? heading)?.focus()
   }
 
-  async function move() {
-    if (!pending || busy || !store.isCurrent()) return
-    const { action, turnSeq, pickPersonId } = pending
+  async function confirmPick() {
+    const move = pending
+    if (!move || busy) return
     busy = true
+    dialogError = ''
     try {
-      if (turnSeq !== turn?.turn_seq) throw new Error('stale_turn')
-      if (action === 'draft-pick') await callFn(supabase, { action, personId, pickPersonId, turnSeq }, {}, 10_000)
-      else await invoke(supabase, action, action === 'start-draft' ? {} : { turnSeq })
-      blockedTurn = turnSeq
-      await store.refresh()
+      if (move.turnSeq !== turn?.turn_seq) throw new Error('stale_turn: the turn changed')
+      const reply = await draftMove(supabase, personId, move.person.id, move.turnSeq)
+      blockedTurn = move.turnSeq
+      heard(reply.seq)
+      busy = false
+      await dismiss()
+      announcement = move.announce
+      void store.refresh()
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not update the draft.'
-      const [code] = message.split(':', 1)
-      if (code === 'stale_turn') {
-        blockedTurn = turnSeq
-        notice = 'The turn changed. Check who is picking before trying again.'
-        await store.refresh()
-      } else {
-        reason = ({
-          full: 'This team has no seat for that player. Try someone else.',
-          flagged_spread: 'Small-team players must go to different teams first.',
-          would_strand: 'That pick would leave someone without a seat.',
-        } as Record<string, string>)[code] ?? message
+      const failure = draftFailure(error, 'draft-pick')
+      if (failure.code === 'stale_turn') {
+        blockedTurn = move.turnSeq
+        void store.refresh()
       }
+      dialogError = failure.message
+      dialogRetryable = failure.retryable
+      poolError = failure.message
+      busy = false
+      await tick()
+      firstButton?.focus()
     } finally {
       busy = false
-      if (live && store.isCurrent()) void dismiss()
     }
   }
 </script>
@@ -200,47 +210,42 @@
 {/snippet}
 
 <main class="draft">
-  <h1 bind:this={heading} tabindex="-1">Live draft</h1>
-  {#if complete}
-    <h2 bind:this={completion} tabindex="-1">Draft complete — game starting!</h2>
-  {/if}
+  <h1 bind:this={heading} tabindex="-1">{complete ? 'Draft complete' : 'Live draft'}</h1>
   {#if myTeam}
     {@render roster(myTeam, true)}
   {/if}
   {#if complete}
-    {#if !seatReady}
-      <p class="muted">Syncing your seat…</p>
-    {:else if amCaptain}
+    <p class="muted">{completeCopy}</p>
+    {#if seatReady && amCaptain}
       <button class="btn btn-primary" type="button" onclick={oncontinue}>Continue to game</button>
     {/if}
   {:else if board}
-    <div class="turn" role="status">
+    <div class="turn">
       {#if picking}
         <strong>{teamName(picking)} is picking{captain ? ` — ${captain.name}` : ''}</strong>
         <span class="muted">Pick {(turn?.current_pick_index ?? 0) + 1}</span>
       {:else}
-        <strong>Waiting for the host to start the draft.</strong>
+        <strong>The draft is paused.</strong>
       {/if}
     </div>
-  {:else if !store.failed}
+  {:else}
     <p class="muted">Loading the draft…</p>
   {/if}
 
-  <div class="feedback">
-    <p role="status">{announcement}</p>
-    <p role="status">{notice}</p>
-    <p class:error-box={reason} role="alert">{reason}</p>
-    {#if store.failed}
-      <p class="error-box" role="alert">Could not refresh the draft.</p>
-      <button class="btn btn-secondary btn-sm" type="button" onclick={store.refresh}>Retry</button>
-    {/if}
-  </div>
+  <p class="announce" role="status">{announcement}</p>
+  {#if store.failed}
+    <div class="notice-row">
+      <p class="error-box" role="alert">Could not refresh the draft. Showing the last known board.</p>
+      <button class="btn btn-secondary btn-sm" type="button" onclick={() => void store.refresh()}>Retry refresh</button>
+    </div>
+  {/if}
 
   {#if board && turn?.started_at && !complete}
     <section class="pool card" aria-labelledby="draft-pool-heading">
       <h2 id="draft-pool-heading">Available players ({available.length})</h2>
-      {#if picking}
-        <p>{canPick ? 'Your turn: choose a player.' : turnOpen ? `Waiting for ${teamName(picking)}.` : 'Updating the turn…'}</p>
+      <p>{poolCopy}</p>
+      {#if poolError && !pending}
+        <p class="error-box" role="alert" use:reveal>{poolError}</p>
       {/if}
       <label for="draft-search">Search players</label>
       <input type="search" id="draft-search" autocomplete="off" bind:this={searchField} bind:value={search} />
@@ -248,7 +253,7 @@
         {#each matches as person (person.id)}
           <li>
             <button class="player" type="button" disabled={!canPick || busy} aria-haspopup="dialog"
-              onclick={(event) => ask('draft-pick', event.currentTarget, person)}>
+              onclick={(event) => ask(person, event.currentTarget)}>
               <span class="initial" aria-hidden="true">{initial(person.name)}</span>
               <span>{person.name}{#if poolFlags.get(person.id)} <small>Small-team</small>{/if}</span>
             </button>
@@ -272,32 +277,6 @@
     {/if}
   {/if}
 
-  {#if board && !complete}
-    <section class="card controls" aria-labelledby="draft-host-heading">
-      <h2 id="draft-host-heading">Draft host</h2>
-      {#if unlocked}
-        <div class="actions">
-          {#if turn?.started_at}
-            <button class="btn btn-secondary btn-sm" type="button" disabled={busy || !turnOpen} aria-haspopup="dialog"
-              onclick={(event) => ask('draft-skip', event.currentTarget)}>Skip pick</button>
-            <button class="btn btn-secondary btn-sm" type="button" disabled={busy || !turnOpen} aria-haspopup="dialog"
-              onclick={(event) => ask('draft-auto-pick', event.currentTarget)}>Auto-pick</button>
-          {:else}
-            <button class="btn btn-primary btn-sm" type="button" disabled={busy || turn?.turn_seq === blockedTurn}
-              aria-haspopup="dialog" onclick={(event) => ask('start-draft', event.currentTarget)}>Start draft</button>
-          {/if}
-          <button class="btn btn-secondary btn-sm" type="button" onclick={lock}>Lock controls</button>
-        </div>
-      {:else}
-        <form onsubmit={unlock}>
-          <label for="draft-host-code">Host code</label>
-          <input id="draft-host-code" type="password" autocomplete="off" required minlength="12" bind:value={code} />
-          <button class="btn btn-secondary btn-sm" type="submit" disabled={checking}>{checking ? 'Checking…' : 'Unlock draft controls'}</button>
-        </form>
-      {/if}
-    </section>
-  {/if}
-
   <div class="actions">
     <button class="btn btn-secondary btn-sm" type="button" onclick={onhostsetup}>Host setup</button>
     <button class="btn btn-secondary btn-sm" type="button" onclick={onleave}>Leave game</button>
@@ -307,9 +286,18 @@
 <dialog bind:this={dialog} aria-labelledby="draft-confirm-heading"
   oncancel={(event) => { event.preventDefault(); if (!busy) void dismiss() }}>
   <h2 id="draft-confirm-heading">{pending?.prompt}</h2>
+  {#if dialogError}
+    <p class="error-box" role="alert">{dialogError}</p>
+  {/if}
   <div class="actions">
-    <button class="btn btn-secondary btn-sm" type="button" disabled={busy} bind:this={cancelButton} onclick={dismiss}>Cancel</button>
-    <button class="btn btn-primary btn-sm" type="button" disabled={busy} onclick={move}>{busy ? 'Saving…' : 'Confirm'}</button>
+    <button class="btn btn-secondary btn-sm" type="button" disabled={busy} bind:this={firstButton} onclick={dismiss}>
+      {dialogError ? 'Close' : 'Cancel'}
+    </button>
+    {#if !dialogError || dialogRetryable}
+      <button class="btn btn-primary btn-sm" type="button" disabled={busy} onclick={confirmPick}>
+        {busy ? 'Saving…' : dialogError ? 'Try again' : 'Confirm'}
+      </button>
+    {/if}
   </div>
 </dialog>
 
@@ -331,10 +319,11 @@
   .roster { border-inline-start: 6px solid var(--team-color); }
   .own { padding: 14px; border-inline-start-width: 8px; }
   .eyebrow { margin: 0 0 4px; color: var(--muted); font-size: 0.82rem; font-weight: 700; }
-  .turn, .teams, form, .pool { display: grid; gap: 8px; min-inline-size: 0; }
-  .feedback:has(> :not(:empty)) { display: grid; gap: 6px; }
-  .feedback:not(:has(> :not(:empty))) { margin-block-end: -12px; }
-  .feedback p, .pool p { margin: 0; }
+  .turn, .teams, .pool { display: grid; gap: 8px; min-inline-size: 0; }
+  .announce { margin: 0; }
+  .notice-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .notice-row .error-box { flex: 1 1 14rem; margin: 0; }
+  .pool p, .muted { margin: 0; }
   .chips, .pool-grid {
     margin: 0;
     padding: 0;
@@ -386,7 +375,6 @@
   .player:not(:disabled):hover { background: var(--card-soft); }
   .player:disabled { background: var(--card-soft); border-color: var(--border); color: var(--muted); cursor: default; }
   .player small { display: block; font-size: 0.75em; color: var(--muted); }
-  .controls h2 { margin-block-end: 8px; }
   input {
     width: 100%;
     min-inline-size: 0;
@@ -407,8 +395,10 @@
     color: var(--text);
     background: var(--card);
     overflow: auto;
+    overscroll-behavior: contain;
     overflow-wrap: anywhere;
   }
+  dialog h2 { margin-block-end: 12px; }
   dialog .actions { margin-block-start: 16px; }
   dialog::backdrop { background: rgb(0 0 0 / 55%); }
   .arrival { animation: draft-arrival 350ms ease-out; }

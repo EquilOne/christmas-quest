@@ -188,6 +188,10 @@ dialog[aria-labelledby='report-heading'] :is(input, textarea):focus-visible {
   }
 }
 
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+
 .btn {
   display: flex;
   align-items: center;

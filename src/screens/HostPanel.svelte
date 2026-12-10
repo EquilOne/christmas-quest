@@ -39,6 +39,7 @@
   import ClockSection from './host/ClockSection.svelte'
   import FlaggedSection from './host/FlaggedSection.svelte'
   import TeamsSection from './host/TeamsSection.svelte'
+  import DraftHostCard from './host/DraftHostCard.svelte'
   import RosterSection from './host/RosterSection.svelte'
   import TasksSection from './host/TasksSection.svelte'
   import BonusesSection from './host/BonusesSection.svelte'
@@ -335,6 +336,7 @@
     {/if}
   {:else if section === null}
     <h2 class="hp-menu-title" tabindex="-1" bind:this={menuTitleEl}>Host controls</h2>
+    <DraftHostCard {supabase} />
     <ul class="menu">
       {#each menuEntries as entry (entry.id)}
         <li>
