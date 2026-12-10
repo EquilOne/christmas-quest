@@ -9,7 +9,7 @@
     fmtSeconds,
     submitEvidence,
     discardPendingVideo,
-    restorePendingVideo,
+    restorePendingVideoForPeople,
     MAX_VIDEO_BYTES,
     MAX_VIDEO_SECONDS,
   } from '../../lib/media'
@@ -149,10 +149,12 @@
   })
 
   $effect(() => {
-    const owner = session.personId
-    if (!owner) return
+    // Proxy drafts are keyed by the RECIPIENT's person id (the teammate
+    // getting credit, not the captain) — sweep the team's member ids.
+    const memberIds = teamMembers.map((m) => m.id)
+    if (memberIds.length === 0) return
     let current = true
-    void restorePendingVideo(supabase, owner).then((restored) => {
+    void restorePendingVideoForPeople(supabase, memberIds).then((restored) => {
       if (!current || !restored || restored.committed || subFile || subStage || subTeammateId || subTaskId) return
       subTeammateId = restored.personId
       subTaskId = restored.taskId

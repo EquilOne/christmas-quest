@@ -28,9 +28,12 @@ export function normalizePersonName(raw: unknown): string | null {
   return ALLOWED.test(name) ? name : null
 }
 
-// Identity key: whitespace collapsed, marks stripped, final sigma folded,
-// case folded. Robust to sloppy input so concurrent joins with the same
-// name — normalized or not — always derive the same key.
+// Identity key: whitespace collapsed, marks stripped, case folded, final
+// sigma folded. Lowercase BEFORE the σ/ς fold — JS toLowerCase applies the
+// Unicode Final_Sigma rule ('ΣΟΦΟΣ' → 'σοφος' with word-final ς), so folding
+// σ first would split 'ΣΟΦΟΣ' and 'σοφος' into two keys. Robust to sloppy
+// input so concurrent joins with the same name — normalized or not — always
+// derive the same key.
 export function personNameKey(name: string): string {
   return name
     .normalize('NFKC')
@@ -38,7 +41,7 @@ export function personNameKey(name: string): string {
     .trim()
     .normalize('NFKD')
     .replace(/\p{M}/gu, '')
-    .replace(/ς/g, 'σ')
     .toLowerCase()
+    .replace(/ς/g, 'σ')
     .normalize('NFKC')
 }

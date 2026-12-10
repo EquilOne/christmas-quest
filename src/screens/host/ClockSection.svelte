@@ -1,7 +1,7 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
-  import { startGameClock, stopGameClock, setLimits, resetGame } from '../../lib/host'
+  import { startGameClock, stopGameClock, setLimits, resetGame, HostOpError } from '../../lib/host'
   import { DEFAULT_LIMITS } from '../../lib/game'
   import ClockDarkIcon from '../../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../../lib/icons/ClockLightIcon.svelte'
@@ -209,9 +209,11 @@
   // -------------------------------------------------------------------------
   let resetDialog = $state<HTMLDialogElement | null>(null)
   let resetWipe = $state(false)
+  let resetGuarded = $state(false)
 
   function openReset() {
     resetWipe = false
+    resetGuarded = false
     resetDialog?.showModal()
   }
 
@@ -223,9 +225,21 @@
     dialog.returnValue = ''
     if (value !== 'confirm') return
     const wipe = resetWipe
+    const force = resetGuarded
     resetWipe = false
+    resetGuarded = false
     void wrap(async () => {
-      await resetGame(supabase, wipe)
+      try {
+        await resetGame(supabase, wipe, force)
+      } catch (e) {
+        // P-1526 export guard: the game ended and its results were never
+        // exported. Keep the dialog open and offer an explicit forced reset.
+        if (e instanceof HostOpError && /export/i.test(e.message)) {
+          resetGuarded = true
+          return
+        }
+        throw e
+      }
       await onChanged()
       done(
         wipe
@@ -336,9 +350,18 @@
       at zero. <strong>This cannot be undone.</strong> Without it, old points stay on the board.
     </span>
   </label>
+  {#if resetGuarded}
+    <p class="error-box">
+      Results were not exported after the game ended — export first, or reset anyway and lose the
+      unexported results.
+    </p>
+    <p class="muted tiny">Closing the dialog clears the export warning without resetting.</p>
+  {/if}
   <form class="dialog-actions" method="dialog">
     <!-- svelte-ignore a11y_autofocus -->
     <button class="btn btn-sm btn-secondary" value="cancel" autofocus>Cancel</button>
-    <button class="btn btn-sm btn-danger" value="confirm" disabled={ctx.busy}>Reset game</button>
+    <button class="btn btn-sm btn-danger" value="confirm" disabled={ctx.busy}>
+      {resetGuarded ? 'Reset anyway — discard unexported results' : 'Reset game'}
+    </button>
   </form>
 </dialog>

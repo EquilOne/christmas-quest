@@ -248,7 +248,7 @@ async function openFixture(browserType, browser, width, height, rootFont, colorS
 
   const page = await context.newPage()
   await page.addInitScript(({ team: t, rootFont }) => {
-    localStorage.setItem('csh-session', JSON.stringify({ teamId: t.id, teamCode: t.join_code, personName: 'Fixture Player' }))
+    localStorage.setItem('csh-session', JSON.stringify({ teamId: t.id, teamCode: t.join_code, personId: '33333333-3333-4333-8333-333333333333', personName: 'Fixture Player' }))
     document.addEventListener('DOMContentLoaded', () => {
       document.documentElement.style.fontSize = `${rootFont}px`
     })

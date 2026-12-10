@@ -40,13 +40,15 @@ contains either — the host panel authenticates by sending the host code in the
 
 Player actions (no host code): `flag` (feed button; only flips an **approved**
 submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
-`claim-player`, and `join-person`.
+`claim-player`, `join-person`, and `submit-bug-report`.
 
 Host actions (host code required): `ping`, `reject-submission`,
 `set-captain`, `rename-team`, `clock-start` (`force` restarts; M21 narrator
 claims are keyed per `game_start`, so a restart never collides with old
 claims; may carry new `softLimitMinutes`/`hardLimitMinutes` applied atomically
-with the fresh `game_start`), `clock-stop`, `set-limits`, `insert-bonus`, `update-bonus`,
+with the fresh `game_start`), `clock-stop`, `clock-reset` (`wipe=true` also
+deletes per-game scoring data and narrator posts; `force=true` overrides the
+P-1526 export guard; see below), `set-limits`, `insert-bonus`, `update-bonus`,
 `award-bonus`, `award-computed`, `close-vote`, `reopen-vote`, `create-team`, `update-team`,
 `delete-team` (blocked with members, submissions, or bonus awards), `set-team-count`
 (resize the team roster to 1–8: growing adds teams with fresh 4-letter codes and
@@ -54,7 +56,9 @@ unused palette colors; shrinking removes the newest teams first, all-or-nothing
 under the same occupied-team guard), `rename-person`, `delete-person`,
 `create-pair`, `delete-pair`,
 `create-category`, `update-category`, `delete-category`, `create-task`,
-`update-task`, `delete-task`, `replace-tasks`.
+`update-task`, `delete-task`, `replace-tasks`, and the bug-report triage
+actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and
+`retry-bug-report-github`.
 
 ### Player-facing contracts
 
@@ -90,6 +94,19 @@ under the same occupied-team guard), `rename-person`, `delete-person`,
   null, or is being cleared. Omitted limits keep the previous values. The
   host panel's restart control exposes these fields prefilled with the
   current values and omits them unless the host changes both.
+- `clock-reset { wipe?, force? }` (P-1526 guard, P-1517 round 2): clears the
+  clock back to "not started" through the se-definer `host_clock_reset` —
+  guard, clock clear, and pending-evidence invalidation land in ONE
+  transaction. Pending evidence reservations (`evidence_intents`) are
+  invalidated on EVERY reset, so a prior-game reservation can never produce a
+  new-game submission. When the game ENDED (`ended_at IS NOT NULL` — ended
+  means ended, M:415) and results were not exported
+  (`results_exported_at` null or older than `ended_at`), the reset refuses
+  with **409 / P17IX** unless `force: true`. `wipe=true` additionally deletes
+  per-game scoring data (vote decisions, awards, votes, submissions, media
+  rows, narrator posts) in the same transaction; setup data (teams, roster,
+  tasks, bonuses) is never touched, and `bug_reports` rows survive every
+  reset (their task/team FKs are ON DELETE SET NULL).
 - `set-limits { softLimitMinutes, hardLimitMinutes }` (P-1503): allowed only
   while `game_state.game_start` is null — the update is filtered on
   `game_start IS NULL`, so a started clock returns **409** ("Time limits are

@@ -70,10 +70,19 @@ test('Émilie variants collapse to ONE identity key', () => {
   }
 })
 
-test('Greek final sigma folds: ΣΟΦΙΑ, σοφια, Σοφία → one key', () => {
+test('Greek final sigma folds: ΣΟΦΟΣ, σοφος, ΣΟΦΙΑ, σοφια, Σοφία → one key', () => {
   // ς (final sigma) and σ fold together; accents are marks and vanish.
-  const keys = ['ΣΟΦΙΑ', 'σοφια', 'Σοφία', 'ΣοϕΙΑ'.replace('ϕ', 'φ'), 'σοφι\u0301α'].map((n) => personNameKey(n))
-  assert.equal(new Set(keys).size, 1)
+  // Lowercase-first matters: toLowerCase applies the Final_Sigma rule
+  // ('ΣΟΦΟΣ' → word-final ς), so the ς/σ fold must run AFTER lowercasing —
+  // otherwise ΣΟΦΟΣ (which lowercases to word-final ς) and σοφος split.
+  const sigma = ['ΣΟΦΟΣ', 'σοφος', 'σοφος'.replace(/σ/g, 'ς'), 'ΣΟΦΟϹ'.replace('Ϲ', 'Σ')]
+    .map((n) => personNameKey(n))
+  assert.equal(new Set(sigma).size, 1)
+  // The key holds only plain σ (U+03C3), never word-final ς (U+03C2).
+  assert.ok(!personNameKey('ΣΟΦΟΣ').includes('ς'))
+  const sophia = ['ΣΟΦΙΑ', 'σοφια', 'Σοφία', 'ΣοϕΙΑ'.replace('ϕ', 'φ'), 'σοφι\u0301α']
+    .map((n) => personNameKey(n))
+  assert.equal(new Set(sophia).size, 1)
   assert.equal(personNameKey('ΣΟΦΙΑ'), 'σοφια')
 })
 
@@ -103,9 +112,32 @@ test('check-identity.mjs exits nonzero on a planted violation (mutation fixture)
   try {
     mkdirSync(join(root, 'src'))
     // Assembled from parts so the checker scanning this test file doesn't
-    // match its own fixture.
-    const planted = ["supabase.from('people').select('*')", ".eq('na", "me', personName)"].join('')
-    writeFileSync(join(root, 'src', 'regression.ts'), `export const q = ${planted}\n`)
+    // match its own fixture. Every variant below targets people; the
+    // categories chain must NOT trip (names are keys there by design).
+    const eqSingle = ["supabase.from('people').select('*')", ".eq('na", "me', personName)"].join('')
+    const eqDouble = 'sb.from("people").select("*").eq("na' + 'me", personName)'
+    const inArray = 'sb.from(\'people\').select(\'id\').in(\'na' + 'me\', names)'
+    const filter = 'sb.from(\'people\').select(\'id\').filter(\'na' + 'me\', \'eq\', personName)'
+    const orFilter = 'sb.from(\'people\').select(\'id\').or(\'na' + 'me.eq.Foo\')'
+    const longChain = [
+      "sb.from('people')",
+      "  .select('id, name, team_id, small_team, created_at')",
+      '  .order("name")',
+      '  .range(0, 999)',
+      '  .limit(500)',
+      '  .throwOnError()',
+      "  .eq('na" + "me', longChainName)",
+    ].join('\n')
+    const cleanCategories = [
+      "const cats = await admin",
+      "  .from('categories')",
+      "  .select('id, name')",
+      "  .eq('name', category)",
+    ].join('\n')
+    writeFileSync(
+      join(root, 'src', 'regression.ts'),
+      `export const q = ${eqSingle}\n${eqDouble}\n${inArray}\n${filter}\n${orFilter}\n${longChain}\n${cleanCategories}\n`,
+    )
     let exitCode = 0
     let out = ''
     try {
@@ -118,9 +150,15 @@ test('check-identity.mjs exits nonzero on a planted violation (mutation fixture)
       exitCode = e.status
       out = String(e.stdout) + String(e.stderr)
     }
-    assert.notEqual(exitCode, 0, 'checker must fail on a planted .eq(\'name\') against people')
+    assert.notEqual(exitCode, 0, 'checker must fail on planted name filters against people')
     assert.match(out, /Identity invariant violated/)
     assert.match(out, /\.eq\('name'/)
+    assert.match(out, /\.eq\("name"/)
+    assert.match(out, /\.in\('name'/)
+    assert.match(out, /\.filter\('name'/)
+    assert.match(out, /\.or\('name\./)
+    assert.match(out, /\.eq\('name', longChainName\)/, 'long people chains are caught past the old 6-line window')
+    assert.doesNotMatch(out, /regression\.ts.*categories/, 'categories-by-name is not an identity surface')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

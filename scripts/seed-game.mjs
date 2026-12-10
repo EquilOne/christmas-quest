@@ -71,8 +71,12 @@ if (isMain) {
   let definition
   try {
     const env = process.env.GAME_CONFIG_JSON
+    // Inline JSON (an env var starting with { or [ after trim) is parsed
+    // directly — a JSON array payload is never mistaken for a filename.
     definition = env
-      ? JSON.parse(env.startsWith('{') ? env : readFileSync(env, 'utf8'))
+      ? /^[{[]/.test(env.trim())
+        ? JSON.parse(env)
+        : JSON.parse(readFileSync(env, 'utf8'))
       : JSON.parse(readFileSync(new URL('../config/game.json', import.meta.url), 'utf8'))
   } catch (e) {
     console.error(`SEED ERROR: could not load the game definition — ${e.message}`)

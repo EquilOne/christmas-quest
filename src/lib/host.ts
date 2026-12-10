@@ -228,9 +228,11 @@ export async function stopGameClock(supabase: Supabase): Promise<void> {
 // game_start/ended_at null — so time limits unlock and the next clock-start
 // begins a fresh game. wipe=true also deletes per-game scoring data
 // (submissions, votes, awards, narrator posts) for a clean scoreboard;
-// teams/roster/tasks/bonuses are setup data and are never touched.
-export async function resetGame(supabase: Supabase, wipe = false): Promise<void> {
-  await invoke(supabase, 'clock-reset', { wipe })
+// teams/roster/tasks/bonuses are setup data and are never touched. The
+// P-1526 export guard refuses an ended, unexported game unless force=true
+// (pending evidence reservations are invalidated either way).
+export async function resetGame(supabase: Supabase, wipe = false, force = false): Promise<void> {
+  await invoke(supabase, 'clock-reset', { wipe, force })
 }
 
 export interface GameLimits {

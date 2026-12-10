@@ -168,6 +168,95 @@ export type Database = {
         };
         Relationships: [];
       };
+      host_lockout: {
+        Row: {
+          failures: number;
+          key: string;
+          last_failure: string;
+          locked_until: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          failures?: number;
+          key: string;
+          last_failure?: string;
+          locked_until?: string;
+        };
+        Update: {
+          failures?: number;
+          key?: string;
+          last_failure?: string;
+          locked_until?: string;
+        };
+        Relationships: [];
+      };
+      bug_reports: {
+        Row: {
+          build_id: string | null;
+          created_at: string;
+          description: string;
+          github_issue_number: number | null;
+          github_issue_url: string | null;
+          github_status: string;
+          id: string;
+          reporter_name: string | null;
+          request_hash: string;
+          screen: string;
+          status: "new" | "resolved" | "dismissed";
+          task_id: string | null;
+          team_id: string | null;
+          triaged_at: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          build_id?: string | null;
+          created_at?: string;
+          description: string;
+          github_issue_number?: number | null;
+          github_issue_url?: string | null;
+          github_status?: string;
+          id: string;
+          reporter_name?: string | null;
+          request_hash: string;
+          screen: string;
+          status?: "new" | "resolved" | "dismissed";
+          task_id?: string | null;
+          team_id?: string | null;
+          triaged_at?: string | null;
+        };
+        Update: {
+          build_id?: string | null;
+          created_at?: string;
+          description?: string;
+          github_issue_number?: number | null;
+          github_issue_url?: string | null;
+          github_status?: string;
+          id?: string;
+          reporter_name?: string | null;
+          request_hash?: string;
+          screen?: string;
+          status?: "new" | "resolved" | "dismissed";
+          task_id?: string | null;
+          team_id?: string | null;
+          triaged_at?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "bug_reports_task_id_fkey";
+            columns: ["task_id"];
+            isOneToOne: false;
+            referencedRelation: "tasks";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "bug_reports_team_id_fkey";
+            columns: ["team_id"];
+            isOneToOne: false;
+            referencedRelation: "teams";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       categories: {
         Row: {
           display_order: number;
@@ -226,6 +315,25 @@ export type Database = {
             referencedColumns: ["id"];
           },
         ];
+      };
+      rate_limit: {
+        Row: {
+          count: number;
+          key: string;
+          window_start: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          count?: number;
+          key: string;
+          window_start: string;
+        };
+        Update: {
+          count?: number;
+          key?: string;
+          window_start?: string;
+        };
+        Relationships: [];
       };
       media: {
         Row: {
@@ -408,6 +516,7 @@ export type Database = {
       tasks: {
         Row: {
           category: string;
+          created_at: string;
           description: string;
           difficulty: string;
           id: string;
@@ -419,6 +528,7 @@ export type Database = {
         ComputedFields: never;
         Insert: {
           category: string;
+          created_at?: string;
           description?: string;
           difficulty: string;
           id?: string;
@@ -429,6 +539,7 @@ export type Database = {
         };
         Update: {
           category?: string;
+          created_at?: string;
           description?: string;
           difficulty?: string;
           id?: string;
@@ -483,6 +594,46 @@ export type Database = {
           },
         ];
       };
+      vote_decisions: {
+        Row: {
+          award_id: string | null;
+          bonus_id: string;
+          closed_at: string;
+          round: number;
+          votes: number;
+        };
+        ComputedFields: never;
+        Insert: {
+          award_id?: string | null;
+          bonus_id: string;
+          closed_at?: string;
+          round: number;
+          votes: number;
+        };
+        Update: {
+          award_id?: string | null;
+          bonus_id?: string;
+          closed_at?: string;
+          round?: number;
+          votes?: number;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "vote_decisions_award_id_fkey";
+            columns: ["award_id"];
+            isOneToOne: false;
+            referencedRelation: "bonus_awards";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "vote_decisions_bonus_id_fkey";
+            columns: ["bonus_id"];
+            isOneToOne: false;
+            referencedRelation: "bonuses";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -490,11 +641,48 @@ export type Database = {
     Functions: {
       prepare_evidence: {
         Args: { p_id: string; p_task: string; p_person: string; p_lat: number | null; p_lng: number | null };
+        Returns: string;
+      };
+      join_person: {
+        Args: { p_name: string; p_name_key: string };
+        Returns: {
+          person_id: string;
+          name: string;
+          team_id: string | null;
+          created: boolean;
+        }[];
+      };
+      cast_bonus_vote: {
+        Args: { p_bonus: string; p_submission: string; p_person: string };
         Returns: undefined;
+      };
+      rename_person: {
+        Args: { p_id: string; p_name: string; p_name_key: string };
+        Returns: undefined;
+      };
+      reset_game: {
+        Args: { p_setup: Json; p_force?: boolean };
+        Returns: Json;
+      };
+      host_clock_reset: {
+        Args: { p_wipe: boolean; p_force: boolean };
+        Returns: undefined;
+      };
+      close_vote: {
+        Args: { p_bonus: string; p_round: number };
+        Returns: Json;
+      };
+      reopen_vote: {
+        Args: { p_bonus: string; p_round: number };
+        Returns: undefined;
+      };
+      record_awards: {
+        Args: { items: Json; computed: boolean };
+        Returns: number;
       };
     };
     Enums: {
-      [_ in never]: never;
+      bug_report_status: "new" | "resolved" | "dismissed";
     };
     CompositeTypes: {
       [_ in never]: never;
@@ -1301,7 +1489,9 @@ export type CompositeTypes<
 
 export const Constants = {
   public: {
-    Enums: {},
+    Enums: {
+      bug_report_status: ["new", "resolved", "dismissed"],
+    },
   },
   storage: {
     Enums: {

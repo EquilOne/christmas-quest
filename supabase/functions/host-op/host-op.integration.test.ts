@@ -33,6 +33,10 @@ const REPORT_OVER = 32 * 1024 + 1
 // RPC calls the edge made during identity tests (join_person, etc.).
 const captured: { kind: string; body: unknown }[] = []
 
+// When set, the mock's host_clock_reset RPC fails with this Postgres error
+// body (used to pin the P17IX → 409 mapping).
+let clockResetError: { message: string; code: string } | null = null
+
 function json(v: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } })
 }
@@ -54,6 +58,11 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   }
   if (url.pathname === '/rest/v1/rpc/rename_person') {
     record('rename_person', req.body ? await req.json() : null)
+    return new Response(null, { status: 204 })
+  }
+  if (url.pathname === '/rest/v1/rpc/host_clock_reset') {
+    record('host_clock_reset', req.body ? await req.json() : null)
+    if (clockResetError) return json(clockResetError, 400)
     return new Response(null, { status: 204 })
   }
   if (url.pathname === '/rest/v1/bug_reports') {
@@ -255,6 +264,42 @@ Deno.test('host-op identity actions bind to person ids and shared normalization 
       })
       eq(status, 400, action)
       ok(String(body.error).includes('Unknown action'), action)
+    }
+  })
+
+  await t.step('clock-reset: wipe + force go to host_clock_reset; P17IX maps to 409', async () => {
+    captured.length = 0
+    clockResetError = null
+    const denied = await post(JSON.stringify({ action: 'clock-reset', wipe: true }))
+    eq(denied.status, 401)
+
+    const { status, body } = await post(
+      JSON.stringify({ action: 'clock-reset', wipe: true, force: true }),
+      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-c' },
+    )
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.wiped, true)
+    eq(body.forced, true)
+    eq(captured.length, 1)
+    eq(captured[0].kind, 'host_clock_reset')
+    deq(captured[0].body, { p_wipe: true, p_force: true })
+
+    // Export guard: the se-definer refuses an ended, unexported game with
+    // P17IX — the edge surfaces it as a 409, not a 400.
+    clockResetError = {
+      message: 'Results were not exported after the game ended — export first, or reset with force',
+      code: 'P17IX',
+    }
+    try {
+      const guarded = await post(JSON.stringify({ action: 'clock-reset' }), {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-c',
+      })
+      eq(guarded.status, 409)
+      ok(String(guarded.body.error).includes('export first'))
+    } finally {
+      clockResetError = null
     }
   })
 })

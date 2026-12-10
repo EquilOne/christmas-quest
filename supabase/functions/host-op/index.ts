@@ -574,33 +574,20 @@ Deno.serve(async (req) => {
         // (teams, roster, tasks, bonuses) is never touched. wipe=true also
         // deletes per-game scoring data: vote decisions, awards, votes,
         // submissions (media rows cascade; uploaded storage blobs stay but
-        // orphan), and narrator posts.
+        // orphan), and narrator posts. Pending evidence reservations are
+        // invalidated in the same transaction either way, and the P-1526
+        // export guard refuses an ended, unexported game unless force=true
+        // — one se-definer call keeps guard, clock, wipe, and reservation
+        // invalidation atomic.
         const wipe = (body as { wipe?: unknown }).wipe === true
-        const { data, error } = await admin
-          .from('game_state')
-          .update({ game_start: null, ended_at: null })
-          .eq('id', 1)
-          .not('game_start', 'is', null)
-          .select('id')
-        if (error) return fail(error.message, 400)
-        if (!data.length) return fail('No game to reset — the clock is already cleared', 409)
-        if (wipe) {
-          // FK order: vote_decisions → bonus_awards, and both bonus_awards
-          // and bonus_votes reference submissions without a cascade, so all
-          // of them go before submissions. Each table's filter column is NOT
-          // NULL, so the is-not-null predicate matches every row.
-          for (const [table, column] of [
-            ['vote_decisions', 'round'],
-            ['bonus_awards', 'awarded_at'],
-            ['bonus_votes', 'created_at'],
-            ['submissions', 'id'],
-            ['narrator_posts', 'tick'],
-          ] as const) {
-            const { error } = await admin.from(table).delete().not(column, 'is', null)
-            if (error) return fail(error.message, 400)
-          }
+        const force = (body as { force?: unknown }).force === true
+        const { error } = await admin.rpc('host_clock_reset', { p_wipe: wipe, p_force: force })
+        if (error) {
+          if (error.code === 'P17IX') return fail(error.message, 409)
+          if (/No game to reset/.test(error.message)) return fail(error.message, 409)
+          return fail(error.message, 400)
         }
-        return json({ ok: true, action: 'clock-reset', wiped: wipe })
+        return json({ ok: true, action: 'clock-reset', wiped: wipe, forced: force })
       }
 
       case 'set-limits': {
@@ -916,7 +903,10 @@ Deno.serve(async (req) => {
         const { personId } = body as { personId?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
         // Artifacts (submissions, ballots) reference the person without a
-        // cascade — the FK is the guarantee, this is the clean 409.
+        // cascade — the FK is the guarantee, this is the clean 409. The
+        // pre-check narrows the message; a 23503 from a concurrent insert
+        // (artifact landed between check and delete) maps to the same 409,
+        // and a vanished person is a 404, not a silent success.
         const [{ data: subs }, { data: votes }] = await Promise.all([
           admin.from('submissions').select('id').eq('person_id', personId).limit(1).throwOnError(),
           admin.from('bonus_votes').select('id').eq('person_id', personId).limit(1).throwOnError(),
@@ -924,8 +914,14 @@ Deno.serve(async (req) => {
         if (subs?.length || votes?.length) {
           return fail('This person has submissions or votes — their evidence must stay attributed', 409)
         }
-        const { error } = await admin.from('people').delete().eq('id', personId!)
-        if (error) return fail(error.message, 400)
+        const { data, error } = await admin.from('people').delete().eq('id', personId!).select('id')
+        if (error) {
+          if (error.code === '23503') {
+            return fail('This person has submissions or votes — their evidence must stay attributed', 409)
+          }
+          return fail(error.message, 400)
+        }
+        if (!data?.length) return fail('Person not found', 404)
         return json({ ok: true, action: 'delete-person', personId })
       }
 

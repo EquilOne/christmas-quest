@@ -1,5 +1,12 @@
 import type { Supabase } from './supabase'
-import { deleteVideoDraft, readVideoDraft, saveVideoDraft, videoUrlStorage, type VideoDraft } from './video-drafts'
+import {
+  deleteVideoDraft,
+  readVideoDraft,
+  readVideoDraftsForPeople,
+  saveVideoDraft,
+  videoUrlStorage,
+  type VideoDraft,
+} from './video-drafts'
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024
@@ -197,6 +204,24 @@ export async function restorePendingVideo(sb: Supabase, personId: string, taskId
   return { committed: false as const, file: draft.file, taskId: draft.taskId, personId: draft.personId }
 }
 
+// Proxy restore (captain panel): a failed proxy upload saved its draft under
+// the RECIPIENT's person id, not the captain's — sweep the team's member ids
+// and resume the first pending draft found (its draft carries the taskId).
+export async function restorePendingVideoForPeople(sb: Supabase, personIds: string[]) {
+  const drafts = await readVideoDraftsForPeople(personIds).catch(() => [])
+  for (const draft of drafts) {
+    if (await evidenceCommitted(sb, draft.id, `evidence/${draft.id}/video`)) {
+      await deleteVideoDraft(draft).catch(() => undefined)
+      continue
+    }
+    attempts.set(draft.file, {
+      id: draft.id, key: evidenceKey(draft.scope, draft.taskId, draft.personId, 'video'), draft,
+    })
+    return { committed: false as const, file: draft.file, taskId: draft.taskId, personId: draft.personId }
+  }
+  return undefined
+}
+
 export async function discardPendingVideo(file: Blob | null): Promise<void> {
   const draft = file && attempts.get(file)?.draft
   if (draft) await deleteVideoDraft(draft).catch(() => undefined)
@@ -234,7 +259,11 @@ export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<
   const { personId, taskId, kind, file } = evidence
   const run = inflightUpload.then(async () => {
     if (kind === 'video' && file.size > MAX_VIDEO_BYTES) throw new Error('That video is over 50 MB.')
-    const scope = videoScope(personId)
+    // Task-scoped: restorePendingVideo reads the exact same scope, and a
+    // draft never resumes onto the wrong task. personId is the proxy
+    // RECIPIENT (captain panel submits for a teammate) — the draft follows
+    // the person getting credit.
+    const scope = videoScope(personId, taskId)
     const key = evidenceKey(scope, taskId, personId, kind)
     let attempt = attempts.get(file)
     if (!attempt || attempt.key !== key) {
@@ -254,12 +283,26 @@ export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<
       return
     }
     const pos = await getPosition().catch(() => null)
-    // Person id only — the server derives team and name (P-1517).
-    const { error: prepareError } = await sb.rpc('prepare_evidence', {
+    // Person id only — the server derives team and name (P-1517). Client-input
+    // failures come back as a status (the server's rate-limit increment
+    // commits for them); a landed race (upload committed elsewhere) reads as
+    // 'already_submitted'.
+    const { data: status, error: prepareError } = await sb.rpc('prepare_evidence', {
       p_id: id, p_task: taskId, p_person: personId,
       p_lat: pos?.lat ?? null, p_lng: pos?.lng ?? null,
     })
     if (prepareError) throw new Error(prepareError.message)
+    if (status === 'already_submitted') {
+      if (await evidenceCommitted(sb, id, path)) {
+        if (draft) await deleteVideoDraft(draft).catch(() => undefined)
+        return
+      }
+      throw new Error('That submission already exists — refresh the task and try again.')
+    }
+    if (status === 'no_team') throw new Error('Join a team before submitting.')
+    if (status === 'slot_used') throw new Error('That upload slot is already used — start a new submission.')
+    if (status === 'rate_limited') throw new Error('Too many uploads — try again in a minute.')
+    if (status !== 'ok') throw new Error('Could not start the upload — try again.')
     try {
       if (draft) await uploadVideo(bucket, path, draft)
       else {

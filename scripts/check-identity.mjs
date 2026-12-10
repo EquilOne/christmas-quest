@@ -23,36 +23,57 @@ const FORBIDDEN = [
   'enrollment_status',
   'allow_free_names',
   'where name =',
-  ".eq('name'",
-  ".ilike('name'",
 ]
 
-// `.eq('name'` / `.ilike('name'` are identity violations only against the
-// PEOPLE table (categories and tasks are name-keyed by design) — so those
-// patterns count only within a short window after `from('people')`, where
-// supabase-js chains live.
-const NAME_EQ_WINDOW = 6
+// Name-keyed filters are identity violations only against the PEOPLE table
+// (categories and tasks are name-keyed by design). A match counts when its
+// query chain is rooted at from('people'): every .from(...) call re-roots the
+// chain, and the state carries across lines so arbitrarily long chains are
+// caught. Double/single quotes, .eq/.ilike/.in/.filter, and or= string
+// filters all count.
+const NAME_PATTERNS = [
+  ".eq('name'",
+  '.eq("name"',
+  ".ilike('name'",
+  '.ilike("name"',
+  ".in('name'",
+  '.in("name"',
+  ".filter('name'",
+  '.filter("name"',
+  ".or('name.",
+  '.or("name.',
+]
+
+const FROM_RE = /\.from\((['"])([A-Za-z_]+)\1\)/g
 
 function scanFile(rel, text, violations) {
   const lines = text.split('\n')
-  let peopleWindow = 0
+  let peopleChain = false
   for (const line of lines) {
-    if (peopleWindow > 0) peopleWindow--
-    if (line.includes("from('people')") || line.includes('from ("people")')) peopleWindow = NAME_EQ_WINDOW
-    for (const pat of FORBIDDEN) {
-      if (pat === ".eq('name'" || pat === ".ilike('name'") {
-        if (peopleWindow > 0 && line.includes(pat)) {
+    const froms = [...line.matchAll(FROM_RE)].map((m) => ({ i: m.index ?? 0, table: m[2] }))
+    // Name-op attribution: the chain a match belongs to is rooted at the last
+    // .from(...) before it on the line, or the chain carried from above.
+    for (const pat of NAME_PATTERNS) {
+      let idx = line.indexOf(pat)
+      while (idx !== -1) {
+        const owner = [...froms].reverse().find((f) => f.i < idx)
+        if (owner ? owner.table === 'people' : peopleChain) {
           violations.push(`${rel}: ${pat}: ${line.trim().slice(0, 120)}`)
         }
-      } else if (line.includes(pat)) {
-        violations.push(`${rel}: ${pat}: ${line.trim().slice(0, 120)}`)
+        idx = line.indexOf(pat, idx + pat.length)
       }
+    }
+    peopleChain = froms.length ? froms[froms.length - 1].table === 'people' : peopleChain
+    for (const pat of FORBIDDEN) {
+      if (line.includes(pat)) violations.push(`${rel}: ${pat}: ${line.trim().slice(0, 120)}`)
     }
   }
 }
 
 const SCANNED_ROOTS = ['src', 'supabase/functions', 'scripts', 'tests', 'config']
 const SCANNED_EXTS = new Set(['.ts', '.svelte', '.mjs', '.js', '.json'])
+// supabase/migrations stays out of SCANNED_ROOTS: dropped migrations' names
+// legitimately appear in `drop ... if exists` statements.
 // The checker must not match its own pattern list.
 const SKIP_FILES = new Set(['scripts/check-identity.mjs'])
 

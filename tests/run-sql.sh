@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # P-1517 identity SQL suite: disposable PostgreSQL cluster only (never a
-# hosted or shared database). Boots a bare PG (locale C), creates the storage
+# hosted or shared database). Boots a bare PG (C.UTF-8 locale → UTF8
+# encoding, never --no-locale's SQL_ASCII), listening on the unix socket
+# ONLY (no TCP, so trust auth is unreachable off-box), creates the storage
 # stub + platform roles the migrations assume, applies every migration, then
-# runs tests/identity.sql plus a concurrent join_person race.
+# runs tests/identity.sql plus a concurrent join_person race. Every temp
+# file lives under the cluster root, so the EXIT trap cleans up on failure
+# paths too.
 #
 #   PATH="$HOME/.local/share/mise/installs/postgres/15/bin:$PATH" \
 #     bash tests/run-sql.sh
 set -euo pipefail
 
 root=$(mktemp -d "${TMPDIR:-/tmp}/identity-sql.XXXXXXXX")
-export LC_ALL=C PGUSER=p1517 PGDATABASE=postgres
+export LC_ALL=C.UTF-8 PGUSER=p1517 PGDATABASE=postgres
 unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS
 cleanup() {
   pg_ctl -D "$root/data" -m immediate stop >/dev/null 2>&1 || true
@@ -17,8 +21,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-initdb -D "$root/data" --no-locale -A trust -U p1517 >/dev/null
-pg_ctl -D "$root/data" -o "-k $root -p 54329" -w start >/dev/null
+initdb -D "$root/data" --locale=C.UTF-8 -A trust -U p1517 >/dev/null
+# listen_addresses='' binds nothing on TCP: the socket under $root is the
+# only way in (and -A trust is only reachable through it).
+pg_ctl -D "$root/data" -o "-k $root -p 54329 -c listen_addresses=''" -w start >/dev/null
 export PGHOST="$root" PGPORT=54329
 
 psqlq() { psql -X -qAt -v ON_ERROR_STOP=1 "$@"; }
@@ -41,8 +47,9 @@ for m in supabase/migrations/*.sql; do psqlq -f "$m" >/dev/null; done
 psqlq -f tests/identity.sql
 
 # Concurrent joins with the same identity key converge on ONE person row:
-# exactly one caller reports created = true.
-race_out=$(mktemp)
+# exactly one caller reports created = true. The scratch file lives under the
+# cluster root so the EXIT trap removes it even when the race fails.
+race_out="$root/race.out"
 for i in 1 2 3; do
   psql -X -qAt -v ON_ERROR_STOP=1 \
     -c "select created from public.join_person('Race Person', 'race person');" >>"$race_out" &
@@ -58,6 +65,5 @@ if [[ "$one" != 1 ]]; then
   echo "concurrent join race created $one people rows — expected 1" >&2
   exit 1
 fi
-rm -f "$race_out"
 
 echo "identity SQL suite: passed (migrations + identity.sql + concurrent join race)"
