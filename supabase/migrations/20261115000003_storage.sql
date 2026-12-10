@@ -11,16 +11,20 @@ on conflict (id) do update
       file_size_limit = excluded.file_size_limit;
 
 -- Public read for gallery/map/feed display.
+drop policy if exists "public read images bucket" on storage.objects;
 create policy "public read images bucket" on storage.objects
   for select to anon using (bucket_id = 'images');
 
+drop policy if exists "public read media bucket" on storage.objects;
 create policy "public read media bucket" on storage.objects
   for select to anon using (bucket_id = 'media');
 
 -- Player uploads (photos and videos).
+drop policy if exists "anon insert images bucket" on storage.objects;
 create policy "anon insert images bucket" on storage.objects
   for insert to anon with check (bucket_id = 'images');
 
+drop policy if exists "anon insert media bucket" on storage.objects;
 create policy "anon insert media bucket" on storage.objects
   for insert to anon with check (bucket_id = 'media');
 
