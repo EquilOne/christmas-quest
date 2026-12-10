@@ -1,10 +1,7 @@
 <script lang="ts">
   import type { Supabase } from '../lib/supabase'
-  import {
-    fetchTriviaQuestions,
-    submitTriviaAnswers,
-    type TriviaQuestion,
-  } from '../lib/trivia'
+  import { HostOpError } from '../lib/host'
+  import { fetchTriviaQuestions, submitTriviaAnswers, type TriviaQuestion } from '../lib/trivia'
   import ElfDarkIcon from '../lib/icons/ElfDarkIcon.svelte'
   import ElfLightIcon from '../lib/icons/ElfLightIcon.svelte'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
@@ -15,85 +12,98 @@
     personId,
     personName,
     submitted = false,
+    onsubmitted,
   }: {
     supabase: Supabase
     personId: string
     personName: string | null
     submitted?: boolean
+    onsubmitted: () => void
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const ElfIcon = $derived(darkScheme.current ? ElfDarkIcon : ElfLightIcon)
 
+  type Answers = Record<string, string | number>
   type View = 'loading' | 'quiz' | 'review' | 'submitting' | 'waiting' | 'retry' | 'closed'
 
   let view = $state<View>('loading')
-  let bootstrapped = $state(false)
   let loadError = $state<string | null>(null)
   let questions = $state<TriviaQuestion[]>([])
-  let cycle = $state(1)
   let step = $state(0)
-  // Accumulate locally, submit the whole payload once on the final screen.
-  let answers = $state<Record<string, string | number>>({})
+  let answers = $state<Answers>({})
+  // The exact payload the server has been sent. Once set, every edit path is
+  // locked and a retry re-sends this same object.
+  let sent = $state<Answers | null>(null)
   let submitError = $state<string | null>(null)
+  let editingFromReview = false
+  let announcement = $state('')
+  let heading = $state<HTMLHeadingElement>()
+  let booted = false
 
   const question = $derived(questions[step] ?? null)
   const total = $derived(questions.length)
+  const answerCount = $derived(Object.keys(answers).length)
 
-  $effect(() => {
-    if (view === 'quiz' || view === 'review') {
-      const h = document.getElementById('trivia-heading')
-      h?.focus({ preventScroll: true })
-    }
-  })
-
-  function isClosedError(message: string): boolean {
-    return /closed|already submitted|has not started/i.test(message)
-  }
-
-  // Mount bootstrap: a known-submitted attempt skips the fetch entirely;
-  // otherwise the questions load once. A later poll learning submitted=true
-  // (the attempt exists server-side) flips to the waiting screen.
   $effect(() => {
     if (submitted) {
       view = 'waiting'
       return
     }
-    if (!bootstrapped) {
-      bootstrapped = true
+    if (!booted) {
+      booted = true
       void load()
     }
   })
+
+  $effect(() => {
+    void view
+    void question
+    if (view !== 'loading') heading?.focus({ preventScroll: true })
+  })
+
+  function showConflict(error: unknown): boolean {
+    if (!(error instanceof HostOpError) || error.status !== 409) return false
+    if (/already submitted/i.test(error.message)) {
+      view = 'waiting'
+      return true
+    }
+    if (/trivia is closed|has not started/i.test(error.message)) {
+      view = 'closed'
+      return true
+    }
+    return false
+  }
 
   async function load() {
     view = 'loading'
     loadError = null
     try {
       const round = await fetchTriviaQuestions(supabase, personId)
-      questions = round.questions
-      cycle = round.cycle
-      if (questions.length === 0) {
-        loadError = 'No trivia questions are seeded — ask the host to reset trivia.'
+      if (submitted) return
+      if (round.questions.length === 0) {
+        loadError = 'No trivia questions are set up yet. Ask the host to check trivia.'
         view = 'retry'
         return
       }
+      questions = round.questions
       step = 0
       view = 'quiz'
     } catch (e) {
-      const message = e instanceof Error ? e.message : "Couldn't load trivia."
-      if (isClosedError(message)) {
-        view = 'closed'
-        return
-      }
-      loadError = message
+      if (submitted || showConflict(e)) return
+      loadError = e instanceof Error ? e.message : "Couldn't load trivia."
       view = 'retry'
     }
   }
 
   function pick(value: string | number) {
-    if (!question) return
+    if (view !== 'quiz' || !question) return
     answers = { ...answers, [question.id]: value }
-    if (step + 1 < total) {
+    announcement = `Answer ${step + 1} saved.`
+    if (editingFromReview) {
+      editingFromReview = false
+      view = 'review'
+    } else if (step + 1 < total) {
       step += 1
     } else {
       view = 'review'
@@ -101,42 +111,40 @@
   }
 
   function back() {
-    if (view === 'review') {
-      view = 'quiz'
-      step = total - 1
-      return
-    }
-    if (step > 0) step -= 1
+    if (view === 'quiz' && step > 0) step -= 1
   }
 
-  function label(value: string | number): string {
-    return String(value)
+  function edit(index: number) {
+    if (view !== 'review' || sent) return
+    step = index
+    editingFromReview = true
+    view = 'quiz'
   }
-
-  const answerCount = $derived(Object.keys(answers).length)
 
   async function submit() {
-    if (view === 'submitting' || view === 'waiting') return
+    if (view !== 'review' || answerCount !== total) return
+    const payload = sent ?? { ...answers }
+    sent = payload
     submitError = null
     view = 'submitting'
     try {
-      await submitTriviaAnswers(supabase, personId, answers)
+      await submitTriviaAnswers(supabase, personId, payload)
       view = 'waiting'
+      onsubmitted()
     } catch (e) {
-      const message = e instanceof Error ? e.message : "Couldn't submit."
-      if (isClosedError(message)) {
-        // A lost response or a round closed mid-submit: the attempt exists
-        // (or the round is over) — either way there is nothing left to send.
-        view = 'closed'
+      if (submitted) {
+        view = 'waiting'
         return
       }
-      submitError = message
+      if (showConflict(e)) return
+      submitError = e instanceof Error ? e.message : "Couldn't send your answers."
       view = 'review'
     }
   }
 </script>
 
 <main class="stage">
+  <p class="sr-only" role="status">{announcement}</p>
   {#if view === 'loading'}
     <div class="card center">
       <h1><ElfIcon /> Trivia time!</h1>
@@ -144,21 +152,19 @@
     </div>
   {:else if view === 'retry'}
     <div class="card center">
-      <h1><ElfIcon /> Trivia time!</h1>
+      <h1 tabindex="-1" bind:this={heading}><ElfIcon /> Trivia time!</h1>
       <p class="error-box" role="alert">{loadError ?? "Couldn't reach the game. Check your connection."}</p>
       <button class="btn btn-primary" type="button" onclick={load}>Try again</button>
     </div>
   {:else if view === 'closed'}
     <div class="card center">
-      <h1><ElfIcon /> Trivia is closed</h1>
-      <p class="muted">The round is over or you're already in — wait for the host to move on.</p>
+      <h1 tabindex="-1" bind:this={heading}><ElfIcon /> Trivia is closed</h1>
+      <p class="muted">The round is over. Wait for the host to move on.</p>
     </div>
   {:else if view === 'waiting'}
     <div class="card center">
-      <h1><ApprovedIcon /> Answers in!</h1>
-      <p class="muted">
-        Nice work{personName ? `, ${personName}` : ''} — waiting for the other players to finish.
-      </p>
+      <h1 tabindex="-1" bind:this={heading}><ApprovedIcon /> Answers in!</h1>
+      <p class="muted">Nice work{personName ? `, ${personName}` : ''}. Waiting for the other players to finish.</p>
       <p class="muted tiny">Scores stay secret until the host closes the round.</p>
     </div>
   {:else if view === 'quiz' && question}
@@ -171,16 +177,11 @@
           {/each}
         </div>
       </div>
-      <h1 id="trivia-heading" tabindex="-1">{question.prompt}</h1>
+      <h1 tabindex="-1" bind:this={heading}>{question.prompt}</h1>
       <div class="options">
         {#each question.options as opt (String(opt))}
-          <button
-            class="option"
-            type="button"
-            aria-pressed={answers[question.id] === opt}
-            onclick={() => pick(opt)}
-          >
-            {label(opt)}
+          <button class="option" type="button" aria-pressed={answers[question.id] === opt} onclick={() => pick(opt)}>
+            {opt}
           </button>
         {/each}
       </div>
@@ -190,27 +191,27 @@
     </div>
   {:else if view === 'review' || view === 'submitting'}
     <div class="card">
-      <h1 id="trivia-heading" tabindex="-1">Ready to send?</h1>
-      <p class="muted tiny">{answerCount} of {total} answered — tap a line to change it.</p>
+      <h1 tabindex="-1" bind:this={heading}>Ready to send?</h1>
+      <p class="muted tiny">{answerCount} of {total} answered.{#if !sent} Tap a line to change it.{/if}</p>
       <ol class="review">
         {#each questions as q, i (q.id)}
           <li>
-            <button class="review-row" type="button" disabled={answers[q.id] === undefined} onclick={() => { step = i; view = 'quiz' }}>
+            <button class="review-row" type="button" disabled={sent !== null} onclick={() => edit(i)}>
               <span class="review-prompt">{q.prompt}</span>
-              <span class="review-answer">{answers[q.id] !== undefined ? label(answers[q.id]) : '—'}</span>
+              <span class="review-answer">{answers[q.id] ?? '—'}</span>
             </button>
           </li>
         {/each}
       </ol>
       {#if submitError}
         <p class="error-box" role="alert">{submitError}</p>
-        <button class="btn btn-primary" type="button" onclick={submit}>Try again</button>
-      {:else}
-        <button class="btn btn-primary submit" type="button" disabled={answerCount === 0 || view === 'submitting'} onclick={submit}>
-          {view === 'submitting' ? 'Sending…' : 'Send my answers'}
-        </button>
       {/if}
-      <button class="btn btn-secondary back" type="button" onclick={back}>‹ Change last answer</button>
+      <button class="btn btn-primary submit" type="button" disabled={view === 'submitting' || answerCount !== total} onclick={submit}>
+        {#if view === 'submitting'}Sending…{:else if submitError}Try again{:else}Send my answers{/if}
+      </button>
+      <button class="btn btn-secondary back" type="button" disabled={sent !== null} onclick={() => edit(total - 1)}>
+        ‹ Change last answer
+      </button>
     </div>
   {/if}
 </main>
@@ -228,6 +229,7 @@
   .card {
     width: min(100%, 26rem);
     margin-inline: auto;
+    overflow-wrap: anywhere;
   }
 
   .center {
@@ -242,8 +244,18 @@
     font-size: 0.8rem;
   }
 
+  .sr-only {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .progress-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -285,6 +297,7 @@
     font-size: 1.05rem;
     font-weight: 600;
     text-align: start;
+    overflow-wrap: anywhere;
     border: 2px solid var(--border);
     border-radius: 14px;
     background: var(--card);
@@ -322,6 +335,7 @@
     background: var(--card);
     color: var(--text);
     text-align: start;
+    overflow-wrap: anywhere;
   }
 
   .review-row:disabled {

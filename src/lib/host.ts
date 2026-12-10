@@ -53,7 +53,7 @@ export interface HostOpResponse {
 }
 
 export class HostOpError extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(message: string, readonly status?: number, readonly code?: string) {
     super(message)
   }
 }
@@ -76,7 +76,9 @@ export async function callFn<T extends HostOpResponse = HostOpResponse>(
     const ctx = (error as { context?: { status?: number; json?: () => Promise<HostOpResponse> } }).context
     if (ctx?.json) {
       const body = await ctx.json().catch(() => null)
-      if (body?.error) throw new HostOpError(String(body.error), ctx.status)
+      if (body?.error) {
+        throw new HostOpError(String(body.error), ctx.status, typeof body.code === 'string' ? body.code : undefined)
+      }
     }
     throw new HostOpError(error.message || 'Host op failed', ctx?.status)
   }

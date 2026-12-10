@@ -8,23 +8,25 @@
   let {
     supabase,
     personId,
-    cycle,
     offer,
+    rank = null,
     serverTime,
+    withdrawn,
   }: {
     supabase: Supabase
     personId: string
-    cycle: number
     offer: OnboardingOffer
+    rank?: number | null
     serverTime: string
+    withdrawn: boolean
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
 
-  // Server time offset: the countdown is display-only — the server decides
-  // expiry (inclusive boundary inside respond_captain_offer); a skewed phone
-  // clock must never accept an offer the server has already expired.
+  // Display only. The server decides expiry (inclusive boundary inside
+  // respond_captain_offer); this offset just keeps a skewed phone clock from
+  // showing the wrong countdown.
   let offsetMs = $state(0)
   $effect(() => {
     const parsed = Date.parse(serverTime)
@@ -37,86 +39,86 @@
     return () => clearInterval(t)
   })
 
-  const remainingMs = $derived(Date.parse(offer.expiresAt) - (now + offsetMs))
-  const remainingSeconds = $derived(Math.max(0, Math.ceil(remainingMs / 1000)))
-  const expired = $derived(remainingMs <= 0)
+  const remainingSeconds = $derived(
+    Math.min(30, Math.max(0, Math.ceil((Date.parse(offer.expiresAt) - (now + offsetMs)) / 1000))),
+  )
 
-  // Rank surfaces the "top N" line; captain_offers is anon-readable, and a
-  // failed read just falls back to the generic invite copy.
-  let rank = $state<number | null>(null)
-  $effect(() => {
-    let current = true
-    void (async () => {
-      const { data } = await supabase
-        .from('captain_offers')
-        .select('rank')
-        .eq('person_id', personId)
-        .eq('cycle', cycle)
-        .maybeSingle()
-      if (current) rank = typeof data?.rank === 'number' ? data.rank : null
-    })()
-    return () => {
-      current = false
-    }
-  })
-
-  type View = 'offer' | 'busy' | 'captain' | 'passed' | 'expired' | 'full'
+  type View = 'offer' | 'sending' | 'failed' | 'captain' | 'passed' | 'full' | 'expired'
 
   let view = $state<View>('offer')
+  // The choice the player made. A retry re-sends exactly this value.
+  let decision = $state<boolean | null>(null)
   let actionError = $state<string | null>(null)
+  let heading = $state<HTMLHeadingElement>()
+
+  const current = $derived<View>(
+    offer.status === 'accepted'
+      ? 'captain'
+      : withdrawn && (view === 'offer' || view === 'failed')
+        ? 'expired'
+        : view,
+  )
+
+  const terminalCopy: Partial<Record<View, [string, string]>> = {
+    captain: ["You're the captain!", 'Setting up your team. One moment…'],
+    passed: ['Maybe next time', 'You passed. The next ranked player gets the offer.'],
+    full: ['All teams are set', "Every team got a captain just before you. You're in the pool."],
+    expired: ['Offer expired', 'The next player gets their turn. This screen updates on its own.'],
+  }
+  const terminal = $derived(terminalCopy[current])
+
+  $effect(() => {
+    void current
+    heading?.focus({ preventScroll: true })
+  })
 
   async function respond(accept: boolean) {
-    if (view === 'busy' || expired) return
-    view = 'busy'
+    if (view !== 'offer' && view !== 'failed') return
+    decision = accept
+    view = 'sending'
     actionError = null
     try {
       const res = await respondToCaptainOffer(supabase, personId, accept)
-      if (res.status === 'accepted') view = 'captain'
-      else if (res.status === 'passed') view = 'passed'
-      else if (res.status === 'full') view = 'full'
-      else view = 'expired'
+      view =
+        res.status === 'accepted'
+          ? 'captain'
+          : res.status === 'passed'
+            ? 'passed'
+            : res.status === 'full'
+              ? 'full'
+              : 'expired'
     } catch (e) {
       actionError = e instanceof Error ? e.message : "Couldn't send your answer."
-      view = 'offer'
+      view = 'failed'
     }
+  }
+
+  function retry() {
+    if (decision !== null) void respond(decision)
   }
 </script>
 
 <main class="stage">
   <div class="card center">
-    {#if view === 'captain'}
-      <h1 tabindex="-1"><CaptainBadgeIcon /> You're the captain!</h1>
-      <p class="muted">Setting up your team — one moment…</p>
-    {:else if view === 'passed'}
-      <h1 tabindex="-1"><CaptainBadgeIcon /> Maybe next time</h1>
-      <p class="muted">You passed — the next ranked player gets the offer. Hang tight.</p>
-    {:else if view === 'full'}
-      <h1 tabindex="-1"><CaptainBadgeIcon /> All teams are set</h1>
-      <p class="muted">Every team got a captain just before you accepted — you're in the pool.</p>
-    {:else if view === 'expired' || expired}
-      <h1 tabindex="-1"><CaptainBadgeIcon /> Offer expired</h1>
-      <p class="muted">The 30-second window closed — the next player gets their turn. This screen updates on its own.</p>
-    {:else}
-      <h1 tabindex="-1"><CaptainBadgeIcon /> {rank ? `You scored #${rank} — be a captain?` : 'Be a captain?'}</h1>
-      <p class="muted">You're one of the top-ranked players. Captains name their team and pick teammates.</p>
-      <p class="countdown" role="timer" aria-label="Time left to answer">
-        {remainingSeconds}s left
-      </p>
-      {#if view === 'busy'}
-        <p class="muted tiny" role="status">Sending your answer…</p>
+    <h1 tabindex="-1" bind:this={heading}>
+      <CaptainBadgeIcon />
+      {terminal?.[0] ?? (rank ? `You scored #${rank}: be a captain?` : 'Be a captain?')}
+    </h1>
+    <p class="muted" role="status">
+      {terminal?.[1] ?? 'Captains name their team and pick teammates.'}
+    </p>
+    {#if !terminal}
+      <p class="countdown" role="timer">{remainingSeconds}s left</p>
+      {#if current === 'sending'}
+        <p class="muted tiny">Sending your answer…</p>
+      {:else if view === 'failed'}
+        <p class="error-box" role="alert">{actionError}</p>
+        <button class="btn btn-primary" type="button" onclick={retry}>Try again</button>
       {:else}
         <div class="offer-actions">
-          <button class="btn btn-primary accept" type="button" onclick={() => respond(true)}>
-            Accept
-          </button>
-          <button class="btn btn-secondary" type="button" onclick={() => respond(false)}>
-            Pass
-          </button>
+          <button class="btn btn-primary accept" type="button" onclick={() => respond(true)}>Accept</button>
+          <button class="btn btn-secondary" type="button" onclick={() => respond(false)}>Pass</button>
         </div>
-      {/if}
-      {#if actionError}
-        <p class="error-box" role="alert">{actionError}</p>
-        <button class="btn btn-secondary" type="button" onclick={() => respond(true)}>Try again</button>
       {/if}
     {/if}
   </div>
@@ -135,6 +137,7 @@
   .card {
     width: min(100%, 24rem);
     margin-inline: auto;
+    overflow-wrap: anywhere;
   }
 
   .center {

@@ -47,9 +47,6 @@ export interface TriviaQuestion {
 
 const PHASES: OnboardingPhase[] = ['none', 'idle', 'offers', 'draft', 'complete']
 
-// Polls land whatever the endpoint returns (an error body, an empty array
-// from a mocking layer, a partial row) — anything that does not shape-match
-// reads as "no state" and the app falls back to the waiting card.
 export function toOnboardingState(raw: unknown): OnboardingState | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
@@ -82,11 +79,14 @@ export async function getOnboardingState(
   supabase: Supabase,
   personId?: string | null,
 ): Promise<OnboardingState | null> {
-  const { data, error } = await supabase.rpc('get_onboarding_state', {
-    ...(personId ? { p_person: personId } : {}),
-  })
-  if (error) return null
-  return toOnboardingState(data)
+  try {
+    const { data, error } = await supabase.rpc('get_onboarding_state', {
+      ...(personId ? { p_person: personId } : {}),
+    })
+    return error ? null : toOnboardingState(data)
+  } catch {
+    return null
+  }
 }
 
 export interface TriviaRound {
@@ -177,32 +177,10 @@ export async function restartCaptains(supabase: Supabase): Promise<StartTriviaRe
   }
 }
 
-export interface OfferChainSummary {
-  expired?: number
-  offered?: number
-  pending?: number
-  captainless?: number
-  phase?: string
-  candidatesExhausted?: boolean
+export async function skipCurrentOffer(supabase: Supabase, personId: string): Promise<void> {
+  await invoke(supabase, 'skip-current-offer', { personId })
 }
 
-// Advance the lazy chain without waiting for a 30s expiry ("skip this
-// candidate" for an AFK player). expire-captain-offers is the documented
-// host entry point.
-export async function skipCurrentOffer(supabase: Supabase): Promise<OfferChainSummary> {
-  const res = await invoke(supabase, 'expire-captain-offers', {})
-  return {
-    expired: typeof res.expired === 'number' ? res.expired : undefined,
-    offered: typeof res.offered === 'number' ? res.offered : undefined,
-    pending: typeof res.pending === 'number' ? res.pending : undefined,
-    captainless: typeof res.captainless === 'number' ? res.captainless : undefined,
-    phase: typeof res.phase === 'string' ? res.phase : undefined,
-    candidatesExhausted: res.candidatesExhausted === true,
-  }
-}
-
-// Small-team flag (people.small_team): shapes the draft's team-size math
-// (5-max vs 4-max). Host-only; safe to flip any time.
 export async function setSmallTeam(supabase: Supabase, personId: string, small: boolean): Promise<void> {
   await invoke(supabase, 'set-small-team', { personId, small })
 }

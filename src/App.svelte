@@ -6,6 +6,7 @@
   import { clearHostCode } from './lib/host'
   import { fetchTeam } from './lib/join'
   import { getOnboardingState, type OnboardingOffer, type OnboardingState } from './lib/trivia'
+  import { serializeRefresh } from './lib/refresh'
   import type { BugReportScreen } from './lib/bugReports'
   import type { TaskRow, TeamInfo } from './lib/config'
   import CaptainBadgeDarkIcon from './lib/icons/CaptainBadgeDarkIcon.svelte'
@@ -318,25 +319,52 @@
     }
   })
 
-  // ---------------------------------------------------------------------------
-  // Onboarding routing (P-1520) — trivia → captain offers → draft. Runs only
-  // while the person has no seat (session.teamId null): a 3s get_onboarding_state
-  // poll is authoritative and also advances the lazy offer-expiry chain
-  // server-side; realtime events on draft_state / this person's captain_offers
-  // refresh the same state the moment they land. The polling read decides
-  // everything (offer presence, expiry, phase) — no local timers decide.
-  // ---------------------------------------------------------------------------
+  const WITHDRAWN_NOTICE_MS = 4500
+
   let onboarding = $state<OnboardingState | null>(null)
+  let withdrawnOffer = $state<OnboardingOffer | null>(null)
+  let triviaRound = $state(0)
+  let onTriviaSubmitted: () => void = () => {}
 
   $effect(() => {
     const pid = session.personId
     if (!pid || session.teamId || ENV_MISSING || !supabase) return
     onboarding = null
+    withdrawnOffer = null
+    const epoch = machine.epoch
     let stopped = false
-    const refresh = async () => {
+    let issued = 0
+    let applied = 0
+    let submittedSince: number | null = null
+    let previous: OnboardingState | null = null
+    let withdrawnTimer: ReturnType<typeof setTimeout> | undefined
+    const refresh = serializeRefresh(async () => {
+      if (stopped) return
+      const id = ++issued
       const state = await getOnboardingState(supabase!, pid)
-      if (!stopped) onboarding = state
-    }
+      if (stopped || id < applied || machine.epoch !== epoch || session.personId !== pid || session.teamId) return
+      applied = id
+      if (!state) return
+      const roundChanged =
+        previous?.phase === 'idle' &&
+        state.phase === 'idle' &&
+        previous.attempt != null &&
+        (state.attempt == null || previous.cycle !== state.cycle || previous.attempt.startedAt !== state.attempt.startedAt)
+      const lostSubmission =
+        submittedSince !== null && id > submittedSince && state.phase === 'idle' && !state.attempt?.submittedAt
+      if (submittedSince !== null && id > submittedSince) submittedSince = null
+      if (roundChanged || lostSubmission) triviaRound += 1
+      if (state.offer) {
+        clearTimeout(withdrawnTimer)
+        withdrawnOffer = null
+      } else if (previous?.offer && !withdrawnOffer) {
+        withdrawnOffer = previous.offer
+        withdrawnTimer = setTimeout(() => (withdrawnOffer = null), WITHDRAWN_NOTICE_MS)
+      }
+      previous = state
+      onboarding = state
+      if (state.offer?.status === 'accepted') void reconcilePerson(pid)
+    })
     const channel = supabase!
       .channel(`onboarding:${pid}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'draft_state' }, () => void refresh())
@@ -345,40 +373,40 @@
         { event: '*', schema: 'public', table: 'captain_offers', filter: `person_id=eq.${pid}` },
         () => void refresh(),
       )
-      .subscribe()
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') void refresh()
+      })
     const timer = setInterval(() => void refresh(), 3000)
-    void refresh()
     const onVisible = () => {
       if (document.visibilityState === 'visible') void refresh()
     }
     document.addEventListener('visibilitychange', onVisible)
+    onTriviaSubmitted = () => {
+      submittedSince = issued
+      void refresh()
+    }
+    void refresh()
     return () => {
       stopped = true
       clearInterval(timer)
+      clearTimeout(withdrawnTimer)
       document.removeEventListener('visibilitychange', onVisible)
       void supabase!.removeChannel(channel)
     }
   })
 
-  // Only a live offer routes to the offer screen; an accepted one keeps it
-  // mounted (success card) until the people sync seats the player.
-  const obOffer = $derived<OnboardingOffer | null>(
-    onboarding?.offer && (onboarding.offer.status === 'pending' || onboarding.offer.status === 'accepted')
-      ? onboarding.offer
-      : null,
-  )
+  const offerToShow = $derived(onboarding?.offer ?? withdrawnOffer)
 
-  // Waiting-card copy tracks the phase the party is watching.
   const waitingCopy = $derived.by(() => {
     switch (onboarding?.phase) {
       case 'offers':
-        return 'Captains are being chosen right now — this screen updates on its own.'
+        return 'Captains are being chosen right now. This screen updates on its own.'
       case 'draft':
-        return 'The host is drafting teams — you’ll see your team the moment you’re picked.'
+        return "The host is drafting teams. You'll see your team the moment you're picked."
       case 'complete':
         return 'Teams are set. Still waiting? The host can seat you from the pool.'
       default:
-        return 'The host drafts teams once everyone has joined — this screen updates on its own when you’re picked.'
+        return 'The host drafts teams once everyone has joined. This screen updates on its own when you are picked.'
     }
   })
 
@@ -537,28 +565,40 @@
   <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
   <div class="report-footer">{@render reportButton('join')}</div>
 {:else if !session.teamId}
-  {#if obOffer}
-    <CaptainOffer
-      supabase={supabase!}
-      personId={session.personId!}
-      cycle={onboarding?.cycle ?? 1}
-      offer={obOffer}
-      serverTime={onboarding?.serverTime ?? new Date().toISOString()}
-    />
+  {#if offerToShow || onboarding?.phase === 'idle'}
+    <div class="setup-bar onboarding-actions">
+      <button class="top-action" type="button" onclick={leaveGame}>Leave game</button>
+      {@render reportButton('join')}
+    </div>
+  {/if}
+  {#if offerToShow}
+    {#key offerToShow.offeredAt}
+      <CaptainOffer
+        supabase={supabase!}
+        personId={session.personId!}
+        offer={offerToShow}
+        rank={onboarding?.attempt?.rank}
+        serverTime={onboarding?.serverTime ?? ''}
+        withdrawn={onboarding?.offer == null}
+      />
+    {/key}
   {:else if onboarding?.phase === 'idle' && session.personId}
-    <Trivia
-      supabase={supabase!}
-      personId={session.personId}
-      personName={session.personName}
-      submitted={onboarding?.attempt?.submittedAt != null}
-    />
+    {#key triviaRound}
+      <Trivia
+        supabase={supabase!}
+        personId={session.personId}
+        personName={session.personName}
+        submitted={onboarding.attempt?.submittedAt != null}
+        onsubmitted={() => onTriviaSubmitted()}
+      />
+    {/key}
   {:else}
     <main class="screen">
       <div class="card center">
         <h1 bind:this={poolHeading} tabindex="-1"><HourglassIcon /> You're in the pool, {session.personName}!</h1>
         <p class="muted">{waitingCopy}</p>
         {#if personLoadFailed}
-          <p class="error-box" role="alert">Can't reach the game — showing the last known state.</p>
+          <p class="error-box" role="alert">Can't reach the game. Showing the last known state.</p>
           <button class="btn btn-secondary" type="button" onclick={retryPerson}>Retry</button>
         {/if}
         <button class="btn btn-secondary" type="button" onclick={leaveGame}>Leave game</button>
@@ -713,6 +753,12 @@
      notch by overriding --inset-*. */
   .setup-bar {
     padding: max(12px, var(--inset-top)) max(16px, var(--inset-right)) 12px max(16px, var(--inset-left));
+  }
+
+  .onboarding-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .report-button {
