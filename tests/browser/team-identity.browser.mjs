@@ -147,17 +147,10 @@ function hostOp(body, headers) {
     if (!name || name.length > 40 || !MASCOTS.includes(body.mascotKey) || !Object.values(COLORS).includes(String(body.color).toLowerCase())) {
       return [400, { ok: false, error: 'invalid identity' }]
     }
+    if (state.rejectIdentity) return [503, { ok: false, error: 'Team save unavailable' }]
     Object.assign(team, { name, mascot_key: body.mascotKey, color: String(body.color).toLowerCase() })
-    emitter?.('teams', 'UPDATE', team)
+    if (!hostPath) emitter?.('teams', 'UPDATE', team)
     return [200, { ok: true, action: body.action, teamId: team.id, name, mascotKey: body.mascotKey, color: team.color }]
-  }
-  if (body.action === 'update-team') {
-    const team = state.teams.find((t) => t.id === body.teamId)
-    if (!team) return [404, { ok: false, error: 'Team not found' }]
-    if (body.patch.color !== undefined) team.color = body.patch.color
-    if (body.patch.name !== undefined) team.name = body.patch.name
-    emitter?.('teams', 'UPDATE', team)
-    return [200, { ok: true, action: body.action, teamId: team.id, update: body.patch }]
   }
   if (body.action === 'pickup-free-agent') {
     const person = state.people.find((p) => p.id === body.personId)
@@ -374,33 +367,40 @@ const SCENARIOS = {
   },
 
 
-  async 'host edits a team through palette swatches and the identity form'(env) {
-    const { page } = await openAs(env.browser, env.width, env.theme, CAPTAIN, TEAM_A, 'Ada Captain')
+  async 'host edits a team through the visible identity form'(env) {
+    state.teams[1].color = 'red'
+    const { page } = await openAs(env.browser, env.width, env.theme, MEMBER, TEAM_A, 'Bo Member')
     await page.getByRole('button', { name: 'Host setup' }).click()
-    await page.getByRole('textbox', { name: 'Host code' }).fill(HOST_CODE)
+    await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
     await page.getByRole('button', { name: 'Unlock' }).click()
     await page.getByRole('button', { name: /Teams & captains/ }).click()
-    const row = page.locator('.team-edit', { has: page.getByRole('group', { name: 'Color for Blue Team' }) })
-    await row.waitFor()
+    const team = page.getByRole('region', { name: 'Red Team' })
+    const mascots = team.getByRole('group', { name: 'Mascot', exact: true })
+    await mascots.waitFor()
     check('the host teams section has no free color inputs', (await page.locator('input[type="color"]').count()) === 0)
-    await row.getByRole('button', { name: 'Pine', exact: true }).click()
-    await row.getByRole('button', { name: 'Save', exact: true }).click()
-    await page.getByText('Team updated.', { exact: true }).waitFor()
-    const rowCall = hostCalls.findLast((c) => c.body.action === 'update-team')
-    check('row save sends a palette color and the name, under the host code',
-      rowCall.headers['x-host-code'] === HOST_CODE && rowCall.body.patch.color === COLORS.Pine && rowCall.body.patch.name === 'Blue Team')
-    const form = page.locator('details.team-identity', { hasText: 'Identity: Blue Team' })
-    await form.locator('summary').click()
-    await form.getByLabel('Team name').fill('Host Crew')
-    await form.getByRole('button', { name: 'Elf' }).click()
-    await form.getByRole('button', { name: 'Sugarplum', exact: true }).click()
-    await form.getByRole('button', { name: 'Save team' }).click()
-    await page.getByText('Team saved.', { exact: true }).waitFor()
+    await team.getByRole('button', { name: 'Delete team Red Team' }).waitFor()
+    check('save requires a mascot', await page.getByRole('region', { name: 'Blue Team' }).getByRole('button', { name: 'Save team' }).isDisabled())
+    const save = team.getByRole('button', { name: 'Save team' })
+    check('save requires a palette color', await save.isDisabled())
+    check('the current mascot is selected', (await mascots.getByRole('button', { name: 'Santa' }).getAttribute('aria-pressed')) === 'true')
+    await mascots.getByRole('button', { name: 'Elf' }).click()
+    await team.getByRole('button', { name: 'Sugarplum', exact: true }).click()
+    const name = team.getByLabel('Team name')
+    await name.fill('')
+    check('save requires a name', await save.isDisabled())
+    await name.fill('Host Crew')
+    check('save enables with a complete identity', await save.isEnabled())
+    state.rejectIdentity = true
+    await save.click()
+    await team.getByRole('alert').filter({ hasText: 'Team save unavailable' }).waitFor()
+    state.rejectIdentity = false
+    await save.click()
+    const updated = page.getByRole('region', { name: 'Host Crew' })
+    await updated.getByText('Team saved.', { exact: true }).waitFor()
     const call = hostCalls.findLast((c) => c.body.action === 'update-team-identity')
     check('identity save uses the host path: code header, no captain id', call.headers['x-host-code'] === HOST_CODE && !('personId' in call.body))
-    check('identity save carries the palette payload', call.body.name === 'Host Crew' && call.body.mascotKey === 'Elf' && call.body.color === COLORS.Sugarplum)
-    await page.locator('summary', { hasText: 'Identity: Host Crew' }).waitFor()
-    await measureTargets(page, `${env.tag} host`, '.team-edit .swatch, details.team-identity[open] form.identity button, details.team-identity[open] form.identity input')
+    check('identity save carries the palette payload', call.body.teamId === TEAM_B && call.body.name === 'Host Crew' && call.body.mascotKey === 'Elf' && call.body.color === COLORS.Sugarplum)
+    await measureTargets(page, `${env.tag} host`, '.team-edit .swatch, .team-identity button, .team-identity input')
     await noOverflow(page, `${env.tag} host`)
   },
 
