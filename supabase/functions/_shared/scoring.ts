@@ -17,7 +17,7 @@ import {
   type FirstTeamResult,
   type SweepResult,
 } from './bonuses.ts'
-import type { Database } from './database.types.ts'
+import type { Database } from '../../../src/lib/database.types.ts'
 
 export type TaskRow = Database['public']['Tables']['tasks']['Row']
 export type TeamRow = Database['public']['Tables']['teams']['Row']

@@ -1,0 +1,545 @@
+-- P-1517 identity rewrite. A person's identity is people.name_key (collate
+-- "C", unique, derived by supabase/functions/_shared/person-name.ts) — the
+-- database never folds, normalizes, or interprets names itself. Ballots and
+-- evidence are bound to person_id once, immutably. Votes and joins run
+-- through security-definer functions; anon holds only the public read set,
+-- prepare_evidence, and nothing else.
+--
+-- Hosted databases are RECREATED, not upgraded: this migration truncates all
+-- game data (fresh database is the only supported state) and rebuilds the
+-- identity surfaces in place. No backward compatibility.
+--
+-- Seed = reset (P-1526): reset_game() at the bottom is the single seeding
+-- entry point, and refuses to destroy an ended, unexported game unless
+-- forced.
+
+-- ---------------------------------------------------------------------------
+-- (a) All game data goes. game_state (single protected row) and
+--     narrator_posts survive; vote_decisions and bug_reports fall to CASCADE
+--     (rehearsal data is disposable).
+-- ---------------------------------------------------------------------------
+truncate public.media, public.submissions, public.bonus_votes,
+  public.bonus_awards, public.evidence_intents, public.player_pairs,
+  public.people, public.teams, public.tasks, public.bonuses, public.categories
+  cascade;
+
+-- ---------------------------------------------------------------------------
+-- (b) people: name becomes a display label (1–40 characters, not unique);
+--     name_key is the identity. enrollment_status and the plain-name unique
+--     constraint are gone — fresh database, no upgrade path.
+-- ---------------------------------------------------------------------------
+alter table public.people
+  drop constraint if exists people_name_key,
+  drop column if exists enrollment_status,
+  add column if not exists name_key text collate "C" not null,
+  add column if not exists small_team boolean not null default false,
+  add column if not exists created_at timestamptz not null default now(),
+  add constraint people_name_key_unique unique (name_key),
+  add constraint people_name_shape check (char_length(name) between 1 and 40);
+
+-- ---------------------------------------------------------------------------
+-- (c) Artifacts bind to person ids (tables are empty — NOT NULL is safe).
+--     bonus_votes: voter_key (a re-resolved string) becomes voter_name, a
+--     display snapshot; one ballot per person per bonus. evidence_intents:
+--     team and person_name are gone — the team is derived from the person at
+--     prepare time, the name at link time.
+-- ---------------------------------------------------------------------------
+alter table public.submissions
+  add column person_id uuid not null references public.people (id);
+
+alter table public.bonus_votes
+  drop constraint if exists bonus_votes_bonus_id_voter_key_key;
+alter table public.bonus_votes
+  rename column voter_key to voter_name;
+alter table public.bonus_votes
+  add column person_id uuid not null references public.people (id);
+
+alter table public.bonus_votes
+  add constraint bonus_votes_one_per_person unique (bonus_id, person_id);
+
+-- A reservation is not an artifact: it dies with its person (and expires in
+-- an hour anyway). Submissions and ballots are artifacts — no cascade, so a
+-- person with evidence or votes cannot be deleted.
+alter table public.evidence_intents
+  drop column if exists team_id,
+  drop column if exists person_name,
+  add column person_id uuid not null references public.people (id) on delete cascade;
+
+alter table public.game_state
+  add column if not exists results_exported_at timestamptz;
+
+-- ---------------------------------------------------------------------------
+-- (d) The P-1516/P-1517 string-identity machinery is gone (also on branches
+--     that never merged — if exists keeps this re-runnable against either
+--     lineage).
+-- ---------------------------------------------------------------------------
+drop trigger if exists bind_submission_person on public.submissions;
+drop trigger if exists link_uploaded_evidence on storage.objects;
+drop function if exists public.bind_submission_person();
+drop function if exists public.resolve_person(text);
+drop function if exists public.find_active_player(text);
+drop function if exists public.find_active_player(text, text);
+drop function if exists public.register_pool_player(text);
+drop function if exists public.register_pool_player(text, text);
+drop function if exists public.register_pool_player(text, text, boolean);
+drop function if exists public.fold_name(text);
+drop function if exists public.cast_bonus_vote(uuid, uuid, text);
+drop function if exists public.prepare_evidence(uuid, uuid, uuid, text, numeric, numeric);
+drop function if exists public.link_uploaded_evidence();
+
+-- ---------------------------------------------------------------------------
+-- (e1) Identity locks.
+--      guard_person_identity: id, name, and name_key are immutable through
+--      ordinary writes — every role, service_role included. The only path is
+--      rename_person(), which sets a transaction-scoped marker and refuses
+--      once the clock has started (owner amendment #1: pre-game renames are
+--      allowed, post-game renames are hard-blocked).
+--      guard_artifact_person: a submission or ballot never re-binds to a
+--      different person, for any role.
+-- ---------------------------------------------------------------------------
+create function public.guard_person_identity()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.id is distinct from old.id
+    or new.name is distinct from old.name
+    or new.name_key is distinct from old.name_key then
+    if coalesce(current_setting('app.person_rename', true), '') is distinct from 'on' then
+      raise exception 'Person identity is immutable — use the host rename before the game starts'
+        using errcode = 'P17IM';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger guard_person_identity
+  before update on public.people
+  for each row
+  execute function public.guard_person_identity();
+
+create function public.guard_artifact_person()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.person_id is distinct from old.person_id then
+    raise exception 'Evidence and votes stay attributed to the person who created them'
+      using errcode = 'P17IM';
+  end if;
+  return new;
+end;
+$$;
+
+create trigger guard_artifact_person
+  before update on public.submissions
+  for each row
+  execute function public.guard_artifact_person();
+
+create trigger guard_artifact_person
+  before update on public.bonus_votes
+  for each row
+  execute function public.guard_artifact_person();
+
+-- The sanctioned rename path (host-op `rename-person`, host code required).
+-- Name and key land atomically from the same shared normalization the client
+-- used; a taken key surfaces as the unique violation (23505).
+create function public.rename_person(p_id uuid, p_name text, p_name_key text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  started timestamptz;
+begin
+  if p_name is null or char_length(p_name) not between 1 and 40
+    or p_name_key is null or char_length(p_name_key) not between 1 and 40 then
+    raise exception 'Person name must be 1–40 characters';
+  end if;
+  select game_start into started from game_state where id = 1 for share;
+  if started is not null then
+    raise exception 'Names are locked once the game starts' using errcode = 'P17IM';
+  end if;
+  perform set_config('app.person_rename', 'on', true);
+  update people set name = p_name, name_key = p_name_key where id = p_id;
+  if not found then
+    raise exception 'Person not found' using errcode = 'P0002';
+  end if;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- (e2) join_person: atomic resume-or-create on the identity key. The caller
+--      (host-op edge, service role) owns normalization — this validates the
+--      shape without folding. Concurrent joins with the same key converge on
+--      one row; the 31st join in a minute is refused.
+-- ---------------------------------------------------------------------------
+create function public.join_person(p_name text, p_name_key text)
+returns table (person_id uuid, name text, team_id uuid, created boolean)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  new_id uuid;
+  existing people;
+begin
+  if p_name is null or char_length(p_name) not between 1 and 40
+    or p_name_key is null or char_length(p_name_key) not between 1 and 40 then
+    raise exception 'Name must be 1–40 characters';
+  end if;
+  if not consume_rate_limit('join', 30, 60) then
+    raise exception 'Too many joins — try again in a minute' using errcode = 'P17RL';
+  end if;
+  insert into people (name, name_key) values (p_name, p_name_key)
+    on conflict (name_key) do nothing
+    returning people.id into new_id;
+  if new_id is not null then
+    return query select new_id, p_name, null::uuid, true;
+  else
+    select * into existing from people where name_key = p_name_key;
+    if not found then
+      raise exception 'Person not found' using errcode = 'P0002';
+    end if;
+    return query select existing.id, existing.name, existing.team_id, false;
+  end if;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- (e3) Votes: one ballot per person per bonus, cast by person id. Lock order
+--      bonus → submission → person; voter_name is a display snapshot from
+--      people.name and is never read back for identity.
+-- ---------------------------------------------------------------------------
+create function public.cast_bonus_vote(p_bonus uuid, p_submission uuid, p_person uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  b bonuses;
+  s submissions;
+  voter people;
+begin
+  select * into strict b from bonuses where id = p_bonus for share;
+  if b.rule_type <> 'vote' or not b.active or b.config->>'judged' = 'true' then
+    raise exception 'This bonus is not open for player votes';
+  end if;
+  select * into strict s from submissions where id = p_submission for share;
+  if s.status <> 'approved' or s.task_id::text is distinct from b.config->>'task_id' then
+    raise exception 'Choose an approved submission on the voting task';
+  end if;
+  select * into strict voter from people where id = p_person for share;
+  if voter.team_id is null or voter.team_id = s.team_id then
+    raise exception 'Voters must be on a different team from the submission';
+  end if;
+  insert into bonus_votes (bonus_id, submission_id, person_id, voter_name)
+    values (b.id, s.id, voter.id, voter.name)
+    on conflict (bonus_id, person_id) do update
+      set submission_id = excluded.submission_id,
+          voter_name = excluded.voter_name,
+          created_at = now();
+end;
+$$;
+
+-- close_vote tallies by person_id (the ballot's bound identity); eligibility
+-- is re-checked against the voter's CURRENT team at tally time.
+create or replace function public.close_vote(p_bonus uuid, p_round integer)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  gs game_state;
+  b bonuses;
+  win record;
+  decision vote_decisions;
+  award bonus_awards;
+begin
+  select * into strict gs from game_state where id = 1 for share;
+  select * into strict b from bonuses where id = p_bonus for update;
+  if b.rule_type <> 'vote' or b.config->>'judged' = 'true' then
+    raise exception 'Only player voting can be closed';
+  end if;
+  if b.vote_round is distinct from p_round then
+    raise exception 'Voting round changed — refresh before closing';
+  end if;
+
+  if b.active then
+    select s.id as submission_id, s.team_id, count(*) as votes into win
+    from bonus_votes v
+      join submissions s on s.id = v.submission_id
+      join people p on p.id = v.person_id
+    where v.bonus_id = b.id and s.status = 'approved' and p.team_id <> s.team_id
+      and s.task_id::text = b.config->>'task_id'
+      and s.created_at < gs.game_start + make_interval(mins => gs.hard_limit_minutes)
+      and (gs.ended_at is null or s.created_at <= gs.ended_at)
+    group by s.id, s.team_id, s.created_at
+    order by count(*) desc,
+      case when b.config->>'tiebreak' = 'latest' then s.created_at end desc,
+      s.created_at, s.id
+    limit 1;
+
+    update bonus_awards set superseded_at = clock_timestamp()
+      where bonus_id = b.id and is_vote and superseded_at is null;
+    if win.submission_id is not null then
+      insert into bonus_awards(bonus_id, team_id, submission_id, awarded_at)
+      values (b.id, win.team_id, win.submission_id, clock_timestamp()) returning * into award;
+    end if;
+    insert into vote_decisions(bonus_id, round, award_id, votes)
+      values (b.id, p_round, award.id, coalesce(win.votes, 0)) returning * into decision;
+    update bonuses set active = false where id = b.id;
+  else
+    select * into decision from vote_decisions where bonus_id = b.id and round = p_round;
+    if not found then return jsonb_build_object('awarded', false, 'reason', 'already closed'); end if;
+    select * into award from bonus_awards where id = decision.award_id;
+  end if;
+
+  if award.id is null then
+    return jsonb_build_object('awarded', false, 'reason', 'no eligible votes');
+  end if;
+  return jsonb_build_object('awarded', true, 'submissionId', award.submission_id,
+    'teamId', award.team_id, 'votes', decision.votes);
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- (e4) Evidence: anon reserves an upload slot by person id; the storage
+--      webhook (the commit point) consumes the reservation and writes the
+--      submission with the authoritative team/id/name read from people.
+-- ---------------------------------------------------------------------------
+create function public.prepare_evidence(p_id uuid, p_task uuid, p_person uuid, p_lat numeric, p_lng numeric)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  intent public.evidence_intents;
+  team uuid;
+begin
+  -- Expired reservations are swept at the write boundary — no scheduler.
+  delete from public.evidence_intents where created_at < now() - interval '1 hour';
+  if not public.consume_rate_limit('evidence-intent', 60, 60) then
+    raise exception 'Too many uploads — try again in a minute' using errcode = 'P17RL';
+  end if;
+  if exists (select 1 from public.submissions where id = p_id) then
+    raise exception 'Already submitted';
+  end if;
+  select p.team_id into team from public.people p where p.id = p_person;
+  if team is null then
+    raise exception 'Join a team before submitting';
+  end if;
+  insert into public.evidence_intents (id, task_id, person_id, lat, lng)
+    values (p_id, p_task, p_person, p_lat, p_lng)
+    on conflict (id) do nothing;
+  if not found then
+    select * into strict intent from public.evidence_intents where id = p_id;
+    -- Same person reserving the same slot is an idempotent retry; anything
+    -- else already owns the slot.
+    if intent.person_id = p_person and intent.task_id = p_task then
+      return;
+    end if;
+    raise exception 'That upload slot is already used';
+  end if;
+end;
+$$;
+
+create function public.link_uploaded_evidence()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  intent public.evidence_intents;
+  person_id uuid;
+  person_team uuid;
+  person_name text;
+begin
+  delete from public.evidence_intents
+    where id = split_part(new.name, '/', 2)::uuid
+    returning * into intent;
+  if intent.id is null then
+    raise exception 'Upload has no reservation — retry';
+  end if;
+  if intent.created_at < now() - interval '1 hour' then
+    raise exception 'Upload expired — retry';
+  end if;
+  select p.id, p.team_id, p.name
+    into person_id, person_team, person_name
+    from public.people p
+    where p.id = intent.person_id;
+  if person_id is null or person_team is null then
+    raise exception 'Join a team before submitting — upload again after re-joining';
+  end if;
+  insert into public.submissions (id, task_id, team_id, person_id, person_name, lat, lng)
+    values (intent.id, intent.task_id, person_team, person_id, person_name, intent.lat, intent.lng);
+  insert into public.media (submission_id, type, storage_path)
+    values (intent.id, case new.bucket_id when 'media' then 'video' else 'image' end, new.name);
+  return new;
+end;
+$$;
+
+create trigger link_uploaded_evidence
+  after insert on storage.objects
+  for each row
+  when (new.bucket_id in ('images', 'media') and new.name like 'evidence/%')
+  execute function public.link_uploaded_evidence();
+
+-- ---------------------------------------------------------------------------
+-- (e5) reset_game(p_setup, p_force): seed = reset. One transaction: the
+--      export guard (P-1526), the truncate, and the rebuild of
+--      teams/categories/tasks/bonuses from the payload. People are never
+--      seeded — players join themselves. bonus.config.taskTitle resolves to
+--      task_id inside SQL.
+-- ---------------------------------------------------------------------------
+create function public.reset_game(p_setup jsonb, p_force boolean default false)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  gs game_state;
+  bad_titles text;
+  bonus jsonb;
+  task_id uuid;
+  cfg jsonb;
+begin
+  select * into strict gs from game_state where id = 1 for update;
+  if gs.ended_at is not null and not p_force
+    and (gs.results_exported_at is null or gs.results_exported_at < gs.ended_at) then
+    raise exception 'Results were not exported after the game ended — export first, or call reset with force'
+      using errcode = 'P17IX';
+  end if;
+
+  truncate media, submissions, bonus_votes, bonus_awards, evidence_intents,
+    player_pairs, people, teams, tasks, bonuses, categories cascade;
+
+  if jsonb_typeof(p_setup->'categories') = 'array' then
+    insert into categories (name, display_order)
+    select value #>> '{}', ord
+    from jsonb_array_elements(p_setup->'categories') with ordinality as c(value, ord);
+  end if;
+
+  if jsonb_typeof(p_setup->'teams') = 'array' then
+    insert into teams (join_code, color, name)
+    select t->>'join_code', coalesce(t->>'color', '#374151'), nullif(t->>'name', '')
+    from jsonb_array_elements(p_setup->'teams') as t;
+  end if;
+
+  if jsonb_typeof(p_setup->'tasks') = 'array' then
+    select string_agg(t->>'title', ', ') into bad_titles
+    from jsonb_array_elements(p_setup->'tasks') as t
+    where not exists (select 1 from categories where name = t->>'category');
+    if bad_titles is not null then
+      raise exception 'Task references an unknown category'
+        using errcode = '23503',
+          detail = 'Tasks: ' || bad_titles,
+          hint = 'Add the category to the payload''s categories array first.';
+    end if;
+    insert into tasks (title, description, category, difficulty, points, lat, lng)
+    select t->>'title', coalesce(t->>'description', ''), t->>'category', t->>'difficulty',
+      (t->>'points')::int, nullif(t->>'lat', '')::numeric, nullif(t->>'lng', '')::numeric
+    from jsonb_array_elements(p_setup->'tasks') as t;
+  end if;
+
+  if jsonb_typeof(p_setup->'bonuses') = 'array' then
+    for bonus in select * from jsonb_array_elements(p_setup->'bonuses') loop
+      cfg := coalesce(bonus->'config', '{}'::jsonb) - 'taskTitle';
+      if bonus->>'ruleType' = 'vote' then
+        if jsonb_typeof(bonus->'config'->'taskTitle') <> 'string' then
+          raise exception 'Vote bonus must reference a task via config.taskTitle'
+            using detail = 'Bonus: ' || (bonus->>'name');
+        end if;
+        select id into task_id from tasks where title = bonus->'config'->>'taskTitle';
+        if task_id is null then
+          raise exception 'Vote bonus references an unknown taskTitle'
+            using errcode = '23503',
+              detail = 'Bonus: ' || (bonus->>'name')
+                  || ' — taskTitle: ' || (bonus->'config'->>'taskTitle');
+        end if;
+        cfg := jsonb_set(cfg, '{task_id}', to_jsonb(task_id));
+      end if;
+      insert into bonuses (name, description, points, rule_type, config)
+      values (bonus->>'name', coalesce(bonus->>'description', ''), (bonus->>'points')::int,
+        bonus->>'ruleType', cfg);
+    end loop;
+  end if;
+
+  update game_state set
+    game_start = null,
+    ended_at = null,
+    soft_limit_minutes = 60,
+    hard_limit_minutes = 90,
+    results_exported_at = null
+  where id = 1;
+
+  return jsonb_build_object(
+    'teams', (select count(*) from teams),
+    'categories', (select count(*) from categories),
+    'tasks', (select count(*) from tasks),
+    'bonuses', (select count(*) from bonuses));
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- (f) The Data API surface is exactly the public read set + two anon
+--     entry points (prepare_evidence); everything else runs as service_role
+--     through host-op or the seeder.
+-- ---------------------------------------------------------------------------
+-- Dead player-write policies (their grants are revoked below) go too —
+-- submissions/media inserts happen only through the storage webhook, which
+-- runs security-definer.
+drop policy if exists "anon insert submissions" on public.submissions;
+drop policy if exists "anon insert media" on public.media;
+
+do $$
+declare
+  t text;
+begin
+  for t in select tablename from pg_tables where schemaname = 'public' loop
+    execute format(
+      'revoke insert, update, delete, truncate, references, trigger on public.%I from anon, authenticated',
+      t);
+  end loop;
+end $$;
+
+revoke all on public.rate_limit from anon, authenticated;
+
+grant select on
+  public.teams, public.people, public.tasks, public.submissions, public.media,
+  public.bonuses, public.bonus_awards, public.bonus_votes, public.game_state,
+  public.categories, public.player_pairs, public.narrator_posts
+  to anon;
+
+revoke all on function public.prepare_evidence(uuid, uuid, uuid, numeric, numeric)
+  from public, authenticated;
+grant execute on function public.prepare_evidence(uuid, uuid, uuid, numeric, numeric) to anon;
+
+revoke all on function
+  public.join_person(text, text),
+  public.cast_bonus_vote(uuid, uuid, uuid),
+  public.close_vote(uuid, integer),
+  public.reset_game(jsonb, boolean),
+  public.rename_person(uuid, text, text),
+  public.consume_rate_limit(text, int, int)
+  from public, anon, authenticated;
+grant execute on function
+  public.join_person(text, text),
+  public.cast_bonus_vote(uuid, uuid, uuid),
+  public.close_vote(uuid, integer),
+  public.reset_game(jsonb, boolean),
+  public.rename_person(uuid, text, text),
+  public.consume_rate_limit(text, int, int)
+  to service_role;
+
+-- ---------------------------------------------------------------------------
+-- (g) allow_free_names is gone — joining is free-name by design.
+-- ---------------------------------------------------------------------------
+alter table public.game_state drop column if exists allow_free_names;

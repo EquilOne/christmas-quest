@@ -182,23 +182,19 @@
   }
 
   // -------------------------------------------------------------------------
-  // Setup (P-1452) data that several sections share: categories, pairs, the
-  // free-name setting. Teams/people/tasks flow in via props and refresh
-  // through onChanged().
+  // Setup (P-1452) data that several sections share: categories and pairs.
+  // Teams/people/tasks flow in via props and refresh through onChanged().
   // -------------------------------------------------------------------------
   let categories = $state<CategoryRow[]>([])
   let pairs = $state<Database['public']['Tables']['player_pairs']['Row'][]>([])
-  let allowFreeNames = $state(false)
 
   async function loadSetup() {
-    const [catsRes, pairsRes, gsRes] = await Promise.all([
+    const [catsRes, pairsRes] = await Promise.all([
       supabase.from('categories').select('*').order('display_order'),
       supabase.from('player_pairs').select('*').order('created_at'),
-      supabase.from('game_state').select('allow_free_names').limit(1).maybeSingle(),
     ])
     categories = (catsRes.data ?? []) as CategoryRow[]
     pairs = pairsRes.data ?? []
-    allowFreeNames = Boolean(gsRes.data?.allow_free_names)
   }
 
   $effect(() => {
@@ -208,8 +204,8 @@
   // Captain tools section is captain-gated, not host-gated: a captain who
   // isn't the host still reaches their card.
   const captainTeam = $derived.by(() => {
-    if (!session.teamId || !session.personName) return null
-    const me = people.find((p) => p.name === session.personName && p.team_id === session.teamId)
+    if (!session.teamId || !session.personId) return null
+    const me = people.find((p) => p.id === session.personId && p.team_id === session.teamId)
     if (!me) return null
     const team = teams.find((t) => t.id === session.teamId)
     return team?.captain_person_id === me.id ? team : null
@@ -249,7 +245,7 @@
       { id: 'clock', icon: ClockIcon, title: 'Game clock', blurb: 'Start & stop, time limits, new game', chip: clockChip },
       { id: 'flagged', icon: FlaggedIcon, title: 'Flagged for review', blurb: 'Approve or reject flagged submissions', ...(flaggedCount > 0 ? { chip: `${flaggedCount} flagged` } : {}) },
       { id: 'teams', icon: MedalIcon, title: 'Teams & captains', blurb: 'Teams, join codes, and captains' },
-      { id: 'roster', icon: RosterIcon, title: 'Roster & pairs', blurb: 'Join names, mom/kid pairs, free names' },
+      { id: 'roster', icon: RosterIcon, title: 'Roster & pairs', blurb: 'Join names and mom/kid pairs' },
       { id: 'tasks', icon: darkScheme.current ? TasksDarkIcon : TasksLightIcon, title: 'Tasks & categories', blurb: 'Task list, points, and categories' },
       { id: 'bonuses', icon: StarIcon, title: 'Bonuses & awards', blurb: 'Add bonuses, voting, and awards' },
       { id: 'bugs', icon: '🐞', title: 'Bug reports', blurb: 'Player-submitted bug reports' },
@@ -373,7 +369,7 @@
   {:else if section === 'teams'}
     <TeamsSection {supabase} {teams} {people} {...sectionProps} />
   {:else if section === 'roster'}
-    <RosterSection {supabase} {people} {pairs} {allowFreeNames} reloadSetup={loadSetup} {...sectionProps} />
+    <RosterSection {supabase} {people} {pairs} reloadSetup={loadSetup} {...sectionProps} />
   {:else if section === 'tasks'}
     <TasksSection {supabase} {tasks} {categories} reloadSetup={loadSetup} {...sectionProps} />
   {:else if section === 'bonuses'}

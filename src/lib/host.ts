@@ -101,13 +101,14 @@ export async function flagSubmission(supabase: Supabase, submissionId: string): 
 }
 
 // Player action (M7): voting goes through the `cast-vote` host-op action —
-// anon INSERT/UPDATE on bonus_votes is removed, and the action validates the
-// bonus is open, rejects own-team votes, and upserts so a voter can change
-// their vote until the bonus closes. No host code needed. Server contract:
-// host-op action `cast-vote { bonusId, submissionId, voterKey }`.
+// anon has no write path onto bonus_votes, and ballots bind to the voter's
+// person id (P-1517). The SQL function validates the bonus is open, rejects
+// own-team votes, and upserts so a voter can change their vote until the
+// bonus closes. Server contract: host-op action
+// `cast-vote { bonusId, submissionId, personId }`.
 export async function castVote(
   supabase: Supabase,
-  vote: { bonusId: string; submissionId: string; voterKey: string },
+  vote: { bonusId: string; submissionId: string; personId: string },
 ): Promise<void> {
   await callFn(supabase, { action: 'cast-vote', ...vote })
 }
@@ -135,11 +136,30 @@ export async function reopenVote(supabase: Supabase, bonusId: string, round: num
   await invoke(supabase, 'reopen-vote', { bonusId, round })
 }
 
-// Player action: joining claims a roster person onto a team through the
-// `claim-player` action — anon UPDATE(team_id) on people is revoked. Server
-// contract: 409 when the person is already on another team; re-claiming the
-// same person for the same team (resume) succeeds; auto-seating a kid's mom
-// uses the same action.
+// Player action (P-1517): joining = resume-or-create on the identity key.
+// The edge normalizes the name with the shared module and calls join_person;
+// the response carries the person's id and current team (null for a fresh
+// join). No roster, no join code, no free-name flag.
+export interface JoinPersonResult {
+  personId: string
+  name: string
+  teamId: string | null
+  created: boolean
+}
+
+export async function joinPerson(supabase: Supabase, name: string): Promise<JoinPersonResult> {
+  const res = await callFn(supabase, { action: 'join-person', name })
+  return {
+    personId: String(res.personId),
+    name: String(res.name),
+    teamId: res.teamId == null ? null : String(res.teamId),
+    created: res.created === true,
+  }
+}
+
+// Player action: claiming a seat keeps the claim-player contract until
+// P-1518 (the spec's bridge). 409 when the person is already on another
+// team; re-claiming the same person for the same team (resume) succeeds.
 export async function claimPlayer(
   supabase: Supabase,
   personId: string,
@@ -275,9 +295,10 @@ export async function awardComputed(
 }
 
 // -------------------------------------------------------------------------
-// Setup (P-1452): teams, roster, pairs, categories, tasks, free-name setting.
-// All go through host-op with the host code, except create-person which is
-// also the free-name join path (host-code-free when allow_free_names is on).
+// Setup (P-1452): teams, roster, pairs, categories, tasks. All go through
+// host-op with the host code. Person identity: adding a person is the
+// player-side join-person (host.ts joinPerson); renaming is the pre-game
+// rename-person gate — identity (name_key) is immutable after game start.
 // -------------------------------------------------------------------------
 
 export interface CreateTeamInput {
@@ -323,24 +344,11 @@ export async function setTeamCount(supabase: Supabase, count: number): Promise<S
   }
 }
 
-// Host-code-free path (free-name join); the function validates against
-// game_state.allow_free_names and rate-limits. With a host code it always works.
-export async function createPerson(supabase: Supabase, name: string): Promise<string> {
-  const res = await invoke(supabase, 'create-person', { name })
-  return String(res.personId)
-}
-
-export async function createFreePerson(supabase: Supabase, name: string, joinCode: string): Promise<string> {
-  const res = await callFn(supabase, { action: 'create-person', name, joinCode })
-  return String(res.personId)
-}
-
-export async function updatePerson(
-  supabase: Supabase,
-  personId: string,
-  patch: { name?: string },
-): Promise<void> {
-  await invoke(supabase, 'update-person', { personId, patch })
+// Pre-game rename (P-1517 owner amendment #1): name and name_key update
+// atomically through the shared normalization; a taken key is a 409, and
+// the rename hard-blocks once the game starts.
+export async function renamePerson(supabase: Supabase, personId: string, name: string): Promise<void> {
+  await invoke(supabase, 'rename-person', { personId, name })
 }
 
 export async function deletePerson(supabase: Supabase, personId: string): Promise<void> {
@@ -419,8 +427,4 @@ export async function replaceTasks(supabase: Supabase, tasks: TaskInput[]): Prom
     updated: Number(res.updated ?? 0),
     removed: Number(res.removed ?? 0),
   }
-}
-
-export async function setFreeNames(supabase: Supabase, allow: boolean): Promise<void> {
-  await invoke(supabase, 'set-free-names', { allowFreeNames: allow })
 }

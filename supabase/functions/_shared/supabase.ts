@@ -1,5 +1,5 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2'
-import type { Database } from './database.types.ts'
+import type { Database } from '../../../src/lib/database.types.ts'
 
 // Server-side stand-in for src/lib/supabase.ts: the edge functions create
 // their own service-role client, so only the TYPE is shared here. VENDORED

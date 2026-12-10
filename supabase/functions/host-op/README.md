@@ -24,24 +24,23 @@ contains either — the host panel authenticates by sending the host code in the
   (`host-code-requests` in `rate_limit`) is what actually bounds brute force
   (a ≥12-char code at ~2 guesses/s is infeasible, but the cap is a shared
   bucket: a flood of host-shaped requests can delay the host panel for up to
-  a minute at a time). The free-name and vote paths remain global-bucket
+  a minute at a time). The join and vote paths remain global-bucket
   rate-limited (below) and are similarly floodable.
 - **Rate limiting (M1)**: limits are **global per minute-bucket**, stored in
   the `rate_limit` table with an atomic upsert (`consume_rate_limit` SQL
   function). `X-Forwarded-For` is client-supplied and is **never trusted** —
   no per-IP limiting exists, by design.
-- **Free-name join path (C4 — accepted trust decision)**: `create-person`
-  without a host code is a player-facing feature and stays public, but ONLY
-  when the request includes an existing `joinCode` and
-  `game_state.allow_free_names` is true, and is rate-limited harder
-  (**5/min global**). Accepted risk: anyone can create roster names while the
-  flag is on; the host can turn it off mid-game and delete stray people.
+- **Join path (P-1517)**: `join-person` without a host code is player-facing
+  and stays public, rate-limited to **30 joins/min global** inside
+  `join_person` (P17RL). A name is an identity key (`people.name_key`,
+  collate "C", unique, derived by `_shared/person-name.ts`); concurrent joins
+  with the same name converge on one person row (resume-or-create).
 
 ## Actions
 
 Player actions (no host code): `flag` (feed button; only flips an **approved**
 submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
-`claim-player`, and free-path `create-person`.
+`claim-player`, and `join-person`.
 
 Host actions (host code required): `ping`, `reject-submission`,
 `set-captain`, `rename-team`, `clock-start` (`force` restarts; M21 narrator
@@ -52,22 +51,30 @@ with the fresh `game_start`), `clock-stop`, `set-limits`, `insert-bonus`, `updat
 `delete-team` (blocked with members, submissions, or bonus awards), `set-team-count`
 (resize the team roster to 1–8: growing adds teams with fresh 4-letter codes and
 unused palette colors; shrinking removes the newest teams first, all-or-nothing
-under the same occupied-team guard), `create-person`,
-`update-person`, `delete-person`, `create-pair`, `delete-pair`,
+under the same occupied-team guard), `rename-person`, `delete-person`,
+`create-pair`, `delete-pair`,
 `create-category`, `update-category`, `delete-category`, `create-task`,
-`update-task`, `delete-task`, `replace-tasks`, `set-free-names`.
+`update-task`, `delete-task`, `replace-tasks`.
 
 ### Player-facing contracts
 
-- `cast-vote { bonusId, submissionId, voterKey }` (C2): the only write path
-  onto `bonus_votes` (anon INSERT/UPDATE policies were removed). Validates the
+- `join-person { name }` (P-1517): resume-or-create on the identity key.
+  Normalizes through `_shared/person-name.ts` (NFKC, whitespace collapse,
+  1–40 code points, allowlist — rejected shapes never reach the DB), then
+  `join_person(p_name, p_name_key)` returns `{ personId, name, teamId,
+  created }` — `teamId` is the person's current team (null for a fresh
+  join); seating uses `claim-player`.
+- `cast-vote { bonusId, submissionId, personId }` (C2): the only write path
+  onto `bonus_votes` (anon has no grants there). Validates the
   bonus is a **vote** bonus and still **active** (closed → 409), the
   submission exists and is approved, and the voter's team differs from the
-  submission's team. Upsert on `(bonus_id, voter_key)` — changing your vote
-  replaces it, recorded at server `now()`.
+  submission's team. Upsert on `(bonus_id, person_id)` — changing your vote
+  replaces it, recorded at server `now()`; `voter_name` is a display
+  snapshot of `people.name`, never read back for identity.
 - `claim-player { personId, teamId, joinCode? }` (C3): the only write path to
   `people.team_id` (anon column grant revoked). Atomic claim: the UPDATE
   requires `team_id IS NULL`, so races resolve to one winner (loser gets 409).
+  Kept as the seating bridge until P-1518.
   Resume (same person + same team) returns `resumed: true`. A seated person
   can only be moved by a host via the host panel (service role). `joinCode`
   is optional but validated against the team when present.
@@ -94,7 +101,7 @@ under the same occupied-team guard), `create-person`,
   row — a delete-and-reinsert would otherwise reset `game_start` and bypass
   the lock. Point values are editable until a task has submissions (a
   task with submissions is frozen — 409 from `update-task`); teams,
-  categories, `allow_free_names`, and bonuses stay editable anytime.
+  categories, and bonuses stay editable anytime.
 - `close-vote { bonusId, round }`: atomically records the result and replaces
   the previous award, or removes it from scoring when no votes are eligible.
   Plurality wins; ties use `config.tiebreak` (`earliest` default / `latest`),
@@ -120,9 +127,12 @@ under the same occupied-team guard), `create-person`,
   explicitly only when the host overrides the difficulty-snapped value — and
   optional `lat`/`lng`). A task with submissions is frozen: the clean 409
   comes from this function; the DB trigger is the backstop.
-- `update-person` (M11): renames are blocked (409) unless the person has no
-  submissions AND no votes (`voter_key` stores the name).
-  `player_pairs` references people by **id**, so renames never break pairs.
+- `rename-person { personId, name }` (P-1517, owner amendment #1): allowed
+  only BEFORE the game starts — `rename_person` updates `name` and
+  `name_key` atomically from one shared normalization; a taken key is a 409,
+  and the rename is hard-blocked (P17IM, 409) once the clock starts. There
+  is no other rename path: `guard_person_identity` rejects every direct
+  name/name_key write, service_role included.
 - `replace-tasks` (M25): validated, then executed by the `replace_tasks(jsonb)`
   SQL function — **one transaction**; any failure rolls back the whole call.
   Frozen tasks (with submissions) must be included verbatim; changing or

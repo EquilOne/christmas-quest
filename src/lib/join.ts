@@ -1,11 +1,18 @@
 import { supabase } from './supabase'
 import { colorName, type TeamInfo } from './config'
-import { claimPlayer } from './host'
+import { claimPlayer, joinPerson } from './host'
+import { normalizePersonName } from '../../supabase/functions/_shared/person-name.ts'
 import { pagedAll, tableOrder } from './paged'
 
-export type JoinResult = { ok: false; message: string } | { ok: true; team: TeamInfo }
+export type JoinResult =
+  | { ok: false; message: string }
+  | { ok: true; team: TeamInfo; personId: string; personName: string }
 
-export async function validateTeamCode(code: string): Promise<JoinResult> {
+export type CodeCheck =
+  | { ok: false; message: string }
+  | { ok: true; team: TeamInfo }
+
+export async function validateTeamCode(code: string): Promise<CodeCheck> {
   const joinCode = code.trim().toUpperCase()
   if (!/^[A-Z]{4}$/.test(joinCode)) return { ok: false, message: 'Team codes are 4 letters.' }
   const { data, error } = await supabase!.from('teams').select('*').eq('join_code', joinCode).maybeSingle()
@@ -14,115 +21,69 @@ export async function validateTeamCode(code: string): Promise<JoinResult> {
   return { ok: true, team: data }
 }
 
-export async function joinTeam(code: string, personName: string): Promise<JoinResult> {
+export async function joinTeam(code: string, rawName: string): Promise<JoinResult> {
+  // Same normalization the edge applies — a local rejection saves the round
+  // trip and speaks the exact same rule (one shared module).
+  const name = normalizePersonName(rawName)
+  if (!name) {
+    return { ok: false, message: "Names are 1–40 letters, numbers, spaces, or ' . - — nothing else." }
+  }
+
   const joinCode = code.trim().toUpperCase()
-  // C20: roster-sized lists page (keyset — see paged.ts). Fresh fetch on
-  // every attempt — nothing is cached, so a failed join never persists (M13).
-  // Order columns come from tableOrder; people/tasks/bonuses have no
-  // created_at column (#16), so cursor columns must stay in the select list.
-  const [teamsRes, peopleRes, pairsRes] = await Promise.all([
-    pagedAll<{ id: string; join_code: string; color: string; name: string | null }>(() =>
-      supabase!.from('teams').select('id, join_code, color, name'),
-      tableOrder('teams'),
-    ),
-    pagedAll<{ id: string; name: string; team_id: string | null }>(() =>
-      supabase!.from('people').select('id, name, team_id'),
-      tableOrder('people'),
-    ),
-    pagedAll<{ person_a: string; person_b: string; label: string | null }>(() =>
-      supabase!.from('player_pairs').select('person_a, person_b, label, created_at, id'),
-      tableOrder('player_pairs'),
-    ),
-  ])
+  const codeCheck = await validateTeamCode(joinCode)
+  if (!codeCheck.ok) return codeCheck
+  const team = codeCheck.team
 
-  if (teamsRes.error || peopleRes.error || pairsRes.error) {
+  // Resume-or-create on the identity key (P-1517): concurrent joins converge
+  // on one person row; the response carries the authoritative id and team.
+  const joined = await joinPerson(supabase!, name)
+  if (joined.teamId === team.id) {
+    return { ok: true, team, personId: joined.personId, personName: joined.name }
+  }
+  if (joined.teamId) {
+    const { data: other } = await supabase!.from('teams').select('*').eq('id', joined.teamId).maybeSingle()
     return {
       ok: false,
-      message: "Can't reach the game right now. Check your connection and try again.",
-    }
-  }
-
-  const teams = teamsRes.data
-  const people = peopleRes.data
-  const team = teams.find((t) => t.join_code === joinCode)
-  if (!team) {
-    return { ok: false, message: `No team with code “${joinCode}”. Double-check the 4 letters.` }
-  }
-
-  // Player pairs (DB-managed; the kid-mom rows are a labeled instance). Paired
-  // people must share a team — enforced here for a friendly message and by the
-  // DB trigger (which also auto-seats the partner).
-  const nameById = new Map(people.map((p) => [p.id, p.name]))
-  const teamById = new Map(teams.map((t) => [t.id, t]))
-  const partnerOf = (name: string): { name: string; teamId: string | null } | null => {
-    for (const pair of pairsRes.data) {
-      const a = nameById.get(pair.person_a)
-      const b = nameById.get(pair.person_b)
-      if (a === name && b) return { name: b, teamId: people.find((p) => p.name === b)?.team_id ?? null }
-      if (b === name && a) return { name: a, teamId: people.find((p) => p.name === a)?.team_id ?? null }
-    }
-    return null
-  }
-
-  const partner = partnerOf(personName)
-  if (partner?.teamId && partner.teamId !== team.id) {
-    const partnerTeam = teamById.get(partner.teamId)
-    return {
-      ok: false,
-      message: `${personName} can't join ${colorName(team)} — ${partner.name} is on ${
-        partnerTeam ? colorName(partnerTeam) : 'another team'
-      }, and they're paired (${pairsRes.data.find(
-        (p) => nameById.get(p.person_a) === personName || nameById.get(p.person_b) === personName,
-      )?.label ?? 'paired'}). They stay together!`,
-    }
-  }
-
-  const me = people.find((p) => p.name === personName)
-  if (me?.team_id && me.team_id !== team.id) {
-    const other = teamById.get(me.team_id)
-    return {
-      ok: false,
-      message: `${personName} is already on ${
+      message: `${joined.name} is already on ${
         other ? colorName(other) : 'another team'
       }. Enter that team's code to resume.`,
     }
   }
 
-  if (!me) {
-    return { ok: false, message: "That name isn't on the roster — double-check and pick again." }
-  }
-
-  // Claiming (and resume) goes through the `claim-player` host-op action —
-  // anon UPDATE(team_id) on people is revoked. 409 = picked on another device.
-  const claimed = await claimPlayer(supabase!, me.id, team.id, joinCode)
+  // Fresh (or teamless) person: claim the seat — claim-player stays the
+  // seating path until P-1518. 409 = picked on another device.
+  const claimed = await claimPlayer(supabase!, joined.personId, team.id, joinCode)
   if (!claimed.ok) {
     return {
       ok: false,
       message: claimed.conflict
-        ? `${personName} looks like they were just picked on another device — try again.`
+        ? `${joined.name} looks like they were just picked on another device — try again.`
         : "Couldn't save your spot. Try again.",
     }
   }
 
-  // Pairing: auto-seat an unassigned partner (the kid's mom) on the same team —
-  // same action. The DB pairing trigger also fires under the service role, so
+  // Pairing: auto-seat an unassigned partner (the kid's mom) on the same
+  // team — the DB pairing trigger also fires under the service role, so
   // this is belt-and-braces UX feedback.
-  if (partner && !partner.teamId) {
-    const partnerPerson = people.find((p) => p.name === partner.name)
-    if (partnerPerson) {
-      const partnerClaim = await claimPlayer(supabase!, partnerPerson.id, team.id, joinCode)
-      if (!partnerClaim.ok) {
-        return {
-          ok: false,
-          message: partnerClaim.conflict
-            ? `Couldn't seat ${partner.name} with you — they were just picked on another device.`
-            : `Couldn't seat ${partner.name} with you. Try again.`,
-        }
+  const pairsRes = await pagedAll<{ person_a: string; person_b: string }>(
+    () => supabase!.from('player_pairs').select('person_a, person_b, created_at, id'),
+    tableOrder('player_pairs'),
+  )
+  const pair = pairsRes.data?.find((p) => p.person_a === joined.personId || p.person_b === joined.personId)
+  const partnerId = pair ? (pair.person_a === joined.personId ? pair.person_b : pair.person_a) : null
+  if (partnerId && !pairsRes.error) {
+    const partnerClaim = await claimPlayer(supabase!, partnerId, team.id, joinCode)
+    if (!partnerClaim.ok) {
+      return {
+        ok: false,
+        message: partnerClaim.conflict
+          ? 'Your paired partner was just picked on another device — try again.'
+          : "Couldn't seat your paired partner. Try again.",
       }
     }
   }
 
-  return { ok: true, team }
+  return { ok: true, team, personId: joined.personId, personName: joined.name }
 }
 
 export type FetchTeamResult =

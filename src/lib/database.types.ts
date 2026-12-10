@@ -61,23 +61,26 @@ export type Database = {
           bonus_id: string;
           created_at: string;
           id: string;
+          person_id: string;
           submission_id: string;
-          voter_key: string;
+          voter_name: string;
         };
         ComputedFields: never;
         Insert: {
           bonus_id: string;
           created_at?: string;
           id?: string;
+          person_id: string;
           submission_id: string;
-          voter_key: string;
+          voter_name: string;
         };
         Update: {
           bonus_id?: string;
           created_at?: string;
           id?: string;
+          person_id?: string;
           submission_id?: string;
-          voter_key?: string;
+          voter_name?: string;
         };
         Relationships: [
           {
@@ -85,6 +88,13 @@ export type Database = {
             columns: ["bonus_id"];
             isOneToOne: false;
             referencedRelation: "bonuses";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "bonus_votes_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
             referencedColumns: ["id"];
           },
           {
@@ -132,28 +142,28 @@ export type Database = {
       };
       game_state: {
         Row: {
-          allow_free_names: boolean;
           ended_at: string | null;
           game_start: string | null;
           hard_limit_minutes: number;
           id: number;
+          results_exported_at: string | null;
           soft_limit_minutes: number;
         };
         ComputedFields: never;
         Insert: {
-          allow_free_names?: boolean;
           ended_at?: string | null;
           game_start?: string | null;
           hard_limit_minutes?: number;
           id?: number;
+          results_exported_at?: string | null;
           soft_limit_minutes?: number;
         };
         Update: {
-          allow_free_names?: boolean;
           ended_at?: string | null;
           game_start?: string | null;
           hard_limit_minutes?: number;
           id?: number;
+          results_exported_at?: string | null;
           soft_limit_minutes?: number;
         };
         Relationships: [];
@@ -252,24 +262,27 @@ export type Database = {
       };
       people: {
         Row: {
-          enrollment_status: string;
+          created_at: string;
           id: string;
           name: string;
+          name_key: string;
           small_team: boolean;
           team_id: string | null;
         };
         ComputedFields: never;
         Insert: {
-          enrollment_status?: string;
+          created_at?: string;
           id?: string;
           name: string;
+          name_key: string;
           small_team?: boolean;
           team_id?: string | null;
         };
         Update: {
-          enrollment_status?: string;
+          created_at?: string;
           id?: string;
           name?: string;
+          name_key?: string;
           small_team?: boolean;
           team_id?: string | null;
         };
@@ -289,6 +302,7 @@ export type Database = {
           id: string;
           lat: number | null;
           lng: number | null;
+          person_id: string;
           person_name: string;
           revision: number;
           status: string;
@@ -301,6 +315,7 @@ export type Database = {
           id?: string;
           lat?: number | null;
           lng?: number | null;
+          person_id: string;
           person_name: string;
           status?: string;
           task_id: string;
@@ -311,12 +326,20 @@ export type Database = {
           id?: string;
           lat?: number | null;
           lng?: number | null;
+          person_id?: string;
           person_name?: string;
           status?: string;
           task_id?: string;
           team_id?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: "submissions_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
           {
             foreignKeyName: "submissions_task_id_fkey";
             columns: ["task_id"];
@@ -329,6 +352,49 @@ export type Database = {
             columns: ["team_id"];
             isOneToOne: false;
             referencedRelation: "teams";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      evidence_intents: {
+        Row: {
+          created_at: string;
+          id: string;
+          lat: number | null;
+          lng: number | null;
+          person_id: string;
+          task_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          id: string;
+          lat?: number | null;
+          lng?: number | null;
+          person_id: string;
+          task_id: string;
+        };
+        Update: {
+          created_at?: string;
+          id?: string;
+          lat?: number | null;
+          lng?: number | null;
+          person_id?: string;
+          task_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "evidence_intents_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "evidence_intents_task_id_fkey";
+            columns: ["task_id"];
+            isOneToOne: false;
+            referencedRelation: "tasks";
             referencedColumns: ["id"];
           },
         ];
@@ -423,7 +489,7 @@ export type Database = {
     };
     Functions: {
       prepare_evidence: {
-        Args: { p_id: string; p_team: string; p_task: string; p_name: string; p_lat: number | null; p_lng: number | null };
+        Args: { p_id: string; p_task: string; p_person: string; p_lat: number | null; p_lng: number | null };
         Returns: undefined;
       };
     };

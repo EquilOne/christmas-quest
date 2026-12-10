@@ -161,10 +161,8 @@ export function getPosition(deadlineMs = 12000): Promise<GeoPosition | null> {
 }
 
 interface Evidence {
-  teamId: string
+  personId: string
   taskId: string
-  personName: string
-  proxyBy?: string
   kind: 'video' | 'image'
   file: Blob
 }
@@ -172,12 +170,12 @@ interface Evidence {
 const attempts = new WeakMap<Blob, { key: string; id: string; draft?: VideoDraft }>()
 let inflightUpload = Promise.resolve()
 
-function videoScope(teamId: string, owner: string, taskId?: string): string {
-  return JSON.stringify([import.meta.env.VITE_SUPABASE_URL, teamId, owner, taskId ?? null])
+function videoScope(personId: string, taskId?: string): string {
+  return JSON.stringify([import.meta.env.VITE_SUPABASE_URL, personId, taskId ?? null])
 }
 
-function evidenceKey(scope: string, taskId: string, personName: string, kind: Evidence['kind']): string {
-  return JSON.stringify([scope, taskId, personName, kind])
+function evidenceKey(scope: string, taskId: string, personId: string, kind: Evidence['kind']): string {
+  return JSON.stringify([scope, taskId, personId, kind])
 }
 
 async function evidenceCommitted(sb: Supabase, id: string, path: string): Promise<boolean> {
@@ -185,8 +183,8 @@ async function evidenceCommitted(sb: Supabase, id: string, path: string): Promis
   return !!data
 }
 
-export async function restorePendingVideo(sb: Supabase, teamId: string, owner: string, taskId?: string) {
-  const scope = videoScope(teamId, owner, taskId)
+export async function restorePendingVideo(sb: Supabase, personId: string, taskId?: string) {
+  const scope = videoScope(personId, taskId)
   const draft = await readVideoDraft(scope).catch(() => undefined)
   if (!draft) return
   if (await evidenceCommitted(sb, draft.id, `evidence/${draft.id}/video`)) {
@@ -194,9 +192,9 @@ export async function restorePendingVideo(sb: Supabase, teamId: string, owner: s
     return { committed: true as const }
   }
   attempts.set(draft.file, {
-    id: draft.id, key: evidenceKey(scope, draft.taskId, draft.personName, 'video'), draft,
+    id: draft.id, key: evidenceKey(scope, draft.taskId, draft.personId, 'video'), draft,
   })
-  return { committed: false as const, file: draft.file, taskId: draft.taskId, personName: draft.personName }
+  return { committed: false as const, file: draft.file, taskId: draft.taskId, personId: draft.personId }
 }
 
 export async function discardPendingVideo(file: Blob | null): Promise<void> {
@@ -233,16 +231,16 @@ async function uploadVideo(bucket: string, path: string, draft: VideoDraft): Pro
 }
 
 export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<void> {
-  const { teamId, taskId, personName, proxyBy, kind, file } = evidence
+  const { personId, taskId, kind, file } = evidence
   const run = inflightUpload.then(async () => {
     if (kind === 'video' && file.size > MAX_VIDEO_BYTES) throw new Error('That video is over 50 MB.')
-    const scope = videoScope(teamId, proxyBy ?? personName, proxyBy ? undefined : taskId)
-    const key = evidenceKey(scope, taskId, personName, kind)
+    const scope = videoScope(personId)
+    const key = evidenceKey(scope, taskId, personId, kind)
     let attempt = attempts.get(file)
     if (!attempt || attempt.key !== key) {
       const id = crypto.randomUUID()
       const draft = kind === 'video'
-        ? { scope, id, taskId, personName, file, expiresAt: Date.now() + 86_400_000 }
+        ? { scope, id, taskId, personId, file, expiresAt: Date.now() + 86_400_000 }
         : undefined
       attempt = { key, id, draft }
       attempts.set(file, attempt)
@@ -256,8 +254,9 @@ export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<
       return
     }
     const pos = await getPosition().catch(() => null)
+    // Person id only — the server derives team and name (P-1517).
     const { error: prepareError } = await sb.rpc('prepare_evidence', {
-      p_id: id, p_team: teamId, p_task: taskId, p_name: personName,
+      p_id: id, p_task: taskId, p_person: personId,
       p_lat: pos?.lat ?? null, p_lng: pos?.lng ?? null,
     })
     if (prepareError) throw new Error(prepareError.message)

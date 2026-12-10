@@ -19,6 +19,36 @@ Static web app (GitHub Pages + Supabase) for Christmas Quest on **Dec 23, 2026**
 - `mise run deploy` — build + deploy to GitHub Pages
 - `pnpm check` — svelte-check typecheck (run alongside `pnpm build` after changes to `src/`; both must pass)
 - `pnpm build` — verify the app builds
+- `pnpm test` — identity-invariant grep (`scripts/check-identity.mjs`) + Node tests (`scripts/run-tests.mjs`)
+- `PATH="$HOME/.local/share/mise/installs/postgres/15/bin:$PATH" bash tests/run-sql.sh` — SQL identity suite on a disposable PG cluster (never a hosted DB)
+- `deno test -A supabase/functions/host-op/host-op.integration.test.ts` — edge function routing tests
+
+## Identity (P-1517)
+
+- A person's identity is `people.name_key` (text, collate "C", unique) — the
+  display `name` is just a label. Both come from the ONE shared normalization
+  module `supabase/functions/_shared/person-name.ts` (imported by Deno edge
+  functions AND the client; no copy in src/lib). The DB never folds,
+  normalizes, or interprets names.
+- `name`/`name_key`/`id` are immutable after creation via ordinary writes
+  (`guard_person_identity`, P17IM, service_role included). The only rename
+  path is host-op `rename-person` (host code) BEFORE the game starts.
+- Ballots and evidence bind to `person_id` once (`guard_artifact_person`,
+  P17IM); `bonus_votes.voter_name` and `submissions.person_name` are display
+  snapshots, never read back for identity. Votes/joins run as service_role
+  through SQL functions; anon holds the public read set + `prepare_evidence`
+  only.
+
+## Seed = reset (P-1517/P-1526)
+
+- `scripts/seed-game.mjs` posts `config/game.json` to `rpc/reset_game` — one
+  transaction truncates setup + scoring tables and rebuilds
+  teams/categories/tasks/bonuses (bonus `config.taskTitle` → `task_id`
+  resolved inside SQL). People are never seeded; joining creates them.
+- Hosted databases are RECREATED, not upgraded (no backward compatibility).
+- `reset_game` refuses to destroy a game that ENDED without an exported
+  result (`game_state.results_exported_at`, P-1526) unless forced
+  (`--force` / `GAME_RESET_FORCE=1`).
 
 ## Hard rules
 
@@ -26,9 +56,9 @@ Static web app (GitHub Pages + Supabase) for Christmas Quest on **Dec 23, 2026**
 - **Trust model accepted (do not re-litigate)**: no accounts/tokens — players are client-asserted names and the anon write surface is intentionally trusted for this event; server-side checks enforce game-logic invariants only (timestamps, admission windows, pairing, frozen tasks, bonus rules). Public read-all is also accepted. Future code reviews may flag spoofing vectors — treat them as known-accepted unless the host reopens the decision.
 - **Extremely mobile-first**: phones in the field are the design target; desktop is a courtesy layout.
 - **No geo-fence**: GPS is captured only for map check-in markers — never used to validate or reject submissions.
-- **Game setup is runtime data in the DB**, managed via the host panel: teams, roster (join names come from the `people` table), mom/kid pairs, categories, tasks, point values, and time limits. `config/game.json` + `scripts/seed-game.mjs` seed it as data — don't assume fixed teams, a fixed 16-name roster, or hardcoded categories.
-- **Kid pairing**: kids can't join a team their mom isn't on; pairs live in `player_pairs` (seeded from `config/game.json`, editable via host panel).
+- **Game setup is runtime data in the DB**, managed via the host panel: teams, roster (joining creates `people` rows by name), mom/kid pairs, categories, tasks, point values, and time limits. `config/game.json` + `scripts/seed-game.mjs` seed it as data via `rpc/reset_game` (seed = reset) — don't assume fixed teams or hardcoded categories.
+- **Kid pairing**: kids can't join a team their mom isn't on; pairs live in `player_pairs` (seeded into the payload from the host panel; the join flow auto-seats an unassigned partner).
 - **Scores are computed live** (SUM of approved submissions + bonus awards), never stored. Counted once per task per team even with multiple submitters. Point values and time-decay windows are configurable game settings (seeded defaults 10/25/50 pts; 60 min full / 90 min stop) — not code constants. Point values are tunable via the host panel **until a task has submissions** (per-task lock); time limits are editable only **before the game starts** (locked once the clock begins, or carried onto a restart for a new game).
 - **Bonuses**: extensible `bonuses` table (sweep_category, first_team, manual, vote); adding one = insert a row, works mid-game.
 - **Video**: ≤30s, ≤50MB, rejected client-side pre-upload. Photos: auto-compress via canvas, never reject for size.
-- Auth: 4-letter team codes, no accounts; join names come from the `people` table (host-managed via host panel; `allow_free_names` can open a rate-limited free-name path).
+- Auth: 4-letter team codes, no accounts; joining is free-name by design (`join-person` → `join_person`), identity = `name_key`.

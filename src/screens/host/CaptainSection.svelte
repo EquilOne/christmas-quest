@@ -73,8 +73,8 @@
   // Captain view — captains get their own ops card.
   // -------------------------------------------------------------------------
   const captainTeam = $derived.by(() => {
-    if (!session.teamId || !session.personName) return null
-    const me = people.find((p) => p.name === session.personName && p.team_id === session.teamId)
+    if (!session.teamId || !session.personId) return null
+    const me = people.find((p) => p.id === session.personId && p.team_id === session.teamId)
     if (!me) return null
     const team = teams.find((t) => t.id === session.teamId)
     return team?.captain_person_id === me.id ? team : null
@@ -129,7 +129,8 @@
   )
 
   // Proxy submit media for a non-app teammate (same pipeline as TaskDetail).
-  let subTeammate = $state('')
+  // Credit goes to a person id (P-1517); names are labels.
+  let subTeammateId = $state('')
   let subTaskId = $state('')
   let subFile = $state<Blob | File | null>(null)
   let subKind = $state<'image' | 'video' | null>(null)
@@ -148,13 +149,12 @@
   })
 
   $effect(() => {
-    const teamId = captainTeam?.id
-    const owner = session.personName
-    if (!teamId || !owner) return
+    const owner = session.personId
+    if (!owner) return
     let current = true
-    void restorePendingVideo(supabase, teamId, owner).then((restored) => {
-      if (!current || !restored || restored.committed || subFile || subStage || subTeammate || subTaskId) return
-      subTeammate = restored.personName
+    void restorePendingVideo(supabase, owner).then((restored) => {
+      if (!current || !restored || restored.committed || subFile || subStage || subTeammateId || subTaskId) return
+      subTeammateId = restored.personId
       subTaskId = restored.taskId
       subFile = restored.file
       subPreview = URL.createObjectURL(restored.file)
@@ -215,8 +215,7 @@
   }
 
   const doProxySubmit = wrapOp(async () => {
-    const proxyBy = session.personName
-    if (!captainTeam || !proxyBy || !subFile || !subKind || !subTeammate || !subTaskId) {
+    if (!subFile || !subKind || !subTeammateId || !subTaskId) {
       subError = 'Pick a teammate, a task, and a file.'
       return
     }
@@ -229,11 +228,11 @@
       return
     }
     subError = null
-    const personName = subTeammate
+    const teammateName = people.find((p) => p.id === subTeammateId)?.name ?? 'them'
     subStage = subKind === 'video' ? 'Uploading video…' : 'Uploading photo…'
     try {
       await submitEvidence(supabase, {
-        teamId: captainTeam.id, taskId: subTaskId, personName, proxyBy, kind: subKind, file: subFile,
+        personId: subTeammateId, taskId: subTaskId, kind: subKind, file: subFile,
       })
     } catch (e) {
       subError = e instanceof HostOpError || e instanceof Error ? e.message : "Couldn't submit evidence."
@@ -243,9 +242,9 @@
     }
 
     resetProxyFile()
-    subTeammate = ''
+    subTeammateId = ''
     onChanged()
-    done(`Submitted for ${personName}.`)
+    done(`Submitted for ${teammateName}.`)
   })
 </script>
 
@@ -291,10 +290,10 @@
     <h3 class="sub">Submit for a teammate</h3>
     <label class="select-field">
       <span>Teammate receiving credit</span>
-      <select bind:value={subTeammate} disabled={ctx.busy || restoredProxy}>
+      <select bind:value={subTeammateId} disabled={ctx.busy || restoredProxy}>
         <option value="">Who's it for?</option>
         {#each teamMembers as m (m.id)}
-          <option value={m.name}>{m.name}</option>
+          <option value={m.id}>{m.name}</option>
         {/each}
       </select>
     </label>

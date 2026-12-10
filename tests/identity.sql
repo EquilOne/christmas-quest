@@ -1,0 +1,410 @@
+-- P-1517 identity suite. Runs (via tests/run-sql.sh) on a disposable
+-- PostgreSQL cluster after ALL migrations: schema shape, identity locks
+-- (P17IM), join_person resume-or-create + rate limit, person-bound voting,
+-- evidence reservation flow, rename gate, and reset_game (seed = reset,
+-- export guard). The TS twin of these rules lives in tests/personName.test.ts.
+
+\set ON_ERROR_STOP on
+
+create or replace function p1517_assert(cond boolean, msg text) returns void
+language plpgsql as $$
+begin
+  if not coalesce(cond, false) then raise exception 'ASSERT FAILED: %', msg; end if;
+end $$;
+
+-- Runs stmt; expects sqlstate = state and (when pattern ≠ '') a message
+-- containing pattern. Anything else (including success) fails the suite.
+create or replace function p1517_fails(state text, pattern text, stmt text) returns void
+language plpgsql as $$
+begin
+  execute stmt;
+  raise exception 'ASSERT FAILED: expected % (%), got success from: %', state, pattern, stmt;
+exception
+  when others then
+    if sqlstate is distinct from state or (pattern <> '' and position(pattern in sqlerrm) = 0) then
+      raise exception 'ASSERT FAILED: expected % (%), got % (%) from: %', state, pattern, sqlstate, sqlerrm, stmt;
+    end if;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Schema shape: the identity column and the dead surfaces are really gone.
+-- ---------------------------------------------------------------------------
+select p1517_assert(
+  (select a.attcollation = (select oid from pg_collation
+                            where collname = 'C' and collnamespace = 'pg_catalog'::regnamespace)
+   from pg_attribute a
+   where a.attrelid = 'public.people'::regclass and a.attname = 'name_key'),
+  'people.name_key must be collate "C"');
+
+select p1517_assert(not exists (
+  select 1 from information_schema.columns
+  where table_schema = 'public' and table_name = 'people' and column_name = 'enrollment_status'),
+  'people.enrollment_status must be dropped');
+
+select p1517_assert(not exists (
+  select 1 from information_schema.columns
+  where table_schema = 'public' and table_name = 'game_state' and column_name = 'allow_free_names'),
+  'game_state.allow_free_names must be dropped');
+
+select p1517_assert(exists (
+  select 1 from information_schema.columns
+  where table_schema = 'public' and table_name = 'game_state' and column_name = 'results_exported_at'),
+  'game_state.results_exported_at must exist (P-1526)');
+
+select p1517_assert(exists (
+  select 1 from information_schema.columns
+  where table_schema = 'public' and table_name = 'bonus_votes' and column_name = 'voter_name'
+    and not exists (select 1 from information_schema.columns
+                    where table_schema = 'public' and table_name = 'bonus_votes'
+                      and column_name = 'voter_key')),
+  'bonus_votes.voter_key must be renamed to voter_name');
+
+select p1517_assert((select count(*) from pg_index
+  where indrelid = 'public.bonus_votes'::regclass and indisunique
+    and (select string_agg(a.attname, ',' order by a.attnum)
+         from unnest(indkey) u(attnum)
+         join pg_attribute a on a.attrelid = indrelid and a.attnum = u.attnum)
+      = 'bonus_id,person_id') = 1,
+  'bonus_votes must have unique (bonus_id, person_id)');
+
+-- C ordering is bytewise: uppercase sorts before lowercase.
+insert into public.people (name, name_key) values ('Zeta', 'zeta'), ('Beta', 'Beta');
+select p1517_assert((select name_key from public.people order by name_key limit 1) = 'Beta',
+  'name_key must order byte-wise (C collation)');
+
+-- One identity, one row.
+select p1517_fails('23505', '', 'insert into public.people (name, name_key) values (''Zeta 2'', ''zeta'')');
+
+-- Display shape: 1–40 characters, checked by the DB without folding.
+select p1517_fails('23514', '', 'insert into public.people (name, name_key) values (repeat(''x'', 41), ''x41'')');
+select p1517_fails('23514', '', 'insert into public.people (name, name_key) values ('''', ''empty'')');
+
+-- ---------------------------------------------------------------------------
+-- Identity lock: name and name_key are immutable through ordinary writes —
+-- superuser and service_role included. Only rename_person (marker-gated,
+-- pre-game) can touch them.
+-- ---------------------------------------------------------------------------
+select p1517_fails('P17IM', '', 'update public.people set name = ''Hacked'' where name_key = ''zeta''');
+select p1517_fails('P17IM', '', 'update public.people set name_key = ''hacked'' where name_key = ''zeta''');
+select p1517_fails('P17IM', '', 'update public.people set id = gen_random_uuid() where name_key = ''zeta''');
+
+begin;
+set local role service_role;
+select p1517_fails('P17IM', '', 'update public.people set name_key = ''service-role-hack'' where name_key = ''zeta''');
+reset role;
+commit;
+
+-- ---------------------------------------------------------------------------
+-- rename gate: allowed pre-game, atomic, taken keys rejected, hard-locked
+-- once the clock starts.
+-- ---------------------------------------------------------------------------
+select public.rename_person((select id from public.people where name_key = 'zeta'), 'Zeta Renamed', 'zeta renamed');
+select p1517_assert((select name from public.people where name_key = 'zeta renamed') = 'Zeta Renamed',
+  'rename_person updates name and name_key together');
+
+select p1517_fails('23505', '', 'select public.rename_person((select id from public.people where name_key = ''zeta renamed''), ''Beta'', ''Beta'')');
+
+-- Even service_role cannot bypass the post-start lock.
+update public.game_state set game_start = now() - interval '1 minute';
+select p1517_fails('P17IM', 'locked once the game starts',
+  'select public.rename_person((select id from public.people where name_key = ''zeta renamed''), ''Late'', ''late'')');
+begin;
+set local role service_role;
+select p1517_fails('P17IM', 'locked once the game starts',
+  'select public.rename_person((select id from public.people where name_key = ''zeta renamed''), ''Late'', ''late'')');
+reset role;
+commit;
+
+-- ---------------------------------------------------------------------------
+-- join_person: resume-or-create on the identity key; rate limited 30/min.
+-- ---------------------------------------------------------------------------
+select created as j1_created, person_id as j1_person_id, (team_id is null) as j1_teamless
+  from public.join_person('Chase K.', 'chase k.') \gset
+select p1517_assert(:'j1_created'::boolean, 'first join creates');
+select p1517_assert(:'j1_teamless'::boolean, 'a fresh join has no team');
+select created as j2_created, person_id as j2_person_id
+  from public.join_person('Chase K.', 'chase k.') \gset
+select p1517_assert(not :'j2_created'::boolean, 'second join resumes');
+select p1517_assert(:'j1_person_id' = :'j2_person_id', 'resume converges on the same person');
+
+select p1517_fails('P0001', '1–40 characters', $f$select public.join_person(repeat('x', 41), repeat('x', 41))$f$);
+
+delete from public.rate_limit;
+do $$
+begin
+  for i in 1 .. 30 loop
+    perform public.join_person('JoinP' || i, 'joinp' || i);
+  end loop;
+end $$;
+select p1517_fails('P17RL', 'Too many joins', $f$select public.join_person('JoinP31', 'joinp31')$f$);
+delete from public.rate_limit;
+
+-- service_role only: anon has no direct execute.
+begin;
+set local role anon;
+select p1517_fails('42501', '', $f$select public.join_person('Anon', 'anon')$f$);
+reset role;
+commit;
+
+-- ---------------------------------------------------------------------------
+-- Voting: ballots bind to person ids, one per person per bonus.
+-- ---------------------------------------------------------------------------
+delete from public.people where name_key like 'joinp%' or name_key in ('zeta', 'zeta renamed', 'Beta', 'beta', 'chase k.');
+insert into public.teams (id, join_code, color) values
+  ('11111111-1111-1111-1111-111111111111', 'AAAA', '#ff0000'),
+  ('22222222-2222-2222-2222-222222222222', 'BBBB', '#00ff00');
+insert into public.categories (name, display_order) values ('fetch', 1);
+insert into public.people (id, name, name_key, team_id) values
+  ('aaaaaaaa-1111-1111-1111-111111111111', 'Alice TeamA', 'alice teama', '11111111-1111-1111-1111-111111111111'),
+  ('bbbbbbbb-2222-2222-2222-222222222222', 'Bob TeamB',   'bob teamb',   '22222222-2222-2222-2222-222222222222'),
+  ('cccccccc-3333-3333-3333-333333333333', 'Carol Solo',  'carol solo',  null);
+insert into public.tasks (id, title, category, difficulty, points) values
+  ('33333333-1111-1111-1111-111111111111', 'Vote task', 'fetch', 'easy', 10),
+  ('33333333-2222-2222-2222-222222222222', 'Other task', 'fetch', 'easy', 10);
+insert into public.submissions (id, task_id, team_id, person_id, person_name) values
+  ('44444444-1111-1111-1111-111111111111', '33333333-1111-1111-1111-111111111111',
+   '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-1111-1111-1111-111111111111', 'Alice TeamA'),
+  ('44444444-2222-2222-2222-222222222222', '33333333-1111-1111-1111-111111111111',
+   '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-1111-1111-1111-111111111111', 'Alice TeamA'),
+  ('44444444-3333-3333-3333-333333333333', '33333333-2222-2222-2222-222222222222',
+   '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-1111-1111-1111-111111111111', 'Alice TeamA');
+insert into public.bonuses (id, name, points, rule_type, config) values
+  ('55555555-1111-1111-1111-111111111111', 'Best of the task', 10, 'vote',
+   jsonb_build_object('task_id', '33333333-1111-1111-1111-111111111111'));
+
+-- Own team and teamless voters are ineligible.
+select p1517_fails('P0001', 'different team from the submission',
+  $f$select public.cast_bonus_vote('55555555-1111-1111-1111-111111111111', '44444444-1111-1111-1111-111111111111',
+        'aaaaaaaa-1111-1111-1111-111111111111')$f$);
+select p1517_fails('P0001', 'different team from the submission',
+  $f$select public.cast_bonus_vote('55555555-1111-1111-1111-111111111111', '44444444-1111-1111-1111-111111111111',
+        'cccccccc-3333-3333-3333-333333333333')$f$);
+
+-- Wrong task, flagged submission: rejected.
+select p1517_fails('P0001', 'approved submission on the voting task',
+  $f$select public.cast_bonus_vote('55555555-1111-1111-1111-111111111111', '44444444-3333-3333-3333-333333333333',
+        'bbbbbbbb-2222-2222-2222-222222222222')$f$);
+
+-- A vote lands; changing it upserts (one ballot per person per bonus).
+select public.cast_bonus_vote('55555555-1111-1111-1111-111111111111', '44444444-1111-1111-1111-111111111111',
+  'bbbbbbbb-2222-2222-2222-222222222222');
+select p1517_assert((select voter_name from public.bonus_votes
+  where bonus_id = '55555555-1111-1111-1111-111111111111'
+    and person_id = 'bbbbbbbb-2222-2222-2222-222222222222') = 'Bob TeamB',
+  'voter_name is a display snapshot of people.name');
+select public.cast_bonus_vote('55555555-1111-1111-1111-111111111111', '44444444-2222-2222-2222-222222222222',
+  'bbbbbbbb-2222-2222-2222-222222222222');
+select p1517_assert((select count(*) from public.bonus_votes
+  where bonus_id = '55555555-1111-1111-1111-111111111111'
+    and person_id = 'bbbbbbbb-2222-2222-2222-222222222222') = 1,
+  're-voting upserts, never adds a ballot');
+select p1517_assert((select submission_id from public.bonus_votes
+  where bonus_id = '55555555-1111-1111-1111-111111111111'
+    and person_id = 'bbbbbbbb-2222-2222-2222-222222222222') = '44444444-2222-2222-2222-222222222222',
+  'the ballot points at the new submission');
+
+-- The constraint itself (not the function) is the last line of defense.
+select p1517_fails('23505', '', $f$do $$ begin
+  insert into public.bonus_votes (bonus_id, submission_id, person_id, voter_name)
+  values ('55555555-1111-1111-1111-111111111111', '44444444-1111-1111-1111-111111111111',
+          'bbbbbbbb-2222-2222-2222-222222222222', 'Bob TeamB');
+end $$ $f$);
+
+-- Artifact lock: ballots never re-bind, any role.
+select p1517_fails('P17IM', '',
+  $f$update public.bonus_votes set person_id = 'aaaaaaaa-1111-1111-1111-111111111111'$f$);
+begin;
+set local role service_role;
+select p1517_fails('P17IM', '',
+  $f$update public.submissions set person_id = 'bbbbbbbb-2222-2222-2222-222222222222' where id = '44444444-1111-1111-1111-111111111111'$f$);
+reset role;
+commit;
+
+-- close_vote tallies by person_id and awards the plurality submission.
+-- Bob moves his ballot back first; Bea joins in; two ballots, one winner.
+select public.cast_bonus_vote('55555555-1111-1111-1111-111111111111', '44444444-1111-1111-1111-111111111111',
+  'bbbbbbbb-2222-2222-2222-222222222222');
+insert into public.people (id, name, name_key, team_id) values
+  ('bbbbbbbb-4444-4444-4444-444444444444', 'Bea TeamB', 'bea teamb', '22222222-2222-2222-2222-222222222222');
+select public.cast_bonus_vote('55555555-1111-1111-1111-111111111111', '44444444-1111-1111-1111-111111111111',
+  'bbbbbbbb-4444-4444-4444-444444444444');
+with r as (select close_vote('55555555-1111-1111-1111-111111111111', 1) as v)
+select (v->>'awarded') as closed_awarded, (v->>'submissionId') as closed_submission_id, (v->>'votes') as closed_votes
+  from r \gset
+select p1517_assert(:'closed_awarded'::boolean, 'close_vote awards the winner');
+select p1517_assert(:'closed_submission_id' = '44444444-1111-1111-1111-111111111111', 'winner is the tallied submission');
+select p1517_assert(:'closed_votes'::int = 2, 'tally counts ballots, not strings');
+
+-- ---------------------------------------------------------------------------
+-- Anon surface: read-all, prepare_evidence, and nothing else.
+-- ---------------------------------------------------------------------------
+begin;
+set local role anon;
+select p1517_fails('42501', '', $f$insert into public.submissions (task_id, team_id, person_id, person_name)
+  values ('33333333-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111',
+          'aaaaaaaa-1111-1111-1111-111111111111', 'Nope')$f$);
+select p1517_fails('42501', '', $f$update public.submissions set status = 'approved' where id = '44444444-1111-1111-1111-111111111111'$f$);
+select p1517_fails('42501', '', $f$insert into public.media (submission_id, type, storage_path)
+  values ('44444444-1111-1111-1111-111111111111', 'image', 'evidence/nope/photo.jpg')$f$);
+select p1517_fails('42501', '', $f$insert into public.bonus_votes (bonus_id, submission_id, person_id, voter_name)
+  values ('55555555-1111-1111-1111-111111111111', '44444444-1111-1111-1111-111111111111',
+          'aaaaaaaa-1111-1111-1111-111111111111', 'Nope')$f$);
+select p1517_fails('42501', '', $f$insert into public.people (name, name_key) values ('Nope', 'nope')$f$);
+select p1517_fails('42501', '', 'truncate public.submissions');
+select p1517_fails('42501', '', $f$select public.reset_game('{}'::jsonb)$f$);
+select p1517_assert((select count(*)) > 0, 'anon reads work') from public.submissions;
+reset role;
+commit;
+
+-- ---------------------------------------------------------------------------
+-- Evidence: reserve by person id; the storage webhook consumes the slot and
+-- writes the submission with the authoritative team/id/name.
+-- ---------------------------------------------------------------------------
+select p1517_fails('P0001', 'Join a team before submitting',
+  $f$select public.prepare_evidence(gen_random_uuid(), '33333333-1111-1111-1111-111111111111',
+        'cccccccc-3333-3333-3333-333333333333', null, null)$f$);
+select p1517_fails('P0001', 'Join a team before submitting',
+  $f$select public.prepare_evidence(gen_random_uuid(), '33333333-1111-1111-1111-111111111111',
+        gen_random_uuid(), null, null)$f$);
+
+-- Alice reserves an upload slot for the vote task.
+select public.prepare_evidence('66666666-1111-1111-1111-111111111111', '33333333-1111-1111-1111-111111111111',
+  'aaaaaaaa-1111-1111-1111-111111111111', 32.1, -96.2);
+select public.prepare_evidence('66666666-1111-1111-1111-111111111111', '33333333-1111-1111-1111-111111111111',
+  'aaaaaaaa-1111-1111-1111-111111111111', 32.1, -96.2);
+select p1517_assert((select count(*) from public.evidence_intents
+  where id = '66666666-1111-1111-1111-111111111111') = 1, 'idempotent retry keeps one intent');
+
+-- A different person (or different task) may not reuse the slot.
+select p1517_fails('P0001', 'That upload slot is already used',
+  $f$select public.prepare_evidence('66666666-1111-1111-1111-111111111111', '33333333-1111-1111-1111-111111111111',
+        'bbbbbbbb-2222-2222-2222-222222222222', null, null)$f$);
+select p1517_fails('P0001', 'That upload slot is already used',
+  $f$select public.prepare_evidence('66666666-1111-1111-1111-111111111111', '33333333-2222-2222-2222-222222222222',
+        'aaaaaaaa-1111-1111-1111-111111111111', null, null)$f$);
+
+-- A slot whose id is already a submission reports that distinctly.
+select p1517_fails('P0001', 'Already submitted',
+  $f$select public.prepare_evidence('44444444-1111-1111-1111-111111111111', '33333333-1111-1111-1111-111111111111',
+        'aaaaaaaa-1111-1111-1111-111111111111', null, null)$f$);
+
+-- The webhook writes the submission from people's authoritative columns.
+-- Alice moves teams between prepare and upload — the submission follows.
+update public.people set team_id = '22222222-2222-2222-2222-222222222222'
+  where id = 'aaaaaaaa-1111-1111-1111-111111111111';
+insert into storage.objects (bucket_id, name) values ('images', 'evidence/66666666-1111-1111-1111-111111111111/photo.jpg');
+select p1517_assert((select team_id from public.submissions where id = '66666666-1111-1111-1111-111111111111')
+    = '22222222-2222-2222-2222-222222222222', 'link uses the authoritative team, not the reservation');
+select p1517_assert((select person_name from public.submissions where id = '66666666-1111-1111-1111-111111111111')
+    = 'Alice TeamA', 'link snapshots people.name');
+select p1517_assert((select person_id from public.submissions where id = '66666666-1111-1111-1111-111111111111')
+    = 'aaaaaaaa-1111-1111-1111-111111111111', 'link binds the person id');
+select p1517_assert((select count(*) from public.media where submission_id = '66666666-1111-1111-1111-111111111111') = 1,
+  'link writes the media row');
+select p1517_assert((select count(*) from public.evidence_intents
+  where id = '66666666-1111-1111-1111-111111111111') = 0, 'the reservation is consumed');
+
+update public.people set team_id = '11111111-1111-1111-1111-111111111111'
+  where id = 'aaaaaaaa-1111-1111-1111-111111111111';
+
+-- Unreserved and expired uploads are refused distinctly.
+select p1517_fails('P0001', 'Upload has no reservation — retry',
+  $f$do $$ declare o storage.objects; begin
+    insert into storage.objects (bucket_id, name) values ('images', 'evidence/77777777-1111-1111-1111-111111111111/photo.jpg')
+    returning * into o;
+  end $$ $f$);
+
+select public.prepare_evidence('88888888-1111-1111-1111-111111111111', '33333333-1111-1111-1111-111111111111',
+  'aaaaaaaa-1111-1111-1111-111111111111', null, null);
+update public.evidence_intents set created_at = now() - interval '61 minutes'
+  where id = '88888888-1111-1111-1111-111111111111';
+select p1517_fails('P0001', 'Upload expired — retry',
+  $f$do $$ declare o storage.objects; begin
+    insert into storage.objects (bucket_id, name) values ('media', 'evidence/88888888-1111-1111-1111-111111111111/video')
+    returning * into o;
+  end $$ $f$);
+delete from public.evidence_intents where id = '88888888-1111-1111-1111-111111111111';
+
+-- prepare sweeps expired reservations at the write boundary.
+select public.prepare_evidence('88888888-2222-2222-2222-222222222222', '33333333-1111-1111-1111-111111111111',
+  'aaaaaaaa-1111-1111-1111-111111111111', null, null);
+update public.evidence_intents set created_at = now() - interval '61 minutes'
+  where id = '88888888-2222-2222-2222-222222222222';
+select public.prepare_evidence('88888888-3333-3333-3333-333333333333', '33333333-1111-1111-1111-111111111111',
+  'aaaaaaaa-1111-1111-1111-111111111111', null, null);
+select p1517_assert((select count(*) from public.evidence_intents
+  where id = '88888888-2222-2222-2222-222222222222') = 0, 'expired intents are swept on the next prepare');
+
+-- ---------------------------------------------------------------------------
+-- reset_game (seed = reset) + the P-1526 export guard.
+-- ---------------------------------------------------------------------------
+delete from public.rate_limit;
+delete from public.evidence_intents;
+
+select public.reset_game('{
+  "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"}],
+  "categories": ["fetch", "test"],
+  "tasks": [{"title": "T1", "category": "test", "difficulty": "easy", "points": 10},
+            {"title": "T2", "category": "test", "difficulty": "hard", "points": 50}],
+  "bonuses": [{"name": "Best of T1", "points": 5, "ruleType": "vote",
+               "config": {"taskTitle": "T1", "tiebreak": "latest"}}]
+}'::jsonb, false) as seeded \gset
+select p1517_assert((:'seeded'::jsonb->>'teams')::int = 1 and (:'seeded'::jsonb->>'tasks')::int = 2,
+  'reset_game reports counts');
+select p1517_assert((select config->>'task_id' from public.bonuses where name = 'Best of T1')
+    = (select id::text from public.tasks where title = 'T1'),
+  'taskTitle resolves to task_id inside SQL');
+select p1517_assert(exists (select 1 from public.categories where name = 'test')
+    and not exists (select 1 from public.categories where name = 'sightings'),
+  'categories rebuild from the payload');
+
+insert into public.people (name, name_key) values ('Wipe me', 'wipe me');
+
+-- Unknown category: the whole payload rolls back, nothing is touched.
+select p1517_fails('23503', 'unknown category', $f$select public.reset_game('{
+  "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"}],
+  "categories": ["fetch"],
+  "tasks": [{"title": "T9", "category": "nope", "difficulty": "easy", "points": 10}]
+}'::jsonb)$f$);
+select p1517_assert((select count(*) from public.tasks where title in ('T1', 'T2')) = 2,
+  'failed reset rolls back cleanly');
+select p1517_assert(exists (select 1 from public.people where name_key = 'wipe me'),
+  'failed reset does not wipe');
+
+-- Unknown vote taskTitle: rejected loudly.
+select p1517_fails('23503', 'unknown taskTitle', $f$select public.reset_game('{
+  "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"}],
+  "categories": ["fetch"],
+  "tasks": [],
+  "bonuses": [{"name": "B", "points": 5, "ruleType": "vote", "config": {"taskTitle": "Missing"}}]
+}'::jsonb)$f$);
+
+-- P-1526 export guard: ended + unexported refuses to reset.
+update public.game_state set game_start = now() - interval '2 hours', ended_at = now() - interval '1 hour';
+select p1517_fails('P17IX', 'export first, or call reset with force',
+  $f$select public.reset_game('{}'::jsonb)$f$);
+
+-- Exported (results_exported_at >= ended_at): reset succeeds...
+update public.game_state set results_exported_at = now();
+select public.reset_game('{
+  "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"}],
+  "categories": ["fetch"],
+  "tasks": [{"title": "T1", "category": "fetch", "difficulty": "easy", "points": 10}]
+}'::jsonb, false);
+select p1517_assert((select results_exported_at from public.game_state where id = 1) is null,
+  'reset clears results_exported_at');
+select p1517_assert((select game_start is null and ended_at is null from public.game_state where id = 1),
+  'reset clears the clock');
+select p1517_assert((select (soft_limit_minutes, hard_limit_minutes) from public.game_state where id = 1) = (60, 90),
+  'reset restores the default limits');
+select p1517_assert(not exists (select 1 from public.people), 'reset wipes people (never seeded)');
+
+-- Not ended: reset succeeds even unexported.
+select public.reset_game('{}'::jsonb, false);
+
+-- force bypasses the guard, deliberately.
+update public.game_state set game_start = now() - interval '2 hours', ended_at = now() - interval '1 hour';
+select public.reset_game('{}'::jsonb, true);
+select p1517_assert((select ended_at is null from public.game_state where id = 1), 'forced reset succeeds');
+
+select 'identity.sql: ALL ASSERTIONS PASSED' as result;

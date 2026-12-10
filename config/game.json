@@ -1,21 +1,37 @@
 {
   "teams": [
-    { "join_code": "XMAS", "color": "#e63946", "name": null },
-    { "join_code": "SNOW", "color": "#457b9d", "name": null },
-    { "join_code": "ELFS", "color": "#2a9d8f", "name": null },
-    { "join_code": "BELL", "color": "#e9c46a", "name": null }
+    {
+      "join_code": "XMAS",
+      "color": "#e63946",
+      "name": null
+    },
+    {
+      "join_code": "SNOW",
+      "color": "#457b9d",
+      "name": null
+    },
+    {
+      "join_code": "ELFS",
+      "color": "#2a9d8f",
+      "name": null
+    },
+    {
+      "join_code": "BELL",
+      "color": "#e9c46a",
+      "name": null
+    }
   ],
-  "roster": ["Chase K.", "Liz K.", "Katy O.", "Naomi A."],
-  "teamAssignments": {
-    "Chase K.": "XMAS",
-    "Liz K.": "SNOW",
-    "Naomi A.": "ELFS",
-    "Katy O.": "BELL"
+  "categories": [
+    "fetch",
+    "sightings",
+    "challenges",
+    "test"
+  ],
+  "difficultyPoints": {
+    "easy": 10,
+    "medium": 25,
+    "hard": 50
   },
-  "pairs": [],
-  "categories": ["fetch", "sightings", "challenges", "test"],
-  "difficultyPoints": { "easy": 10, "medium": 25, "hard": 50 },
-  "allowFreeNames": false,
   "tasks": [
     {
       "title": "Hello tree",
@@ -82,7 +98,7 @@
     },
     {
       "title": "Merry message",
-      "description": "Record a 5-second selfie video of yourself saying \u201cMerry Christmas!\u201d to the camera.",
+      "description": "Record a 5-second selfie video of yourself saying “Merry Christmas!” to the camera.",
       "category": "test",
       "difficulty": "easy",
       "points": 10
@@ -94,7 +110,9 @@
       "description": "Vote for the best decoration photo. One vote per person — change it any time until voting closes.",
       "points": 10,
       "ruleType": "vote",
-      "config": { "taskTitle": "Best decoration" }
+      "config": {
+        "taskTitle": "Best decoration"
+      }
     }
   ]
 }

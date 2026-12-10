@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
 import { bugReportAction, readHostBody, REPORT_BODY_LIMIT, HOST_BODY_LIMIT } from './bug-reports.ts'
+import { normalizePersonName, personNameKey } from '../_shared/person-name.ts'
 
 // Service-role key lives ONLY here (function env), never in the static bundle.
 const HOST_CODE = Deno.env.get('HOST_CODE') ?? ''
@@ -260,11 +261,10 @@ Deno.serve(async (req) => {
   })
 
   try {
-    // Player actions need no host code; everything else does. create-person
-    // upgrades to the unrestricted host path when a valid code is presented.
-    const isPlayerAction = body.action === 'flag' || body.action === 'create-person' ||
+    // Player actions need no host code; everything else does.
+    const isPlayerAction = body.action === 'flag' || body.action === 'join-person' ||
       body.action === 'cast-vote' || body.action === 'claim-player' || body.action === 'submit-bug-report'
-    const requiresHostCode = !isPlayerAction || (body.action === 'create-person' && presentedCode.length > 0)
+    const requiresHostCode = !isPlayerAction
     if (requiresHostCode) {
       if (HOST_CODE.trim().length < 12) return fail('Server misconfigured: HOST_CODE must be at least 12 characters', 500)
       // #13: the code is checked FIRST — a correct code always succeeds
@@ -330,28 +330,60 @@ Deno.serve(async (req) => {
       }
 
       // -------------------------------------------------------------
-      // C2: voting moved here. Anon has no INSERT/UPDATE path onto
-      // bonus_votes anymore; this is the only write path.
+      // P-1517: voting binds to the voter's person id — the name is not an
+      // identity, so the session's personId is the whole contract. The SQL
+      // function locks bonus/submission/person, checks eligibility, and
+      // upserts (one ballot per person per bonus until the bonus closes).
       // -------------------------------------------------------------
       case 'cast-vote': {
-        const { bonusId, submissionId, voterKey } = body as {
+        const { bonusId, submissionId, personId } = body as {
           bonusId?: unknown
           submissionId?: unknown
-          voterKey?: unknown
+          personId?: unknown
         }
         if (!isUuid(bonusId)) return fail('bonusId must be a uuid')
         if (!isUuid(submissionId)) return fail('submissionId must be a uuid')
-        if (!isStr(voterKey, 1, 60)) return fail('voterKey must be a name (1–60 characters)')
+        if (!isUuid(personId)) return fail('personId must be a uuid')
 
         if (!(await consumeLimit(admin, 'cast-vote', 120, 60))) {
           return fail('Too many votes — try again in a minute.', 429)
         }
 
         const { error } = await admin.rpc('cast_bonus_vote', {
-          p_bonus: bonusId, p_submission: submissionId, p_voter: voterKey.trim(),
+          p_bonus: bonusId, p_submission: submissionId, p_person: personId,
         })
         if (error) return fail(error.message, 409)
-        return json({ ok: true, action: 'cast-vote', bonusId, submissionId, voterKey })
+        return json({ ok: true, action: 'cast-vote', bonusId, submissionId, personId })
+      }
+
+      // -------------------------------------------------------------
+      // P-1517: joining = resume-or-create on the identity key. No roster,
+      // no join code, no free-name flag — the caller sends a name, the
+      // shared normalization module shapes it, and the SQL function
+      // converges concurrent joins onto one person row. The person's team
+      // (if any) comes back for the resume flow; claiming the seat stays
+      // with claim-player (P-1518 bridge).
+      // -------------------------------------------------------------
+      case 'join-person': {
+        const name = (body as { name?: unknown }).name
+        const normalized = normalizePersonName(name)
+        if (!normalized) {
+          return fail("Names are 1–40 letters, numbers, spaces, or ' . - — nothing else.")
+        }
+        const { data, error } = await admin.rpc('join_person', {
+          p_name: normalized,
+          p_name_key: personNameKey(normalized),
+        })
+        if (error) return fail(error.message, error.code === 'P17RL' ? 429 : 400)
+        const person = (data as { person_id: string; name: string; team_id: string | null; created: boolean }[])[0]
+        return json({
+          ok: true,
+          action: 'join-person',
+          personId: person.person_id,
+          name: person.name,
+          teamId: person.team_id,
+          created: person.created,
+        })
       }
 
       // -------------------------------------------------------------
@@ -715,8 +747,7 @@ Deno.serve(async (req) => {
       }
 
       // ---------------------------------------------------------------
-      // Setup actions (P-1452). Host code required (create-person also
-      // runs host-free when game_state.allow_free_names is on).
+      // Setup actions (P-1452). Host code required.
       // ---------------------------------------------------------------
       case 'create-team': {
         const { color, name } = body as { color?: unknown; name?: unknown }
@@ -852,98 +883,46 @@ Deno.serve(async (req) => {
         })
       }
 
-      case 'create-person': {
-        // Host path (valid code) is unrestricted. Free path requires the
-        // game_state flag — an accepted trust rule (see README): the join
-        // screen can add names not on the roster, rate-limited to 5/min
-        // globally because X-Forwarded-For is untrustworthy.
-        const name = (body as { name?: unknown }).name
-        if (!isStr(name, 1, 60)) return fail('name must be 1–60 characters')
-        if (presentedCode.length === 0) {
-          const { joinCode } = body
-          if (typeof joinCode !== 'string' || !/^[A-Z]{4}$/.test(joinCode)) {
-            return fail('A valid team code is required to add a name')
-          }
-          const { data: team } = await admin.from('teams').select('id')
-            .eq('join_code', joinCode).maybeSingle().throwOnError()
-          if (!team) return fail('No team with that code', 404)
-          const { data: gs } = await admin
-            .from('game_state')
-            .select('allow_free_names')
-            .eq('id', 1)
-            .maybeSingle().throwOnError()
-          if (!gs?.allow_free_names) {
-            return fail("Free names aren't enabled for this game", 403)
-          }
-          if (!(await consumeLimit(admin, 'create-person', 5, 60))) {
-            return fail('Too many names added — try again in a minute.', 429)
-          }
-        }
-        const { data, error } = await admin
-          .from('people')
-          .insert({ name: (name as string).trim() })
-          .select('id, name')
-          .single()
-        if (error) {
-          if (error.code === '23505' || /duplicate key/i.test(error.message)) {
-            return fail(`The name “${(name as string).trim()}” is already taken`, 409)
-          }
-          return fail(error.message, 400)
-        }
-        return json({ ok: true, action: 'create-person', personId: data!.id, name: data!.name })
-      }
-
-      case 'update-person': {
-        const { personId, patch } = body as { personId?: unknown; patch?: unknown }
+      // -------------------------------------------------------------
+      // P-1517 (owner amendment #1): renames are allowed only BEFORE the
+      // game starts, through rename_person — name and name_key land
+      // atomically from one shared normalization; a taken key is a 409.
+      // The old plain name-rename path is gone (identity is name_key, and
+      // it is immutable everywhere else).
+      // -------------------------------------------------------------
+      case 'rename-person': {
+        const { personId, name } = body as { personId?: unknown; name?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
-        if (typeof patch !== 'object' || patch === null) return fail('patch must be an object')
-        const name = (patch as { name?: unknown }).name
-        if (!isStr(name, 1, 60)) return fail('name must be 1–60 characters')
-        // M11: renames break attribution. Blocked unless the person has no
-        // submissions (person_name) and no votes (voter_key stores the name).
-        // player_pairs references people by id, so renames never break pairs.
-        const { data: person } = await admin
-          .from('people')
-          .select('id, name')
-          .eq('id', personId!)
-          .maybeSingle()
-        if (!person) return fail('Person not found', 404)
-        if ((name as string).trim() !== person.name) {
-          const [{ data: subs }, { data: votes }] = await Promise.all([
-            admin.from('submissions').select('id').eq('person_name', person.name).limit(1).throwOnError(),
-            admin.from('bonus_votes').select('id').eq('voter_key', person.name).limit(1).throwOnError(),
-          ])
-          if (subs?.length || votes?.length) {
-            return fail('This person has submissions or votes — their name cannot be changed', 409)
-          }
+        const normalized = normalizePersonName(name)
+        if (!normalized) {
+          return fail("Names are 1–40 letters, numbers, spaces, or ' . - — nothing else.")
         }
-        const { error } = await admin
-          .from('people')
-          .update({ name: (name as string).trim() })
-          .eq('id', personId!)
+        const { error } = await admin.rpc('rename_person', {
+          p_id: personId,
+          p_name: normalized,
+          p_name_key: personNameKey(normalized),
+        })
         if (error) {
-          if (/duplicate key/i.test(error.message)) return fail('That name is already taken', 409)
+          if (error.code === 'P17IM') return fail('Names are locked once the game starts', 409)
+          if (/duplicate key/i.test(error.message)) {
+            return fail(`The name “${normalized}” is already taken`, 409)
+          }
           return fail(error.message, 400)
         }
-        return json({ ok: true, action: 'update-person', personId })
+        return json({ ok: true, action: 'rename-person', personId, name: normalized })
       }
 
       case 'delete-person': {
         const { personId } = body as { personId?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
-        const { data: person } = await admin
-          .from('people')
-          .select('id, name')
-          .eq('id', personId!)
-          .maybeSingle()
-        if (!person) return fail('Person not found', 404)
-        const { data: subs } = await admin
-          .from('submissions')
-          .select('id')
-          .eq('person_name', person.name)
-          .limit(1).throwOnError()
-        if (subs?.length) {
-          return fail('This person has submissions — their evidence must stay attributed', 409)
+        // Artifacts (submissions, ballots) reference the person without a
+        // cascade — the FK is the guarantee, this is the clean 409.
+        const [{ data: subs }, { data: votes }] = await Promise.all([
+          admin.from('submissions').select('id').eq('person_id', personId).limit(1).throwOnError(),
+          admin.from('bonus_votes').select('id').eq('person_id', personId).limit(1).throwOnError(),
+        ])
+        if (subs?.length || votes?.length) {
+          return fail('This person has submissions or votes — their evidence must stay attributed', 409)
         }
         const { error } = await admin.from('people').delete().eq('id', personId!)
         if (error) return fail(error.message, 400)
@@ -1213,17 +1192,6 @@ Deno.serve(async (req) => {
         if (error) return fail(error.message, 400)
         const counts = data as { inserted: number; updated: number; removed: number }
         return json({ ok: true, action: 'replace-tasks', ...counts })
-      }
-
-      case 'set-free-names': {
-        const { allowFreeNames } = body as { allowFreeNames?: unknown }
-        if (typeof allowFreeNames !== 'boolean') return fail('allowFreeNames must be a boolean')
-        const { error } = await admin
-          .from('game_state')
-          .update({ allow_free_names: allowFreeNames })
-          .eq('id', 1)
-        if (error) return fail(error.message, 400)
-        return json({ ok: true, action: 'set-free-names', allowFreeNames })
       }
 
       default:

@@ -210,10 +210,11 @@
   })
 
   // -------------------------------------------------------------------------
-  // Host proxy vote (backstop for non-app members).
+  // Host proxy vote (backstop for non-app members). The voter is a person
+  // id (P-1517) — the name is only a label.
   // -------------------------------------------------------------------------
   let proxyBonusId = $state('')
-  let proxyVoter = $state('')
+  let proxyVoterId = $state('')
   let proxySubmissionId = $state('')
 
   const openVoteBonuses = $derived(voteBonuses.filter((b) => b.active && !isJudged(b)))
@@ -225,30 +226,26 @@
   })
 
   const doProxyVote = wrapOp(async () => {
-    const voter = proxyVoter.trim()
-    if (!proxyBonusId || !proxySubmissionId || !voter) {
-      fail('Pick a vote bonus, a submission, and a voter name.')
+    if (!proxyBonusId || !proxySubmissionId || !proxyVoterId) {
+      fail('Pick a vote bonus, a submission, and a voter.')
       return
     }
+    const voter = people.find((p) => p.id === proxyVoterId)
     const candidate = proxyCandidates.find((c) => c.id === proxySubmissionId)
-    if (candidate) {
-      const voterTeam = people.find((p) => p.name === voter)?.team_id
-      if (voterTeam && voterTeam === candidate.team_id) {
-        fail(`${voter} can't vote for their own team's submission.`)
-        return
-      }
+    if (candidate && voter?.team_id && voter.team_id === candidate.team_id) {
+      fail(`${voter.name} can't vote for their own team's submission.`)
+      return
     }
-    // M7: votes go through the cast-vote host-op action — anon INSERT on
-    // bonus_votes is removed. The action upserts, so the proxy voter can
-    // change their vote until the bonus closes.
+    // Votes bind to the voter's person id; the SQL function re-checks
+    // eligibility and upserts (one ballot per person per bonus).
     await castVote(supabase, {
       bonusId: proxyBonusId,
       submissionId: proxySubmissionId,
-      voterKey: voter,
+      personId: proxyVoterId,
     })
-    proxyVoter = ''
+    proxyVoterId = ''
     proxySubmissionId = ''
-    done(`Vote recorded for ${voter}.`)
+    done(`Vote recorded for ${voter?.name ?? 'voter'}.`)
   })
 
   function voteBonusTaskTitle(b: BonusRow): string {
@@ -373,11 +370,19 @@
           {/each}
         </select>
       </label>
-      <input type="text" placeholder="Voter's name" bind:value={proxyVoter} />
+      <label class="select-field">
+        <span>Voter</span>
+        <select bind:value={proxyVoterId}>
+          <option value="">Who's voting?…</option>
+          {#each people as p (p.id)}
+            <option value={p.id}>{p.name}</option>
+          {/each}
+        </select>
+      </label>
       <button
         class="btn btn-sm btn-primary"
         type="button"
-        disabled={ctx.busy || !proxySubmissionId || !proxyVoter.trim()}
+        disabled={ctx.busy || !proxySubmissionId || !proxyVoterId}
         onclick={doProxyVote}
       >
         Vote

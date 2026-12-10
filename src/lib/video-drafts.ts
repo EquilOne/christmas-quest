@@ -8,7 +8,7 @@ export interface VideoDraft {
   id: string
   file: Blob
   taskId: string
-  personName: string
+  personId: string
   expiresAt: number
   upload?: PreviousUpload
 }

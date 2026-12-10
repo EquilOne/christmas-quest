@@ -23,6 +23,10 @@ const candidates = globSync(join(repoRoot, 'node_modules/.pnpm/esbuild@*/node_mo
 if (candidates.length === 0) throw new Error('esbuild not found in node_modules/.pnpm')
 const esbuild = await import(candidates[0].replace(/^file:/, ''))
 
+// Bundled tests are written to node_modules/.cache, so runtime paths back to
+// the repo (e.g. spawning scripts/*.mjs) need the root injected at build time.
+const testRepoRoot = JSON.stringify(repoRoot)
+
 let failed = 0
 for (const entry of testFiles) {
   const outfile = join(repoRoot, 'node_modules/.cache', `${basename(entry, '.ts')}.mjs`)
@@ -36,6 +40,9 @@ for (const entry of testFiles) {
     define: {
       'import.meta.env.VITE_BUILD_ID': '"test-build"',
       'import.meta.env.PROD': 'false',
+      'import.meta.env.TEST_REPO_ROOT': testRepoRoot,
+      // seed-game.mjs's CLI main block is skipped inside test bundles.
+      'globalThis.TEST_BUNDLED': 'true',
     },
     plugins: [{
       name: 'stub-svelte-session',
