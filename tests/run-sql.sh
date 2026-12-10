@@ -327,4 +327,34 @@ SQL
 psqlq -c "select public.export_game_results()" >"$root/export.json"
 deno run --allow-read tests/results-export.check.ts "$root/export.json" "$root/live.json"
 
+# P-1526 reset vs ballot: the archive lock must not deadlock a concurrent ballot.
+rm -f "$root/ballot-ready"
+psql -X -qAt <<SQL >"$root/ballot.out" 2>&1 &
+begin;
+insert into public.bonus_votes (bonus_id, submission_id, person_id, voter_name)
+  select b.id, '50000000-0000-0000-0000-000000000007', p.id, p.name
+  from public.bonuses b, public.people p
+  where b.name = 'Best sighting' and p.name_key = 'eli';
+\\! touch "$root/ballot-ready"
+select pg_sleep(1);
+commit;
+SQL
+ballot_pid=$!
+for _ in $(seq 1 300); do [[ -f "$root/ballot-ready" ]] && break; sleep 0.01; done
+[[ -f "$root/ballot-ready" ]] || { echo "reset vs ballot: the ballot never took its lock" >&2; exit 1; }
+reset_rc=0
+psql -X -qAt -c "select public.reset_game('{}'::jsonb, false)" >"$root/reset.out" 2>&1 || reset_rc=$?
+wait "$ballot_pid" || true
+if grep -q "deadlock" "$root/reset.out" "$root/ballot.out"; then
+  echo "reset vs ballot deadlocked:" >&2
+  cat "$root/reset.out" "$root/ballot.out" >&2
+  exit 1
+fi
+if [[ $reset_rc -eq 0 ]] || ! grep -q "Results changed after the last export" "$root/reset.out"; then
+  echo "reset vs ballot: expected the fingerprint refusal, got rc=$reset_rc:" >&2
+  cat "$root/reset.out" >&2
+  exit 1
+fi
+echo "reset vs ballot: refused on the changed archive, no deadlock"
+
 echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races)"

@@ -147,6 +147,7 @@ export type Database = {
           hard_limit_minutes: number;
           id: number;
           results_exported_at: string | null;
+          results_fingerprint: string | null;
           soft_limit_minutes: number;
         };
         ComputedFields: never;
@@ -156,6 +157,7 @@ export type Database = {
           hard_limit_minutes?: number;
           id?: number;
           results_exported_at?: string | null;
+          results_fingerprint?: string | null;
           soft_limit_minutes?: number;
         };
         Update: {
@@ -164,6 +166,7 @@ export type Database = {
           hard_limit_minutes?: number;
           id?: number;
           results_exported_at?: string | null;
+          results_fingerprint?: string | null;
           soft_limit_minutes?: number;
         };
         Relationships: [];
@@ -1045,6 +1048,14 @@ export type Database = {
         Returns: Json;
       };
       export_game_results: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      acknowledge_game_results_export: {
+        Args: { p_fingerprint: string };
+        Returns: Json;
+      };
+      results_archive: {
         Args: Record<string, never>;
         Returns: Json;
       };
