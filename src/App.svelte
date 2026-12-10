@@ -2,6 +2,7 @@
   import { tick } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { supabase, ENV_MISSING } from './lib/supabase'
+  import { watchDraft, type DraftStore } from './lib/draft.svelte'
   import { session, setSession, clearSession } from './lib/session.svelte'
   import { clearHostCode } from './lib/host'
   import { fetchTeam } from './lib/join'
@@ -29,6 +30,7 @@
   import Feed from './screens/Feed.svelte'
   import Scoreboard from './screens/Scoreboard.svelte'
   import BugReportDialog from './screens/BugReportDialog.svelte'
+  import Draft from './screens/Draft.svelte'
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const TasksIcon = $derived(darkScheme.current ? TasksDarkIcon : TasksLightIcon)
@@ -71,7 +73,14 @@
   // players wait on the welcome flow's pool card until the host draft seats
   // them (people.team_id).
   const joined = $derived(Boolean(session.personId))
-  const showShell = $derived(joined && team !== null && screen !== 'detail')
+  let draft = $state<DraftStore>()
+  let dismissedTurn = $state<number | null>(null)
+  const showDraft = $derived(draft?.personId === session.personId && (draft?.phase === 'draft' ||
+    (draft?.phase === 'complete' && (dismissedTurn === null || draft.view?.state.turn_seq !== dismissedTurn))))
+  const draftSeatReady = $derived(
+    session.teamId !== null || draft?.view?.people.find(({ id }) => id === session.personId)?.team_id == null,
+  )
+  const showShell = $derived(joined && team !== null && screen !== 'detail' && !showDraft)
   const pinNav = $derived(bottomNavHeight > 0 && bottomNavHeight <= viewportHeight * 0.4)
   const pinHeader = $derived(
     topBarHeight > 0 && topBarHeight + bottomNavHeight <= viewportHeight * 0.45,
@@ -328,6 +337,29 @@
     })
   }
 
+  $effect(() => {
+    const personId = session.personId
+    if (!personId || !supabase) return
+    const epoch = machine.epoch
+    const watcher = watchDraft(supabase, personId, () => machine.epoch === epoch && session.personId === personId)
+    dismissedTurn = null
+    draft = watcher
+    return () => watcher.stop()
+  })
+
+  $effect(() => {
+    const personId = session.personId
+    if (!personId || draft?.view?.state.phase !== 'complete' || draftSeatReady) return
+    void reconcilePerson(personId)
+    const timer = setInterval(() => void reconcilePerson(personId), 3_000)
+    return () => clearInterval(timer)
+  })
+
+  function finishDraft() {
+    dismissedTurn = draft?.view?.state.turn_seq ?? null
+    toTasks()
+  }
+
   // Leaving signs out LOCALLY: the person row stays — pool players remain
   // draftable and teamed players keep their seat; signing back in with the
   // same name resumes it.
@@ -469,6 +501,11 @@
   <Join onjoined={handleJoined} notice={leftNotice} />
   <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
   <div class="report-footer">{@render reportButton('join')}</div>
+{:else if showDraft && draft}
+  {#key draft}
+    <Draft supabase={supabase!} store={draft} personId={session.personId!} seatReady={draftSeatReady}
+      oncontinue={finishDraft} onleave={leaveGame} onhostsetup={openHostSetup} />
+  {/key}
 {:else if !session.teamId}
   <main class="screen">
     <div class="card center">
@@ -548,7 +585,7 @@
   </main>
 {/if}
 
-{#if joined && team && !hostSetup && screen !== 'detail'}
+{#if joined && team && !hostSetup && screen !== 'detail' && !showDraft}
   <footer class="bottom-nav" class:pinned={pinNav} bind:offsetHeight={bottomNavHeight}>
     <nav class="nav-links" aria-label="Main">
       <button class="nav-item" aria-current={screen === 'list' ? 'page' : undefined} type="button" onclick={toTasks}>
