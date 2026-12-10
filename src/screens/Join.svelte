@@ -253,12 +253,11 @@
     font-size: 1.6rem;
   }
 
-  /* Programmatic focus lands here on every view change — keep the indicator
-     visible instead of suppressing it. */
+  /* Programmatic focus lands here on every view change so screen readers
+     announce the view; the heading is not an interactive control and is not
+     keyboard-tabbable, so no focus-ring belongs on it (#11). */
   h1:focus {
-    outline: 3px solid var(--focus-ring);
-    outline-offset: 4px;
-    border-radius: 4px;
+    outline: none;
   }
 
   .sub {

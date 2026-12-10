@@ -399,11 +399,18 @@ async function welcomeChecks(page, tag, rootFont) {
   }
   // The persistent live region exists before it has text to announce.
   check(`${tag}: live rule region mounted`, (await page.locator('#name-rule').count()) === 1 && (await page.getAttribute('#name-rule', 'aria-live')) === 'polite')
-  check(`${tag}: welcome heading keeps a visible focus indicator`, await page.evaluate(() => {
+  // #11: the heading takes programmatic focus (so the view is announced) but
+  // carries no focus ring — it is not an interactive control.
+  const headingFocus = await page.evaluate(() => {
     const h1 = document.querySelector('main h1')
-    h1.focus()
-    return getComputedStyle(h1).outlineStyle !== 'none' && parseFloat(getComputedStyle(h1).outlineWidth) > 0
-  }))
+    const s = getComputedStyle(h1)
+    return { active: document.activeElement === h1, style: s.outlineStyle, width: parseFloat(s.outlineWidth) }
+  })
+  check(`${tag}: welcome heading holds programmatic focus`, headingFocus.active)
+  check(
+    `${tag}: welcome heading has no focus ring (${headingFocus.style} ${headingFocus.width}px)`,
+    headingFocus.style === 'none' || headingFocus.width === 0,
+  )
   // #12/#13: copy sits under the address, and the host action stays inside the
   // card's column instead of spanning the wider shell.
   const share = await page.evaluate(() => {
