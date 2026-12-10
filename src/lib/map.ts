@@ -81,8 +81,8 @@ export interface MapRealtimeHandlers {
 
 // Realtime for the map screen — mirrors feed.ts's subscribe approach: single
 // channel over the supabase_realtime publication, resync after reconnect so
-// check-ins missed while offline aren't lost. Submissions only: tasks and
-// teams are static during the game. Returns an unsubscribe fn.
+// check-ins missed while offline aren't lost. Submissions and team identity
+// (name, color) only: tasks are static during the game. Returns an unsubscribe fn.
 export function subscribeMap(sb: Supabase, h: MapRealtimeHandlers): () => void {
   let connected = false
 
@@ -91,6 +91,11 @@ export function subscribeMap(sb: Supabase, h: MapRealtimeHandlers): () => void {
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'submissions' },
+      h.onResync,
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'teams' },
       h.onResync,
     )
     .subscribe((status) => {

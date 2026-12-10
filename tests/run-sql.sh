@@ -47,7 +47,12 @@ insert into storage.buckets (id, name) values ('images', 'images'), ('media', 'm
 create publication supabase_realtime;
 SQL
 
-for m in supabase/migrations/*.sql; do psqlq -f "$m" >/dev/null; done
+for m in supabase/migrations/*.sql; do
+  if [[ $(basename "$m") == 20261231000001_team_identity.sql ]]; then
+    psqlq -c "alter publication supabase_realtime add table public.teams" >/dev/null
+  fi
+  psqlq -f "$m" >/dev/null
+done
 psqlq -f tests/identity.sql
 psqlq -f tests/trivia.sql
 
@@ -310,4 +315,6 @@ psqlq -c "select public.reset_game('{}'::jsonb, true)" >/dev/null
 psqlq -c "select p1517_assert(not exists (select 1 from public.draft_pool)
   and not exists (select 1 from public.draft_log), 'full reset clears the locked snapshot and log')"
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races)"
+psqlq -f tests/team-identity.sql
+
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents)"

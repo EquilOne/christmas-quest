@@ -20,6 +20,8 @@
   import HourglassLightIcon from './lib/icons/HourglassLightIcon.svelte'
   import MapDarkIcon from './lib/icons/MapDarkIcon.svelte'
   import MapLightIcon from './lib/icons/MapLightIcon.svelte'
+  import RosterDarkIcon from './lib/icons/RosterDarkIcon.svelte'
+  import RosterLightIcon from './lib/icons/RosterLightIcon.svelte'
   import TasksDarkIcon from './lib/icons/TasksDarkIcon.svelte'
   import TasksLightIcon from './lib/icons/TasksLightIcon.svelte'
   import TrophyDarkIcon from './lib/icons/TrophyDarkIcon.svelte'
@@ -35,6 +37,7 @@
   import Scoreboard from './screens/Scoreboard.svelte'
   import BugReportDialog from './screens/BugReportDialog.svelte'
   import Draft from './screens/Draft.svelte'
+  import TeamCard from './screens/TeamCard.svelte'
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const TasksIcon = $derived(darkScheme.current ? TasksDarkIcon : TasksLightIcon)
@@ -45,8 +48,9 @@
   const GearIcon = $derived(darkScheme.current ? GearDarkIcon : GearLightIcon)
   const HourglassIcon = $derived(darkScheme.current ? HourglassDarkIcon : HourglassLightIcon)
   const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
+  const RosterIcon = $derived(darkScheme.current ? RosterDarkIcon : RosterLightIcon)
 
-  let screen = $state<'list' | 'detail' | 'feed' | 'scoreboard' | 'map'>('list')
+  let screen = $state<'list' | 'detail' | 'feed' | 'scoreboard' | 'map' | 'team'>('list')
   let currentTask = $state<TaskRow | null>(null)
   // Issue #4: where the task list was scrolled (and which card was tapped)
   // when a task was opened, restored on back; null when entering from the map.
@@ -109,6 +113,25 @@
       else if (r.status === 'missing') clearSession()
       else teamLoadFailed = true
     })
+  })
+
+  $effect(() => {
+    const teamId = session.teamId
+    if (ENV_MISSING || !supabase || !teamId) return
+    const refresh = () => {
+      void fetchTeam(teamId).then((r) => {
+        if (session.teamId === teamId && r.status === 'ok') team = r.team
+      })
+    }
+    const channel = supabase
+      .channel(`own-team:${teamId}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'teams', filter: `id=eq.${teamId}` }, refresh)
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') refresh()
+      })
+    return () => {
+      void supabase!.removeChannel(channel)
+    }
   })
 
   // ---------------------------------------------------------------------------
@@ -518,6 +541,11 @@
     currentTask = null
   }
 
+  function toTeam() {
+    screen = 'team'
+    currentTask = null
+  }
+
   function toMap() {
     screen = 'map'
     currentTask = null
@@ -564,6 +592,9 @@
       <span class="brand-badge">Dec 23</span>
     </div>
     <div class="top-actions">
+      <button class="top-action" type="button" aria-label="My team" title="My team" onclick={toTeam}>
+        <RosterIcon />
+      </button>
       <button class="top-action host-action" type="button" aria-label="Host setup" title="Host setup"
         bind:this={hostSetupButton} onclick={openHostSetup}>
         <CaptainBadgeIcon />
@@ -682,6 +713,10 @@
 {:else if screen === 'scoreboard'}
   <main class="screen-body">
     <Scoreboard supabase={supabase!} />
+  </main>
+{:else if screen === 'team' && session.teamId}
+  <main class="screen-body">
+    <TeamCard supabase={supabase!} personId={session.personId!} teamId={session.teamId} onstandings={toScoreboard} />
   </main>
 {:else if screen === 'map'}
   <main class="screen-body">
