@@ -208,6 +208,10 @@ export interface FeedRealtimeHandlers {
   onNarratorUpdate: (row: NarratorPostRow) => void
   onResync: () => void
   onConnected: (connected: boolean) => void
+  // P-1515: any like/comment change. Payloads carry no submission scope
+  // (DELETE has no row), so the screen refetches engagement counts.
+  onReactionChange?: () => void
+  onCommentChange?: () => void
 }
 
 // Realtime over the supabase_realtime publication (submissions, media,
@@ -262,6 +266,16 @@ export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void
         const row = payload.new as unknown as NarratorPostRow
         if (row?.id) h.onNarratorUpdate(row)
       },
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'submission_reactions' },
+      () => h.onReactionChange?.(),
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'submission_comments' },
+      () => h.onCommentChange?.(),
     )
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
