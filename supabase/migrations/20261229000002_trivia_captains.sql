@@ -910,7 +910,7 @@ begin
   end if;
 
   perform public.clear_onboarding_chain();
-  delete from public.trivia_questions;
+  delete from public.trivia_questions where true;
   with ins as (
     insert into public.trivia_questions (cycle, ordinal, prompt, options, active)
     select 1, (qe->>'ordinal')::int, qe->>'prompt', qe->'options', true
@@ -958,12 +958,12 @@ begin
         using errcode = 'P17TC';
     end if;
     update public.game_state set game_start = null, ended_at = null where id = 1;
-    delete from public.evidence_intents;
+    delete from public.evidence_intents where true;
   end if;
   truncate public.trivia_attempts, public.captain_offers, public.draft_log,
     public.draft_order, public.draft_state;
-  update public.teams set captain_person_id = null;
-  update public.people set team_id = null;
+  update public.teams set captain_person_id = null where true;
+  update public.people set team_id = null where true;
 end;
 $$;
 
@@ -1037,7 +1037,7 @@ begin
         using errcode = 'P17TC';
     end if;
     update public.game_state set game_start = null, ended_at = null where id = 1;
-    delete from public.evidence_intents;
+    delete from public.evidence_intents where true;
     perform public.clear_onboarding_chain(true);
     return jsonb_build_object('cleared', true, 'clockStopped', true);
   end if;

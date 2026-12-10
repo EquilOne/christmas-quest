@@ -526,12 +526,12 @@ begin
   truncate public.vote_decisions, public.bonus_awards, public.bonus_votes,
     public.media, public.submissions, public.evidence_intents,
     public.narrator_posts;
-  update public.teams set captain_person_id = null;
-  delete from public.people;
-  delete from public.tasks;
-  delete from public.teams;
-  delete from public.bonuses;
-  delete from public.categories;
+  update public.teams set captain_person_id = null where true;
+  delete from public.people where true;
+  delete from public.tasks where true;
+  delete from public.teams where true;
+  delete from public.bonuses where true;
+  delete from public.categories where true;
 
   if jsonb_typeof(p_setup->'categories') = 'array' then
     insert into public.categories (name, display_order)
@@ -631,14 +631,14 @@ begin
       using errcode = 'P17IX';
   end if;
   update public.game_state set game_start = null, ended_at = null where id = 1;
-  delete from public.evidence_intents;
+  delete from public.evidence_intents where true;
   if p_wipe then
     delete from public.vote_decisions;
-    delete from public.bonus_awards;
-    delete from public.bonus_votes;
-    delete from public.media;
-    delete from public.submissions;
-    delete from public.narrator_posts;
+    delete from public.bonus_awards where true;
+    delete from public.bonus_votes where true;
+    delete from public.media where true;
+    delete from public.submissions where true;
+    delete from public.narrator_posts where true;
   end if;
 end;
 $$;
