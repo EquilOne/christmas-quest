@@ -8,16 +8,37 @@ export interface VideoDraft {
   id: string
   file: Blob
   taskId: string
-  personName: string
+  personId: string
   expiresAt: number
+  // Backend the draft was captured against (the client-visible Supabase URL,
+  // also baked into `scope`). Records without it (or pointing elsewhere —
+  // shared-origin deployments with copied ids) are IGNORED on restore: a
+  // foreign draft must never resume an upload here. Optional so pre-existing
+  // records type-check; they are ignored too (they expire within a day).
+  backendUrl?: string
   upload?: PreviousUpload
+}
+
+// The backend this client talks to; drafts saved elsewhere never restore.
+export const DRAFT_BACKEND_URL = import.meta.env.VITE_SUPABASE_URL
+
+function isLocalDraft(draft: VideoDraft): boolean {
+  return draft.backendUrl === DRAFT_BACKEND_URL
 }
 
 function openDrafts(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('christmas-quest-video', 1)
+    // v2 adds the personId index so a captain panel can sweep pending proxy
+    // drafts by team member (a proxy draft is keyed by the recipient's id).
+    const request = indexedDB.open('christmas-quest-video', 2)
     request.onupgradeneeded = () => {
-      request.result.createObjectStore('drafts', { keyPath: 'scope' }).createIndex('expiresAt', 'expiresAt')
+      // v1 databases already have the drafts store — add only what's missing.
+      const tx = request.transaction!
+      const store = request.result.objectStoreNames.contains('drafts')
+        ? tx.objectStore('drafts')
+        : request.result.createObjectStore('drafts', { keyPath: 'scope' })
+      if (!store.indexNames.contains('expiresAt')) store.createIndex('expiresAt', 'expiresAt')
+      if (!store.indexNames.contains('personId')) store.createIndex('personId', 'personId')
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
@@ -49,10 +70,38 @@ export function readVideoDraft(scope: string): Promise<VideoDraft | undefined> {
     request.onsuccess = () => {
       const draft: VideoDraft | undefined = request.result
       if (!draft) return
+      // Foreign (or pre-URL) records stay untouched — never restore, never
+      // delete another deployment's data.
+      if (!isLocalDraft(draft)) return
       if (draft.expiresAt > Date.now()) result(draft)
       else store.delete(scope)
     }
   })
+}
+
+// All unexpired LOCAL drafts for the given person ids (proxy recipients),
+// oldest reservation first so the earliest failed upload resumes first.
+// Foreign-backend records are ignored (see isLocalDraft).
+export async function readVideoDraftsForPeople(personIds: string[]): Promise<VideoDraft[]> {
+  const found = await transact<VideoDraft[]>('readwrite', (store, result) => {
+    const index = store.index('personId')
+    const drafts: VideoDraft[] = []
+    let pending = personIds.length
+    if (pending === 0) return result(drafts)
+    for (const id of personIds) {
+      const request = index.getAll(id)
+      request.onsuccess = () => {
+        for (const draft of request.result as VideoDraft[]) {
+          if (isLocalDraft(draft) && draft.expiresAt > Date.now()) drafts.push(draft)
+        }
+        if (--pending === 0) result(drafts.sort((a, b) => a.expiresAt - b.expiresAt))
+      }
+      request.onerror = () => {
+        if (--pending === 0) result(drafts.sort((a, b) => a.expiresAt - b.expiresAt))
+      }
+    }
+  })
+  return found ?? []
 }
 
 export async function saveVideoDraft(draft: VideoDraft): Promise<void> {

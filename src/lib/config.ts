@@ -8,30 +8,19 @@ export type CategoryRow = Database['public']['Tables']['categories']['Row']
 export type TeamInfo = Pick<TeamRow, 'id' | 'join_code' | 'color' | 'name'>
 export type SubmissionRow = Database['public']['Tables']['submissions']['Row']
 
-export interface PairConfig {
-  a: string
-  b: string
-  label?: string
-}
-
 interface GameJson {
-  roster?: string[]
-  pairs?: PairConfig[]
   teams?: { join_code: string; color: string; name: string | null }[]
   difficultyPoints?: { easy?: number; medium?: number; hard?: number }
 }
 
-// App-level fallback only — the runtime source is the `people`/`teams`/
-// `player_pairs`/`categories` tables. This ships the Dec 23 event data so a
-// fresh deploy works before the host seeds anything; other events replace it
-// via the seed script (scripts/seed-game.mjs) or the host panel.
+// App-level fallback only — the runtime source is the `teams`/`categories`
+// tables. This ships the Dec 23 event data so a fresh deploy works before
+// the host seeds anything; other events replace it via the seed script
+// (scripts/seed-game.mjs) or the host panel. People are never in the config:
+// joining creates them at runtime (P-1517).
 const json = gameJson as GameJson
 
-export const ROSTER: string[] = json.roster ?? []
-export const PAIRS: PairConfig[] = json.pairs ?? []
 export const TEAMS: { join_code: string; color: string; name: string | null }[] = json.teams ?? []
-
-export const CONFIG_LOADED = ROSTER.length > 0 && TEAMS.length > 0
 
 // Configured canonical points per difficulty (#24/#3): task forms default the
 // points field from this, never from literals — overriding it requires the

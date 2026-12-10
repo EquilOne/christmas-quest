@@ -1,5 +1,12 @@
 import type { Supabase } from './supabase'
-import { deleteVideoDraft, readVideoDraft, saveVideoDraft, videoUrlStorage, type VideoDraft } from './video-drafts'
+import {
+  deleteVideoDraft,
+  readVideoDraft,
+  readVideoDraftsForPeople,
+  saveVideoDraft,
+  videoUrlStorage,
+  type VideoDraft,
+} from './video-drafts'
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024
@@ -161,10 +168,8 @@ export function getPosition(deadlineMs = 12000): Promise<GeoPosition | null> {
 }
 
 interface Evidence {
-  teamId: string
+  personId: string
   taskId: string
-  personName: string
-  proxyBy?: string
   kind: 'video' | 'image'
   file: Blob
 }
@@ -172,12 +177,12 @@ interface Evidence {
 const attempts = new WeakMap<Blob, { key: string; id: string; draft?: VideoDraft }>()
 let inflightUpload = Promise.resolve()
 
-function videoScope(teamId: string, owner: string, taskId?: string): string {
-  return JSON.stringify([import.meta.env.VITE_SUPABASE_URL, teamId, owner, taskId ?? null])
+function videoScope(personId: string, taskId?: string): string {
+  return JSON.stringify([import.meta.env.VITE_SUPABASE_URL, personId, taskId ?? null])
 }
 
-function evidenceKey(scope: string, taskId: string, personName: string, kind: Evidence['kind']): string {
-  return JSON.stringify([scope, taskId, personName, kind])
+function evidenceKey(scope: string, taskId: string, personId: string, kind: Evidence['kind']): string {
+  return JSON.stringify([scope, taskId, personId, kind])
 }
 
 async function evidenceCommitted(sb: Supabase, id: string, path: string): Promise<boolean> {
@@ -185,8 +190,8 @@ async function evidenceCommitted(sb: Supabase, id: string, path: string): Promis
   return !!data
 }
 
-export async function restorePendingVideo(sb: Supabase, teamId: string, owner: string, taskId?: string) {
-  const scope = videoScope(teamId, owner, taskId)
+export async function restorePendingVideo(sb: Supabase, personId: string, taskId?: string) {
+  const scope = videoScope(personId, taskId)
   const draft = await readVideoDraft(scope).catch(() => undefined)
   if (!draft) return
   if (await evidenceCommitted(sb, draft.id, `evidence/${draft.id}/video`)) {
@@ -194,9 +199,27 @@ export async function restorePendingVideo(sb: Supabase, teamId: string, owner: s
     return { committed: true as const }
   }
   attempts.set(draft.file, {
-    id: draft.id, key: evidenceKey(scope, draft.taskId, draft.personName, 'video'), draft,
+    id: draft.id, key: evidenceKey(scope, draft.taskId, draft.personId, 'video'), draft,
   })
-  return { committed: false as const, file: draft.file, taskId: draft.taskId, personName: draft.personName }
+  return { committed: false as const, file: draft.file, taskId: draft.taskId, personId: draft.personId }
+}
+
+// Proxy restore (captain panel): a failed proxy upload saved its draft under
+// the RECIPIENT's person id, not the captain's — sweep the team's member ids
+// and resume the first pending draft found (its draft carries the taskId).
+export async function restorePendingVideoForPeople(sb: Supabase, personIds: string[]) {
+  const drafts = await readVideoDraftsForPeople(personIds).catch(() => [])
+  for (const draft of drafts) {
+    if (await evidenceCommitted(sb, draft.id, `evidence/${draft.id}/video`)) {
+      await deleteVideoDraft(draft).catch(() => undefined)
+      continue
+    }
+    attempts.set(draft.file, {
+      id: draft.id, key: evidenceKey(draft.scope, draft.taskId, draft.personId, 'video'), draft,
+    })
+    return { committed: false as const, file: draft.file, taskId: draft.taskId, personId: draft.personId }
+  }
+  return undefined
 }
 
 export async function discardPendingVideo(file: Blob | null): Promise<void> {
@@ -233,16 +256,28 @@ async function uploadVideo(bucket: string, path: string, draft: VideoDraft): Pro
 }
 
 export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<void> {
-  const { teamId, taskId, personName, proxyBy, kind, file } = evidence
+  const { personId, taskId, kind, file } = evidence
   const run = inflightUpload.then(async () => {
     if (kind === 'video' && file.size > MAX_VIDEO_BYTES) throw new Error('That video is over 50 MB.')
-    const scope = videoScope(teamId, proxyBy ?? personName, proxyBy ? undefined : taskId)
-    const key = evidenceKey(scope, taskId, personName, kind)
+    // Task-scoped: restorePendingVideo reads the exact same scope, and a
+    // draft never resumes onto the wrong task. personId is the proxy
+    // RECIPIENT (captain panel submits for a teammate) — the draft follows
+    // the person getting credit.
+    const scope = videoScope(personId, taskId)
+    const key = evidenceKey(scope, taskId, personId, kind)
     let attempt = attempts.get(file)
     if (!attempt || attempt.key !== key) {
       const id = crypto.randomUUID()
       const draft = kind === 'video'
-        ? { scope, id, taskId, personName, file, expiresAt: Date.now() + 86_400_000 }
+        ? {
+            scope,
+            id,
+            taskId,
+            personId,
+            file,
+            expiresAt: Date.now() + 86_400_000,
+            backendUrl: import.meta.env.VITE_SUPABASE_URL,
+          }
         : undefined
       attempt = { key, id, draft }
       attempts.set(file, attempt)
@@ -256,11 +291,27 @@ export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<
       return
     }
     const pos = await getPosition().catch(() => null)
-    const { error: prepareError } = await sb.rpc('prepare_evidence', {
-      p_id: id, p_team: teamId, p_task: taskId, p_name: personName,
+    // Person id only — the server derives team and name (P-1517). Client-input
+    // failures come back as a status (the server's rate-limit increment
+    // commits for them); a landed race (upload committed elsewhere) reads as
+    // 'already_submitted'.
+    const { data: status, error: prepareError } = await sb.rpc('prepare_evidence', {
+      p_id: id, p_task: taskId, p_person: personId,
       p_lat: pos?.lat ?? null, p_lng: pos?.lng ?? null,
     })
     if (prepareError) throw new Error(prepareError.message)
+    if (status === 'already_submitted') {
+      if (await evidenceCommitted(sb, id, path)) {
+        if (draft) await deleteVideoDraft(draft).catch(() => undefined)
+        return
+      }
+      throw new Error('That submission already exists — refresh the task and try again.')
+    }
+    if (status === 'no_team') throw new Error('Join a team before submitting.')
+    if (status === 'invalid_task') throw new Error('That task is no longer available — refresh the task list.')
+    if (status === 'slot_used') throw new Error('That upload slot is already used — start a new submission.')
+    if (status === 'rate_limited') throw new Error('Too many uploads — try again in a minute.')
+    if (status !== 'ok') throw new Error('Could not start the upload — try again.')
     try {
       if (draft) await uploadVideo(bucket, path, draft)
       else {

@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# P-1517 identity SQL suite: disposable PostgreSQL cluster only (never a
+# hosted or shared database). Boots a bare PG (C.UTF-8 locale → UTF8
+# encoding, never --no-locale's SQL_ASCII), listening on the unix socket
+# ONLY (no TCP, so trust auth is unreachable off-box), creates the storage
+# stub + platform roles the migrations assume, applies every migration, then
+# runs tests/identity.sql plus two concurrency races: concurrent joins with
+# one identity key, and a prepare racing a reset (the reservation must never
+# straddle the wipe). wal_level=logical silences the harmless publication
+# warning the realtime stub would otherwise emit — these tests never
+# replicate. Every temp file lives under the cluster root, so the EXIT trap
+# cleans up on failure paths too.
+#
+#   PATH="$HOME/.local/share/mise/installs/postgres/15/bin:$PATH" \
+#     bash tests/run-sql.sh
+set -euo pipefail
+
+root=$(mktemp -d "${TMPDIR:-/tmp}/identity-sql.XXXXXXXX")
+export LC_ALL=C.UTF-8 PGUSER=p1517 PGDATABASE=postgres
+unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS
+cleanup() {
+  pg_ctl -D "$root/data" -m immediate stop >/dev/null 2>&1 || true
+  rm -rf -- "$root"
+}
+trap cleanup EXIT
+
+initdb -D "$root/data" --locale=C.UTF-8 -A trust -U p1517 >/dev/null
+# listen_addresses='' binds nothing on TCP: the socket under $root is the
+# only way in (and -A trust is only reachable through it). wal_level=logical
+# keeps the publication stub quiet (harmless: nothing replicates here).
+pg_ctl -D "$root/data" -o "-k $root -p 54329 -c wal_level=logical -c listen_addresses=''" -w start >/dev/null
+export PGHOST="$root" PGPORT=54329
+
+psqlq() { psql -X -qAt -v ON_ERROR_STOP=1 "$@"; }
+
+# Platform stubs: roles, pgcrypto, the storage schema/buckets the storage
+# webhook trigger attaches to, and the realtime publication migrations add to.
+psqlq <<'SQL'
+create role anon nologin;
+create role authenticated nologin;
+create role service_role nologin bypassrls;
+create schema storage;
+create table storage.buckets (id text primary key, name text not null, public boolean, file_size_limit bigint);
+create table storage.objects (id uuid primary key default gen_random_uuid(), name text, bucket_id text references storage.buckets (id));
+alter table storage.objects enable row level security;
+insert into storage.buckets (id, name) values ('images', 'images'), ('media', 'media');
+create publication supabase_realtime;
+SQL
+
+for m in supabase/migrations/*.sql; do psqlq -f "$m" >/dev/null; done
+psqlq -f tests/identity.sql
+
+# Concurrent joins with the same identity key converge on ONE person row:
+# exactly one caller reports created = true. The scratch file lives under the
+# cluster root so the EXIT trap removes it even when the race fails.
+race_out="$root/race.out"
+for i in 1 2 3; do
+  psql -X -qAt -v ON_ERROR_STOP=1 \
+    -c "select created from public.join_person('Race Person', 'race person');" >>"$race_out" &
+done
+wait
+if [[ $(sort "$race_out" | grep -c '^t$') -ne 1 || $(sort "$race_out" | grep -c '^f$') -ne 2 ]]; then
+  echo "concurrent join race failed: expected exactly one created, got:" >&2
+  cat "$race_out" >&2
+  exit 1
+fi
+one=$(psqlq -c "select count(*) from public.people where name_key = 'race person'")
+if [[ "$one" != 1 ]]; then
+  echo "concurrent join race created $one people rows — expected 1" >&2
+  exit 1
+fi
+
+# Reset vs prepare serialization: a prepare that straddles a reset's wipe
+# must never leave an orphaned reservation in the next game. The resetter
+# holds game_state FOR UPDATE (what reset_game/host_clock_reset do) and
+# pre-inserts an uncommitted intent row that the prepare's INSERT conflicts
+# on — so the prepare is frozen mid-flight inside the reset's critical
+# section. With the FOR SHARE handshake the prepare blocks on the clock
+# until the reset commits, re-checks, and returns 'no_team' (no insert);
+# without it the insert lands after the wipe and the orphan counter below
+# catches it.
+psqlq -c "delete from public.rate_limit" >/dev/null
+psqlq <<'SQL'
+insert into public.teams (id, join_code, color) values
+  ('11111111-7777-7777-7777-777777777777', 'RACE', '#123123');
+insert into public.categories (name, display_order) values ('racecat', 1);
+insert into public.tasks (title, category, difficulty, points) values ('Race task', 'racecat', 'easy', 10);
+insert into public.people (id, name, name_key, team_id) values
+  ('aaaaaaaa-7777-7777-7777-777777777777', 'Race Runner', 'race runner', '11111111-7777-7777-7777-777777777777');
+SQL
+psqlq <<'SQL' >/dev/null 2>&1 &
+begin;
+select 1 from public.game_state where id = 1 for update;
+insert into public.evidence_intents (id, task_id, person_id) values
+  ('66666666-5555-5555-5555-555555555555',
+   (select id from public.tasks where title = 'Race task'),
+   'aaaaaaaa-7777-7777-7777-777777777777');
+select pg_sleep(1);
+delete from public.evidence_intents;
+delete from public.people;
+commit;
+SQL
+reset_pid=$!
+sleep 0.5
+prep_out="$root/prepare.out"
+# The prepare passes its person check (the resetter is still sleeping),
+# then blocks on the pre-inserted conflicting intent row until the reset
+# commits — exactly the straddle window the share lock guards. A raise here
+# (|| true keeps the suite alive) means the handshake is gone: the FK fires
+# at insert time and the caller gets a raw 23503 instead of a status.
+psql -X -qAt \
+  -c "select public.prepare_evidence('66666666-5555-5555-5555-555555555555',
+        (select id from public.tasks where title = 'Race task'),
+        'aaaaaaaa-7777-7777-7777-777777777777', null, null);" \
+  >"$prep_out" 2>&1 || true
+wait "$reset_pid"
+if ! grep -qx 'no_team' "$prep_out" && ! grep -qx 'ok' "$prep_out"; then
+  echo "reset-vs-prepare race: expected the clean 'no_team' status (reset first) or 'ok' (prepare first), got:" >&2
+  cat "$prep_out" >&2
+  exit 1
+fi
+orphans=$(psqlq -c "select count(*) from public.evidence_intents")
+survivors=$(psqlq -c "select count(*) from public.people where name_key = 'race runner'")
+if [[ "$orphans" != 0 ]]; then
+  echo "reset-vs-prepare race left $orphans orphaned reservation(s) — the wipe straddled" >&2
+  exit 1
+fi
+if [[ "$survivors" != 0 ]]; then
+  echo "reset-vs-prepare race: the reset did not wipe the roster (people=$survivors)" >&2
+  exit 1
+fi
+
+echo "identity SQL suite: passed (migrations + identity.sql + concurrent join race + reset/prepare race)"

@@ -4,7 +4,7 @@
 // award-computed validation enforces (#10). Sync check: diff against
 // src/lib/bonuses.ts; only import specifiers may differ (Deno needs explicit
 // .ts extensions).
-import type { Database } from './database.types.ts'
+import type { Database } from '../../../src/lib/database.types.ts'
 import type { GameLimits } from './game.ts'
 import { DEFAULT_LIMITS, preciseTimestamp } from './game.ts'
 

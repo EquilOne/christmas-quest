@@ -1,7 +1,7 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
-  import { startGameClock, stopGameClock, setLimits, resetGame } from '../../lib/host'
+  import { startGameClock, stopGameClock, setLimits, resetGame, HostOpError } from '../../lib/host'
   import { DEFAULT_LIMITS } from '../../lib/game'
   import ClockDarkIcon from '../../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../../lib/icons/ClockLightIcon.svelte'
@@ -209,23 +209,38 @@
   // -------------------------------------------------------------------------
   let resetDialog = $state<HTMLDialogElement | null>(null)
   let resetWipe = $state(false)
+  let resetGuarded = $state(false)
 
   function openReset() {
     resetWipe = false
+    resetGuarded = false
     resetDialog?.showModal()
   }
 
   function onResetClose() {
-    const dialog = resetDialog
-    if (!dialog) return
-    // Esc / back gesture close with no value — treat as cancel.
-    const value = dialog.returnValue
-    dialog.returnValue = ''
-    if (value !== 'confirm') return
-    const wipe = resetWipe
+    // Esc / back gesture / cancel — no reset ran; clear the guard state so
+    // the next open starts clean.
     resetWipe = false
+    resetGuarded = false
+  }
+
+  function runReset(force: boolean) {
+    const wipe = resetWipe
     void wrap(async () => {
-      await resetGame(supabase, wipe)
+      try {
+        await resetGame(supabase, wipe, force)
+      } catch (e) {
+        // P-1526 export guard: the game ended and its results were never
+        // exported. The dialog STAYS OPEN — the warning renders inline and
+        // the host retries with force from here (a closed dialog would hide
+        // both forever).
+        if (e instanceof HostOpError && e.status === 409 && /export/i.test(e.message)) {
+          resetGuarded = true
+          return
+        }
+        throw e
+      }
+      resetDialog?.close()
       await onChanged()
       done(
         wipe
@@ -336,9 +351,25 @@
       at zero. <strong>This cannot be undone.</strong> Without it, old points stay on the board.
     </span>
   </label>
-  <form class="dialog-actions" method="dialog">
+  {#if resetGuarded}
+    <p class="error-box">
+      Results were not exported after the game ended — export first, or reset anyway and discard
+      the unexported results.
+    </p>
+  {/if}
+  <div class="dialog-actions">
     <!-- svelte-ignore a11y_autofocus -->
-    <button class="btn btn-sm btn-secondary" value="cancel" autofocus>Cancel</button>
-    <button class="btn btn-sm btn-danger" value="confirm" disabled={ctx.busy}>Reset game</button>
-  </form>
+    <button class="btn btn-sm btn-secondary" type="button" autofocus onclick={() => resetDialog?.close()}>
+      Cancel
+    </button>
+    {#if resetGuarded}
+      <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={() => runReset(true)}>
+        Reset anyway (force)
+      </button>
+    {:else}
+      <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={() => runReset(false)}>
+        Reset game
+      </button>
+    {/if}
+  </div>
 </dialog>

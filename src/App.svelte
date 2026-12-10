@@ -57,7 +57,7 @@
   let hostSetupButton = $state<HTMLButtonElement>()
   let exitHostSetupButton = $state<HTMLButtonElement>()
 
-  const joined = $derived(Boolean(session.teamId && session.personName))
+  const joined = $derived(Boolean(session.teamId && session.personId))
   const showShell = $derived(joined && team !== null && screen !== 'detail')
   const pinNav = $derived(bottomNavHeight > 0 && bottomNavHeight <= viewportHeight * 0.4)
   const pinHeader = $derived(
@@ -88,12 +88,13 @@
     })
   })
 
-  function handleJoined(t: TeamInfo, personName: string) {
+  function handleJoined(t: TeamInfo, person: { id: string; name: string }) {
     team = t
     setSession({
       teamCode: t.join_code,
       teamId: t.id,
-      personName,
+      personId: person.id,
+      personName: person.name,
     })
   }
 
@@ -252,7 +253,7 @@
     supabase={supabase!}
     team={team!}
     task={currentTask}
-    personName={session.personName!}
+    personId={session.personId!}
     onclose={closeTask}
     onreport={(trigger) => reportBug('task_detail', trigger)}
   />

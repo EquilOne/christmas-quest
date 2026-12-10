@@ -52,14 +52,14 @@
     supabase,
     team,
     task,
-    personName,
+    personId,
     onclose,
     onreport,
   }: {
     supabase: Supabase
     team: TeamInfo
     task: TaskRow
-    personName: string
+    personId: string
     onclose: () => void
     onreport: (trigger: HTMLElement) => void
   } = $props()
@@ -131,7 +131,7 @@
 
   $effect(() => {
     let current = true
-    void restorePendingVideo(supabase, team.id, personName, task.id).then((restored) => {
+    void restorePendingVideo(supabase, personId, task.id).then((restored) => {
       if (!current || !restored || file || busy) return
       if (restored.committed) {
         done = true
@@ -174,7 +174,6 @@
   $effect(() => {
     let aliveEffect = true
     const taskId = task.id
-    const voterKey = personName
     const loadVotes = serializeRefresh(async () => {
       const [bonusRes, subRes, votesRes] = await Promise.all([
         pagedAll<BonusRow>(
@@ -190,7 +189,8 @@
           tableOrder('submissions'),
         ),
         pagedAll<{ id: string; created_at: string; bonus_id: string; submission_id: string }>(
-          () => supabase.from('bonus_votes').select('id, created_at, bonus_id, submission_id').eq('voter_key', voterKey),
+          // Ballots bind to the person (P-1517) — "my votes" is person_id.
+          () => supabase.from('bonus_votes').select('id, created_at, bonus_id, submission_id').eq('person_id', personId),
           tableOrder('bonus_votes'),
         ),
       ])
@@ -226,7 +226,7 @@
       await castVote(supabase, {
         bonusId,
         submissionId: s.id,
-        voterKey: personName,
+        personId,
       })
       myVotes[bonusId] = s.id
       voteNotice = 'Vote saved — you can change it until voting closes.'
@@ -338,7 +338,7 @@
     error = null
     stage = kind === 'video' ? 'Uploading video…' : 'Uploading photo…'
     try {
-      await submitEvidence(supabase, { teamId: team.id, taskId: task.id, personName, kind, file })
+      await submitEvidence(supabase, { personId, taskId: task.id, kind, file })
 
       reset()
       done = true

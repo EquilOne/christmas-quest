@@ -4,12 +4,11 @@
   import type { Supabase } from '../../lib/supabase'
   import type { Database } from '../../lib/database.types'
   import {
-    createPerson,
-    updatePerson,
+    joinPerson,
+    renamePerson,
     deletePerson,
     createPair,
     deletePair,
-    setFreeNames,
   } from '../../lib/host'
   import CloseDarkIcon from '../../lib/icons/CloseDarkIcon.svelte'
   import CloseLightIcon from '../../lib/icons/CloseLightIcon.svelte'
@@ -22,7 +21,6 @@
     supabase,
     people,
     pairs,
-    allowFreeNames,
     reloadSetup,
     onChanged,
     ctx,
@@ -35,7 +33,6 @@
     supabase: Supabase
     people: { id: string; name: string; team_id: string | null }[]
     pairs: Database['public']['Tables']['player_pairs']['Row'][]
-    allowFreeNames: boolean
     reloadSetup: () => Promise<void>
     onChanged: () => void | Promise<void>
     ctx: HostCtx
@@ -78,17 +75,18 @@
   const doCreatePerson = wrapOp(async () => {
     const name = newPersonName.trim()
     if (!name) return
-    await createPerson(supabase, name)
+    const joined = await joinPerson(supabase, name)
     newPersonName = ''
     onChanged()
-    done(`${name} added to the roster.`)
+    done(joined.created ? `${joined.name} added to the roster.` : `${joined.name} already exists — resumed.`)
   })
 
   const doSavePerson = (personId: string) =>
     wrap(async () => {
       const name = (personEdits[personId] ?? '').trim()
       if (!name) return
-      await updatePerson(supabase, personId, { name })
+      // Pre-game only (P-1517): identity is immutable once the game starts.
+      await renamePerson(supabase, personId, name)
       onChanged()
       done('Name updated.')
     })
@@ -133,18 +131,6 @@
       await reloadSetup()
       done('Pair removed.')
     })
-
-  const doToggleFreeNames = wrapOp(async () => {
-    const next = !allowFreeNames
-    await setFreeNames(supabase, next)
-    await reloadSetup()
-    onChanged()
-    done(
-      next
-        ? 'Free names on — the join screen will accept names not on the roster.'
-        : 'Free names off — join is roster-only.',
-    )
-  })
 </script>
 
 <SectionShell title="Roster & pairs" {backLabel} {onback}>
@@ -153,17 +139,17 @@
   {/snippet}
   <div class="card">
     <h3 class="sub">Join names</h3>
-    <p class="muted tiny">Players pick their name from this list when joining a team.</p>
+    <p class="muted tiny">Players type their name when joining — the roster is who has joined so far. Renames are pre-game only.</p>
     {#each people as p (p.id)}
       <div class="setup-row">
-        <input type="text" maxlength="60" bind:value={personEdits[p.id]} aria-label="Person name" />
+        <input type="text" maxlength="40" bind:value={personEdits[p.id]} aria-label="Person name" />
         <span class="muted tiny">{p.team_id ? ctx.teamLabel(p.team_id) : 'unassigned'}</span>
         <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doSavePerson(p.id)}>Save</button>
         <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} aria-label={`Delete ${p.name}`} onclick={doDeletePerson(p.id)}><CloseIcon /></button>
       </div>
     {/each}
     <div class="setup-row">
-      <input type="text" placeholder="New person's name" maxlength="60" bind:value={newPersonName} />
+      <input type="text" placeholder="New person's name" maxlength="40" bind:value={newPersonName} />
       <button
         class="btn btn-sm btn-secondary"
         type="button"
@@ -213,14 +199,6 @@
         onclick={doCreatePair}
       >
         Pair
-      </button>
-    </div>
-
-    <h3 class="sub">Join settings</h3>
-    <div class="setup-row">
-      <span>Allow names not on the roster at join</span>
-      <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doToggleFreeNames}>
-        {allowFreeNames ? 'Turn off free names' : 'Turn on free names'}
       </button>
     </div>
   </div>
