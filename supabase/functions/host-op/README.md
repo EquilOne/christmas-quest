@@ -42,7 +42,8 @@ Player actions (no host code): `flag` (feed button; only flips an **approved**
 submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
 `join-person`, `submit-bug-report`, and the P-1519 trivia actions
 `trivia-questions`, `submit-trivia`, and `respond-captain-offer`, plus the
-P-1521 draft action `draft-pick`.
+P-1521 draft action `draft-pick`, and the P-1514 feed actions `toggle-like`,
+`add-comment`, and `delete-comment` (see below).
 
 Captain-or-host actions (P-1523): `update-team-identity` and `pickup-free-agent`.
 Without an `x-host-code` header they are player actions authorized by the
@@ -211,6 +212,17 @@ auto-pick to handle stalls. Revisit a timeout after the event.
 - Seating (P-1518 cutover): `claim-player` is gone. `people.team_id` is set
   by the host's seating/draft surface under the service role; the join flow
   never writes it.
+- Feed engagement (P-1514): `toggle-like { personId, submissionId }` returns
+  `{ liked, count }` and flips the caller's like (one per person per
+  submission; the submission row is locked so concurrent toggles serialize).
+  Use the returned `liked` — a toggle is not idempotent, so a retried request
+  flips it back.
+  `add-comment { personId, submissionId, body }` trims the body, requires
+  1–500 characters, and returns the stored comment row.
+  `delete-comment { personId, commentId }` deletes only the caller's own
+  comment (`403` otherwise; `404` when missing). Likes and comments bind to
+  `person_id`, never a name, and never affect scoring. Limits are per person:
+  60 likes/min, 20 comments/min, 60 comment deletes/min.
 
 ### Host validation contracts
 
