@@ -1,9 +1,7 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
   import type { Supabase } from '../../lib/supabase'
   import { colorHex, colorName, type TeamRow } from '../../lib/config'
   import {
-    isTeamColor,
     TEAM_COLORS,
     type TeamColor,
   } from '../../../supabase/functions/_shared/team-identity.ts'
@@ -14,7 +12,6 @@
   import {
     setCaptain,
     createTeam,
-    updateTeam,
     deleteTeam,
     setTeamCount,
   } from '../../lib/host'
@@ -22,8 +19,6 @@
   import { MediaQuery } from 'svelte/reactivity'
   import CaptainBadgeDarkIcon from '../../lib/icons/CaptainBadgeDarkIcon.svelte'
   import CaptainBadgeLightIcon from '../../lib/icons/CaptainBadgeLightIcon.svelte'
-  import CloseDarkIcon from '../../lib/icons/CloseDarkIcon.svelte'
-  import CloseLightIcon from '../../lib/icons/CloseLightIcon.svelte'
   import SectionShell from './SectionShell.svelte'
 
   let {
@@ -52,7 +47,6 @@
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
-  const CloseIcon = $derived(darkScheme.current ? CloseDarkIcon : CloseLightIcon)
 
   function wrapOp(fn: () => Promise<void>): () => void {
     // Read the wrap prop at call time, not at component init.
@@ -101,7 +95,6 @@
   // -------------------------------------------------------------------------
   let newTeamColor = $state<TeamColor>(TEAM_COLORS[0])
   let newTeamName = $state('')
-  let teamEdits = $state<Record<string, { color: string; name: string }>>({})
 
   // Team count bounds mirror the set-team-count validation in host-op.
   const MIN_TEAMS = 1
@@ -109,35 +102,12 @@
 
   const teamById = $derived(new Map(teams.map((t) => [t.id, t])))
 
-  $effect.pre(() => {
-    // Read the previous edits untracked: this effect syncs the edit map to
-    // the team list and must not re-run on its own writes.
-    const current = untrack(() => teamEdits)
-    const next: Record<string, { color: string; name: string }> = {}
-    for (const t of teams) {
-      next[t.id] = current[t.id] ?? { color: t.color, name: t.name ?? '' }
-    }
-    teamEdits = next
-  })
-
   const doCreateTeam = wrapOp(async () => {
     await createTeam(supabase, { color: newTeamColor, name: newTeamName.trim() || null })
     newTeamName = ''
     onChanged()
     done('Team added.')
   })
-
-  const doSaveTeam = (teamId: string) =>
-    wrap(async () => {
-      const edit = teamEdits[teamId]
-      if (!edit) return
-      await updateTeam(supabase, teamId, {
-        color: edit.color,
-        name: edit.name.trim(),
-      })
-      onChanged()
-      done('Team updated.')
-    })
 
   const doDeleteTeam = (teamId: string) =>
     wrap(async () => {
@@ -220,23 +190,22 @@
 
     <h3 class="sub">Teams</h3>
     {#each teams as team (team.id)}
-      <div class="team-edit">
-        <ColorSwatches
-          value={isTeamColor(teamEdits[team.id]?.color) ? teamEdits[team.id].color : null}
-          label="Color for {colorName(team)}"
-          onpick={(hex) => (teamEdits[team.id].color = hex)}
-        />
-        <div class="setup-row">
-          <input type="text" placeholder="Team name" maxlength="40" bind:value={teamEdits[team.id].name} />
-          <span class="muted tiny">{colorName(team)}{team.name ? ` · ${team.name}` : ''}</span>
-          <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy || !isTeamColor(teamEdits[team.id]?.color)} onclick={doSaveTeam(team.id)}>Save</button>
-          <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} aria-label={`Delete team ${colorName(team)}`} onclick={doDeleteTeam(team.id)}><CloseIcon /></button>
-        </div>
-      </div>
-      <details class="team-identity">
-        <summary>Identity: {colorName(team)}</summary>
+      <section class="team-identity" aria-labelledby={`team-identity-${team.id}`}>
+        <h4 class="team-heading" id={`team-identity-${team.id}`}>
+          <span class="dot" style="background: {colorHex(team)}"></span>
+          <span class="team-name">{colorName(team)}</span>
+        </h4>
         <TeamIdentityForm {supabase} {team} onsaved={() => onChanged()} />
-      </details>
+        <button
+          class="btn btn-sm btn-danger delete-team"
+          type="button"
+          disabled={ctx.busy}
+          aria-label={`Delete team ${colorName(team)}`}
+          onclick={doDeleteTeam(team.id)}
+        >
+          Delete team
+        </button>
+      </section>
     {/each}
     <div class="team-edit">
       <ColorSwatches value={newTeamColor} label="New team color" onpick={(hex) => (newTeamColor = hex)} />
@@ -315,14 +284,20 @@
   }
 
   .team-identity {
-    margin: 0 0 0.75rem;
+    display: grid;
+    gap: 0.75rem;
+    padding: 0.75rem 0;
+    border-block-end: 1px solid var(--border);
   }
 
-  .team-identity summary {
+  .team-heading {
     display: flex;
     align-items: center;
-    min-height: 44px;
-    font-weight: 650;
-    cursor: pointer;
+    gap: 0.5rem;
+    margin: 0;
+  }
+
+  .delete-team {
+    justify-self: end;
   }
 </style>
