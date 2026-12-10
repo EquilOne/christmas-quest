@@ -465,6 +465,7 @@
             bind:this={videoInput}
             type="file"
             accept="video/*"
+            capture={task.is_return ? 'user' : undefined}
             hidden
             onchange={onVideoPick}
           />

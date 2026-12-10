@@ -125,7 +125,9 @@
     }
     if (
       !confirm(
-        `${restart ? 'Restart' : 'Start'} the game clock now? This sets fresh ${restartPreview.soft}/${restartPreview.hard}-minute timers and captures this phone's location as the start marker.`,
+        restart
+          ? `Restart the game as a NEW game? This WIPES the previous game's submissions, votes, bonuses, and penalties, sets fresh ${restartPreview.soft}/${restartPreview.hard}-minute timers, and captures this phone's location as the start marker. The previous records are gone unless you downloaded the results.`
+          : `Start the game clock now? This sets fresh ${restartPreview.soft}/${restartPreview.hard}-minute timers and captures this phone's location as the start marker.`,
       )
     ) {
       return
@@ -137,11 +139,35 @@
       fail(e instanceof Error ? e.message : 'Location capture failed — enable location and try again.')
       return
     }
-    await startGameClockWithMarker(supabase, { force: restart, limits, maxPenalty, marker })
+    const start = (bypass: boolean) =>
+      startGameClockWithMarker(supabase, {
+        force: restart,
+        bypassExportGuard: bypass,
+        limits,
+        maxPenalty,
+        marker,
+      })
+    try {
+      await start(false)
+    } catch (e) {
+      // P-1526 guard: an ended game that was never exported (or changed
+      // since the export) refuses the restart. Offer the explicit bypass
+      // only after naming what is lost — never bypass silently.
+      if (!restart || !(e instanceof HostOpError) || e.code !== 'results_not_exported') throw e
+      fail(e.message)
+      if (
+        !confirm(
+          "This game's results have not been exported since it ended. Restarting now DISCARDS them permanently. Restart anyway?",
+        )
+      ) {
+        return
+      }
+      await start(true)
+    }
     await onChanged()
     done(
-      limits
-        ? `Game on! Clock restarted with new limits: ${limits.soft}/${limits.hard} min.`
+      restart
+        ? 'New game started — the previous records were cleared.'
         : 'Game on! Clock started.',
     )
   })
@@ -340,10 +366,16 @@
       <p class="error-box">Clock unavailable — clock controls and evidence uploads are paused.</p>
     {:else if ended}
       <p class="muted"><FinishFlagIcon /> Ended.</p>
+      <!-- P-1527 H1 (owner decision): a restart is a NEW game and wipes the
+           previous one; the export archive is the only record. -->
+      <p class="error-box">
+        A restart is a new game: submissions, votes, bonuses, and penalties from the
+        previous game are WIPED. Download the results first if you want to keep them.
+      </p>
       <!-- Restart-carries-limits (P-1503): optional new limits applied
            atomically with the fresh game_start; as-is keeps current. -->
       <p class="muted tiny">
-        New limits for the restarted game (optional — leave as-is to keep
+        New limits for the new game (optional — leave as-is to keep
         {activeLimits.soft}/{activeLimits.hard}, max penalty {activeLimits.maxPenalty}):
       </p>
       <div class="two-col">
@@ -363,7 +395,7 @@
         </label>
       </div>
       <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={doStartClock}>
-        Restart clock (fresh {restartPreview.soft}/{restartPreview.hard})
+        Restart as a new game (wipe + fresh {restartPreview.soft}/{restartPreview.hard})
       </button>
     {:else if gameStart == null}
       <p class="muted">Not started. Full points until the clock runs.</p>

@@ -149,6 +149,15 @@
   let taskLng = $state('')
   let taskIsReturn = $state(false)
   let taskFirstTeam = $state(false)
+  // L8: the roles are mutually exclusive — setting one clears the other.
+  function setNewTaskIsReturn(on: boolean): void {
+    taskIsReturn = on
+    if (on) taskFirstTeam = false
+  }
+  function setNewTaskFirstTeam(on: boolean): void {
+    taskFirstTeam = on
+    if (on) taskIsReturn = false
+  }
   let tasksJson = $state('')
 
   // P-1527 per-task flags: is_return marks THE return-to-start task (150 m
@@ -192,7 +201,10 @@
       fail('Points must be a whole number between 0 and 1000.')
       return
     }
-    const taskId = await createTask(supabase, {
+    // P-1527: the flags ride the create payload (one call, no partial state —
+    // a failed flag apply can never leave a created row behind a retry that
+    // then trips the unique-title constraint).
+    await createTask(supabase, {
       title,
       description: taskDesc.trim(),
       category: taskCategory,
@@ -200,15 +212,9 @@
       points,
       lat,
       lng,
+      is_return: taskIsReturn,
+      first_team: taskFirstTeam,
     })
-    // Flags land after creation (create-task predates them); a fresh task
-    // has no submissions, so the freeze check can't bite.
-    if (taskIsReturn || taskFirstTeam) {
-      await setTaskFlags(supabase, taskId, {
-        ...(taskIsReturn ? { isReturn: true } : {}),
-        ...(taskFirstTeam ? { firstTeam: true } : {}),
-      })
-    }
     taskTitle = ''
     taskDesc = ''
     taskLat = ''
@@ -401,11 +407,19 @@
     </div>
     <div class="setup-row">
       <label class="custom-points">
-        <input type="checkbox" bind:checked={taskIsReturn} />
+        <input
+          type="checkbox"
+          checked={taskIsReturn}
+          onchange={(e) => setNewTaskIsReturn((e.target as HTMLInputElement).checked)}
+        />
         <span class="muted tiny">Return-to-start task (150 m GPS + team selfie)</span>
       </label>
       <label class="custom-points">
-        <input type="checkbox" bind:checked={taskFirstTeam} />
+        <input
+          type="checkbox"
+          checked={taskFirstTeam}
+          onchange={(e) => setNewTaskFirstTeam((e.target as HTMLInputElement).checked)}
+        />
         <span class="muted tiny">First team bonus (+20% of points)</span>
       </label>
     </div>
@@ -481,20 +495,24 @@
                 <input
                   type="checkbox"
                   checked={t.is_return}
-                  onchange={(e) =>
-                    doToggleTaskFlag(t.id, { isReturn: (e.target as HTMLInputElement).checked })}
+                  onchange={(e) => {
+                    const on = (e.target as HTMLInputElement).checked
+                    doToggleTaskFlag(t.id, { isReturn: on, ...(on ? { firstTeam: false } : {}) })
+                  }}
                 />
                 <span class="muted tiny">Return-to-start (150 m GPS)</span>
               </label>
-              <label class="custom-points">
-                <input
-                  type="checkbox"
-                  checked={t.first_team}
-                  onchange={(e) =>
-                    doToggleTaskFlag(t.id, { firstTeam: (e.target as HTMLInputElement).checked })}
-                />
-                <span class="muted tiny">First team +20%</span>
-              </label>
+              {#if !t.is_return}
+                <label class="custom-points">
+                  <input
+                    type="checkbox"
+                    checked={t.first_team}
+                    onchange={(e) =>
+                      doToggleTaskFlag(t.id, { firstTeam: (e.target as HTMLInputElement).checked })}
+                  />
+                  <span class="muted tiny">First team +20%</span>
+                </label>
+              {/if}
             </div>
           {/if}
         </div>
