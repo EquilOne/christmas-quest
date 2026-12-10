@@ -732,17 +732,20 @@ export type Database = {
       draft_order: {
         Row: {
           cycle: number;
+          initial_small_team: boolean;
           ordinal: number;
           team_id: string;
         };
         ComputedFields: never;
         Insert: {
           cycle: number;
+          initial_small_team?: boolean;
           ordinal: number;
           team_id: string;
         };
         Update: {
           cycle?: number;
+          initial_small_team?: boolean;
           ordinal?: number;
           team_id?: string;
         };
@@ -756,13 +759,43 @@ export type Database = {
           },
         ];
       };
+      draft_pool: {
+        Row: {
+          cycle: number;
+          person_id: string;
+          small_team: boolean;
+        };
+        ComputedFields: never;
+        Insert: {
+          cycle: number;
+          person_id: string;
+          small_team: boolean;
+        };
+        Update: {
+          cycle?: number;
+          person_id?: string;
+          small_team?: boolean;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "draft_pool_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       draft_state: {
         Row: {
           created_at: string;
           current_pick_index: number;
+          current_team_id: string | null;
           cycle: number;
           phase: string;
+          started_at: string | null;
           team_count: number;
+          turn_seq: number;
           updated_at: string;
           version: number;
         };
@@ -770,22 +803,36 @@ export type Database = {
         Insert: {
           created_at?: string;
           current_pick_index?: number;
+          current_team_id?: string | null;
           cycle: number;
           phase?: string;
+          started_at?: string | null;
           team_count: number;
+          turn_seq?: number;
           updated_at?: string;
           version?: number;
         };
         Update: {
           created_at?: string;
           current_pick_index?: number;
+          current_team_id?: string | null;
           cycle?: number;
           phase?: string;
+          started_at?: string | null;
           team_count?: number;
+          turn_seq?: number;
           updated_at?: string;
           version?: number;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "draft_state_current_team_id_fkey";
+            columns: ["current_team_id"];
+            isOneToOne: false;
+            referencedRelation: "teams";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       trivia_answer_key: {
         Row: {
@@ -979,6 +1026,22 @@ export type Database = {
       };
       submit_trivia: {
         Args: { p_person: string; p_answers: Json };
+        Returns: Json;
+      };
+      start_draft: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      draft_pick: {
+        Args: { p_captain: string; p_pick: string; p_turn_seq: number };
+        Returns: Json;
+      };
+      draft_skip: {
+        Args: { p_turn_seq: number };
+        Returns: Json;
+      };
+      draft_auto_pick: {
+        Args: { p_turn_seq: number };
         Returns: Json;
       };
     };

@@ -225,4 +225,89 @@ if [[ -s "$race_log" ]]; then
   exit 1
 fi
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + concurrent join race + reset/prepare race + trivia races)"
+psqlq -f tests/draft.sql
+
+draft_race() {
+  local winner=$1 loser=$2 expected=$3 holder raced=0
+  rm -f "$root/draft-ready"
+  (
+    psqlq <<SQL
+begin;
+$winner;
+\\! touch "$root/draft-ready"
+do \$\$
+begin
+  for i in 1..300 loop
+    perform pg_stat_clear_snapshot();
+    if exists (select 1 from pg_stat_activity
+      where application_name = 'draft-contender' and wait_event_type = 'Lock'
+        and pg_backend_pid() = any(pg_blocking_pids(pid))) then
+      return;
+    end if;
+    perform pg_sleep(0.01);
+  end loop;
+  raise exception 'draft contender never blocked on the winner';
+end
+\$\$;
+commit;
+SQL
+  ) >"$root/draft-winner" 2>&1 &
+  holder=$!
+  for _ in $(seq 1 300); do
+    if [[ -f "$root/draft-ready" ]]; then
+      raced=1
+      break
+    fi
+    sleep 0.01
+  done
+  if [[ "$raced" != 1 ]] ||
+    PGAPPNAME=draft-contender psqlq -c "$loser" >"$root/draft-loser" 2>&1 ||
+    ! wait "$holder" ||
+    ! grep -q "$expected" "$root/draft-loser"; then
+    echo "draft race failed (expected $expected):" >&2
+    cat "$root/draft-winner" "$root/draft-loser" >&2
+    exit 1
+  fi
+  echo "draft race: $expected"
+}
+
+last_captain="(select id from public.people where name_key = 'player 2')"
+draft_race "select public.respond_captain_offer($last_captain, true)" \
+  "insert into public.teams (join_code, color) values ('RACE', '#123123')" "Teams are locked"
+draft_race "select public.start_draft()" \
+  "delete from public.people where name_key = 'player 3'" "Draft participants cannot be deleted"
+
+turn="(select turn_seq from public.draft_state)"
+captain="(select captain_person_id from public.teams where id = (select current_team_id from public.draft_state))"
+player() { printf "(select id from public.people where name_key = 'player %s')" "$1"; }
+psqlq -c "select public.draft_pick($captain, $(player 3), $turn)" >/dev/null
+
+seq=$(psqlq -c "select $turn")
+captain_id=$(psqlq -c "select $captain")
+draft_race "select public.draft_pick('$captain_id', $(player 4), $seq)" \
+  "select public.draft_pick('$captain_id', $(player 5), $seq)" 'stale_turn'
+psqlq -c "select p1517_assert((select current_pick_index = 2 from public.draft_state)
+  and (select $captain = '$captain_id'::uuid), 'same team still owns its second snake turn')"
+
+seq=$(psqlq -c "select $turn")
+draft_race "select public.draft_pick('$captain_id', $(player 5), $seq)" \
+  "select public.draft_auto_pick($seq)" 'stale_turn'
+grep -q "\"turnSeq\": $(psqlq -c "select $turn")" "$root/draft-loser"
+psqlq -c "select p1517_fails('P17TC', 'stale_turn', 'select public.draft_skip($seq)')"
+
+draft_race "select 1 from public.draft_state for update" \
+  "update public.people set small_team = true where name_key = 'player 6'" "Small-team flags are locked"
+draft_race "select 1 from public.draft_state for update" \
+  "update public.teams set captain_person_id = null where captain_person_id is not null" "Captains are locked"
+
+psqlq -c "select p1517_assert(
+  (select count(*) from public.draft_log l join public.draft_pool dp using (cycle, person_id)) = 3
+  and (select count(distinct l.person_id) from public.draft_log l
+    join public.draft_pool dp using (cycle, person_id)) = 3
+  and (select team_id is null and not small_team from public.people where name_key = 'player 6'),
+  'one pick per turn and per player; stale auto-pick did not seat the last player')"
+psqlq -c "select public.reset_game('{}'::jsonb, true)" >/dev/null
+psqlq -c "select p1517_assert(not exists (select 1 from public.draft_pool)
+  and not exists (select 1 from public.draft_log), 'full reset clears the locked snapshot and log')"
+
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races)"

@@ -292,7 +292,7 @@ Deno.serve(async (req) => {
     const isPlayerAction = body.action === 'flag' || body.action === 'join-person' ||
       body.action === 'cast-vote' || body.action === 'submit-bug-report' ||
       body.action === 'trivia-questions' || body.action === 'submit-trivia' ||
-      body.action === 'respond-captain-offer'
+      body.action === 'respond-captain-offer' || body.action === 'draft-pick'
     const requiresHostCode = !isPlayerAction
     if (requiresHostCode) {
       if (HOST_CODE.trim().length < 12) return fail('Server misconfigured: HOST_CODE must be at least 12 characters', 500)
@@ -470,7 +470,7 @@ Deno.serve(async (req) => {
           .from('teams')
           .update({ captain_person_id: personId })
           .eq('id', teamId)
-        if (error) return fail(error.message, 400)
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
         return json({ ok: true, action: 'set-captain', teamId, personId })
       }
 
@@ -910,7 +910,7 @@ Deno.serve(async (req) => {
           if (error.code === '23503') {
             return fail('This person has submissions or votes — their evidence must stay attributed', 409)
           }
-          return fail(error.message, 400)
+          return fail(error.message, error.code === 'P17TC' ? 409 : 400)
         }
         if (!data?.length) return fail('Person not found', 404)
         return json({ ok: true, action: 'delete-person', personId })
@@ -1226,6 +1226,52 @@ Deno.serve(async (req) => {
           : await admin.rpc('expire_captain_offers')
         if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
         return json({ ok: true, action: body.action, ...(data as object) })
+      }
+
+      case 'start-draft':
+      case 'draft-pick':
+      case 'draft-skip':
+      case 'draft-auto-pick': {
+        const action = body.action
+        const { personId, pickPersonId, turnSeq } = body
+        const args: Record<string, string | number> = {}
+        if (action !== 'start-draft') {
+          if (!isInt(turnSeq, 1) || !Number.isSafeInteger(turnSeq)) {
+            return fail('turnSeq must be a positive safe integer')
+          }
+          args.p_turn_seq = turnSeq
+        }
+        if (action === 'draft-pick') {
+          if (!isUuid(personId)) return fail('personId must be a uuid')
+          if (!isUuid(pickPersonId)) return fail('pickPersonId must be a uuid')
+          if (!(await consumeLimit(admin, 'draft-pick', 60, 60))) {
+            return fail('Too many draft picks — try again in a minute.', 429)
+          }
+          args.p_captain = personId
+          args.p_pick = pickPersonId
+        }
+        const { data, error } = await admin.rpc(action.replaceAll('-', '_'), args)
+        if (error?.code === 'P17TC') {
+          const code = error.message.split(':', 1)[0]
+          const currentTurn = code === 'stale_turn' ? JSON.parse(error.details) : undefined
+          return json({ ok: false, error: error.message, code, currentTurn }, 409)
+        }
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action, ...(data as object) })
+      }
+
+      case 'set-small-team': {
+        const { personId, small } = body
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (typeof small !== 'boolean') return fail('small must be a boolean')
+        const { data, error } = await admin
+          .from('people')
+          .update({ small_team: small })
+          .eq('id', personId)
+          .select('id, small_team')
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        if (!data?.length) return fail('Person not found', 404)
+        return json({ ok: true, action: body.action, personId, smallTeam: data[0].small_team })
       }
 
       default:
