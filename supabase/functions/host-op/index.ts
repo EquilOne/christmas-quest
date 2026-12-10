@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
 import { bugReportAction, readHostBody, REPORT_BODY_LIMIT, HOST_BODY_LIMIT } from './bug-reports.ts'
 import { normalizePersonName, personNameKey } from '../_shared/person-name.ts'
+import { withScoreboard, type ResultsDocument } from '../_shared/results.ts'
 
 // Service-role key lives ONLY here (function env), never in the static bundle.
 const HOST_CODE = Deno.env.get('HOST_CODE') ?? ''
@@ -561,6 +562,12 @@ Deno.serve(async (req) => {
           return fail(error.message, 400)
         }
         return json({ ok: true, action: 'clock-reset', wiped: wipe, forced: force })
+      }
+
+      case 'export-results': {
+        const { data, error } = await admin.rpc('export_game_results')
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: 'export-results', results: withScoreboard(data as ResultsDocument) })
       }
 
       case 'set-limits': {

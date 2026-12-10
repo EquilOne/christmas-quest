@@ -50,7 +50,8 @@ claims are keyed per `game_start`, so a restart never collides with old
 claims; may carry new `softLimitMinutes`/`hardLimitMinutes` applied atomically
 with the fresh `game_start`), `clock-stop`, `clock-reset` (`wipe=true` also
 deletes per-game scoring data and narrator posts; `force=true` overrides the
-P-1526 export guard; see below), `set-limits`, `insert-bonus`, `update-bonus`,
+P-1526 export guard; see below), `export-results` (P-1526; see below),
+`set-limits`, `insert-bonus`, `update-bonus`,
 `award-bonus`, `award-computed`, `close-vote`, `reopen-vote`, `create-team`,
 `update-team`, `delete-team` (blocked with members, submissions, or bonus
 awards; `force=true` clears the onboarding chain first — see P-1519 below),
@@ -217,6 +218,13 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   rows, narrator posts) in the same transaction; setup data (teams, roster,
   tasks, bonuses) is never touched, and `bug_reports` rows survive every
   reset (their task/team FKs are ON DELETE SET NULL).
+- `export-results` (P-1526): calls the service-role `export_game_results()` RPC
+  and returns `{ ok, action, results }`. `results` is the archive document
+  (`schema_version: "1"`, raw rows; see AGENTS.md "Results archive"). The RPC
+  stamps `game_state.results_exported_at` in the same call, which is what the
+  P17IX guard checks. `results.scoreboard` is recomputed from the archive by
+  `_shared/results.ts` (`scoreboardFor`). If that recomputation fails, the
+  archive still ships with `scoreboard: null` and `scoreboard_error`.
 - `set-limits { softLimitMinutes, hardLimitMinutes }` (P-1503): allowed only
   while `game_state.game_start` is null — the update is filtered on
   `game_start IS NULL`, so a started clock returns **409** ("Time limits are

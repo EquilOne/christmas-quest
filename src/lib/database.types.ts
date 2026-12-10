@@ -1044,6 +1044,10 @@ export type Database = {
         Args: { p_turn_seq: number };
         Returns: Json;
       };
+      export_game_results: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
     };
     Enums: {
       bug_report_status: "new" | "resolved" | "dismissed";

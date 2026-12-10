@@ -79,6 +79,11 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     if (clockResetError) return json(clockResetError, 400)
     return new Response(null, { status: 204 })
   }
+  if (url.pathname === '/rest/v1/rpc/export_game_results') {
+    record('export_game_results', req.body ? await req.json() : null)
+    if (exportError) return json(exportError, 400)
+    return json(exportDocument)
+  }
   if (url.pathname === '/rest/v1/rpc/get_trivia_questions') {
     record('get_trivia_questions', req.body ? await req.json() : null)
     if (triviaError) return json(triviaError, 400)
@@ -860,6 +865,94 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
       }
     } finally {
       draftError = null
+    }
+  })
+})
+
+const EXPORT_TEAM = '11111111-2222-3333-4444-555555555555'
+const EXPORT_PERSON = '22222222-3333-4444-5555-666666666666'
+const EXPORT_TASK = '33333333-4444-5555-6666-777777777777'
+const EXPORT_SUBMISSION = '44444444-5555-6666-7777-888888888888'
+
+let exportError: { message: string; code: string } | null = null
+let exportDocument: Record<string, unknown> = {
+  schema_version: '1',
+  exported_at: '2026-12-23T20:00:00.000000+00:00',
+  game: {
+    game_start: '2026-12-23T18:00:00.000000+00:00',
+    ended_at: '2026-12-23T19:40:00.000000+00:00',
+    soft_limit_minutes: 60,
+    hard_limit_minutes: 90,
+  },
+  teams: [{
+    id: EXPORT_TEAM, name: 'Reds', color: '#c0392b', join_code: 'RED1', captain_person_id: null,
+    created_at: '2026-12-09T10:00:00.000000+00:00', members: [{ id: EXPORT_PERSON, name: 'Ada' }],
+  }],
+  people: [{ id: EXPORT_PERSON, name: 'Ada', name_key: 'ada', team_id: EXPORT_TEAM, small_team: false,
+    created_at: '2026-12-09T10:00:00.000000+00:00' }],
+  categories: [{ id: '55555555-6666-7777-8888-999999999999', name: 'fetch', display_order: 1 }],
+  tasks: [{ id: EXPORT_TASK, title: 'Snowball', description: '', category: 'fetch', difficulty: 'easy',
+    points: 10, lat: null, lng: null, created_at: '2026-12-09T10:00:00.000000+00:00' }],
+  bonuses: [],
+  submissions: [{ id: EXPORT_SUBMISSION, task_id: EXPORT_TASK, team_id: EXPORT_TEAM, person_id: EXPORT_PERSON,
+    person_name: 'Ada', status: 'approved', created_at: '2026-12-23T18:20:00.000000+00:00', lat: null, lng: null,
+    revision: 1, task_title: 'Snowball', team_name: 'Reds', media: [] }],
+  bonus_awards: [],
+  bonus_votes: [],
+  vote_decisions: [],
+}
+
+Deno.test('host-op export-results: host-code gated, standings recomputed from the archive (P-1526)', async (t) => {
+  await waitForEdge()
+  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-x' }
+  const exportBody = JSON.stringify({ action: 'export-results' })
+  const exportCalls = () => captured.filter((c) => c.kind === 'export_game_results').length
+
+  await t.step('host code is required; players and wrong codes cannot export', async () => {
+    captured.length = 0
+    eq((await post(exportBody)).status, 401)
+    eq((await post(exportBody, { 'x-host-code': 'wrong-host-code-000', 'x-host-instance': 'inst-x' })).status, 401)
+    eq(exportCalls(), 0)
+  })
+
+  await t.step('the host gets the archive with standings recomputed from it', async () => {
+    captured.length = 0
+    const { status, body } = await post(exportBody, host)
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.action, 'export-results')
+    eq(body.results.schema_version, '1')
+    eq(body.results.submissions.length, 1)
+    eq(body.results.scoreboard.teams.length, 1)
+    eq(body.results.scoreboard.teams[0].teamId, EXPORT_TEAM)
+    eq(body.results.scoreboard.teams[0].total, 10)
+    eq(body.results.scoreboard_error, undefined)
+    eq(exportCalls(), 1)
+  })
+
+  await t.step('an RPC failure is a 400 with no document', async () => {
+    exportError = { message: 'permission denied for function export_game_results', code: '42501' }
+    try {
+      const { status, body } = await post(exportBody, host)
+      eq(status, 400)
+      ok(String(body.error).includes('permission denied'))
+      ok(body.results === undefined)
+    } finally {
+      exportError = null
+    }
+  })
+
+  await t.step('a scoring failure still ships the raw archive', async () => {
+    const good = exportDocument
+    exportDocument = { ...good, game: null }
+    try {
+      const { status, body } = await post(exportBody, host)
+      eq(status, 200)
+      eq(body.results.scoreboard, null)
+      ok(String(body.results.scoreboard_error).length > 0)
+      eq(body.results.submissions.length, 1)
+    } finally {
+      exportDocument = good
     }
   })
 })
