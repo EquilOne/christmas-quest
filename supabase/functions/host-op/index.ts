@@ -1,7 +1,13 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
 import { bugReportAction, readHostBody, REPORT_BODY_LIMIT, HOST_BODY_LIMIT } from './bug-reports.ts'
 import { normalizePersonName, personNameKey } from '../_shared/person-name.ts'
-import { validateTeamIdentity } from '../_shared/team-identity.ts'
+import {
+  isTeamColor,
+  normalizeTeamName,
+  TEAM_COLORS,
+  TEAM_NAME_MAX,
+  validateTeamIdentity,
+} from '../_shared/team-identity.ts'
 
 // Service-role key lives ONLY here (function env), never in the static bundle.
 const HOST_CODE = Deno.env.get('HOST_CODE') ?? ''
@@ -55,10 +61,6 @@ function isInt(v: unknown, min = 0): v is number {
 
 const DIFFICULTIES = ['easy', 'medium', 'hard'] as const
 const TIEBREAKS = ['earliest', 'latest'] as const
-
-function isHexColor(v: unknown): v is string {
-  return typeof v === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(v)
-}
 
 function isNum(v: unknown, min: number, max: number): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max
@@ -493,13 +495,14 @@ Deno.serve(async (req) => {
       case 'rename-team': {
         const { teamId, name } = body as { teamId?: unknown; name?: unknown }
         if (!isUuid(teamId)) return fail('teamId must be a uuid')
-        if (!isStr(name, 1, 40)) return fail('name must be 1–40 characters')
+        const teamName = normalizeTeamName(name)
+        if (teamName === null) return fail(`name must be 1–${TEAM_NAME_MAX} characters`)
         const { error } = await admin
           .from('teams')
-          .update({ name: (name as string).trim() })
+          .update({ name: teamName })
           .eq('id', teamId)
         if (error) return fail(error.message, 400)
-        return json({ ok: true, action: 'rename-team', teamId, name: (name as string).trim() })
+        return json({ ok: true, action: 'rename-team', teamId, name: teamName })
       }
 
       case 'clock-start': {
@@ -728,9 +731,11 @@ Deno.serve(async (req) => {
           name?: unknown
           force?: unknown
         }
-        if (!isHexColor(color)) return fail('color must be a hex value like #e63946')
-        if (name != null && name !== '' && !isStr(name, 1, 40)) {
-          return fail('name must be 1–40 characters')
+        const hex = typeof color === 'string' ? color.toLowerCase() : color
+        if (!isTeamColor(hex)) return fail(`color must be one of: ${TEAM_COLORS.join(', ')}`)
+        const teamName = name == null || name === '' ? null : normalizeTeamName(name)
+        if (name != null && name !== '' && teamName === null) {
+          return fail(`name must be 1–${TEAM_NAME_MAX} characters`)
         }
         const guard = await teamChangeGuard(admin, force === true)
         if (guard) return guard
@@ -739,8 +744,8 @@ Deno.serve(async (req) => {
           .from('teams')
           .insert({
             join_code: joinCode,
-            color: (color as string).toLowerCase(),
-            name: typeof name === 'string' && name.trim() ? name.trim() : null,
+            color: hex,
+            name: teamName,
           })
           .select('id, join_code')
           .single()
@@ -758,12 +763,14 @@ Deno.serve(async (req) => {
         const p = patch as Record<string, unknown>
         const update: Record<string, unknown> = {}
         if ('color' in p) {
-          if (!isHexColor(p.color)) return fail('color must be a hex value like #e63946')
-          update.color = (p.color as string).toLowerCase()
+          const hex = typeof p.color === 'string' ? p.color.toLowerCase() : p.color
+          if (!isTeamColor(hex)) return fail(`color must be one of: ${TEAM_COLORS.join(', ')}`)
+          update.color = hex
         }
         if ('name' in p) {
-          if (p.name != null && !isStr(p.name, 1, 40)) return fail('name must be 1–40 characters')
-          update.name = typeof p.name === 'string' && p.name.trim() ? p.name.trim() : null
+          const teamName = normalizeTeamName(p.name)
+          if (teamName === null) return fail(`name must be 1–${TEAM_NAME_MAX} characters`)
+          update.name = teamName
         }
         if ('joinCode' in p) {
           if (typeof p.joinCode !== 'string' || !/^[A-Z]{4}$/.test(p.joinCode)) {

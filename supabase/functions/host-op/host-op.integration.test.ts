@@ -46,6 +46,9 @@ let draftError: { message: string; code: string; details?: string } | null = nul
 // Same pattern for the P-1523 identity and free-agent RPCs.
 let teamError: { message: string; code: string } | null = null
 
+// When set, teams PATCH answers with these rows (update-team's existence check).
+let teamPatchRows: unknown[] | null = null
+
 // The onboarding phase the mock's get_onboarding_state reports (drives the
 // team-mutation guard tests).
 let onboardingPhase = 'idle'
@@ -185,6 +188,10 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     return json([])
   }
   if (url.pathname === '/rest/v1/teams') {
+    if (req.method === 'PATCH' && teamPatchRows) {
+      record('teams.update', req.body ? await req.json() : null)
+      return json(teamPatchRows)
+    }
     if (req.method === 'PATCH' && draftError) return json(draftError, 400)
     const accept = req.headers.get('accept') ?? ''
     if (req.method === 'POST') {
@@ -690,7 +697,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     // Idle: create-team runs its pre-flight (get_onboarding_state) and inserts.
     captured.length = 0
     const happy = await post(
-      JSON.stringify({ action: 'create-team', color: '#123123' }),
+      JSON.stringify({ action: 'create-team', color: '#e63946' }),
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(happy.status, 200)
@@ -701,7 +708,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     onboardingPhase = 'offers'
     captured.length = 0
     const locked = await post(
-      JSON.stringify({ action: 'create-team', color: '#123123' }),
+      JSON.stringify({ action: 'create-team', color: '#e63946' }),
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(locked.status, 409)
@@ -717,7 +724,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     // force=true: the clear RPC runs with p_stop_clock (stops the clock and
     // clears reservations before the chain), then the mutation proceeds.
     const forced = await post(
-      JSON.stringify({ action: 'create-team', color: '#123123', force: true }),
+      JSON.stringify({ action: 'create-team', color: '#e63946', force: true }),
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(forced.status, 200)
@@ -729,7 +736,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     onboardingPhase = 'idle'
     onboardingClockRunning = true
     const liveLocked = await post(
-      JSON.stringify({ action: 'create-team', color: '#123123' }),
+      JSON.stringify({ action: 'create-team', color: '#e63946' }),
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(liveLocked.status, 409)
@@ -1011,6 +1018,50 @@ Deno.test('host-op team identity + free agents: captain or host paths, validatio
     } finally {
       teamError = null
     }
+  })
+
+  await t.step('update-team: palette colors normalize; non-palette colors and name null/blank/41 are 400', async () => {
+    teamPatchRows = [{ id: UUID }]
+    captured.length = 0
+    try {
+      const accepted = await post(
+        JSON.stringify({ action: 'update-team', teamId: UUID, patch: { color: '#E63946', name: '  Team Rudolph  ' } }),
+        host,
+      )
+      eq(accepted.status, 200)
+      deq(captured[0].body, { color: '#e63946', name: 'Team Rudolph' })
+      for (const patch of [{ color: '#123123' }, { color: '#000000' }, { name: null }, { name: '   ' }, { name: 'x'.repeat(41) }]) {
+        const refused = await post(JSON.stringify({ action: 'update-team', teamId: UUID, patch }), host)
+        eq(refused.status, 400)
+        ok(refused.body.error.includes('must be'))
+      }
+      eq(captured.length, 1)
+    } finally {
+      teamPatchRows = null
+    }
+  })
+
+  await t.step('rename-team: bounds count code points (40 emoji pass, 41 refused before the write)', async () => {
+    teamPatchRows = [{ id: UUID }]
+    captured.length = 0
+    try {
+      const forty = '😀'.repeat(40)
+      const accepted = await post(JSON.stringify({ action: 'rename-team', teamId: UUID, name: forty }), host)
+      eq(accepted.status, 200)
+      deq(captured[0].body, { name: forty })
+      eq((await post(JSON.stringify({ action: 'rename-team', teamId: UUID, name: '😀'.repeat(41) }), host)).status, 400)
+      eq((await post(JSON.stringify({ action: 'rename-team', teamId: UUID, name: 'x'.repeat(41) }), host)).status, 400)
+      eq(captured.length, 1)
+    } finally {
+      teamPatchRows = null
+    }
+  })
+
+  await t.step('create-team: palette color required; optional name bounded', async () => {
+    captured.length = 0
+    eq((await post(JSON.stringify({ action: 'create-team', color: '#123123' }), host)).status, 400)
+    eq((await post(JSON.stringify({ action: 'create-team', color: '#e63946', name: 'x'.repeat(41) }), host)).status, 400)
+    eq((await post(JSON.stringify({ action: 'create-team', color: '#E63946', name: ' Ok ' }), host)).status, 200)
   })
 })
 

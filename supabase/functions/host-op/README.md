@@ -171,6 +171,9 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   draft completes (`wrong_phase` otherwise). Seats an unassigned person that is
   not in the draft pool. Caps: 5 seats, or 4 when the team or the person is a
   `small_team`. Codes: `full`, `already_seated`, `in_draft_pool`.
+- `create-team`, `update-team`, and `rename-team` (host): colors must be one of the
+  8 identity palette colors and names 1–40 code points, the same rules as
+  `update-team-identity`. `update-team` can no longer clear a name.
   The same skip sweep scans at most two snake rounds. If no team has a
   legal pick after that, use `restart-captains`.
 - `draft-auto-pick { turnSeq }` (host): drafts the first legal player
