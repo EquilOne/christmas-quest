@@ -15,6 +15,7 @@ type Row<T extends keyof Database['public']['Tables']> = Database['public']['Tab
 export interface ResultsDocument {
   schema_version: string
   exported_at: string
+  fingerprint: string
   game: {
     game_start: string | null
     ended_at: string | null
@@ -34,6 +35,14 @@ export interface ResultsDocument {
   bonus_awards: (Row<'bonus_awards'> & { bonus_name: string | null; team_name: string | null })[]
   bonus_votes: Row<'bonus_votes'>[]
   vote_decisions: Row<'vote_decisions'>[]
+  narrator_posts: Row<'narrator_posts'>[]
+  draft_state: Row<'draft_state'>[]
+  draft_order: Row<'draft_order'>[]
+  draft_log: Row<'draft_log'>[]
+  draft_pool: Row<'draft_pool'>[]
+  captain_offers: Row<'captain_offers'>[]
+  trivia_questions: Row<'trivia_questions'>[]
+  trivia_attempts: Row<'trivia_attempts'>[]
 }
 
 export interface ScoreboardView {

@@ -557,7 +557,9 @@ Deno.serve(async (req) => {
         const force = (body as { force?: unknown }).force === true
         const { error } = await admin.rpc('host_clock_reset', { p_wipe: wipe, p_force: force })
         if (error) {
-          if (error.code === 'P17IX') return fail(error.message, 409)
+          if (error.code === 'P17IX') {
+            return json({ ok: false, error: error.message, code: 'results_not_exported' }, 409)
+          }
           if (/No game to reset/.test(error.message)) return fail(error.message, 409)
           return fail(error.message, 400)
         }
@@ -568,6 +570,21 @@ Deno.serve(async (req) => {
         const { data, error } = await admin.rpc('export_game_results')
         if (error) return fail(error.message, 400)
         return json({ ok: true, action: 'export-results', results: withScoreboard(data as ResultsDocument) })
+      }
+
+      case 'acknowledge-results-export': {
+        const { fingerprint } = body as { fingerprint?: unknown }
+        if (typeof fingerprint !== 'string' || !/^[0-9a-f]{32}$/.test(fingerprint)) {
+          return fail('fingerprint must be the md5 returned by export-results')
+        }
+        const { data, error } = await admin.rpc('acknowledge_game_results_export', { p_fingerprint: fingerprint })
+        if (error) {
+          if (error.code === 'P17XC') {
+            return json({ ok: false, error: error.message, code: 'results_changed' }, 409)
+          }
+          return fail(error.message, 400)
+        }
+        return json({ ok: true, action: 'acknowledge-results-export', ...(data as Record<string, unknown>) })
       }
 
       case 'set-limits': {
