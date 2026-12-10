@@ -61,7 +61,8 @@ REFUSED while the onboarding phase is `offers`/`draft` unless `force=true`),
 `rename-person`, `delete-person`, `set-small-team` (P-1520: flips one
 person's `people.small_team` flag — shapes the draft's 4-max/5-max sizing),
 `create-category`, `update-category`, `delete-category`, `create-task`,
-`update-task`, `delete-task`, `replace-tasks`, the P-1519 trivia actions
+`update-task`, `delete-task`, `replace-tasks`, the P-1527 scoring actions
+`scoring-start`, `set-scoring-settings`, `set-task-flags`, the P-1519 trivia actions
 `start-trivia`, `close-trivia`, `restart-captains`, `issue-captain-offers`
 (optional `teamCount`, advisory — the captainless teams in the DB are the
 truth), `expire-captain-offers`, `skip-current-offer` (`personId`, expires
@@ -264,6 +265,30 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   SQL function — **one transaction**; any failure rolls back the whole call.
   Frozen tasks (with submissions) must be included verbatim; changing or
   omitting one is a clean 409.
+
+### Scoring mechanic (P-1527)
+
+- `scoring-start { force?, softLimitMinutes?, hardLimitMinutes?, maxPenalty?,
+  startLat, startLng, startAccuracy? }` — the clock start **with the start
+  marker**: `startLat`/`startLng` are required (the host phone's position,
+  captured client-side before the call; a failed capture blocks the start in
+  the host UI, so the server never invents a marker). Optional limits and
+  `maxPenalty` apply in the same atomic update as the fresh `game_start`
+  (restart carries them). Valid ranges: lat ±90, lng ±180, accuracy 0–50000,
+  soft/hard integers with soft < hard ≤ 600, maxPenalty 0–1000. Stale clock
+  state returns 409. `clock-start` remains for callers without a marker.
+- `set-scoring-settings { softLimitMinutes, hardLimitMinutes, maxPenalty }` —
+  the same validation, allowed only while `game_start` is null (409 once the
+  game starts; the same `lock_time_limits_once_started` trigger covers
+  `max_penalty`).
+- `set-task-flags { taskId, isReturn?, firstTeam? }` — flips `tasks.is_return`
+  (the return-to-start task) and/or `tasks.first_team` (20% first-approved
+  award). Refused with 409 once the task has submissions, like any other
+  edit. `is_return` makes `link_uploaded_evidence` validate the submission
+  GPS against the start marker (150 m, `haversine_m`); a mismatch, missing
+  GPS, or missing marker lands the submission as `flagged` — never rejected
+  silently, so the host's flag review is the escape hatch. `first_team` is
+  scored live from the earliest APPROVED submission (never stored).
 
 ## Deploying secrets
 
