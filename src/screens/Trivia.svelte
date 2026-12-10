@@ -1,7 +1,13 @@
 <script lang="ts">
   import type { Supabase } from '../lib/supabase'
   import { HostOpError } from '../lib/host'
-  import { fetchTriviaQuestions, submitTriviaAnswers, type TriviaQuestion } from '../lib/trivia'
+  import {
+    fetchTriviaQuestions,
+    submitTriviaAnswers,
+    type OnboardingAttempt,
+    type TriviaQuestion,
+    type TriviaSubmission,
+  } from '../lib/trivia'
   import ElfDarkIcon from '../lib/icons/ElfDarkIcon.svelte'
   import ElfLightIcon from '../lib/icons/ElfLightIcon.svelte'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
@@ -10,12 +16,12 @@
   let {
     supabase,
     personId,
-    submitted = false,
+    attempt,
     onsubmitted,
   }: {
     supabase: Supabase
     personId: string
-    submitted?: boolean
+    attempt: OnboardingAttempt | null
     onsubmitted: () => void
   } = $props()
 
@@ -33,6 +39,7 @@
   // The exact payload the server has been sent. Once set, every edit path is
   // locked and a retry re-sends this same object.
   let sent = $state<Answers | null>(null)
+  let submission = $state<TriviaSubmission>()
   let submitError = $state<string | null>(null)
   let editingFromReview = false
   let announcement = $state('')
@@ -42,6 +49,9 @@
   const question = $derived(questions[step] ?? null)
   const total = $derived(questions.length)
   const answerCount = $derived(Object.keys(answers).length)
+  const submitted = $derived(attempt?.submittedAt != null)
+  const score = $derived(submission?.score ?? attempt?.score)
+  const scoreTotal = $derived(submission?.total ?? attempt?.total)
 
   $effect(() => {
     if (submitted) {
@@ -126,7 +136,7 @@
     submitError = null
     view = 'submitting'
     try {
-      await submitTriviaAnswers(supabase, personId, payload)
+      submission = await submitTriviaAnswers(supabase, personId, payload)
       view = 'waiting'
       onsubmitted()
     } catch (e) {
@@ -162,7 +172,10 @@
   {:else if view === 'waiting'}
     <div class="card center">
       <h1 tabindex="-1" bind:this={heading}><ApprovedIcon /> Answers in!</h1>
-      <p class="muted">Waiting for other players.</p>
+      {#if score != null && scoreTotal != null}
+        <p role="status">Score: {score}/{scoreTotal}</p>
+      {/if}
+      <p class="muted">Waiting for others.</p>
     </div>
   {:else if view === 'quiz' && question}
     <div class="card">

@@ -97,12 +97,12 @@ captain_offers → teams → people — resets and polls block, never deadlock.
 - `submit-trivia { personId, answers }` → one attempt per person per cycle;
   scoring happens INSIDE SQL against the private key
   (`trivia_answer_key`: RLS deny-all, no anon grant, not in the realtime
-  publication). The response is deliberately opaque —
-  `{status:'submitted', submittedAt}` (persisted timestamp, no score, no
-  per-answer feedback); identical resubmissions are recognized first and stay
-  idempotent even after the host closes, changed answers → 409. Scores and
-  ranks appear ONLY through `get_onboarding_state` once the phase leaves
-  `idle`. Options may be strings or numbers; values are compared by text.
+  publication). The response includes `{status:'submitted', submittedAt, score, total}`
+  with no per-answer feedback. Identical resubmissions return the same result
+  even after the host closes; changed answers → 409. `get_onboarding_state`
+  includes `score` and `total` only in the submitted attempt for the supplied
+  person ID, and omits `rank` while the phase is `idle`. Options may be strings
+  or numbers; values are compared by text.
 - `respond-captain-offer { personId, accept }` → transactional accept (seats
   the captain on the lowest-seated captainless team) or pass (next ranked
   candidate is offered immediately). Returns a STATUS object, never raises

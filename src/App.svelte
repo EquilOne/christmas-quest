@@ -995,7 +995,7 @@
       <Trivia
         supabase={supabase!}
         personId={session.personId}
-        submitted={onboarding.attempt?.submittedAt != null}
+        attempt={onboarding.attempt}
         onsubmitted={() => onTriviaSubmitted()}
       />
     {/key}

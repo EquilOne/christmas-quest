@@ -214,8 +214,9 @@ async function hostOp(body, fulfill) {
         return fulfill({ ok: false, error: message }, 409)
       }
       const submittedAt = new Date().toISOString()
-      ob = { ...ob, attempt: { startedAt: ob.attempt?.startedAt ?? submittedAt, submittedAt } }
-      return fulfill({ ok: true, action: body.action, personId: body.personId, status: 'submitted', submittedAt })
+      const result = { submittedAt, score: 6, total: QUESTIONS.length }
+      ob = { ...ob, attempt: { startedAt: ob.attempt?.startedAt ?? submittedAt, ...result } }
+      return fulfill({ ok: true, action: body.action, personId: body.personId, status: 'submitted', ...result })
     }
     case 'respond-captain-offer': {
       await pause(faults.respondDelayMs)
@@ -481,8 +482,13 @@ async function scenarioTrivia(env) {
     await page.getByRole('button', { name: 'Blue', exact: true }).click()
     await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
     check(`${tag}: an edit from review returns to review`, true)
+    check(`${tag}: no score before submit`, (await page.getByText(/^Score:/).count()) === 0)
+    const score = page.getByRole('status').filter({ hasText: /^Score: 6\/8$/ })
+    faults.state = Infinity
     await page.getByRole('button', { name: 'Send my answers' }).click()
     await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
+    await score.waitFor()
+    await page.getByText('Waiting for others.', { exact: true }).waitFor()
     await fits(page, `${tag}: waiting`)
     const subs = captured('submit-trivia')
     check(`${tag}: exactly one submit`, subs.length === 1)
@@ -490,8 +496,10 @@ async function scenarioTrivia(env) {
     check(`${tag}: payload keys are exactly the eight question ids`, sameIds(Object.keys(answers), QUESTION_IDS))
     check(`${tag}: the edited answer is in the payload`, answers[QUESTIONS[2].id] === 'Blue')
     check(`${tag}: the other answers match the picks`, QUESTIONS.every((q, i) => i === 2 || answers[q.id] === 'Red'))
+    faults.state = 0
     await page.reload()
     await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
+    await score.waitFor()
     check(`${tag}: resume lands on waiting without refetching`, captured('trivia-questions').length === 1)
   } finally {
     await context.close()

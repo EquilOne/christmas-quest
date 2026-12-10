@@ -3,9 +3,8 @@
 -- (p1517_assert / p1517_fails — they persist as real functions). Pins:
 -- the private answer key is anon-invisible AND not in the realtime
 -- publication, exactly-8-per-round, one attempt with idempotent-equal /
--- refused-different submissions, NO score feedback before close (submit is
--- opaque; the leaderboard appears only in get_onboarding_state after the
--- close), deterministic ranking including an exact tie, wall-clock offer
+-- refused-different submissions, person-scoped score after submission,
+-- rank only after close, deterministic ranking including an exact tie, wall-clock offer
 -- windows (never eaten by lock waits), lazy offer expiry advanced BY A READ,
 -- transactional accept/pass returning STATUS objects (no raises for
 -- onboarding state), idempotent starts, teams locked during offers/draft
@@ -230,7 +229,25 @@ select p1517_fails('P17TC', 'Fetch the questions before submitting',
   $f$select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000006'::uuid, '{}'::jsonb)$f$);
 
 -- Scoring: Ada 8, Ben 6, Cleo 6 (exact tie with Ben), Dov 1, Eve 0.
-select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid, pg_temp._answers_for(8));
+select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid, pg_temp._answers_for(8))
+  as ada_submit \gset
+select p1517_assert(:'ada_submit'::jsonb = (select jsonb_build_object(
+    'status', 'submitted', 'submittedAt', submitted_at, 'score', 8, 'total', 8)
+    from public.trivia_attempts where person_id = 'aaaaaaaa-0000-0000-0000-000000000001'),
+  'fresh submit returns only the timestamp, status and aggregate result');
+
+set role anon;
+select p1517_assert((public.get_onboarding_state(
+    'aaaaaaaa-0000-0000-0000-000000000002'::uuid) -> 'attempt') - 'startedAt'
+    = '{"submittedAt": null}'::jsonb,
+  'an unsubmitted attempt has no score, total or rank even after someone else submits');
+select p1517_assert(public.get_onboarding_state(null)
+    - array['cycle', 'phase', 'version', 'teamCount', 'currentPickIndex',
+      'serverTime', 'clockRunning', 'candidatesExhausted']
+    = '{"attempt": null, "offer": null}'::jsonb,
+  'an unscoped poll exposes no attempts, aggregate scores or leaderboard');
+reset role;
+
 select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000002'::uuid, pg_temp._answers_for(6));
 select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000003'::uuid, pg_temp._answers_for(6));
 select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000004'::uuid, pg_temp._answers_for(1));
@@ -241,21 +258,18 @@ select p1517_assert((select score from public.trivia_attempts
 select p1517_assert((select score from public.trivia_attempts
     where person_id = 'aaaaaaaa-0000-0000-0000-000000000005') = 0, 'Eve scored 0 (all wrong)');
 
--- The submit response is opaque: status + persisted submittedAt, NEVER a
--- score, and the polling read hides score/rank while the round is open.
-select p1517_assert((public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
-    pg_temp._answers_for(8)) ->> 'status') = 'submitted', 'identical resubmission is idempotent');
-select p1517_assert((public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
-    pg_temp._answers_for(8)) ->> 'submittedAt')::timestamptz = (select submitted_at
-    from public.trivia_attempts where person_id = 'aaaaaaaa-0000-0000-0000-000000000001'),
-  'retry returns the persisted submitted_at');
-select p1517_assert((public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
-    pg_temp._answers_for(8)) ->> 'score') is null, 'submit leaks no score');
-select p1517_assert(not exists (
-  select 1 from jsonb_object_keys(public.get_onboarding_state(
-    'aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'attempt') k
-  where k = 'score'),
-  'onboarding state hides the score while the round is open');
+select p1517_assert(public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
+    pg_temp._answers_for(8)) = :'ada_submit'::jsonb, 'identical resubmission returns the same result');
+
+set role anon;
+select p1517_assert((public.get_onboarding_state(
+    'aaaaaaaa-0000-0000-0000-000000000002'::uuid) -> 'attempt') - 'startedAt' - 'submittedAt'
+    = '{"score": 6, "total": 8}'::jsonb,
+  'a submitted poll returns only the scoped score and total, with no rank or answers');
+select p1517_assert((public.get_onboarding_state(
+    'aaaaaaaa-0000-0000-0000-000000000005'::uuid) -> 'attempt' -> 'score') = '0'::jsonb,
+  'a submitted poll includes a zero score');
+reset role;
 
 -- Changed answers are refused — one attempt per person.
 select p1517_fails('P17TC', 'one attempt per person',
@@ -285,24 +299,18 @@ select p1517_assert((select rank from public.trivia_attempts where score = 6
     order by person_id desc limit 1) = 3,
   'exact ties break by person_id (deterministic)');
 
--- The leaderboard is public exactly at the close: scores and ranks now flow
--- through the polling read.
 select p1517_assert((public.get_onboarding_state(
-    'aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'attempt' ->> 'score') = '8',
-  'onboarding state exposes the score after close');
-select p1517_assert((public.get_onboarding_state(
-    'aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'attempt' ->> 'rank') = '1',
-  'onboarding state exposes the rank after close');
+    'aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'attempt') - 'startedAt' - 'submittedAt'
+    = '{"score": 8, "total": 8, "rank": 1}'::jsonb,
+  'onboarding state adds the scoped rank after close');
 
 -- Identical retry AFTER close still returns the persisted submission (the
 -- idempotency check precedes any phase rejection); changed answers refuse.
-select p1517_assert((public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
-    pg_temp._answers_for(8)) ->> 'status') = 'submitted',
-  'identical retry after close is recognized first');
-select p1517_assert((public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
-    pg_temp._answers_for(8)) ->> 'submittedAt')::timestamptz = (select submitted_at
+select p1517_assert(public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
+    pg_temp._answers_for(8)) = (select jsonb_build_object(
+    'status', 'submitted', 'submittedAt', submitted_at, 'score', 8, 'total', 8)
     from public.trivia_attempts where person_id = 'aaaaaaaa-0000-0000-0000-000000000001'),
-  'post-close retry returns the persisted submitted_at');
+  'post-close retry returns the persisted submission and score');
 select p1517_fails('P17TC', 'one attempt per person',
   $f$select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid, pg_temp._answers_for(7))$f$);
 select p1517_fails('P17TC', 'Fetch the questions before submitting',
