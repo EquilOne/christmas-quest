@@ -1,9 +1,17 @@
 import { preciseTimestamp } from './game'
+import type { FirstTeamResult, SweepResult, TeamScore } from './scoring'
+
+export interface ResultsScoreboard {
+  teams: TeamScore[]
+  sweeps: SweepResult[]
+  firstTeams: FirstTeamResult[]
+}
 
 export interface ResultsExport {
   schema_version: string
   exported_at: string
-  scoreboard: unknown
+  fingerprint: string
+  scoreboard: ResultsScoreboard | null
   scoreboard_error?: string
   [section: string]: unknown
 }

@@ -1,7 +1,5 @@
-// Browser regression for the P-1526 results export: the Game clock section
-// downloads christmas-quest-<date>.json, and the P17IX reset guard offers the
-// export inside the reset dialog. Fixture build plus mocked Supabase REST and
-// host-op (no live backend).
+// Browser regression for the P-1526 results export and acknowledgement (fixture
+// build, mocked Supabase REST and host-op).
 //
 // Fixture build:
 //   VITE_SUPABASE_URL=http://127.0.0.1:46150 \
@@ -88,21 +86,28 @@ function check(name, value) {
 
 const HOST_CODE = 'fixture-host-code-123'
 const PERSON_ID = '99999999-4321-4321-4321-432143214321'
-const GUARD_MESSAGE = 'Results were not exported after the game ended — export first, or reset with force'
+const FP = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+const GUARD_MESSAGE = 'Results were not exported after the game ended — export first, or call reset with force'
 const minutesAgo = (m) => new Date(Date.now() - m * 60_000).toISOString()
 
 // Mutable mock state, reset before every scenario.
 let game = null
-let exported = false
+let acked = false
 let guardOn = false
 let exportFailures = 0
+let ackFailures = 0
+let ackChanged = false
+let scoreboardMissing = false
 let capturedOps = []
 
 function resetMockState() {
   game = null
-  exported = false
+  acked = false
   guardOn = false
   exportFailures = 0
+  ackFailures = 0
+  ackChanged = false
+  scoreboardMissing = false
   capturedOps = []
 }
 
@@ -110,6 +115,7 @@ function archive() {
   return {
     schema_version: '1',
     exported_at: new Date().toISOString(),
+    fingerprint: FP,
     game: {
       game_start: game?.game_start ?? null,
       ended_at: game?.ended_at ?? null,
@@ -118,7 +124,7 @@ function archive() {
     },
     teams: [], people: [], categories: [], tasks: [], bonuses: [], submissions: [],
     bonus_awards: [], bonus_votes: [], vote_decisions: [],
-    scoreboard: { teams: [], sweeps: [], firstTeams: [] },
+    scoreboard: scoreboardMissing ? null : { teams: [], sweeps: [], firstTeams: [] },
   }
 }
 
@@ -140,13 +146,27 @@ async function hostOp(body, fulfill) {
         exportFailures -= 1
         return fulfill({ ok: false, error: 'Network hiccup' }, 500)
       }
-      exported = true
       return fulfill({ ok: true, action: body.action, results: archive() })
+    case 'acknowledge-results-export': {
+      if (ackFailures > 0) {
+        ackFailures -= 1
+        return fulfill({ ok: false, error: 'Network hiccup' }, 500)
+      }
+      if (ackChanged) {
+        return fulfill({ ok: false, error: 'Results changed since the export — export again', code: 'results_changed' }, 409)
+      }
+      if (body.fingerprint !== FP) {
+        return fulfill({ ok: false, error: 'fingerprint must be the md5 returned by export-results' }, 400)
+      }
+      acked = true
+      return fulfill({ ok: true, action: body.action, exported_at: new Date().toISOString(), fingerprint: FP })
+    }
     case 'clock-reset': {
-      if (guardOn && game?.ended_at && !exported && body.force !== true) {
-        return fulfill({ ok: false, error: GUARD_MESSAGE, code: 'P17IX' }, 409)
+      if (guardOn && game?.ended_at && !acked && body.force !== true) {
+        return fulfill({ ok: false, error: GUARD_MESSAGE, code: 'results_not_exported' }, 409)
       }
       game = { ...game, game_start: null, ended_at: null, results_exported_at: null }
+      acked = false
       return fulfill({ ok: true, action: body.action, wiped: body.wipe === true, forced: body.force === true })
     }
     default:
@@ -232,6 +252,20 @@ async function saveDownload(download) {
   return doc
 }
 
+async function openGuardDialog(page) {
+  await page.getByRole('button', { name: /Reset for a new game/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Reset for a new game?' })
+  await dialog.waitFor()
+  await dialog.getByRole('button', { name: 'Reset game', exact: true }).click()
+  await dialog.getByText('Results were not exported after the game ended').waitFor()
+  return dialog
+}
+
+async function guardStands(dialog, tag) {
+  check(`${tag}: force is still offered`, await dialog.getByRole('button', { name: 'Reset anyway (force)' }).isVisible())
+  check(`${tag}: the plain reset is not offered`, (await dialog.getByRole('button', { name: 'Reset game', exact: true }).count()) === 0)
+}
+
 async function scenarioExportFromCard(browser, tag) {
   game = { id: 1, game_start: minutesAgo(30), ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
   const { context, page } = await openFixture(browser, 393)
@@ -240,10 +274,11 @@ async function scenarioExportFromCard(browser, tag) {
     const downloaded = page.waitForEvent('download')
     await page.getByRole('button', { name: 'Export results', exact: true }).click()
     const doc = await saveDownload(await downloaded)
-    check(`${tag}: the host-op export ran`, capturedOps.some((op) => op.kind === 'export-results'))
     check(`${tag}: the archive carries the clock`, doc.game.game_start === game.game_start)
     await page.getByText('Results saved to christmas-quest-').waitFor()
-    check(`${tag}: the export stamps the game`, exported)
+    const acks = capturedOps.filter((op) => op.kind === 'acknowledge-results-export')
+    check(`${tag}: the download is acknowledged with its fingerprint`, acks.length === 1 && acks[0].body.fingerprint === FP)
+    check(`${tag}: the acknowledgement stamps the game`, acked)
   } finally {
     await context.close()
   }
@@ -255,31 +290,70 @@ async function scenarioGuardExport(browser, tag) {
   const { context, page } = await openFixture(browser, 320)
   try {
     await joinAndOpenClock(page)
-    await page.getByRole('button', { name: /Reset for a new game/ }).click()
-    const dialog = page.getByRole('dialog', { name: 'Reset for a new game?' })
-    await dialog.waitFor()
-    await dialog.getByRole('button', { name: 'Reset game', exact: true }).click()
-    await dialog.getByText('Results were not exported after the game ended').waitFor()
-    check(`${tag}: the guard offers force`, await dialog.getByRole('button', { name: 'Reset anyway (force)' }).isVisible())
-    check(`${tag}: the guard offers export beside it`, await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible())
+    const dialog = await openGuardDialog(page)
+    check(`${tag}: the guard offers export beside force`, await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible())
+    await guardStands(dialog, `${tag} (guard open)`)
 
-    exportFailures = 1
+    await page.evaluate(() => {
+      const real = URL.createObjectURL.bind(URL)
+      URL.createObjectURL = () => {
+        URL.createObjectURL = real
+        throw new Error('Blob download blocked')
+      }
+    })
     await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await dialog.getByText('Blob download blocked').waitFor()
+    check(`${tag}: a failed download is never acknowledged`, !capturedOps.some((op) => op.kind === 'acknowledge-results-export') && !acked)
+    await guardStands(dialog, `${tag} (after blob failure)`)
+
+    ackFailures = 1
+    const firstDownload = page.waitForEvent('download')
+    await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await firstDownload
     await dialog.getByText('Network hiccup').waitFor()
-    check(`${tag}: a failed export stays in the dialog`, await dialog.getByRole('button', { name: 'Reset anyway (force)' }).isVisible())
+    check(`${tag}: a failed acknowledgement leaves the stamp unset`, !acked)
+    await guardStands(dialog, `${tag} (after ack failure)`)
+
+    ackChanged = true
+    await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await dialog.getByText('Results changed since the export').waitFor()
+    check(`${tag}: a changed archive refuses the acknowledgement`, !acked)
+    await guardStands(dialog, `${tag} (after changed ack)`)
+    ackChanged = false
 
     const downloaded = page.waitForEvent('download')
     await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
     await saveDownload(await downloaded)
-    await dialog.getByRole('button', { name: 'Reset game', exact: true }).waitFor()
-    check(`${tag}: the guard prompt clears after export`, !(await dialog.getByText('Results were not exported').isVisible()))
-    check(`${tag}: force is no longer offered`, !(await dialog.getByRole('button', { name: 'Reset anyway (force)' }).isVisible()))
+    await dialog.getByText('Results saved to christmas-quest-').waitFor()
+    check(`${tag}: the success notice is inside the dialog`, await dialog.getByText('A reset is allowed now').isVisible())
+    check(`${tag}: the guard prompt clears after acknowledgement`, !(await dialog.getByText('Results were not exported').isVisible()))
+    check(`${tag}: force is no longer offered after acknowledgement`, (await dialog.getByRole('button', { name: 'Reset anyway (force)' }).count()) === 0)
+    check(`${tag}: the plain reset is offered after acknowledgement`, await dialog.getByRole('button', { name: 'Reset game', exact: true }).isVisible())
 
     await dialog.getByRole('button', { name: 'Reset game', exact: true }).click()
     await dialog.waitFor({ state: 'hidden' })
     const resets = capturedOps.filter((op) => op.kind === 'clock-reset')
-    check(`${tag}: the reset ran unforced after export`, resets.length === 2 && resets.every((op) => op.body.force === false))
+    check(`${tag}: the reset ran unforced after acknowledgement`, resets.length === 2 && resets.every((op) => op.body.force === false))
     await page.getByText('New game ready — clock cleared').waitFor()
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioStandingsWarning(browser, tag) {
+  game = { id: 1, game_start: minutesAgo(120), ended_at: minutesAgo(30), soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
+  guardOn = true
+  scoreboardMissing = true
+  const { context, page } = await openFixture(browser, 360)
+  try {
+    await joinAndOpenClock(page)
+    const dialog = await openGuardDialog(page)
+    const downloaded = page.waitForEvent('download')
+    await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await saveDownload(await downloaded)
+    await dialog.getByText('the standings could not be computed').waitFor()
+    check(`${tag}: the standings warning is visible inside the dialog`, await dialog.getByText('Results saved to christmas-quest-').isVisible())
+    check(`${tag}: the acknowledged archive still allows the reset`, acked)
   } finally {
     await context.close()
   }
@@ -288,6 +362,7 @@ async function scenarioGuardExport(browser, tag) {
 const SCENARIOS = [
   ['export-from-card', scenarioExportFromCard],
   ['guard-export', scenarioGuardExport],
+  ['standings-warning', scenarioStandingsWarning],
 ]
 
 let failed = 0

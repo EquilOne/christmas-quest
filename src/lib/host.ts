@@ -226,6 +226,10 @@ export async function exportResults(supabase: Supabase): Promise<ResultsExport> 
   return res.results
 }
 
+export async function acknowledgeResultsExport(supabase: Supabase, fingerprint: string): Promise<void> {
+  await invoke(supabase, 'acknowledge-results-export', { fingerprint })
+}
+
 export interface GameLimits {
   soft: number
   hard: number

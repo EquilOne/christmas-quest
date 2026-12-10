@@ -1,7 +1,15 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
-  import { startGameClock, stopGameClock, setLimits, resetGame, exportResults, HostOpError } from '../../lib/host'
+  import {
+    startGameClock,
+    stopGameClock,
+    setLimits,
+    resetGame,
+    exportResults,
+    acknowledgeResultsExport,
+    HostOpError,
+  } from '../../lib/host'
   import { DEFAULT_LIMITS } from '../../lib/game'
   import { downloadResults } from '../../lib/results'
   import ClockDarkIcon from '../../lib/icons/ClockDarkIcon.svelte'
@@ -211,12 +219,16 @@
   let resetDialog = $state<HTMLDialogElement | null>(null)
   let resetWipe = $state(false)
   let resetGuarded = $state(false)
-  let exportError = $state<string | null>(null)
+  let resetGuardMessage = $state<string | null>(null)
+  let dialogExportError = $state<string | null>(null)
+  let dialogExportNotice = $state<string | null>(null)
 
   function openReset() {
     resetWipe = false
     resetGuarded = false
-    exportError = null
+    resetGuardMessage = null
+    dialogExportError = null
+    dialogExportNotice = null
     resetDialog?.showModal()
   }
 
@@ -225,29 +237,34 @@
     // the next open starts clean.
     resetWipe = false
     resetGuarded = false
-    exportError = null
+    resetGuardMessage = null
+    dialogExportError = null
+    dialogExportNotice = null
   }
 
-  async function exportAndDownload(): Promise<void> {
+  async function exportAndDownload(): Promise<string> {
     const doc = await exportResults(supabase)
     const name = downloadResults(doc)
+    await acknowledgeResultsExport(supabase, doc.fingerprint)
     resetGuarded = false
-    done(
-      doc.scoreboard
-        ? `Results saved to ${name}.`
-        : `Results saved to ${name}, but the standings could not be computed.`,
-    )
+    resetGuardMessage = null
+    return doc.scoreboard
+      ? `Results saved to ${name}. A reset is allowed now.`
+      : `Results saved to ${name}, but the standings could not be computed.`
   }
 
-  const doExport = wrapOp(exportAndDownload)
+  const doExport = wrapOp(async () => {
+    done(await exportAndDownload())
+  })
 
   function exportFromDialog() {
-    exportError = null
+    dialogExportError = null
+    dialogExportNotice = null
     void wrap(async () => {
       try {
-        await exportAndDownload()
+        dialogExportNotice = await exportAndDownload()
       } catch (e) {
-        exportError = e instanceof HostOpError || e instanceof Error ? e.message : 'Export failed.'
+        dialogExportError = e instanceof Error ? e.message : 'Export failed.'
       }
     })()
   }
@@ -258,12 +275,10 @@
       try {
         await resetGame(supabase, wipe, force)
       } catch (e) {
-        // P-1526 export guard: the game ended and its results were never
-        // exported. The dialog STAYS OPEN — the warning renders inline and
-        // the host retries with force from here (a closed dialog would hide
-        // both forever).
-        if (e instanceof HostOpError && e.status === 409 && /export/i.test(e.message)) {
+        // P-1526 guard: results_not_exported keeps the dialog open for export or force.
+        if (e instanceof HostOpError && e.status === 409 && e.code === 'results_not_exported') {
           resetGuarded = true
+          resetGuardMessage = e.message
           return
         }
         throw e
@@ -387,12 +402,10 @@
     </span>
   </label>
   {#if resetGuarded}
-    <p class="error-box">
-      Results were not exported after the game ended — export first, or reset anyway and discard
-      the unexported results.
-    </p>
+    <p class="error-box">{resetGuardMessage ?? 'Results were not exported after the game ended.'}</p>
   {/if}
-  {#if exportError}<p class="error-box">{exportError}</p>{/if}
+  {#if dialogExportNotice}<p class="notice" role="status">{dialogExportNotice}</p>{/if}
+  {#if dialogExportError}<p class="error-box">{dialogExportError}</p>{/if}
   <div class="dialog-actions">
     <!-- svelte-ignore a11y_autofocus -->
     <button class="btn btn-sm btn-secondary" type="button" autofocus onclick={() => resetDialog?.close()}>
