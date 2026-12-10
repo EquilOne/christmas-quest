@@ -174,7 +174,6 @@
       {#if copyState === 'fail'}
         <p class="muted tiny" role="status">Copy failed — long-press the link above to copy it.</p>
       {/if}
-      <p class="muted tiny">Others scan the code or type this address into their browser.</p>
     </section>
 
     <div class="join">
@@ -283,16 +282,17 @@
     height: auto;
   }
 
+  /* #12: the address reads first, the copy button sits beneath it. */
   .link-row {
     display: flex;
+    flex-direction: column;
     align-items: center;
-    justify-content: center;
     gap: 0.5rem;
-    flex-wrap: wrap;
   }
 
   .link {
     font-size: 0.8rem;
+    max-inline-size: 100%;
     word-break: break-all;
     overflow-wrap: anywhere;
   }
