@@ -32,15 +32,22 @@
 --
 -- LOCK ORDER (every writer, no exceptions): game_state → draft_state →
 -- trivia_attempts → captain_offers → teams → people. Resets take game_state
--- first (or truncate draft_state first when they don't need it); onboarding
--- functions follow the chain above — reset-vs-poll contention BLOCKS, it
--- never deadlocks (regression-tested in tests/trivia.sql).
+-- first; onboarding functions follow the chain above — reset-vs-poll
+-- contention BLOCKS, it never deadlocks (regression-tested in
+-- tests/trivia.sql and a 50-iteration live loop in tests/run-sql.sh).
+--
+-- LIVE-GAME GATE: the destructive onboarding clears (reset_trivia,
+-- restart_captains, clear_onboarding_for_team_change, team inserts/deletes)
+-- REFUSE while the clock is running (game_start not null and ended_at
+-- null). The force path stops the clock and clears pending evidence
+-- reservations BEFORE clearing the chain — all in one transaction.
 --
 -- Team changes (insert/delete) are REFUSED while the phase is 'offers' or
--- 'draft' (guard_teams_onboarding). The sanctioned ways out: host action
--- `restart-captains` (clear the chain, reopen trivia) or a team-mutating
--- host action with force=true, which runs clear_onboarding_for_team_change
--- first — the same clear reset_trivia performs, keeping questions.
+-- 'draft' or a live game is running (guard_teams_onboarding). The sanctioned
+-- ways out: host action `restart-captains` (clear the chain, reopen trivia)
+-- or a team-mutating host action with force=true, which runs
+-- clear_onboarding_for_team_change(p_stop_clock => true) first — clock
+-- stopped, intents cleared, chain cleared, questions kept.
 
 -- ---------------------------------------------------------------------------
 -- (a) Tables.
@@ -139,6 +146,25 @@ create table public.draft_log (
 );
 
 -- ---------------------------------------------------------------------------
+-- (a2) Option comparison: options may be strings or numbers, and JS numbers
+--      lose trailing zeros (1.0 arrives as 1) while raw SQL/JSON keeps them.
+--      All option comparisons (membership, scoring, duplicate detection) go
+--      through this normalization: case/whitespace-insensitive text, with
+--      numeric equality so 1 and 1.0 are the same option.
+-- ---------------------------------------------------------------------------
+create function public.norm_option_match(a text, b text)
+returns boolean
+language sql
+immutable
+as $$
+  select coalesce(
+    btrim(lower(a)) = btrim(lower(b))
+    or (a ~ '^[-+]?[0-9]+(\.[0-9]+)?$' and b ~ '^[-+]?[0-9]+(\.[0-9]+)?$'
+        and a::numeric = b::numeric),
+    false);
+$$;
+
+-- ---------------------------------------------------------------------------
 -- (b) Guards: question shape (row) and exactly-8-active-per-cycle
 --     (statement, insert/update + delete sides).
 -- ---------------------------------------------------------------------------
@@ -172,7 +198,8 @@ begin
     if char_length(opt_text) not between 1 and 120 then
       raise exception 'Each option must be 1–120 characters';
     end if;
-    if opt_text = any(seen) then
+    if opt_text = any(seen)
+      or exists (select 1 from unnest(seen) as s(s) where public.norm_option_match(s.s, opt_text)) then
       raise exception 'Options must not repeat';
     end if;
     seen := seen || opt_text;
@@ -337,6 +364,13 @@ begin
   select count(*) into pending from public.captain_offers
     where cycle = ds.cycle and status = 'pending';
   select count(*) into empty_teams from public.teams where captain_person_id is null;
+  -- Keep the team_count column a snapshot for the record: the authority is
+  -- the live teams table, refreshed whenever the chain actually advanced.
+  if offered > 0 or expired > 0 then
+    update public.draft_state
+      set team_count = (select count(*) from public.teams)
+      where cycle = ds.cycle;
+  end if;
   return jsonb_build_object('expired', expired, 'offered', offered, 'pending', pending,
     'captainless', empty_teams, 'phase', ds.phase,
     'candidatesExhausted', pending < empty_teams);
@@ -652,7 +686,7 @@ begin
       select 1 from public.trivia_questions q
       where q.id::text = k and q.cycle = ds.cycle and q.active
         and exists (select 1 from jsonb_array_elements(q.options) as t(o)
-                    where (o #>> '{}') = (v #>> '{}'))) then
+                    where public.norm_option_match(o #>> '{}', v #>> '{}'))) then
       raise exception 'Answer for % is not one of the options', k;
     end if;
   end loop;
@@ -662,7 +696,7 @@ begin
     join public.trivia_questions q
       on q.cycle = ds.cycle and q.active and q.id::text = e.key
     join public.trivia_answer_key ak on ak.question_id = q.id
-    where (e.value #>> '{}') = ak.correct_option;
+    where public.norm_option_match(ak.correct_option, e.value #>> '{}');
   -- Wall clock, never negative: a lock wait can make transaction-start
   -- now() precede started_at; clamp to zero and measure with
   -- clock_timestamp().
@@ -691,14 +725,20 @@ as $$
 declare
   ds public.draft_state;
   ranked int;
+  summary jsonb;
 begin
   select * into ds from public.draft_state order by cycle desc limit 1 for update;
   if not found then
     raise exception 'No trivia round is running' using errcode = 'P17TC';
   end if;
+  -- Re-closing an already-closed round still ADVANCES the chain first (an
+  -- overdue pending offer expires and the next candidate rolls out — the
+  -- advance is committed), then returns a conflict status instead of
+  -- raising, so the expiry never rolls back.
   if ds.phase is distinct from 'idle' then
-    raise exception 'Trivia is not open for scoring (phase: %)', ds.phase
-      using errcode = 'P17TC';
+    summary := public.advance_offers();
+    return jsonb_build_object('status', 'already_closed', 'phase', ds.phase)
+      || coalesce(summary, '{}'::jsonb);
   end if;
   with ranked as (
     select id, row_number() over (
@@ -708,7 +748,11 @@ begin
   )
   update public.trivia_attempts a set rank = r.rn from ranked r where r.id = a.id;
   get diagnostics ranked = row_count;
-  update public.draft_state set phase = 'offers' where cycle = ds.cycle;
+  -- team_count is a snapshot for the record; the live teams table stays the
+  -- authority (a team changed during idle must not stale the draft).
+  update public.draft_state
+    set phase = 'offers', team_count = (select count(*) from public.teams)
+    where cycle = ds.cycle;
   perform public.advance_offers();
   select * into ds from public.draft_state where cycle = ds.cycle;
   return jsonb_build_object('cycle', ds.cycle, 'ranked', ranked, 'phase', ds.phase);
@@ -733,12 +777,19 @@ declare
   o public.captain_offers;
   pending int;
   empty_teams int;
+  total_teams int;
   eligible int;
+  clock_running boolean;
 begin
+  -- Lock order: game_state FIRST (a share lock serializes against resets —
+  -- the reset-vs-poll pair can only block, never deadlock).
+  select (game_start is not null and ended_at is null) into clock_running
+    from public.game_state where id = 1 for share;
   perform public.advance_offers();
   select * into ds from public.draft_state order by cycle desc limit 1;
   if not found then
-    return jsonb_build_object('cycle', null, 'phase', 'none', 'serverTime', clock_timestamp());
+    return jsonb_build_object('cycle', null, 'phase', 'none', 'serverTime', clock_timestamp(),
+      'clockRunning', clock_running);
   end if;
   if p_person is not null then
     select * into a from public.trivia_attempts
@@ -750,6 +801,9 @@ begin
   select count(*) into pending from public.captain_offers
     where cycle = ds.cycle and status = 'pending';
   select count(*) into empty_teams from public.teams where captain_person_id is null;
+  -- The stored team_count is a snapshot for the record; display the LIVE
+  -- count so a team changed during idle can never stale the UI.
+  select count(*) into total_teams from public.teams;
   select count(*) into eligible
     from public.trivia_attempts a2
     where a2.cycle = ds.cycle and a2.rank is not null
@@ -761,9 +815,10 @@ begin
     'cycle', ds.cycle,
     'phase', ds.phase,
     'version', ds.version,
-    'teamCount', ds.team_count,
+    'teamCount', total_teams,
     'currentPickIndex', ds.current_pick_index,
     'serverTime', clock_timestamp(),
+    'clockRunning', clock_running,
     -- Scores and ranks exist for the client only AFTER the round closes: a
     -- submission must never leak correctness through the polling read.
     'attempt', case when a.id is null then null
@@ -836,14 +891,16 @@ begin
       if char_length(opt_text) not between 1 and 120 then
         raise exception 'Each option must be 1–120 characters';
       end if;
-      if opt_text = any(seen) then
+      if opt_text = any(seen)
+        or exists (select 1 from unnest(seen) as s(s)
+                   where public.norm_option_match(s.s, opt_text)) then
         raise exception 'Options must not repeat';
       end if;
       seen := seen || opt_text;
     end loop;
     if jsonb_typeof(answer) not in ('string', 'number') or not exists (
       select 1 from jsonb_array_elements(opts) as t(o)
-      where (o #>> '{}') = (answer #>> '{}')) then
+      where public.norm_option_match(o #>> '{}', answer #>> '{}')) then
       raise exception 'Answer must be one of the options (question %)', n;
     end if;
   end loop;
@@ -873,27 +930,47 @@ $$;
 --      (candidates exhausted — fewer ranked players than teams) or the host
 --      needs to reshape teams mid-offers. One clear primitive backs both:
 --      captains and seats go back to the pool, offers/draft/attempts are
---      wiped, questions are KEPT (no re-seed needed). Lock order: teams →
---      people updates happen after the draft_state truncate, matching the
---      global order.
+--      wiped, questions are KEPT (no re-seed needed).
+--
+--      LIVE-GAME GATE (C1): unseating everyone while the clock runs would
+--      strand a live game (evidence goes ok → no_team). The clear REFUSES
+--      while game_start is set and ended_at is null; with p_stop_clock the
+--      caller explicitly stops the clock and clears pending evidence
+--      reservations FIRST — one transaction, game_state locked FIRST per
+--      the lock order, then the chain truncate, then teams, then people.
 -- ---------------------------------------------------------------------------
-create function public.clear_onboarding_chain()
+create function public.clear_onboarding_chain(p_stop_clock boolean default false)
 returns void
 language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  gs public.game_state;
 begin
-  update public.teams set captain_person_id = null;
-  update public.people set team_id = null;
+  -- Lock order: game_state FIRST, so a concurrent poll holding draft_state
+  -- can only block this transaction, never deadlock with it.
+  select * into gs from public.game_state where id = 1 for update;
+  if gs.game_start is not null and gs.ended_at is null then
+    if not p_stop_clock then
+      raise exception 'A live game is running — stop the clock before resetting onboarding'
+        using errcode = 'P17TC';
+    end if;
+    update public.game_state set game_start = null, ended_at = null where id = 1;
+    delete from public.evidence_intents;
+  end if;
   truncate public.trivia_attempts, public.captain_offers, public.draft_log,
     public.draft_order, public.draft_state;
+  update public.teams set captain_person_id = null;
+  update public.people set team_id = null;
 end;
 $$;
 
 -- Host action `restart-captains`: explicit recovery for candidatesExhausted
 -- (and any post-close state). Everyone replays the trivia round over the
--- kept questions; ranks and offers are recomputed from scratch.
+-- kept questions; ranks and offers are recomputed from scratch. Concurrent
+-- restarts converge on one new round (conflict-safe insert) instead of a
+-- raw unique violation.
 create function public.restart_captains()
 returns jsonb
 language plpgsql
@@ -903,7 +980,11 @@ as $$
 declare
   existing text;
   team_count int;
+  v_cycle int;
+  ds public.draft_state;
 begin
+  -- Phase/eligibility pre-checks take NO draft_state lock: the clear below
+  -- locks game_state first, per the global order.
   select phase into existing from public.draft_state order by cycle desc limit 1;
   if existing is null then
     raise exception 'No trivia round to restart' using errcode = 'P17TC';
@@ -920,42 +1001,77 @@ begin
   end if;
   perform public.clear_onboarding_chain();
   insert into public.draft_state (cycle, phase, team_count, current_pick_index)
-    values (1, 'idle', team_count, 0);
+    values (1, 'idle', team_count, 0)
+    on conflict (cycle) do nothing
+    returning cycle into v_cycle;
+  if v_cycle is null then
+    select * into ds from public.draft_state order by cycle desc limit 1;
+    return jsonb_build_object('status', 'restarted', 'cycle', ds.cycle,
+      'phase', ds.phase, 'teamCount', ds.team_count);
+  end if;
   return jsonb_build_object('status', 'restarted', 'cycle', 1, 'phase', 'idle',
     'teamCount', team_count);
 end;
 $$;
 
 -- The force path for host team changes: when the phase is 'offers'/'draft'
--- the teams guard refuses inserts/deletes; the host-op actions with
--- force=true call this FIRST (no-op while trivia is still open in 'idle'),
--- then perform their team mutation, and reopen the round via start-trivia.
-create function public.clear_onboarding_for_team_change()
+-- or the clock is running, the teams guard refuses inserts/deletes; the
+-- host-op actions with force=true call this with p_stop_clock=true FIRST
+-- (clock stopped + evidence reservations cleared + chain cleared, one
+-- transaction), then perform their team mutation, and reopen the round via
+-- start-trivia.
+create function public.clear_onboarding_for_team_change(p_stop_clock boolean default false)
 returns jsonb
 language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  gs public.game_state;
 begin
-  if not exists (
-    select 1 from public.draft_state where phase in ('offers', 'draft')) then
-    return jsonb_build_object('cleared', false);
+  select * into gs from public.game_state where id = 1 for update;
+  if gs.game_start is not null and gs.ended_at is null then
+    if not p_stop_clock then
+      raise exception 'A live game is running — stop the clock before changing teams'
+        using errcode = 'P17TC';
+    end if;
+    update public.game_state set game_start = null, ended_at = null where id = 1;
+    delete from public.evidence_intents;
+    perform public.clear_onboarding_chain(true);
+    return jsonb_build_object('cleared', true, 'clockStopped', true);
   end if;
-  perform public.clear_onboarding_chain();
-  return jsonb_build_object('cleared', true);
+  if exists (
+    select 1 from public.draft_state where phase in ('offers', 'draft')) then
+    perform public.clear_onboarding_chain();
+    return jsonb_build_object('cleared', true);
+  end if;
+  return jsonb_build_object('cleared', false);
 end;
 $$;
 
 -- Team inserts/deletes are refused while captain offers or the draft are
--- running: the captainless-team count drives the offer chain, and a team
--- change mid-offers stalls it. The sanctioned paths clear the chain first
--- (restart_captains / clear_onboarding_for_team_change).
+-- running (the captainless-team count drives the offer chain) AND while a
+-- live game is running (unseating players mid-game strands scoring). The
+-- sanctioned paths clear the chain first: restart_captains, or the host
+-- force path (clear_onboarding_for_team_change with p_stop_clock).
 create function public.guard_teams_onboarding()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
 begin
+  -- Transaction-local marker (same trust philosophy as app.person_rename):
+  -- reset_game is the sanctioned full reseed and sets it for its own
+  -- transaction; the invariant still holds for every ordinary path.
+  if coalesce(current_setting('app.force_team_change', true), '') = 'true' then
+    return null;
+  end if;
+  if exists (
+    select 1 from public.game_state
+    where id = 1 and game_start is not null and ended_at is null) then
+    raise exception 'Teams are locked while a live game is running — stop the clock or pass force'
+      using errcode = 'P17TC';
+  end if;
   if exists (select 1 from public.draft_state where phase in ('offers', 'draft')) then
     raise exception 'Teams are locked while captain offers or the draft are running — use restart-captains or force'
       using errcode = 'P17TC';
@@ -1003,6 +1119,11 @@ begin
     raise exception 'Results were not exported after the game ended — export first, or call reset with force'
       using errcode = 'P17IX';
   end if;
+
+  -- The full reseed is the sanctioned way to change teams during a live
+  -- game: marker-scoped like app.person_rename, transaction-local, so the
+  -- P-1519 teams guard steps aside for exactly this transaction.
+  perform set_config('app.force_team_change', 'true', true);
 
   -- FK-safe wipe (same shape as section (a)): an explicit null of the
   -- captains clears the only people back-reference, and the ordered DELETEs
@@ -1145,9 +1266,10 @@ revoke all on function
   public.expire_captain_offers(),
   public.reset_trivia(jsonb),
   public.restart_captains(),
-  public.clear_onboarding_for_team_change(),
+  public.clear_onboarding_for_team_change(boolean),
   public.advance_offers(),
-  public.clear_onboarding_chain()
+  public.clear_onboarding_chain(boolean),
+  public.norm_option_match(text, text)
   from public, anon, authenticated;
 grant execute on function
   public.start_trivia(),
@@ -1160,7 +1282,7 @@ grant execute on function
   public.expire_captain_offers(),
   public.reset_trivia(jsonb),
   public.restart_captains(),
-  public.clear_onboarding_for_team_change()
+  public.clear_onboarding_for_team_change(boolean)
   to service_role;
 -- The one anon surface: a public read that also advances the lazy chain.
 grant execute on function public.get_onboarding_state(uuid) to anon;

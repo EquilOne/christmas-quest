@@ -107,10 +107,14 @@ captain_offers → teams → people — resets and polls block, never deadlock.
   are cleared (questions kept) and trivia reopens in `idle` — everyone
   replays the round.
 - Team create/delete/count changes are refused by an SQL guard while the
-  phase is `offers`/`draft`; `force=true` on those actions runs
-  `clear_onboarding_for_team_change` first (the same clear as
-  `reset_trivia`, minus the question replacement), then the mutation
-  proceeds — the host reopens the round with `start-trivia`.
+  phase is `offers`/`draft` OR a live game is running; `force=true` on those
+  actions runs `clear_onboarding_for_team_change(p_stop_clock := true)` first
+  (clock stopped, pending evidence reservations cleared, chain cleared —
+  one transaction, questions kept), then the mutation proceeds — the host
+  reopens the round with `start-trivia`. A missing team 404s BEFORE any
+  destructive clear. `reset_game` is the sanctioned full reseed and sets a
+  transaction-local marker so the guard steps aside for exactly its own
+  transaction.
 - Seeding: `scripts/seed-trivia.mjs` posts `config/trivia.json` to
   `rpc/reset_trivia` — answers travel in the checked-in file (accepted
   spoiler risk for a family party) but never leave SQL at runtime.

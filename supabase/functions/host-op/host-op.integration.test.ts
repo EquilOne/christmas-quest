@@ -44,6 +44,9 @@ let triviaError: { message: string; code: string } | null = null
 // team-mutation guard tests).
 let onboardingPhase = 'idle'
 
+// Whether the mock reports a live game clock (locks team mutations).
+let onboardingClockRunning = false
+
 function json(v: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } })
 }
@@ -86,11 +89,12 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('get_onboarding_state', null)
     return json({
       cycle: 1, phase: onboardingPhase, version: 1, teamCount: 4, currentPickIndex: 0,
-      serverTime: '2026-12-24T12:00:00Z', attempt: null, offer: null, candidatesExhausted: false,
+      serverTime: '2026-12-24T12:00:00Z', clockRunning: onboardingClockRunning,
+      attempt: null, offer: null, candidatesExhausted: false,
     })
   }
   if (url.pathname === '/rest/v1/rpc/clear_onboarding_for_team_change') {
-    record('clear_onboarding_for_team_change', null)
+    record('clear_onboarding_for_team_change', req.body ? await req.json() : null)
     return json({ cleared: true })
   }
   if (url.pathname === '/rest/v1/rpc/restart_captains') {
@@ -107,11 +111,6 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('respond_captain_offer', req.body ? await req.json() : null)
     if (triviaError) return json(triviaError, 400)
     return json({ status: 'accepted', teamId: UUID, phase: 'draft', version: 3 })
-  }
-  if (url.pathname === '/rest/v1/rpc/start_trivia') {
-    record('start_trivia', null)
-    if (triviaError) return json(triviaError, 400)
-    return json({ cycle: 1, phase: 'idle', teamCount: 4 })
   }
   if (url.pathname === '/rest/v1/rpc/close_trivia') {
     record('close_trivia', null)
@@ -533,27 +532,44 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     eq(locked.status, 409)
     ok(String(locked.body.error).includes('Teams are locked'))
     ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
-
-    // force=true: the clear RPC runs first, then the mutation proceeds.
-    const forced = await post(
-      JSON.stringify({ action: 'create-team', color: '#123123', force: true }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
-    )
-    eq(forced.status, 200)
-    ok(captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
-
-    // The same guard covers delete-team and set-team-count.
-    const lockedDelete = await post(
-      JSON.stringify({ action: 'delete-team', teamId: UUID }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
-    )
-    eq(lockedDelete.status, 409)
     const lockedCount = await post(
       JSON.stringify({ action: 'set-team-count', count: 3 }),
       { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
     eq(lockedCount.status, 409)
+
+    // force=true: the clear RPC runs with p_stop_clock (stops the clock and
+    // clears reservations before the chain), then the mutation proceeds.
+    const forced = await post(
+      JSON.stringify({ action: 'create-team', color: '#123123', force: true }),
+      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
+    )
+    eq(forced.status, 200)
+    const clearCall = captured.find((c) => c.kind === 'clear_onboarding_for_team_change')
+    ok(clearCall)
+    deq(clearCall.body, { p_stop_clock: true })
+
+    // A live game clock locks team mutations exactly like the offers phase.
     onboardingPhase = 'idle'
+    onboardingClockRunning = true
+    const liveLocked = await post(
+      JSON.stringify({ action: 'create-team', color: '#123123' }),
+      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
+    )
+    eq(liveLocked.status, 409)
+    ok(String(liveLocked.body.error).includes('live game'))
+
+    // C2: a missing team must 404 BEFORE any destructive clear — even forced.
+    captured.length = 0
+    const missingForced = await post(
+      JSON.stringify({ action: 'delete-team', teamId: '99999999-9999-9999-9999-999999999999', force: true }),
+      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
+    )
+    eq(missingForced.status, 404)
+    eq(missingForced.body.error, 'Team not found')
+    ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+
+    onboardingClockRunning = false
   })
 })
 

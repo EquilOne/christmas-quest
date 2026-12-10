@@ -168,6 +168,11 @@ select p1517_fails('P17IM', 'locked once the game starts',
 reset role;
 commit;
 
+-- The live clock above was only for the rename lock — clear it so the later
+-- sections can mutate teams (the P-1519 teams guard refuses during a live
+-- game).
+update public.game_state set game_start = null, ended_at = null where id = 1;
+
 -- ---------------------------------------------------------------------------
 -- join_person: resume-or-create on the identity key; rate limited 30/min.
 -- Folded keys converge even across case/accents/sigma shape.
@@ -235,6 +240,10 @@ insert into public.people (id, name, name_key, team_id) values
 insert into public.tasks (id, title, category, difficulty, points) values
   ('33333333-1111-1111-1111-111111111111', 'Vote task', 'fetch', 'easy', 10),
   ('33333333-2222-2222-2222-222222222222', 'Other task', 'fetch', 'easy', 10);
+-- Team fixtures are created with the clock STOPPED (the P-1519 teams guard
+-- refuses team mutations during a live game); the clock starts again before
+-- the submissions, which require an admission window.
+update public.game_state set game_start = now() - interval '1 minute' where id = 1;
 insert into public.submissions (id, task_id, team_id, person_id, person_name) values
   ('44444444-1111-1111-1111-111111111111', '33333333-1111-1111-1111-111111111111',
    '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-1111-1111-1111-111111111111', 'Alice TeamA'),

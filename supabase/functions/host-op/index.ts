@@ -243,20 +243,25 @@ async function clearHostFailures(admin: SupabaseClient, key: string): Promise<vo
 }
 
 // P-1519: team inserts/deletes are refused by the SQL guard while the
-// onboarding phase is 'offers' or 'draft' (the captainless-team count drives
-// the offer chain). This pre-flight surfaces a clean 409 and runs the
-// documented force path: force=true first clears the onboarding chain
-// (captains/seats/offers/draft; questions kept) via the SQL function, then
-// the mutation proceeds and the host reopens the round with start-trivia.
+// onboarding phase is 'offers'/'draft' OR the game clock is running. This
+// pre-flight surfaces a clean 409 and runs the documented force path:
+// force=true stops the clock, clears pending evidence reservations, and
+// clears the onboarding chain (captains/seats/offers/draft; questions kept)
+// via clear_onboarding_for_team_change(p_stop_clock := true) — one SQL
+// transaction — then the mutation proceeds and the host reopens the round
+// with start-trivia.
 async function teamChangeGuard(admin: SupabaseClient, force: boolean): Promise<Response | null> {
   const { data, error } = await admin.rpc('get_onboarding_state')
   if (error) return fail(error.message, 400)
-  const phase = (data as { phase?: string })?.phase
-  if (phase !== 'offers' && phase !== 'draft') return null
+  const state = data as { phase?: string; clockRunning?: boolean }
+  const locked = state.phase === 'offers' || state.phase === 'draft' || state.clockRunning === true
+  if (!locked) return null
   if (!force) {
-    return fail('Teams are locked while captain offers or the draft are running — use restart-captains or force', 409)
+    return fail('Teams are locked while captain offers, the draft, or a live game are running — use restart-captains or force', 409)
   }
-  const { error: clearError } = await admin.rpc('clear_onboarding_for_team_change')
+  const { error: clearError } = await admin.rpc('clear_onboarding_for_team_change', {
+    p_stop_clock: true,
+  })
   if (clearError) return fail(clearError.message, 409)
   return null
 }
@@ -822,8 +827,9 @@ Deno.serve(async (req) => {
       case 'delete-team': {
         const { teamId, force } = body as { teamId?: unknown; force?: unknown }
         if (!isUuid(teamId)) return fail('teamId must be a uuid')
-        const guard = await teamChangeGuard(admin, force === true)
-        if (guard) return guard
+        // Existence FIRST: a 404 must leave everything untouched — the
+        // destructive clear may only run once the team is known to exist
+        // (P-1519 review).
         const { data: team, error: fetchError } = await admin
           .from('teams')
           .select('id, join_code')
@@ -833,6 +839,8 @@ Deno.serve(async (req) => {
         if (!team) return fail('Team not found', 404)
         const blocked = await teamRemovalBlocker(admin, [team])
         if (blocked) return fail(blocked, 409)
+        const guard = await teamChangeGuard(admin, force === true)
+        if (guard) return guard
         const { error: deleteError } = await admin.from('teams').delete().eq('id', teamId!)
         if (deleteError) {
           if (deleteError.code === 'P17TC') return fail(deleteError.message, 409)
@@ -847,8 +855,6 @@ Deno.serve(async (req) => {
           return fail(`count must be an integer between 1 and ${MAX_TEAMS}`)
         }
         const target = count as number
-        const guard = await teamChangeGuard(admin, force === true)
-        if (guard) return guard
         // Newest-first: shrinking drops the most recently added teams, so
         // seeded/renamed teams survive auto-resizing. Seeded teams share one
         // created_at; the join_code tie-break keeps the order deterministic.
@@ -862,6 +868,10 @@ Deno.serve(async (req) => {
         if (teams.length === target) {
           return json({ ok: true, action: 'set-team-count', added: 0, removed: 0, joinCodes: [], removedCodes: [] })
         }
+        // Guard AFTER the teams fetch: a no-op resize (equal count) never
+        // trips the onboarding lock, and the lock check sees the real roster.
+        const guard = await teamChangeGuard(admin, force === true)
+        if (guard) return guard
         if (teams.length < target) {
           const usedColors = new Set(teams.map((t) => t.color.toLowerCase()))
           const joinCodes: string[] = []

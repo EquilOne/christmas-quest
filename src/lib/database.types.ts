@@ -938,7 +938,7 @@ export type Database = {
         Returns: Json;
       };
       clear_onboarding_for_team_change: {
-        Args: Record<string, never>;
+        Args: { p_stop_clock?: boolean };
         Returns: Json;
       };
       expire_captain_offers: {

@@ -187,4 +187,42 @@ if ! awk "BEGIN{exit !($fresh < 0.6)}"; then
   exit 1
 fi
 
+# Race 3 — live poll-vs-reset loop: 50 iterations of get_onboarding_state on
+# one connection racing reset_trivia → start_trivia → team insert/delete →
+# close_trivia → restart_captains on another. Every onboarding function takes
+# game_state before draft_state, so contention BLOCKS; any 40P01 (or any
+# other failure) fails the suite.
+race_log="$root/looprace.log"
+cat > "$root/loop.sql" <<SQL
+select public.reset_trivia('$TRIVIA_8'::jsonb);
+select public.start_trivia();
+insert into public.teams (join_code, color) values ('LOOP', '#123123') on conflict (join_code) do nothing;
+delete from public.teams where join_code = 'LOOP';
+select public.close_trivia();
+select public.restart_captains();
+SQL
+(
+  for i in $(seq 1 50); do
+    if ! psql -X -qAt -v ON_ERROR_STOP=1 -c "select public.get_onboarding_state(null)" >/dev/null 2>>"$race_log"; then
+      echo "poll failed at iteration $i" >>"$race_log"
+    fi
+  done
+) &
+poll_pid=$!
+(
+  for i in $(seq 1 50); do
+    if ! psql -X -qAt -v ON_ERROR_STOP=1 -f "$root/loop.sql" >/dev/null 2>>"$race_log"; then
+      echo "mutation failed at iteration $i" >>"$race_log"
+    fi
+  done
+) &
+mut_pid=$!
+wait "$poll_pid"
+wait "$mut_pid"
+if [[ -s "$race_log" ]]; then
+  echo "loop race failed:" >&2
+  cat "$race_log" >&2
+  exit 1
+fi
+
 echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + concurrent join race + reset/prepare race + trivia races)"

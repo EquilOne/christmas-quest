@@ -477,27 +477,165 @@ select p1517_assert((select phase from public.draft_state) = 'idle'
 select p1517_fails('P17TC', 'already open', 'select public.restart_captains()');
 
 -- ---------------------------------------------------------------------------
--- Numeric option round: options may be numbers; submissions compare by text
--- (a numeric answer and its string twin both match).
+-- C3: team changes during idle never stale the draft — draft_order matches
+-- the ACTUAL team count, and the onboarding state displays the live count.
 -- ---------------------------------------------------------------------------
+select public.start_trivia();
+select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000001'::uuid);
+select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000002'::uuid);
+create temp table _q3 as
+  select id, ordinal, correct_option, options from public.trivia_questions q
+    join public.trivia_answer_key k on k.question_id = q.id where q.cycle = 1;
+select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
+  (select jsonb_object_agg(q.id::text, case when q.ordinal <= 8 then q.correct_option end)
+   from _q3 q));
+select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000002'::uuid,
+  (select jsonb_object_agg(q.id::text, case when q.ordinal <= 6 then q.correct_option
+     else (select o from jsonb_array_elements_text(q.options) as t(o)
+           where o <> q.correct_option limit 1) end)
+   from _q3 q));
+delete from public.teams where join_code = 'TRVC';
+select p1517_assert((public.get_onboarding_state(null) ->> 'teamCount') = '2',
+  'onboarding teamCount is the LIVE count, not the stale snapshot');
+select p1517_assert((public.close_trivia() ->> 'ranked') = '2', 'close ranks the two submissions');
+select p1517_assert((select team_count from public.draft_state) = 2,
+  'close refreshes the team_count snapshot');
+select p1517_assert((select count(*) from public.captain_offers where status = 'pending') = 2,
+  'offers match the ACTUAL captainless team count (2, not the stale 3)');
+select public.respond_captain_offer('aaaaaaaa-0000-0000-0000-000000000001'::uuid, true);
+select public.respond_captain_offer('aaaaaaaa-0000-0000-0000-000000000002'::uuid, true);
+select p1517_assert((select phase from public.draft_state) = 'draft'
+  and (select count(*) from public.draft_order) = 2
+  and (select count(*) from public.teams where join_code in ('TRVA', 'TRVB')) = 2,
+  'draft_order matches the actual team count after an idle-time team delete');
+
+-- ---------------------------------------------------------------------------
+-- Numeric option round: options may be numbers; comparisons are normalized —
+-- JS [1.0, 2.0] arrives as 1 and 2, raw JSON keeps 1.0, and both are the
+-- same option (numeric equality), and a number and its string twin collide
+-- at seed time.
+-- ---------------------------------------------------------------------------
+select p1517_fails('P0001', 'Options must not repeat', $f$select public.reset_trivia('{"questions": [
+  {"ordinal":1,"prompt":"N1","options":[1,"1"],"answer":1},
+  {"ordinal":2,"prompt":"N2","options":[1,2],"answer":1},
+  {"ordinal":3,"prompt":"N3","options":[1,2],"answer":1},
+  {"ordinal":4,"prompt":"N4","options":[1,2],"answer":1},
+  {"ordinal":5,"prompt":"N5","options":[1,2],"answer":1},
+  {"ordinal":6,"prompt":"N6","options":[1,2],"answer":1},
+  {"ordinal":7,"prompt":"N7","options":[1,2],"answer":1},
+  {"ordinal":8,"prompt":"N8","options":[1,2],"answer":1}
+ ]}')$f$);
 select p1517_assert((public.reset_trivia('{"questions": [
-  {"ordinal":1,"prompt":"N1","options":[1,2,3,4],"answer":3},
-  {"ordinal":2,"prompt":"N2","options":[1,2,3,4],"answer":3},
-  {"ordinal":3,"prompt":"N3","options":[1,2,3,4],"answer":3},
-  {"ordinal":4,"prompt":"N4","options":[1,2,3,4],"answer":3},
-  {"ordinal":5,"prompt":"N5","options":[1,2,3,4],"answer":3},
-  {"ordinal":6,"prompt":"N6","options":[1,2,3,4],"answer":3},
-  {"ordinal":7,"prompt":"N7","options":[1,2,3,4],"answer":3},
-  {"ordinal":8,"prompt":"N8","options":[1,2,3,4],"answer":3}
- ]}') ->> 'questions') = '8', 'numeric option round seeds');
+  {"ordinal":1,"prompt":"N1","options":[1,2,3,4],"answer":1.0},
+  {"ordinal":2,"prompt":"N2","options":[1,2,3,4],"answer":1.0},
+  {"ordinal":3,"prompt":"N3","options":[1,2,3,4],"answer":1.0},
+  {"ordinal":4,"prompt":"N4","options":[1,2,3,4],"answer":1.0},
+  {"ordinal":5,"prompt":"N5","options":[1,2,3,4],"answer":1.0},
+  {"ordinal":6,"prompt":"N6","options":[1,2,3,4],"answer":1.0},
+  {"ordinal":7,"prompt":"N7","options":[1,2,3,4],"answer":1.0},
+  {"ordinal":8,"prompt":"N8","options":[1,2,3,4],"answer":1.0}
+ ]}') ->> 'questions') = '8', 'numeric option round seeds (answer 1.0)');
 select public.start_trivia();
 select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000001'::uuid);
 create temp table _nq as select id from public.trivia_questions where cycle = 1 order by ordinal;
+-- The client submits 1 (JS collapsed 1.0); the key holds 1.0 — same option.
 select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
-  (select jsonb_object_agg(id::text, to_jsonb(3)) from _nq));
+  (select jsonb_object_agg(id::text, to_jsonb(1)) from _nq));
 select p1517_assert((select score from public.trivia_attempts
     where person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 8,
-  'numeric answers score against the private key');
+  '1 and 1.0 normalize to the same option (numeric-aware scoring)');
+
+-- ---------------------------------------------------------------------------
+-- H5: re-closing with an overdue offer advances FIRST (the expiry and any
+-- re-offer are committed), then returns a conflict status — no rollback.
+-- ---------------------------------------------------------------------------
+select p1517_assert((public.reset_trivia('{"questions": [
+  {"ordinal":1,"prompt":"P1","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
+  {"ordinal":2,"prompt":"P2","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
+  {"ordinal":3,"prompt":"P3","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
+  {"ordinal":4,"prompt":"P4","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"},
+  {"ordinal":5,"prompt":"P5","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
+  {"ordinal":6,"prompt":"P6","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
+  {"ordinal":7,"prompt":"P7","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
+  {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}
+ ]}') ->> 'questions') = '8', 'round re-seeded for the re-close test');
+select public.start_trivia();
+select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000001'::uuid);
+select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000002'::uuid);
+create temp table _q5 as
+  select id, ordinal, correct_option, options from public.trivia_questions q
+    join public.trivia_answer_key k on k.question_id = q.id where q.cycle = 1;
+select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
+  (select jsonb_object_agg(q.id::text, case when q.ordinal <= 8 then q.correct_option end) from _q5 q));
+select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000002'::uuid,
+  (select jsonb_object_agg(q.id::text, case when q.ordinal <= 6 then q.correct_option
+     else (select o from jsonb_array_elements_text(q.options) as t(o)
+           where o <> q.correct_option limit 1) end)
+   from _q5 q));
+select p1517_assert((public.close_trivia() ->> 'status') is null, 'the first close is a real close');
+update public.captain_offers set expires_at = clock_timestamp() - interval '1 second'
+  where cycle = 1 and rank = 1 and status = 'pending';
+select p1517_assert((public.close_trivia() ->> 'status') = 'already_closed',
+  're-closing returns a conflict status, not a raise');
+select p1517_assert((select status from public.captain_offers where cycle = 1 and rank = 1) = 'expired'
+  and (select status from public.captain_offers where cycle = 1 and rank = 2) = 'pending',
+  'the overdue offer STAYED expired — the advance was not rolled back');
+select p1517_assert((public.get_onboarding_state(null) ->> 'candidatesExhausted') = 'true',
+  'the advance left a consistent (short) candidate pool');
+
+-- ---------------------------------------------------------------------------
+-- C1: the destructive onboarding clears refuse while the clock runs; the
+-- force path stops the clock and clears evidence reservations atomically.
+-- ---------------------------------------------------------------------------
+update public.game_state set game_start = clock_timestamp(), ended_at = null where id = 1;
+insert into public.categories (name) values ('intentcat');
+insert into public.tasks (title, category, difficulty, points) values ('Intent task', 'intentcat', 'easy', 10);
+insert into public.evidence_intents (id, task_id, person_id)
+  values ('66666666-5555-5555-5555-555555555556',
+    (select id from public.tasks where title = 'Intent task'),
+    'aaaaaaaa-0000-0000-0000-000000000001');
+select p1517_fails('P17TC', 'live game', 'select public.restart_captains()');
+select p1517_fails('P17TC', 'live game', $f$select public.reset_trivia('{"questions": [
+  {"ordinal":1,"prompt":"P1","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
+  {"ordinal":2,"prompt":"P2","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
+  {"ordinal":3,"prompt":"P3","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
+  {"ordinal":4,"prompt":"P4","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"},
+  {"ordinal":5,"prompt":"P5","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
+  {"ordinal":6,"prompt":"P6","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
+  {"ordinal":7,"prompt":"P7","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
+  {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}
+ ]}')$f$);
+select p1517_fails('P17TC', 'live game', 'select public.clear_onboarding_for_team_change()');
+select p1517_fails('P17TC', 'live game',
+  $f$insert into public.teams (join_code, color) values ('TRLV', '#123123')$f$);
+select p1517_assert((public.clear_onboarding_for_team_change(true) ->> 'clockStopped') = 'true',
+  'the force path stops the clock');
+select p1517_assert((select game_start from public.game_state where id = 1) is null
+  and (select count(*) from public.evidence_intents) = 0,
+  'force cleared the clock and the evidence reservations');
+select p1517_assert((select count(*) from public.trivia_attempts) = 0
+  and (select count(*) from public.captain_offers) = 0
+  and (select count(*) from public.draft_state) = 0,
+  'force cleared the onboarding chain');
+
+-- ---------------------------------------------------------------------------
+-- Seed = reset: reset_game wipes the trivia/draft surfaces too (a fresh
+-- database is the only supported state).
+-- ---------------------------------------------------------------------------
+select public.reset_game('{"teams":[{"join_code":"TRVA","color":"#ff0000"},{"join_code":"TRVB","color":"#00ff00"},{"join_code":"TRVC","color":"#0000ff"}]}');
+select p1517_assert((select count(*) from public.trivia_questions) = 0
+  and (select count(*) from public.trivia_answer_key) = 0
+  and (select count(*) from public.trivia_attempts) = 0
+  and (select count(*) from public.captain_offers) = 0
+  and (select count(*) from public.draft_state) = 0
+  and (select count(*) from public.draft_order) = 0
+  and (select count(*) from public.draft_log) = 0,
+  'reset_game wipes the trivia and draft surfaces');
+select p1517_assert((select count(*) from public.teams where join_code in ('TRVA', 'TRVB', 'TRVC')) = 3
+  and (select count(*) from public.people) = 0,
+  'reset_game rebuilds teams and wipes people');
+insert into public.people (id, name, name_key)
+  values ('aaaaaaaa-0000-0000-0000-000000000001', 'Ada', 'ada');
 
 -- ---------------------------------------------------------------------------
 -- Final round for the run-sql.sh contention race: standard seed, Ada's
