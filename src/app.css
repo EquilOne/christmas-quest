@@ -105,7 +105,8 @@ body {
   display: flex;
   flex-direction: column;
   background: var(--bg);
-  /* Container for component-level queries (TaskList grid, HostPanel cols). */
+  /* Container for the card padding query (34rem tier below). TaskList and
+     the host panel declare their own containers. */
   container-type: inline-size;
 }
 

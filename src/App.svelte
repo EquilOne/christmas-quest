@@ -65,7 +65,9 @@
   )
 
   $effect(() => {
-    if (!showShell) return
+    // Host setup unmounts both bars — drop their scroll-padding vars so focus
+    // scrolling doesn't chase a nav that is no longer on the page.
+    if (!showShell || hostSetup) return
     const root = document.documentElement.style
     if (pinHeader) root.setProperty('--top-bar-height', `${topBarHeight}px`)
     if (pinNav) root.setProperty('--bottom-nav-height', `${bottomNavHeight}px`)
@@ -216,7 +218,7 @@
     </div>
   </main>
 {:else if hostSetup}
-  <header>
+  <header class="setup-bar">
     <button class="btn btn-secondary" type="button" bind:this={exitHostSetupButton} onclick={exitHostSetup}>
       ← {joined ? 'Back to game' : 'Back to join'}
     </button>
@@ -364,6 +366,12 @@
     text-align: center;
     padding: 8px env(safe-area-inset-right, 0px) calc(8px + env(safe-area-inset-bottom, 0px))
       env(safe-area-inset-left, 0px);
+  }
+
+  /* Same inset treatment as the shell bars — the setup view replaces them. */
+  .setup-bar {
+    padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 12px
+      max(16px, env(safe-area-inset-left));
   }
 
   .report-button {

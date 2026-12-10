@@ -1,27 +1,12 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
+  import type { Component } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { colorName, colorHex, type TeamRow } from '../lib/config'
   import ClockDarkIcon from '../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../lib/icons/ClockLightIcon.svelte'
   import FinishFlagDarkIcon from '../lib/icons/FinishFlagDarkIcon.svelte'
   import FinishFlagLightIcon from '../lib/icons/FinishFlagLightIcon.svelte'
-  import GingerbreadDarkIcon from '../lib/icons/GingerbreadDarkIcon.svelte'
-  import GingerbreadLightIcon from '../lib/icons/GingerbreadLightIcon.svelte'
-  import ElfDarkIcon from '../lib/icons/ElfDarkIcon.svelte'
-  import ElfLightIcon from '../lib/icons/ElfLightIcon.svelte'
-  import NutcrackerDarkIcon from '../lib/icons/NutcrackerDarkIcon.svelte'
-  import NutcrackerLightIcon from '../lib/icons/NutcrackerLightIcon.svelte'
-  import PenguinDarkIcon from '../lib/icons/PenguinDarkIcon.svelte'
-  import PenguinLightIcon from '../lib/icons/PenguinLightIcon.svelte'
-  import PolarBearDarkIcon from '../lib/icons/PolarBearDarkIcon.svelte'
-  import PolarBearLightIcon from '../lib/icons/PolarBearLightIcon.svelte'
-  import ReindeerDarkIcon from '../lib/icons/ReindeerDarkIcon.svelte'
-  import ReindeerLightIcon from '../lib/icons/ReindeerLightIcon.svelte'
-  import SantaDarkIcon from '../lib/icons/SantaDarkIcon.svelte'
-  import SantaLightIcon from '../lib/icons/SantaLightIcon.svelte'
-  import SnowmanDarkIcon from '../lib/icons/SnowmanDarkIcon.svelte'
-  import SnowmanLightIcon from '../lib/icons/SnowmanLightIcon.svelte'
   import TrophyDarkIcon from '../lib/icons/TrophyDarkIcon.svelte'
   import TrophyLightIcon from '../lib/icons/TrophyLightIcon.svelte'
   import WarningDarkIcon from '../lib/icons/WarningDarkIcon.svelte'
@@ -192,23 +177,53 @@
   }
 
   // Champion profile mascot: deterministic per team from the existing icon
-  // set (src/lib/icons is user-owned — referenced, not modified).
-  const MASCOTS = [
-    [SantaDarkIcon, SantaLightIcon],
-    [ReindeerDarkIcon, ReindeerLightIcon],
-    [SnowmanDarkIcon, SnowmanLightIcon],
-    [ElfDarkIcon, ElfLightIcon],
-    [PenguinDarkIcon, PenguinLightIcon],
-    [PolarBearDarkIcon, PolarBearLightIcon],
-    [GingerbreadDarkIcon, GingerbreadLightIcon],
-    [NutcrackerDarkIcon, NutcrackerLightIcon],
+  // set (src/lib/icons is user-owned — referenced, not modified). Loaded
+  // through import.meta.glob so the webp-backed icons stay out of the entry
+  // bundle; exactly one icon is fetched, when a champion is on screen.
+  const MASCOT_KEYS = [
+    'Santa',
+    'Reindeer',
+    'Snowman',
+    'Elf',
+    'Penguin',
+    'PolarBear',
+    'Gingerbread',
+    'Nutcracker',
   ] as const
 
-  function mascotPair(teamId: string): (typeof MASCOTS)[number] {
+  const mascotLoaders = import.meta.glob<{ default: Component }>(
+    '../lib/icons/{Santa,Reindeer,Snowman,Elf,Penguin,PolarBear,Gingerbread,Nutcracker}{Dark,Light}Icon.svelte',
+  )
+
+  function mascotKey(teamId: string): (typeof MASCOT_KEYS)[number] {
     let h = 0
     for (let i = 0; i < teamId.length; i++) h = (Math.imul(h, 31) + teamId.charCodeAt(i)) | 0
-    return MASCOTS[Math.abs(h) % MASCOTS.length]
+    return MASCOT_KEYS[Math.abs(h) % MASCOT_KEYS.length]
   }
+
+  let MascotIcon = $state<Component | null>(null)
+  const champTeamId = $derived(ranked[0]?.teamId ?? null)
+
+  $effect(() => {
+    const teamId = champTeamId
+    if (!teamId) {
+      MascotIcon = null
+      return
+    }
+    const name = `${mascotKey(teamId)}${darkScheme.current ? 'Dark' : 'Light'}Icon`
+    const load = mascotLoaders[`../lib/icons/${name}.svelte`]
+    if (!load) {
+      MascotIcon = null
+      return
+    }
+    let stale = false
+    load().then((m) => {
+      if (!stale) MascotIcon = m.default
+    })
+    return () => {
+      stale = true
+    }
+  })
 </script>
 
 <header class="header">
@@ -270,13 +285,14 @@
   {:else}
     {@const champ = ranked[0]}
     {@const champTeam = teamById.get(champ.teamId)}
-    {@const MascotIcon = darkScheme.current ? mascotPair(champTeam?.id ?? '')[0] : mascotPair(champTeam?.id ?? '')[1]}
     <section class="card champ-profile" aria-label="First place">
       <span
         class="champ-avatar"
         style="border-color: {champTeam ? colorHex(champTeam) : 'var(--border)'}"
       >
-        <MascotIcon />
+        {#if MascotIcon}
+          <MascotIcon />
+        {/if}
       </span>
       <div class="champ-meta">
         <span class="champ-kicker"><TrophyIcon /> First place</span>
@@ -395,20 +411,24 @@
     overflow: hidden;
   }
 
-  /* Champion profile — first place shown without expanding anything. */
+  /* Champion profile — first place shown without expanding anything. The
+     metadata always reflows under the avatar row so a wide score can never
+     squeeze it to zero width; the score digits cap via cqi instead. */
   .champ-profile {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto 1fr auto;
     align-items: center;
-    gap: 14px;
+    gap: 10px 14px;
     border-color: var(--gold);
     box-shadow: 0 0 0 1px var(--gold), var(--shadow-sm);
   }
 
   .champ-avatar {
+    grid-row: 1;
+    grid-column: 1;
     width: 56px;
     height: 56px;
     border-radius: 50%;
-    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -419,7 +439,8 @@
   }
 
   .champ-meta {
-    flex: 1;
+    grid-row: 2;
+    grid-column: 1 / -1;
     min-inline-size: 0;
     display: flex;
     flex-direction: column;
@@ -451,14 +472,16 @@
   }
 
   .champ-score {
+    grid-row: 1;
+    grid-column: 3;
+    justify-self: end;
     display: flex;
     align-items: baseline;
     gap: 4px;
-    flex-shrink: 0;
   }
 
   .champ-total {
-    font-size: 2rem;
+    font-size: clamp(1.25rem, 12cqi, 2rem);
     font-weight: 800;
     font-variant-numeric: tabular-nums;
     line-height: 1;

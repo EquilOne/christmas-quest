@@ -1,0 +1,517 @@
+// Browser regression for the P-1513 restyle lane, reusing the shell harness
+// patterns (tests/browser/shell-touch-regression.mjs, read-only): fixture
+// build + mocked Supabase REST/storage/realtime. Checks what the static
+// suite cannot: computed 36rem shell geometry at each viewport, zero
+// horizontal overflow, feed media truly edge-to-edge inside its card, the
+// champion profile rendered without expansion (metadata reflows under the
+// avatar row — verified with 100-point and 1000-point champions via
+// --champ-points), the joined host-setup action round trip with focus
+// management, fresh scroll-padding while the shell bars are unmounted, and
+// keyboard reachability of the host action. Also asserts exactly one mascot
+// icon chunk is fetched at runtime (lazy import.meta.glob, no eager icons).
+//
+// Run (after the fixture build from tests/browser/README.md):
+//   node tests/browser/restyle.browser.mjs
+//   node tests/browser/restyle.browser.mjs --browser chromium|firefox
+import { createServer } from 'node:http'
+import { readFile, realpath } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { extname, join, resolve, dirname, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import os from 'node:os'
+
+const repoRoot = (() => {
+  let dir = dirname(fileURLToPath(import.meta.url))
+  while (dir !== dirname(dir) && !existsSync(join(dir, 'package.json'))) {
+    dir = dirname(dir)
+  }
+  if (!existsSync(join(dir, 'package.json'))) throw new Error('repo root not found')
+  return dir
+})()
+
+const args = process.argv.slice(2)
+const browserFilter = args.includes('--browser') ? args[args.indexOf('--browser') + 1] : null
+if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) {
+  console.error('--browser requires chromium or firefox')
+  process.exit(1)
+}
+
+async function loadPlaywright() {
+  if (process.env.PLAYWRIGHT_PATH) {
+    return import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href)
+  }
+  try {
+    return await import('playwright')
+  } catch {}
+  const candidates = (await import('node:fs')).globSync
+    ? (await import('node:fs')).globSync(join(os.homedir(), '.npm/_npx/*/node_modules/playwright/index.mjs'))
+    : []
+  for (const p of candidates) {
+    try {
+      return await import(pathToFileURL(p).href)
+    } catch {}
+  }
+  throw new Error(
+    'playwright module not found — set PLAYWRIGHT_PATH to a playwright/index.mjs ' +
+      '(e.g. from `npm i -g playwright`) or install it resolvable from the repo',
+  )
+}
+
+const { chromium, firefox } = await loadPlaywright()
+
+const dist = resolve(await realpath(repoRoot), 'dist')
+if (!existsSync(join(dist, 'index.html'))) {
+  console.error('dist/index.html missing — fixture-env pnpm build first (tests/browser/README.md)')
+  process.exit(1)
+}
+
+const team = {
+  id: '11111111-1111-4111-8111-111111111111',
+  name: 'Fixture Team',
+  color: '#14532d',
+  join_code: 'DEMO',
+}
+const otherTeam = {
+  id: '22222222-1111-4111-8111-111111111112',
+  name: 'Rival Team',
+  color: '#7f1d1d',
+  join_code: 'RIVAL',
+}
+const people = [
+  { id: '33333333-3333-4333-8333-333333333301', name: 'Fixture Player', team_id: team.id, enrollment_status: 'active', small_team: false },
+  { id: '33333333-3333-4333-8333-333333333302', name: 'Second Player', team_id: team.id, enrollment_status: 'active', small_team: false },
+  { id: '33333333-3333-4333-8333-333333333303', name: 'Rival Player', team_id: otherTeam.id, enrollment_status: 'active', small_team: false },
+]
+const task = (n) => ({
+  id: `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`,
+  title: `Task ${String(n).padStart(2, '0')}`,
+  description: 'Find a Christmas decoration.',
+  category: 'sightings',
+  difficulty: 'easy',
+  points: 10,
+})
+const minutesAgo = (m) => new Date(Date.now() - m * 60_000).toISOString()
+const sub = (n, teamId, taskId, status) => ({
+  id: `${String(n).padStart(8, '0')}-2222-4222-8222-222222222222`,
+  team_id: teamId,
+  task_id: taskId,
+  person_name: people[n % 3].name,
+  status,
+  revision: 1,
+  created_at: minutesAgo(30 + n),
+  lat: null,
+  lng: null,
+})
+const media = (n, submissionId) => ({
+  id: `${String(n).padStart(8, '0')}-4444-4444-8444-444444444444`,
+  submission_id: submissionId,
+  type: 'photo',
+  storage_path: `fixture-${n}.png`,
+  created_at: minutesAgo(29 + n),
+})
+const sub1 = sub(1, team.id, task(1).id, 'approved')
+const sub2 = sub(2, team.id, task(2).id, 'flagged')
+const sub3 = sub(3, team.id, task(3).id, 'approved')
+const sub4 = sub(4, otherTeam.id, task(1).id, 'approved')
+
+// Fixture for a champion worth `points`: 20 base (tasks 1+3) plus a manual
+// bonus award tops it up — 100 and 1000 force the champion profile to
+// survive both a normal and a very wide score at 320px with 200% text.
+function buildTables(points) {
+  const bonusPoints = points > 20 ? points - 20 : null
+  return {
+    teams: [team, otherTeam],
+    people,
+    tasks: [task(1), task(2), task(3)],
+    // Threads are one per (team, task): two photos, no photos, one photo, one photo.
+    submissions: [sub1, sub2, sub3, sub4],
+    media: [media(1, sub1.id), media(2, sub1.id), media(3, sub3.id), media(4, sub4.id)],
+    categories: [{ name: 'sightings', display_order: 1 }],
+    game_state: [{ game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90 }],
+    bonuses: bonusPoints === null ? [] : [{
+      id: '44444444-9999-4999-8999-999999999999',
+      name: 'Host bonus',
+      description: '',
+      points: bonusPoints,
+      rule_type: 'manual',
+      active: true,
+      config: {},
+      vote_round: 0,
+    }],
+    bonus_awards: bonusPoints === null ? [] : [{
+      id: '44444444-8888-4888-8888-888888888888',
+      bonus_id: '44444444-9999-4999-8999-999999999999',
+      team_id: team.id,
+      is_vote: false,
+      submission_id: null,
+      superseded_at: null,
+      awarded_at: minutesAgo(10),
+    }],
+  }
+}
+// Valid 1×1 opaque pixel (Firefox rejects PNGs with bad CRCs — Chromium
+// silently tolerates them, which turns every image into a broken alt box).
+const pixel = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mNgYGAAAAAEAAHI6uv5AAAAAElFTkSuQmCC',
+  'base64',
+)
+
+const server = createServer(async (req, res) => {
+  try {
+    const path = new URL(req.url, 'http://localhost').pathname
+    const file = resolve(dist, path === '/' ? 'index.html' : path.slice(1))
+    if (!file.startsWith(dist + sep)) {
+      res.writeHead(400).end()
+      return
+    }
+    const bytes = await readFile(await realpath(file))
+    const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp' }[
+      extname(file)
+    ]
+    res.writeHead(200, { 'content-type': mime ?? 'application/octet-stream' }).end(bytes)
+  } catch {
+    res.writeHead(404).end()
+  }
+})
+await new Promise((r) => server.listen(0, '127.0.0.1', r))
+process.on('SIGTERM', () => server.close())
+const origin = `http://127.0.0.1:${server.address().port}`
+const SUPABASE_ORIGIN = 'http://127.0.0.1:46150' // baked into the fixture build
+
+function check(name, value) {
+  if (!value) throw new Error(name)
+}
+
+async function openRestyle(browserType, browser, width, rootFont, colorScheme, forcedColors = false, points = 20) {
+  const tables = buildTables(points)
+  const context = await browser.newContext({
+    viewport: { width, height: 760 },
+    isMobile: browserType === 'chromium',
+    hasTouch: true,
+    colorScheme,
+  })
+  context.setDefaultTimeout(10_000)
+  const assetRequests = []
+  await context.route('**/*', async (route) => {
+    const req = route.request()
+    const u = new URL(req.url())
+    if (u.origin === origin) {
+      assetRequests.push(u.pathname)
+      return route.continue()
+    }
+    if (u.origin === SUPABASE_ORIGIN) {
+      const h = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-headers': '*',
+        'access-control-allow-methods': 'GET,POST,OPTIONS',
+      }
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: h })
+      if (u.pathname.startsWith('/storage/v1/')) {
+        return route.fulfill({ status: 200, headers: h, contentType: 'image/png', body: pixel })
+      }
+      if (process.env.RESTYLE_DEBUG) console.error('SUPA', u.pathname.split('/').pop(), u.search.slice(0, 140))
+      const single = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
+      // Keyset paging issues an or= filter for later pages; serve it empty.
+      const list = u.searchParams.has('or') ? [] : (tables[u.pathname.split('/').pop()] ?? [])
+      // maybeSingle() (e.g. fetchTeam's teams?id=eq…) sends Accept: */* but
+      // still errors on a multi-row array — object-ify id-filtered lookups.
+      const objectified = single || (u.searchParams.get('id')?.startsWith('eq.') ?? false)
+      return route.fulfill({
+        status: 200,
+        headers: h,
+        contentType: 'application/json',
+        body: JSON.stringify(objectified ? (list[0] ?? null) : list),
+      })
+    }
+    return route.abort()
+  })
+  await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
+    ws.onMessage((raw) => {
+      const m = JSON.parse(raw)
+      if (Array.isArray(m)) {
+        const [j, r, t] = m
+        ws.send(JSON.stringify([j, r, t, 'phx_reply', { status: 'ok', response: { postgres_changes: [] } }]))
+      } else if (m.event) {
+        ws.send(
+          JSON.stringify({
+            topic: m.topic,
+            ref: m.ref,
+            join_ref: m.join_ref,
+            event: 'phx_reply',
+            payload: { status: 'ok', response: { postgres_changes: [] } },
+          }),
+        )
+      }
+    })
+  })
+
+  const page = await context.newPage()
+  await page.addInitScript(({ team: t, rootFont: font, forcedColors: forced }) => {
+    localStorage.setItem('csh-session', JSON.stringify({ teamId: t.id, teamCode: t.join_code, personName: 'Fixture Player' }))
+    document.addEventListener('DOMContentLoaded', () => {
+      document.documentElement.style.fontSize = `${font}px`
+    })
+  }, { team, rootFont, forcedColors })
+  if (forcedColors) {
+    await page.emulateMedia({ forcedColors: 'active', colorScheme })
+  }
+  await page.goto(origin)
+  await page.locator('.task-open').last().waitFor()
+  return { context, page, assetRequests }
+}
+
+// The 36rem cap is rem-based: at 200% root text the computed max-width is
+// 36rem×32px (1152px) and still cannot force page overflow.
+async function shellCheck(page, width, rootFont, theme, label) {
+  const m = await page.evaluate(() => ({
+    max: parseFloat(getComputedStyle(document.querySelector('#app')).maxWidth),
+    root: parseFloat(getComputedStyle(document.documentElement).fontSize),
+    scroll: document.documentElement.scrollWidth,
+    inner: innerWidth,
+  }))
+  const tag = `${label} ${width}px ${rootFont}px ${theme}`
+  check(`${tag}: #app max-width is 36rem (${m.max})`, Math.abs(m.max - 36 * m.root) < 0.5)
+  check(`${tag}: no horizontal overflow (${m.scroll} > ${m.inner})`, m.scroll <= m.inner)
+}
+
+async function feedCheck(page, width, theme, label) {
+  await page.getByRole('button', { name: 'Feed', exact: true }).click()
+  await page.locator('.thread').first().waitFor()
+  const tag = `${label} feed ${width}px ${theme}`
+  const s = await page.evaluate(async () => {
+    const content = (card) => {
+      const cs = getComputedStyle(card)
+      return { left: card.getBoundingClientRect().left + parseFloat(cs.borderLeftWidth), right: card.getBoundingClientRect().right - parseFloat(cs.borderRightWidth) }
+    }
+    const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    const out = []
+    // Skipped (off-screen) content-visibility:auto cards report approximate
+    // geometry in Firefox — scroll each card into view, then measure it while
+    // it is the visible one.
+    for (const card of document.querySelectorAll('.thread')) {
+      card.scrollIntoView({ block: 'nearest' })
+      await frames()
+      const box = content(card)
+      out.push({
+        photos: [...card.querySelectorAll('.photo')].map((p) => {
+          const r = p.getBoundingClientRect()
+          return { left: r.left, right: r.right, width: r.width }
+        }),
+        content: box,
+        time: Boolean(card.querySelector('.thread-time')),
+        flag: Boolean(card.querySelector('.flag-btn')),
+        badges: [...card.querySelectorAll('.badge')].map((b) => b.textContent.trim()),
+      })
+    }
+    return out
+  })
+  check(`${tag}: four threads (one per team+task)`, s.length === 4)
+  for (const card of s) {
+    check(`${tag}: header shows a relative time`, card.time)
+    // Only approved rows carry a flag action; flagged/rejected ones don't.
+    check(`${tag}: approved rows keep the flag action`, card.badges.some((b) => b.startsWith('approved')) === card.flag)
+    for (const p of card.photos) {
+      check(`${tag}: photo bleeds to the card edges (l=${p.left} c=${card.content.left})`, p.left >= card.content.left - 1)
+      check(`${tag}: photo bleeds to the card edges (r=${p.right} c=${card.content.right})`, p.right <= card.content.right + 1)
+    }
+  }
+  const singles = s.filter((c) => c.photos.length === 1)
+  const doubles = s.filter((c) => c.photos.length === 2)
+  check(`${tag}: two single-photo threads`, singles.length === 2)
+  check(`${tag}: one 2-up thread`, doubles.length === 1)
+  for (const card of singles) {
+    const span = card.content.right - card.content.left
+    check(`${tag}: single photo spans the full card width (${card.photos[0].width} vs ${span})`, Math.abs(card.photos[0].width - span) <= 2)
+  }
+  const span = doubles[0].content.right - doubles[0].content.left
+  check(`${tag}: 2-up tiles split the card`, doubles[0].photos.every((p) => p.width < span) && doubles[0].photos.every((p) => p.width > span * 0.35))
+
+  // Media viewer still opens from the full-bleed photo.
+  await page.locator('.photo-btn').first().click()
+  await page.locator('dialog.viewer[open]').waitFor()
+  await page.locator('.viewer-close').click()
+  await page.locator('dialog.viewer[open]').waitFor({ state: 'detached' })
+  await shellCheck(page, width, 16, theme, label)
+}
+
+async function championCheck(page, width, theme, label, expectedPoints) {
+  await page.getByRole('button', { name: 'Scoreboard', exact: true }).click()
+  const region = page.getByRole('region', { name: 'First place' })
+  await region.waitFor()
+  await page.locator('.champ-avatar svg image').first().waitFor()
+  await region.evaluate((el) => el.scrollIntoView({ block: 'nearest' }))
+  await page.waitForTimeout(100)
+  const tag = `${label} champion ${width}px ${theme}`
+  const s = await region.evaluate((el) => {
+    const meta = el.querySelector('.champ-meta')
+    const name = el.querySelector('.champ-name')
+    const score = el.querySelector('.champ-score')
+    const nameStyle = getComputedStyle(name)
+    const metaBox = meta.getBoundingClientRect()
+    const cardBox = el.getBoundingClientRect()
+    const scoreBox = score.getBoundingClientRect()
+    return {
+      text: el.textContent,
+      mascot: Boolean(el.querySelector('svg image')),
+      colorRing: /border-color:\s*rgb/.test(el.querySelector('.champ-avatar').getAttribute('style')),
+      visible: cardBox.width > 0 && cardBox.height > 0,
+      meta: { w: metaBox.width, h: metaBox.height },
+      nameLines: name.getBoundingClientRect().height / parseFloat(nameStyle.lineHeight || nameStyle.fontSize),
+      scoreRight: scoreBox.right,
+      cardRight: cardBox.right - parseFloat(getComputedStyle(el).borderRightWidth),
+      scoreVisible: scoreBox.width > 0 && scoreBox.height > 0,
+    }
+  })
+  check(`${tag}: profile visible`, s.visible)
+  check(`${tag}: team name shown`, s.text.includes('Fixture Team'))
+  if (!s.text.replace(/\s+/g, ' ').includes(`${expectedPoints} pts`)) {
+    console.error('REGION TEXT:', s.text.replace(/\s+/g, ' ').slice(0, 300))
+  }
+  check(`${tag}: score shown`, s.text.replace(/\s+/g, ' ').includes(`${expectedPoints} pts`))
+  check(`${tag}: mascot avatar`, s.mascot)
+  check(`${tag}: team-color ring`, s.colorRing)
+  check(`${tag}: member names shown`, s.text.includes('Fixture Player') && s.text.includes('Second Player'))
+  check(`${tag}: ranked list still present`, (await page.locator('.team-card').count()) === 2)
+  // Reflow: the metadata column must never collapse (a 0px column stacks the
+  // names letter-by-letter) and the score must stay inside the card.
+  check(`${tag}: metadata column non-zero (${s.meta.w}×${s.meta.h})`, s.meta.w >= 100 && s.meta.h > 0)
+  check(`${tag}: name does not letter-stack (${s.nameLines.toFixed(1)} lines)`, s.nameLines <= 2.2)
+  check(`${tag}: score inside the card`, s.scoreRight <= s.cardRight + 1 && s.scoreVisible)
+  await shellCheck(page, width, 16, theme, label)
+  return s
+}
+
+async function hostActionCheck(page, label, width, rootFont, theme) {
+  // Keyboard operability: focus the host action (native button — one Tab for
+  // a real user) and activate it with Enter. Firefox's sequential focus
+  // navigation won't advance from a body-focus reset in a scripted context,
+  // so sequential reachability is not asserted per-keypress.
+  await page.locator('.host-action').focus()
+  check(`${label}: host action focusable`, await page.evaluate(() => document.activeElement?.classList.contains('host-action')))
+  await page.keyboard.press('Enter')
+  await page.getByRole('heading', { name: 'Host panel' }).waitFor()
+  const tag = `${label} host ${width}px ${rootFont}px ${theme}`
+
+  // The setup bar carries the same safe-area floor as the shell bars
+  // (max(12px, inset-top) / max(16px, inset-sides) — env() itself cannot be
+  // emulated, so the no-inset floor is the assertion).
+  const pad = await page.evaluate(() => {
+    const cs = getComputedStyle(document.querySelector('.setup-bar'))
+    return { top: cs.paddingTop, left: cs.paddingLeft, scrollPadTop: getComputedStyle(document.documentElement).scrollPaddingTop, scrollPadBottom: getComputedStyle(document.documentElement).scrollPaddingBottom }
+  })
+  check(`${tag}: setup bar has side padding (${pad.left})`, parseFloat(pad.left) >= 16)
+  check(`${tag}: setup bar has top padding (${pad.top})`, parseFloat(pad.top) >= 12)
+  // Shell bars are unmounted — their scroll-padding reservation must be gone.
+  check(`${tag}: scroll-padding cleared (${pad.scrollPadTop})`, Math.abs(parseFloat(pad.scrollPadTop) - 5) < 1)
+  check(`${tag}: scroll-padding-bottom cleared (${pad.scrollPadBottom})`, Math.abs(parseFloat(pad.scrollPadBottom) - 5) < 1)
+  check(`${tag}: shell chrome hidden`, (await page.locator('.top-bar').count()) === 0 && (await page.locator('.bottom-nav').count()) === 0)
+  check(`${tag}: one main`, (await page.getByRole('main').count()) === 1)
+  await page.getByRole('button', { name: '← Back to game' }).press('Enter')
+  await page.locator('.top-bar').waitFor()
+  const back = await page.waitForFunction(() => {
+    const el = document.querySelector('.host-action')
+    return el && document.activeElement === el ? document.activeElement.getAttribute('aria-label') : null
+  })
+  check(`${label}: focus returns to the host action`, (await back.jsonValue()) === 'Host setup')
+  // Returning re-mounts the bars: scroll-padding must track each bar when it
+  // pins and stay at the floor when it legitimately doesn't (200% text —
+  // pinned bars would eat 45% of the viewport, so they stay unpinned).
+  await page.waitForFunction(() => {
+    const root = document.documentElement
+    const style = root.style
+    const pad = getComputedStyle(root)
+    for (const [bar, padding] of [['--top-bar-height', 'scrollPaddingTop'], ['--bottom-nav-height', 'scrollPaddingBottom']]) {
+      const reserved = style.getPropertyValue(bar) !== ''
+      const v = parseFloat(pad[padding])
+      if (reserved ? !(v > 10) : Math.abs(v - 5) >= 1) return false
+    }
+    return true
+  })
+  check(`${label}: bottom nav intact`, (await page.locator('.bottom-nav').count()) === 1)
+}
+
+async function mascotChunkCount(assetRequests) {
+  return assetRequests.filter((p) => /Icon-[A-Za-z0-9_-]+\.js$/.test(p) && /Santa|Reindeer|Snowman|Elf|Penguin|PolarBear|Gingerbread|Nutcracker/.test(p)).length
+}
+
+const chromiumMatrix = []
+for (const w of [320, 360, 393, 1280]) {
+  for (const font of [16, 32]) {
+    for (const theme of ['light', 'dark']) chromiumMatrix.push({ w, font, theme, forced: false })
+  }
+}
+for (const w of [320, 1280]) {
+  for (const theme of ['light', 'dark']) chromiumMatrix.push({ w, font: 16, theme, forced: true })
+}
+const firefoxMatrix = [320, 393, 1280].map((w) => ({ w, font: 16, theme: 'light', forced: false }))
+// P-1513 review: champion reflow at 320px with 200% text under both a normal
+// and an extreme score, on every engine.
+const bigScoreMatrix = [100, 1000].map((points) => ({ points, w: 320, font: 32, theme: 'light' }))
+
+let failures = 0
+const launchers = [
+  ['chromium', chromium, '/usr/bin/chromium'],
+  ['firefox', firefox, null],
+].filter(([type]) => !browserFilter || browserFilter === type)
+
+try {
+  for (const [type, impl, executablePath] of launchers) {
+    let browser
+    try {
+      browser = await impl.launch(executablePath ? { executablePath } : {})
+    } catch (e) {
+      failures++
+      console.error(`FAIL ${type} launch: ${e.message.split('\n')[0]}`)
+      continue
+    }
+    const isChromium = type === 'chromium'
+    const matrix = isChromium ? chromiumMatrix : firefoxMatrix
+    try {
+      for (const { w, font, theme, forced } of matrix) {
+        const label = `${type}${forced ? ' forced-colors' : ''}`
+        const points = 20
+        const { context, page, assetRequests } = await openRestyle(type, browser, w, font, theme, forced, points)
+        try {
+          await shellCheck(page, w, font, theme, label)
+          await feedCheck(page, w, theme, label)
+          await championCheck(page, w, theme, label, points)
+          await hostActionCheck(page, label, w, font, theme)
+          // The champion's mascot is lazy — exactly one icon chunk is fetched.
+          const mascots = await mascotChunkCount(assetRequests)
+          check(`${label}: one mascot chunk fetched, got ${mascots}`, mascots === 1)
+          console.log(`ok ${label} ${w}px ${font}px ${theme}`)
+        } catch (error) {
+          failures++
+          console.error(`FAIL ${label} ${w}px ${font}px ${theme}: ${error.message}`)
+        } finally {
+          await context.close()
+        }
+      }
+      for (const { points, w, font, theme } of bigScoreMatrix) {
+        const label = `${type} champ-${points}`
+        const { context, page, assetRequests } = await openRestyle(type, browser, w, font, theme, false, points)
+        try {
+          await championCheck(page, w, theme, label, points)
+          const mascots = await mascotChunkCount(assetRequests)
+          check(`${label}: one mascot chunk fetched, got ${mascots}`, mascots === 1)
+          console.log(`ok ${label} ${w}px ${font}px ${theme}`)
+        } catch (error) {
+          failures++
+          console.error(`FAIL ${label} ${w}px ${font}px ${theme}: ${error.message}`)
+        } finally {
+          await context.close()
+        }
+      }
+    } finally {
+      await browser.close()
+    }
+  }
+} finally {
+  server.closeAllConnections()
+  server.close()
+}
+if (failures > 0) {
+  console.error(`${failures} failing combination(s)`)
+  process.exit(1)
+}
+console.log('restyle browser matrix passed')
