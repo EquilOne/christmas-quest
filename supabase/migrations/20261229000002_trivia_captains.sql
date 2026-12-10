@@ -3,11 +3,11 @@
 -- The onboarding chain (P-1516 design): everyone answers one 8-question
 -- trivia round; the host closes it; the SQL engine ranks deterministically
 -- (score desc, elapsed asc, submitted asc, person_id) and rolls 30-second
--- captain offers to the top candidates. Accepting seats the captain (and
--- their paired partner, via the existing pairing propagation); passing or
--- expiring rolls the offer to the next candidate. When every team has a
--- captain the phase advances to 'draft' and draft_order is materialized in
--- captain-rank order for the snake draft (P-1520 consumes all of this).
+-- captain offers to the top candidates. Accepting seats the captain on a
+-- captainless team; passing or expiring rolls the offer to the next
+-- candidate. When every team has a captain the phase advances to 'draft'
+-- and draft_order is materialized in captain-rank order for the snake draft
+-- (P-1520 consumes all of this).
 --
 -- NO SCHEDULER (owner constraint): offer expiry is LAZY. advance_offers()
 -- expires overdue pendings and issues the next ranked candidates, and it
@@ -346,10 +346,9 @@ $$;
 
 -- Transactional accept/pass. Accept seats the captain on the lowest-seated
 -- captainless team (created_at, id order) — concurrent accepts serialize on
--- the draft_state lock, and the pairing propagation auto-seats a paired
--- partner. The last acceptance materializes draft_order in captain-rank
--- order and advances the phase to 'draft'. Pass rolls to the next ranked
--- candidate immediately.
+-- the draft_state lock. The last acceptance materializes draft_order in
+-- captain-rank order and advances the phase to 'draft'. Pass rolls to the
+-- next ranked candidate immediately.
 create function public.respond_captain_offer(p_person uuid, p_accept boolean)
 returns jsonb
 language plpgsql
@@ -806,9 +805,11 @@ begin
   -- FK-safe wipe (same shape as section (a)): an explicit null of the
   -- captains clears the only people back-reference, and the ordered DELETEs
   -- let bug_reports survive (task_id/team_id land on SET NULL).
+  -- player_pairs is deliberately absent: P-1518's 20261229000001 drops the
+  -- table, so a truncate here would break the fresh-DB chain.
   truncate public.vote_decisions, public.bonus_awards, public.bonus_votes,
     public.media, public.submissions, public.evidence_intents,
-    public.player_pairs, public.narrator_posts,
+    public.narrator_posts,
     public.trivia_attempts, public.captain_offers, public.draft_log,
     public.draft_order, public.draft_state;
   update public.teams set captain_person_id = null;

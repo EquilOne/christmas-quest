@@ -81,8 +81,7 @@ call — `get_onboarding_state` (the one anon RPC), `respond_captain_offer`,
   publication). Identical resubmissions are idempotent; changed answers →
   409. No per-question feedback before the host closes the round.
 - `respond-captain-offer { personId, accept }` → transactional accept (seats
-  the captain on the lowest-seated captainless team; paired partners
-  auto-seat via the existing pairing propagation) or pass (next ranked
+  the captain on the lowest-seated captainless team) or pass (next ranked
   candidate is offered immediately). P17TC state conflicts → 409.
 - `close-trivia` → deterministic ranking (score desc, elapsed asc,
   submitted asc, person_id) persists into `trivia_attempts.rank`; unsubmitted

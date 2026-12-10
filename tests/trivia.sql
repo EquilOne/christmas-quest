@@ -272,13 +272,12 @@ select p1517_fails('P17TC', 'no longer open',
   $f$select public.respond_captain_offer(
     (select person_id from public.captain_offers where cycle = 1 and rank = 3), true)$f$);
 
--- Accepts: captain + team seat, transactional, then the draft opens.
+-- Accepts: captain + team seat, transactional, then the draft opens. There
+-- are NO player_pairs rows and, per the owner decision, no pairing machinery
+-- at all after P-1518's drop — accepts must succeed without it and seat
+-- exactly the person who accepted.
 select p1517_fails('P17TC', 'No captain offer',
   $f$select public.respond_captain_offer('aaaaaaaa-0000-0000-0000-000000000006'::uuid, true)$f$);
-
--- Pair Finn with Eve: her acceptance must auto-seat him (pairing propagation).
-insert into public.player_pairs (person_a, person_b)
-values ('aaaaaaaa-0000-0000-0000-000000000005', 'aaaaaaaa-0000-0000-0000-000000000006');
 
 -- Ben vs Cleo tie: the rank-2 offer belongs to the lower person_id.
 select public.respond_captain_offer(
@@ -301,10 +300,18 @@ select p1517_assert((select array_agg(a.rank order by d.ordinal) from public.dra
     join public.trivia_attempts a on a.person_id = t.captain_person_id and a.cycle = d.cycle)
   = array[2, 4, 5],
   'draft order follows captain rank');
-select p1517_assert((select team_id from public.people
-    where id = 'aaaaaaaa-0000-0000-0000-000000000006')
-  = (select team_id from public.people where id = 'aaaaaaaa-0000-0000-0000-000000000005'),
-  'the paired partner auto-seated with the captain');
+select p1517_assert(not exists (
+  select 1 from pg_proc p
+  where p.pronamespace = 'public'::regnamespace
+    and p.proname in ('respond_captain_offer', 'advance_offers', 'close_trivia',
+      'submit_trivia', 'reset_trivia', 'start_trivia', 'start_trivia_attempt',
+      'get_trivia_questions', 'get_onboarding_state', 'issue_captain_offers',
+      'expire_captain_offers')
+    and pg_get_functiondef(p.oid) ~ 'player_pairs|propagate_player_pairing'),
+  'trivia/offer functions reference no pairing machinery');
+select p1517_assert((select count(*) from public.people
+    where id = 'aaaaaaaa-0000-0000-0000-000000000006' and team_id is not null) = 0,
+  'accept seats only the accepting person — no partner propagation');
 select p1517_assert((select version from public.draft_state) > 0, 'draft_state version bumped');
 select p1517_assert((select current_pick_index from public.draft_state) = 0, 'picks start at 0');
 select p1517_assert((select count(*) from public.draft_log where action = 'pick') = 3,
