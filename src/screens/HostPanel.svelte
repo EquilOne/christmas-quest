@@ -81,6 +81,7 @@
   // -------------------------------------------------------------------------
   let unlocked = $state(getHostCode() !== null)
   let codeInput = $state('')
+  let showCode = $state(false)
   let gateError = $state<string | null>(null)
   let checking = $state(false)
   let mounted = true
@@ -106,6 +107,7 @@
 
   function lock() {
     clearHostCode()
+    showCode = false
     unlocked = false
   }
 
@@ -296,17 +298,32 @@
       <p class="muted">Enter the host code to unlock game controls.</p>
       {#if gateError}<p class="error-box">{gateError}</p>{/if}
       <div class="gate-row">
-        <input
-          type="password"
-          inputmode="text"
-          autocomplete="off"
-          placeholder="Host code"
-          aria-label="Host code"
-          minlength="12"
-          disabled={checking}
-          bind:value={codeInput}
-          onkeydown={(e) => e.key === 'Enter' && unlock()}
-        />
+        <div class="gate-code">
+          <input
+            type={showCode ? 'text' : 'password'}
+            inputmode="text"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            placeholder="Host code"
+            aria-label="Host code"
+            minlength="12"
+            disabled={checking}
+            bind:value={codeInput}
+            onkeydown={(e) => e.key === 'Enter' && unlock()}
+          />
+          <button
+            class="btn btn-sm btn-secondary"
+            type="button"
+            aria-pressed={showCode}
+            aria-label={showCode ? 'Hide host code' : 'Show host code'}
+            disabled={checking}
+            onclick={() => (showCode = !showCode)}
+          >
+            {showCode ? 'Hide' : 'Show'}
+          </button>
+        </div>
         <button class="btn btn-sm btn-primary" type="button" disabled={checking || !codeInput.trim()} onclick={unlock}>
           {checking ? 'Checking…' : 'Unlock'}
         </button>
@@ -393,3 +410,20 @@
     />
   {/if}
 </section>
+
+<style>
+  .gate-code {
+    display: flex;
+    flex: 1 1 12rem;
+    min-width: 0;
+    gap: 8px;
+  }
+
+  .gate-row .gate-code .btn {
+    min-width: max(var(--target-size), 4.5rem);
+  }
+
+  .gate-row > .btn {
+    margin-inline-start: auto;
+  }
+</style>
