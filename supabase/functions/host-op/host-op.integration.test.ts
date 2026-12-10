@@ -85,6 +85,16 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     if (clockResetError) return json(clockResetError, 400)
     return new Response(null, { status: 204 })
   }
+  if (url.pathname === '/rest/v1/rpc/export_game_results') {
+    record('export_game_results', req.body ? await req.json() : null)
+    if (exportError) return json(exportError, 400)
+    return json(exportDocument)
+  }
+  if (url.pathname === '/rest/v1/rpc/acknowledge_game_results_export') {
+    record('acknowledge_game_results_export', req.body ? await req.json() : null)
+    if (ackError) return json(ackError, 400)
+    return json({ exported_at: '2026-12-23T20:01:00.000000+00:00', fingerprint: EXPORT_FINGERPRINT })
+  }
   if (url.pathname === '/rest/v1/rpc/get_trivia_questions') {
     record('get_trivia_questions', req.body ? await req.json() : null)
     if (triviaError) return json(triviaError, 400)
@@ -470,6 +480,7 @@ Deno.test('host-op identity actions bind to person ids and shared normalization 
       })
       eq(guarded.status, 409)
       ok(String(guarded.body.error).includes('export first'))
+      eq(guarded.body.code, 'results_not_exported')
     } finally {
       clockResetError = null
     }
@@ -1062,6 +1073,153 @@ Deno.test('host-op team identity + free agents: captain or host paths, validatio
     eq((await post(JSON.stringify({ action: 'create-team', color: '#123123' }), host)).status, 400)
     eq((await post(JSON.stringify({ action: 'create-team', color: '#e63946', name: 'x'.repeat(41) }), host)).status, 400)
     eq((await post(JSON.stringify({ action: 'create-team', color: '#E63946', name: ' Ok ' }), host)).status, 200)
+  })
+})
+
+const EXPORT_TEAM = '11111111-2222-3333-4444-555555555555'
+const EXPORT_PERSON = '22222222-3333-4444-5555-666666666666'
+const EXPORT_TASK = '33333333-4444-5555-6666-777777777777'
+const EXPORT_SUBMISSION = '44444444-5555-6666-7777-888888888888'
+const EXPORT_FINGERPRINT = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+
+let exportError: { message: string; code: string } | null = null
+let ackError: { message: string; code: string } | null = null
+let exportDocument: Record<string, unknown> = {
+  schema_version: '1',
+  fingerprint: EXPORT_FINGERPRINT,
+  exported_at: '2026-12-23T20:00:00.000000+00:00',
+  game: {
+    game_start: '2026-12-23T18:00:00.000000+00:00',
+    ended_at: '2026-12-23T19:40:00.000000+00:00',
+    soft_limit_minutes: 60,
+    hard_limit_minutes: 90,
+  },
+  teams: [{
+    id: EXPORT_TEAM, name: 'Reds', color: '#c0392b', join_code: 'RED1', captain_person_id: null,
+    created_at: '2026-12-09T10:00:00.000000+00:00', members: [{ id: EXPORT_PERSON, name: 'Ada' }],
+  }],
+  people: [{ id: EXPORT_PERSON, name: 'Ada', name_key: 'ada', team_id: EXPORT_TEAM, small_team: false,
+    created_at: '2026-12-09T10:00:00.000000+00:00' }],
+  categories: [{ id: '55555555-6666-7777-8888-999999999999', name: 'fetch', display_order: 1 }],
+  tasks: [{ id: EXPORT_TASK, title: 'Snowball', description: '', category: 'fetch', difficulty: 'easy',
+    points: 10, lat: null, lng: null, created_at: '2026-12-09T10:00:00.000000+00:00' }],
+  bonuses: [],
+  submissions: [{ id: EXPORT_SUBMISSION, task_id: EXPORT_TASK, team_id: EXPORT_TEAM, person_id: EXPORT_PERSON,
+    person_name: 'Ada', status: 'approved', created_at: '2026-12-23T18:20:00.000000+00:00', lat: null, lng: null,
+    revision: 1, task_title: 'Snowball', team_name: 'Reds', media: [] }],
+  bonus_awards: [],
+  bonus_votes: [],
+  vote_decisions: [],
+}
+
+Deno.test('host-op export-results: host-code gated, standings recomputed from the archive (P-1526)', async (t) => {
+  await waitForEdge()
+  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-x' }
+  const exportBody = JSON.stringify({ action: 'export-results' })
+  const exportCalls = () => captured.filter((c) => c.kind === 'export_game_results').length
+
+  await t.step('host code is required; players and wrong codes cannot export', async () => {
+    captured.length = 0
+    eq((await post(exportBody)).status, 401)
+    eq((await post(exportBody, { 'x-host-code': 'wrong-host-code-000', 'x-host-instance': 'inst-x' })).status, 401)
+    eq(exportCalls(), 0)
+  })
+
+  await t.step('the host gets the archive with standings recomputed from it', async () => {
+    captured.length = 0
+    const { status, body } = await post(exportBody, host)
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.action, 'export-results')
+    eq(body.results.schema_version, '1')
+    eq(body.results.submissions.length, 1)
+    eq(body.results.scoreboard.teams.length, 1)
+    eq(body.results.scoreboard.teams[0].teamId, EXPORT_TEAM)
+    eq(body.results.scoreboard.teams[0].total, 10)
+    eq(body.results.scoreboard_error, undefined)
+    eq(body.results.fingerprint, EXPORT_FINGERPRINT)
+    eq(exportCalls(), 1)
+  })
+
+  await t.step('an RPC failure is a 400 with no document', async () => {
+    exportError = { message: 'permission denied for function export_game_results', code: '42501' }
+    try {
+      const { status, body } = await post(exportBody, host)
+      eq(status, 400)
+      ok(String(body.error).includes('permission denied'))
+      ok(body.results === undefined)
+    } finally {
+      exportError = null
+    }
+  })
+
+  await t.step('a scoring failure still ships the raw archive', async () => {
+    const good = exportDocument
+    exportDocument = { ...good, game: null }
+    try {
+      const { status, body } = await post(exportBody, host)
+      eq(status, 200)
+      eq(body.results.scoreboard, null)
+      ok(String(body.results.scoreboard_error).length > 0)
+      eq(body.results.submissions.length, 1)
+    } finally {
+      exportDocument = good
+    }
+  })
+})
+
+Deno.test('host-op acknowledge-results-export: host-code gated, fingerprint-checked stamp (P-1526)', async (t) => {
+  await waitForEdge()
+  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-ack' }
+  const ackBody = (fingerprint: unknown) => JSON.stringify({ action: 'acknowledge-results-export', fingerprint })
+  const ackCalls = () => captured.filter((c) => c.kind === 'acknowledge_game_results_export')
+
+  await t.step('host code is required; malformed fingerprints never reach the RPC', async () => {
+    captured.length = 0
+    eq((await post(ackBody(EXPORT_FINGERPRINT))).status, 401)
+    eq((await post(ackBody(EXPORT_FINGERPRINT), { 'x-host-code': 'wrong-host-code-000', 'x-host-instance': 'inst-ack' })).status, 401)
+    for (const bad of [undefined, '', 'not-a-hash', EXPORT_FINGERPRINT.toUpperCase(), EXPORT_FINGERPRINT + '0']) {
+      const res = await post(ackBody(bad), host)
+      eq(res.status, 400)
+      ok(String(res.body.error).includes('md5'))
+    }
+    eq(ackCalls().length, 0)
+  })
+
+  await t.step('an acknowledged export returns the stamp and the fingerprint it stored', async () => {
+    captured.length = 0
+    const { status, body } = await post(ackBody(EXPORT_FINGERPRINT), host)
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.action, 'acknowledge-results-export')
+    eq(body.fingerprint, EXPORT_FINGERPRINT)
+    eq(body.exported_at, '2026-12-23T20:01:00.000000+00:00')
+    eq(ackCalls().length, 1)
+    deq(ackCalls()[0].body, { p_fingerprint: EXPORT_FINGERPRINT })
+  })
+
+  await t.step('a changed archive is a 409 with a machine code and stamps nothing', async () => {
+    ackError = { message: 'Results changed since the export — export again', code: 'P17XC' }
+    try {
+      const { status, body } = await post(ackBody(EXPORT_FINGERPRINT), host)
+      eq(status, 409)
+      eq(body.code, 'results_changed')
+      ok(String(body.error).includes('export again'))
+    } finally {
+      ackError = null
+    }
+  })
+
+  await t.step('other RPC failures are plain 400s', async () => {
+    ackError = { message: 'permission denied for function acknowledge_game_results_export', code: '42501' }
+    try {
+      const { status, body } = await post(ackBody(EXPORT_FINGERPRINT), host)
+      eq(status, 400)
+      eq(body.code, undefined)
+      ok(String(body.error).includes('permission denied'))
+    } finally {
+      ackError = null
+    }
   })
 })
 

@@ -1,8 +1,17 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
-  import { startGameClock, stopGameClock, setLimits, resetGame, HostOpError } from '../../lib/host'
+  import {
+    startGameClock,
+    stopGameClock,
+    setLimits,
+    resetGame,
+    exportResults,
+    acknowledgeResultsExport,
+    HostOpError,
+  } from '../../lib/host'
   import { DEFAULT_LIMITS } from '../../lib/game'
+  import { downloadResults } from '../../lib/results'
   import ClockDarkIcon from '../../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../../lib/icons/ClockLightIcon.svelte'
   import FinishFlagDarkIcon from '../../lib/icons/FinishFlagDarkIcon.svelte'
@@ -210,10 +219,16 @@
   let resetDialog = $state<HTMLDialogElement | null>(null)
   let resetWipe = $state(false)
   let resetGuarded = $state(false)
+  let resetGuardMessage = $state<string | null>(null)
+  let dialogExportError = $state<string | null>(null)
+  let dialogExportNotice = $state<string | null>(null)
 
   function openReset() {
     resetWipe = false
     resetGuarded = false
+    resetGuardMessage = null
+    dialogExportError = null
+    dialogExportNotice = null
     resetDialog?.showModal()
   }
 
@@ -222,6 +237,36 @@
     // the next open starts clean.
     resetWipe = false
     resetGuarded = false
+    resetGuardMessage = null
+    dialogExportError = null
+    dialogExportNotice = null
+  }
+
+  async function exportAndDownload(): Promise<string> {
+    const doc = await exportResults(supabase)
+    const name = downloadResults(doc)
+    await acknowledgeResultsExport(supabase, doc.fingerprint)
+    resetGuarded = false
+    resetGuardMessage = null
+    return doc.scoreboard
+      ? `Results saved to ${name}. A reset is allowed now.`
+      : `Results saved to ${name}, but the standings could not be computed.`
+  }
+
+  const doExport = wrapOp(async () => {
+    done(await exportAndDownload())
+  })
+
+  function exportFromDialog() {
+    dialogExportError = null
+    dialogExportNotice = null
+    void wrap(async () => {
+      try {
+        dialogExportNotice = await exportAndDownload()
+      } catch (e) {
+        dialogExportError = e instanceof Error ? e.message : 'Export failed.'
+      }
+    })()
   }
 
   function runReset(force: boolean) {
@@ -230,12 +275,10 @@
       try {
         await resetGame(supabase, wipe, force)
       } catch (e) {
-        // P-1526 export guard: the game ended and its results were never
-        // exported. The dialog STAYS OPEN — the warning renders inline and
-        // the host retries with force from here (a closed dialog would hide
-        // both forever).
-        if (e instanceof HostOpError && e.status === 409 && /export/i.test(e.message)) {
+        // P-1526 guard: results_not_exported keeps the dialog open for export or force.
+        if (e instanceof HostOpError && e.status === 409 && e.code === 'results_not_exported') {
           resetGuarded = true
+          resetGuardMessage = e.message
           return
         }
         throw e
@@ -326,6 +369,13 @@
   </div>
 
   {#if !clockError && gameStart != null}
+    <div class="card">
+      <h3 class="sub">Results</h3>
+      <p class="muted tiny">Download the full game as JSON. An ended game must be exported before it can be reset.</p>
+      <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doExport}>
+        Export results
+      </button>
+    </div>
     <div class="card reset-card">
       <h3 class="sub">New game</h3>
       <p class="muted tiny">
@@ -352,17 +402,19 @@
     </span>
   </label>
   {#if resetGuarded}
-    <p class="error-box">
-      Results were not exported after the game ended — export first, or reset anyway and discard
-      the unexported results.
-    </p>
+    <p class="error-box">{resetGuardMessage ?? 'Results were not exported after the game ended.'}</p>
   {/if}
+  {#if dialogExportNotice}<p class="notice" role="status">{dialogExportNotice}</p>{/if}
+  {#if dialogExportError}<p class="error-box">{dialogExportError}</p>{/if}
   <div class="dialog-actions">
     <!-- svelte-ignore a11y_autofocus -->
     <button class="btn btn-sm btn-secondary" type="button" autofocus onclick={() => resetDialog?.close()}>
       Cancel
     </button>
     {#if resetGuarded}
+      <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={exportFromDialog}>
+        Export results
+      </button>
       <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={() => runReset(true)}>
         Reset anyway (force)
       </button>

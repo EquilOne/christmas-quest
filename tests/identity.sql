@@ -615,8 +615,8 @@ select p1517_fails('P17IX', 'export first, or call reset with force',
 select p1517_fails('P17IX', 'export first, or call reset with force',
   $f$select public.reset_game('{}'::jsonb, null)$f$);
 
--- Exported (results_exported_at >= ended_at): reset succeeds...
-update public.game_state set results_exported_at = now();
+-- Acknowledged export: reset succeeds...
+select public.acknowledge_game_results_export(public.export_game_results()->>'fingerprint');
 select public.reset_game('{
   "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"}],
   "categories": ["fetch"],

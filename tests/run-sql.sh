@@ -320,4 +320,51 @@ psqlq -f tests/team-identity.sql
 # P-1512: map realtime publication.
 psqlq -f tests/map.sql >/dev/null
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication)"
+# P-1526 results export and scoring check (fixture left in place for the check).
+command -v deno >/dev/null || { echo "deno is required for the results scoring check (P-1526)" >&2; exit 1; }
+psqlq -f tests/results-export.sql
+psqlq >"$root/live.json" <<'SQL'
+select jsonb_build_object(
+  'game', (select jsonb_build_object('game_start', game_start, 'ended_at', ended_at,
+    'soft_limit_minutes', soft_limit_minutes, 'hard_limit_minutes', hard_limit_minutes)
+    from public.game_state where id = 1),
+  'teams', (select coalesce(jsonb_agg(to_jsonb(t) order by t.join_code, t.id), '[]'::jsonb) from public.teams t),
+  'tasks', (select coalesce(jsonb_agg(to_jsonb(t) order by t.title, t.id), '[]'::jsonb) from public.tasks t),
+  'submissions', (select coalesce(jsonb_agg(to_jsonb(s) order by s.created_at, s.id), '[]'::jsonb) from public.submissions s),
+  'bonuses', (select coalesce(jsonb_agg(to_jsonb(b) order by b.name, b.id), '[]'::jsonb) from public.bonuses b),
+  'bonus_awards', (select coalesce(jsonb_agg(to_jsonb(a) order by a.awarded_at, a.id), '[]'::jsonb) from public.bonus_awards a));
+SQL
+psqlq -c "select public.export_game_results()" >"$root/export.json"
+deno run --allow-read tests/results-export.check.ts "$root/export.json" "$root/live.json"
+
+# P-1526 reset vs ballot: the archive lock must not deadlock a concurrent ballot.
+rm -f "$root/ballot-ready"
+psql -X -qAt <<SQL >"$root/ballot.out" 2>&1 &
+begin;
+insert into public.bonus_votes (bonus_id, submission_id, person_id, voter_name)
+  select b.id, '50000000-0000-0000-0000-000000000007', p.id, p.name
+  from public.bonuses b, public.people p
+  where b.name = 'Best sighting' and p.name_key = 'eli';
+\\! touch "$root/ballot-ready"
+select pg_sleep(1);
+commit;
+SQL
+ballot_pid=$!
+for _ in $(seq 1 300); do [[ -f "$root/ballot-ready" ]] && break; sleep 0.01; done
+[[ -f "$root/ballot-ready" ]] || { echo "reset vs ballot: the ballot never took its lock" >&2; exit 1; }
+reset_rc=0
+psql -X -qAt -c "select public.reset_game('{}'::jsonb, false)" >"$root/reset.out" 2>&1 || reset_rc=$?
+wait "$ballot_pid" || true
+if grep -q "deadlock" "$root/reset.out" "$root/ballot.out"; then
+  echo "reset vs ballot deadlocked:" >&2
+  cat "$root/reset.out" "$root/ballot.out" >&2
+  exit 1
+fi
+if [[ $reset_rc -eq 0 ]] || ! grep -q "Results changed after the last export" "$root/reset.out"; then
+  echo "reset vs ballot: expected the fingerprint refusal, got rc=$reset_rc:" >&2
+  cat "$root/reset.out" >&2
+  exit 1
+fi
+echo "reset vs ballot: refused on the changed archive, no deadlock"
+
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard)"

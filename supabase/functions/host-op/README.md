@@ -56,7 +56,9 @@ claims are keyed per `game_start`, so a restart never collides with old
 claims; may carry new `softLimitMinutes`/`hardLimitMinutes` applied atomically
 with the fresh `game_start`), `clock-stop`, `clock-reset` (`wipe=true` also
 deletes per-game scoring data and narrator posts; `force=true` overrides the
-P-1526 export guard; see below), `set-limits`, `insert-bonus`, `update-bonus`,
+P-1526 export guard; see below), `export-results` and
+`acknowledge-results-export` (P-1526; see below),
+`set-limits`, `insert-bonus`, `update-bonus`,
 `award-bonus`, `award-computed`, `close-vote`, `reopen-vote`, `create-team`,
 `update-team`, `delete-team` (blocked with members, submissions, or bonus
 awards; `force=true` clears the onboarding chain first — see P-1519 below),
@@ -227,12 +229,28 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   invalidated on EVERY reset, so a prior-game reservation can never produce a
   new-game submission. When the game ENDED (`ended_at IS NOT NULL` — ended
   means ended, M:415) and results were not exported
-  (`results_exported_at` null or older than `ended_at`), the reset refuses
-  with **409 / P17IX** unless `force: true`. `wipe=true` additionally deletes
+  (`results_exported_at` null or older than `ended_at`), or when the archive
+  no longer matches the acknowledged `results_fingerprint`, the reset refuses
+  with **409 / P17IX** unless `force: true`. The 409 carries
+  `code: "results_not_exported"`. The fingerprint check runs under a share-row
+  exclusive lock on the archive tables, so a concurrent write cannot slip in
+  between the check and the wipe. `wipe=true` additionally deletes
   per-game scoring data (vote decisions, awards, votes, submissions, media
   rows, narrator posts) in the same transaction; setup data (teams, roster,
   tasks, bonuses) is never touched, and `bug_reports` rows survive every
   reset (their task/team FKs are ON DELETE SET NULL).
+- `export-results` (P-1526): calls the service-role `export_game_results()` RPC
+  and returns `{ ok, action, results }`. `results` is the archive document
+  (`schema_version: "1"`, raw rows, `fingerprint`; see AGENTS.md "Results
+  archive"). The export stamps nothing. `results.scoreboard` is recomputed from
+  the archive by `_shared/results.ts` (`scoreboardFor`). If that recomputation
+  fails, the archive still ships with `scoreboard: null` and `scoreboard_error`.
+- `acknowledge-results-export { fingerprint }` (P-1526): called by the client only
+  after the archive file has been handed to the browser. The RPC recomputes the
+  archive under the clock lock and stamps `game_state.results_exported_at` and
+  `results_fingerprint` only if the fingerprint matches. A mismatch is
+  **409** with `code: "results_changed"` and stamps nothing. The fingerprint is
+  an md5 of the archive document, minus `exported_at` and `fingerprint`.
 - `set-limits { softLimitMinutes, hardLimitMinutes }` (P-1503): allowed only
   while `game_state.game_start` is null — the update is filtered on
   `game_start IS NULL`, so a started clock returns **409** ("Time limits are
