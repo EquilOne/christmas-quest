@@ -60,10 +60,10 @@
   )
 
   const terminalCopy: Partial<Record<View, [string, string]>> = {
-    captain: ["You're the captain!", 'Setting up your team. One moment…'],
-    passed: ['Maybe next time', 'You passed. The next ranked player gets the offer.'],
-    full: ['All teams are set', "Every team got a captain just before you. You're in the pool."],
-    expired: ['Offer expired', 'The next player gets their turn. This screen updates on its own.'],
+    captain: ["You're the captain!", 'Setting up your team…'],
+    passed: ['Maybe next time', 'Waiting for the draft.'],
+    full: ['All teams are set', "You're in the pool."],
+    expired: ['Offer expired', 'Waiting for the draft.'],
   }
   const terminal = $derived(terminalCopy[current])
 
@@ -105,7 +105,7 @@
       {terminal?.[0] ?? (rank ? `You scored #${rank}: be a captain?` : 'Be a captain?')}
     </h1>
     <p class="muted" role="status">
-      {terminal?.[1] ?? 'Captains name their team and pick teammates.'}
+      {terminal?.[1] ?? 'Name your team and pick teammates.'}
     </p>
     {#if !terminal}
       <p class="countdown" role="timer">{remainingSeconds}s left</p>

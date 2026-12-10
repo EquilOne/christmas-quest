@@ -243,7 +243,7 @@
         personId,
       })
       myVotes[bonusId] = s.id
-      voteNotice = 'Vote saved — you can change it until voting closes.'
+      voteNotice = 'Vote saved.'
     } catch (e) {
       voteError =
         e instanceof Error
@@ -381,18 +381,16 @@
       <span class="badge badge-{task.difficulty}">{task.points} pts</span>
     </div>
     {#if task.first_team}
-      <p class="flag-note"><TrophyIcon /> First team to get this approved earns +{firstMoverPoints(task.points)} bonus points.</p>
+      <p class="flag-note"><TrophyIcon /> First approved submission: +{firstMoverPoints(task.points)} bonus pts.</p>
     {/if}
     {#if task.is_return}
       <p class="flag-note">
-        <LocationPinIcon /> The finish line: come back to where the game started, take a <strong>team selfie</strong>
-        (front camera) or video, and submit. Your GPS must be within 150 m of the start point. The late penalty
-        stops when this is approved.
+        <LocationPinIcon /> Within 150 m of start: <strong>team selfie</strong> or video.
       </p>
     {/if}
     {#if task.description}<p class="desc">{task.description}</p>{/if}
     {#if gameStart && minutes >= limits.soft && !hardStopped}
-      <p class="decay-note"><ClockIcon /> Live: this task is worth {currentPoints} pts right now (ends at 0:00)</p>
+      <p class="decay-note"><ClockIcon /> {currentPoints} pts now · decaying</p>
     {/if}
     {#if clockError}
       <p class="error-box"><WarningIcon /> Clock unavailable — submissions are paused until the connection returns.</p>
@@ -402,7 +400,7 @@
     {:else if hardStopped}
       <p class="error-box"><ClockIcon /> Time's up — submissions closed.</p>
     {:else if clockLoaded && !clockError && notStarted}
-      <p class="muted">You can submit evidence once the host starts the game.</p>
+      <p class="muted">Game hasn't started.</p>
     {/if}
   </div>
 
@@ -413,7 +411,7 @@
   {#each voteBonuses as voteBonus (voteBonus.id)}
     <div class="card">
       <h2 class="vote-title"><BallotIcon /> {voteBonus.name}</h2>
-      <p class="muted tiny">Vote for your favorite — change it any time until voting closes.</p>
+      <p class="muted tiny">Change your vote until voting closes.</p>
       {#each candidates as s (s.id)}
         <div class="vote-row">
           <span class="vote-who">{s.person_name}</span>
@@ -442,7 +440,7 @@
   {#if done}
     <div class="card center">
       <h2><PartyPopperIcon /> Submitted!</h2>
-      <p class="muted">Nice work. Back to the list for the next one.</p>
+      <p class="muted">Nice work!</p>
       <button class="btn btn-primary" type="button" onclick={onclose}>Done</button>
     </div>
   {:else if !submitBlocked}
@@ -458,7 +456,7 @@
             <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => (capturing = true)}>
               <RecordIcon /> Record video (up to {MAX_CAPTURE_SECONDS}s)
             </button>
-            <p class="muted tiny">Trim clips longer than {MAX_VIDEO_SECONDS}s before posting.</p>
+            <p class="muted tiny">Trim clips over {MAX_VIDEO_SECONDS}s.</p>
           {/if}
           <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => videoInput!.click()}>
             <MovieCameraIcon /> Pick a video (≤{MAX_VIDEO_SECONDS}s)

@@ -104,7 +104,7 @@
 >
   <h2 id="report-heading" bind:this={heading} tabindex="-1">{receipt ? 'Report saved' : 'Report a bug'}</h2>
   {#if receipt}
-    <p>Share this reference with the game host if you need to follow up.</p>
+    <p>Share this reference with the host.</p>
     <label for="report-reference">Report reference</label>
     <input id="report-reference" bind:this={reference} readonly value={receipt.id} />
     <button class="btn btn-secondary" type="button" onclick={copyReference}>Copy reference</button>
@@ -113,7 +113,7 @@
     <p class="context">{BUG_REPORT_SCREENS[context.screen]}{context.taskTitle ? ` · ${context.taskTitle}` : ''}</p>
     <form onsubmit={send}>
       <label for="report-description">What went wrong</label>
-      <p id="report-prompt">What were you trying to do, and what happened?</p>
+      <p id="report-prompt">What did you try, and what happened?</p>
       <textarea
         id="report-description"
         aria-describedby="report-prompt report-privacy"

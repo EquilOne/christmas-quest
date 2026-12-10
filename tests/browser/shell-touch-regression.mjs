@@ -348,7 +348,7 @@ async function runViewport(browserType, browser, w) {
     check(`page scroll area exists (${w}): max=${s.max}`, s.max > 0)
   }
 
-  const note = page.getByText('No check-ins yet — they appear as teams submit tasks.', { exact: true })
+  const note = page.getByText('No check-ins yet.', { exact: true })
   await note.waitFor()
   const noteVisible = await note.evaluate((el) => {
     el.scrollIntoView({ block: 'center' })

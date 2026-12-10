@@ -459,13 +459,13 @@
   const waitingCopy = $derived.by(() => {
     switch (onboarding?.phase) {
       case 'offers':
-        return 'Captains are being chosen right now. This screen updates on its own.'
+        return 'Choosing captains…'
       case 'draft':
-        return "The host is drafting teams. You'll see your team the moment you're picked."
+        return "Drafting teams…"
       case 'complete':
-        return 'Teams are set. Still waiting? The host can seat you from the pool.'
+        return 'Ask the host for a seat.'
       default:
-        return 'The host drafts teams once everyone has joined. This screen updates on its own when you are picked.'
+        return 'Draft begins soon.'
     }
   })
 
@@ -995,7 +995,6 @@
       <Trivia
         supabase={supabase!}
         personId={session.personId}
-        personName={session.personName}
         submitted={onboarding.attempt?.submittedAt != null}
         onsubmitted={() => onTriviaSubmitted()}
       />

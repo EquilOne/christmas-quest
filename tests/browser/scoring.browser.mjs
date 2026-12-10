@@ -361,13 +361,13 @@ async function scenarioBadgesAndPenalty(env) {
       `got "${penaltyText}"`)
     await page.getByRole('button', { name: /Fixture Team/ }).click()
     await page.getByText('Late return penalty').waitFor()
-    check(`${tag}: breakdown explains the penalty`, (await page.getByText('back to the start stops it').count()) === 1)
+    check(`${tag}: breakdown explains the penalty`, (await page.getByText('Stops when return is approved.', { exact: true }).count()) === 1)
     check(`${tag}: scoreboard does not overflow horizontally`, await noHorizontalOverflow(page))
 
     // The return task explains the 150 m / team-selfie rule.
     await page.getByRole('button', { name: 'Tasks' }).click()
     await page.getByText('Back to base').first().click()
-    await page.getByText(/within 150 m/).waitFor()
+    await page.getByText(/within 150 m of start/i).waitFor()
     check(`${tag}: return task shows the 150 m + selfie instructions`,
       (await page.getByText(/team selfie/).count()) >= 1)
     check(`${tag}: task detail does not overflow horizontally`, await noHorizontalOverflow(page),

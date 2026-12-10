@@ -103,7 +103,7 @@
   {/snippet}
   <div class="card">
     <h3 class="sub">Join names</h3>
-    <p class="muted tiny">Players type their name when joining — the roster is who has joined so far. Renames are pre-game only.</p>
+    <p class="muted tiny">Rename players before the game starts.</p>
     {#each people as p (p.id)}
       <div class="setup-row">
         <input type="text" maxlength="40" bind:value={personEdits[p.id]} aria-label="Person name" />

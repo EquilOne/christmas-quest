@@ -303,7 +303,7 @@
       })
       await reloadSetup()
       onChanged()
-      done('Category updated — renames follow the tasks that use it.')
+      done('Category updated.')
     })
 
   const doDeleteCategory = (categoryId: string) =>
@@ -524,9 +524,7 @@
 
     <h3 class="sub">Replace tasks from JSON</h3>
     <p class="muted tiny">
-      Paste a JSON array — same shape as <code>config/game.json</code> tasks: title, description,
-      category, difficulty, points, optional lat/lng. Tasks are matched by title (updates) and
-      missing ones removed unless they have submissions.
+      Match the task array in <code>config/game.json</code>.
     </p>
     <div class="setup-row">
       <textarea

@@ -546,7 +546,7 @@ async function eligibilityChecks(page, tag) {
   const votedLabel = await page.locator('.vote-btn').getAttribute('aria-label')
   check(`${tag}: voted accessible name contains visible "Voted"`, (votedLabel ?? '').includes('Voted'))
   const notice = await voteRow.locator('.row-msg').first().textContent()
-  check(`${tag}: vote notice explains changeability`, (notice ?? '').includes('change it'))
+  check(`${tag}: vote notice explains changeability`, notice?.trim() === 'Vote saved; change it before voting closes.')
 }
 
 async function likeChecks(page, tag) {

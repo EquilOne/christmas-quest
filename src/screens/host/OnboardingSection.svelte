@@ -130,8 +130,8 @@
     onChanged()
     done(
       r.status === 'already_started'
-        ? `Trivia is already open (phase: ${r.phase}).`
-        : `Trivia is open: ${r.teamCount ?? liveTeams} teams in the round.`,
+        ? `Trivia already open (${r.phase}).`
+        : `Trivia open · ${r.teamCount ?? liveTeams} teams`,
     )
   })
 
@@ -139,7 +139,7 @@
     const r = await closeTrivia(supabase)
     await refresh()
     onChanged()
-    done(r.ranked != null ? `Round closed: ${r.ranked} ranked. Captain offers are going out.` : 'Round closed.')
+    done(r.ranked != null ? `Round closed · ${r.ranked} ranked` : 'Round closed.')
   })
 
   const doRestart = wrapOp(async () => {
@@ -153,7 +153,7 @@
     await restartCaptains(supabase)
     await refresh()
     onChanged()
-    done('Trivia reopened. Everyone replays the round.')
+    done('Trivia reopened.')
   })
 
   const doSkip = (personId: string, name: string) =>
@@ -260,7 +260,7 @@
       </p>
     {/if}
     {#if onboarding?.clockRunning}
-      <p class="muted tiny">The game clock is running. Team changes need force.</p>
+      <p class="muted tiny">Game clock running.</p>
     {/if}
     {#if loadError}<p class="error-box" role="alert">{loadError}</p>{/if}
 
@@ -326,7 +326,7 @@
       </button>
       <span class="muted tiny">Live: {liveTeams}</span>
     </div>
-    <p class="muted tiny">Locked while offers, the draft, or a live game run. A locked change can be forced.</p>
+    <p class="muted tiny">Force required during offers, draft, or play.</p>
 
     <h3 class="sub">Captains</h3>
     {#each teams as team (team.id)}
@@ -340,7 +340,7 @@
 
     <h3 class="sub">Pool and seats</h3>
     {#if players.length === 0}
-      <p class="muted tiny">No players have joined yet.</p>
+      <p class="muted tiny">No players yet.</p>
     {/if}
     {#each pool as person (person.id)}
       {@render playerRow(person)}
@@ -348,7 +348,7 @@
     {#each seated as person (person.id)}
       {@render playerRow(person)}
     {/each}
-    <p class="muted tiny">Small-team flags cap a player's team at 4 instead of 5. They can change until the draft starts.</p>
+    <p class="muted tiny">Small-team flags lock when the draft starts.</p>
   </div>
 </SectionShell>
 

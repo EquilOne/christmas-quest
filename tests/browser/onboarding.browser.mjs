@@ -645,7 +645,7 @@ async function scenarioAccept(env, viaRealtime) {
     await fits(page, `${tag}: offer`)
     await page.getByRole('button', { name: 'Accept', exact: true }).click()
     await page.getByRole('heading', { name: /You.re the captain!/ }).waitFor()
-    check(`${tag}: captain copy is announced`, (await statusText(page)).includes('Setting up your team'))
+    check(`${tag}: captain copy is announced`, (await statusText(page)) === 'Setting up your team…')
     const resps = captured('respond-captain-offer')
     check(`${tag}: one accept request with accept=true`, resps.length === 1 && resps[0].body.accept === true)
     await sleep(1200)
@@ -708,7 +708,7 @@ async function scenarioServerExpiry(env) {
     await page.getByRole('heading', { name: /be a captain\?/ }).waitFor()
     ob = { ...ob, offer: null }
     await page.getByRole('heading', { name: 'Offer expired' }).waitFor({ timeout: 8000 })
-    check(`${tag}: expired copy is shown once`, (await statusText(page)).includes('next player'))
+    check(`${tag}: expired copy is shown once`, (await statusText(page)) === 'Waiting for the draft.')
     check(`${tag}: no accept after the server expiry`, (await page.getByRole('button', { name: 'Accept', exact: true }).count()) === 0)
     await page.getByRole('heading', { name: /in the pool/ }).waitFor({ timeout: 12000 })
     check(`${tag}: the expired notice gives way to the pool card`, true)
@@ -738,10 +738,10 @@ async function scenarioRoutingChrome(env) {
   try {
     ob = { ...ob, phase: 'draft' }
     await joinChase(page, tag)
-    await page.getByText('The host is drafting teams').waitFor()
+    await page.getByText('Drafting teams…', { exact: true }).waitFor()
     check(`${tag}: draft phase shows the waiting card`, true)
     ob = { ...ob, phase: 'complete' }
-    await page.getByText('host can seat you from the pool').waitFor()
+    await page.getByText('Ask the host for a seat.', { exact: true }).waitFor()
     check(`${tag}: complete phase shows the pool card`, true)
     ob = { ...ob, phase: 'idle' }
     await waitQuestion(page, 1)
