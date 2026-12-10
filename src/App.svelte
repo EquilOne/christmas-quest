@@ -36,13 +36,13 @@
   import TrophyLightIcon from './lib/icons/TrophyLightIcon.svelte'
   import WarningDarkIcon from './lib/icons/WarningDarkIcon.svelte'
   import WarningLightIcon from './lib/icons/WarningLightIcon.svelte'
+  // Initial-paint screens stay static: Join (welcome), TaskList (the view a
+  // seated player lands on), Trivia (a phase screen an unseated joiner can
+  // land on), and the always-mounted report dialog. Everything else is
+  // deferred so its code and its icons stay out of the entry chunk (P-1511).
   import Join from './screens/Join.svelte'
   import Trivia from './screens/Trivia.svelte'
-  import CaptainOffer from './screens/CaptainOffer.svelte'
   import TaskList from './screens/TaskList.svelte'
-  import TaskDetail from './screens/TaskDetail.svelte'
-  import Feed from './screens/Feed.svelte'
-  import Scoreboard from './screens/Scoreboard.svelte'
   import BugReportDialog from './screens/BugReportDialog.svelte'
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
@@ -932,7 +932,13 @@
     </button>
   </header>
   <main class="screen-body">
-    <Scoreboard supabase={supabase!} setup />
+    {#await import('./screens/Scoreboard.svelte')}
+      <p class="muted" role="status">Loading host setup…</p>
+    {:then { default: ScoreboardScreen }}
+      <ScoreboardScreen supabase={supabase!} setup />
+    {:catch}
+      {@render screenLoadFailed('host setup')}
+    {/await}
   </main>
   <div class="report-footer">{@render reportButton('scoreboard')}</div>
 {:else if !joined}
@@ -962,16 +968,26 @@
     </div>
   {/if}
   {#if offerToShow}
-    {#key offerToShow.offeredAt}
-      <CaptainOffer
-        supabase={supabase!}
-        personId={session.personId!}
-        offer={offerToShow}
-        rank={onboarding?.attempt?.rank}
-        serverTime={onboarding?.serverTime ?? ''}
-        withdrawn={onboarding?.offer == null}
-      />
-    {/key}
+    {#await import('./screens/CaptainOffer.svelte')}
+      <main class="screen">
+        <div class="card center">
+          <p class="muted" role="status">Loading captain offer…</p>
+        </div>
+      </main>
+    {:then { default: CaptainOfferScreen }}
+      {#key offerToShow.offeredAt}
+        <CaptainOfferScreen
+          supabase={supabase!}
+          personId={session.personId!}
+          offer={offerToShow}
+          rank={onboarding?.attempt?.rank}
+          serverTime={onboarding?.serverTime ?? ''}
+          withdrawn={onboarding?.offer == null}
+        />
+      {/key}
+    {:catch}
+      <main class="screen">{@render screenLoadFailed('captain offer')}</main>
+    {/await}
   {:else if onboarding?.phase === 'idle' && session.personId}
     {#key triviaRound}
       <Trivia
@@ -1018,18 +1034,28 @@
     </div>
   </main>
 {:else if screen === 'detail' && currentTask}
-  <TaskDetail
-    supabase={supabase!}
-    team={team!}
-    task={currentTask}
-    personId={session.personId!}
-    onclose={closeTask}
-    onreport={(trigger) => reportBug('task_detail', trigger)}
-    onbusy={(active, capturing) => {
-      detailActive = active
-      detailCapturing = capturing
-    }}
-  />
+  {#await import('./screens/TaskDetail.svelte')}
+    <main class="screen">
+      <div class="card center">
+        <p class="muted" role="status">Loading task…</p>
+      </div>
+    </main>
+  {:then { default: TaskDetailScreen }}
+    <TaskDetailScreen
+      supabase={supabase!}
+      team={team!}
+      task={currentTask}
+      personId={session.personId!}
+      onclose={closeTask}
+      onreport={(trigger) => reportBug('task_detail', trigger)}
+      onbusy={(active, capturing) => {
+        detailActive = active
+        detailCapturing = capturing
+      }}
+    />
+  {:catch}
+    <main class="screen">{@render screenLoadFailed('task')}</main>
+  {/await}
 {:else if screen === 'detail' && detailError}
   <main class="screen">
     <div class="card center">
@@ -1049,11 +1075,23 @@
   </main>
 {:else if screen === 'feed'}
   <main class="screen-body feed-screen">
-    <Feed supabase={supabase!} />
+    {#await import('./screens/Feed.svelte')}
+      <p class="muted" role="status">Loading feed…</p>
+    {:then { default: FeedScreen }}
+      <FeedScreen supabase={supabase!} />
+    {:catch}
+      {@render screenLoadFailed('feed')}
+    {/await}
   </main>
 {:else if screen === 'scoreboard'}
   <main class="screen-body">
-    <Scoreboard supabase={supabase!} />
+    {#await import('./screens/Scoreboard.svelte')}
+      <p class="muted" role="status">Loading scoreboard…</p>
+    {:then { default: ScoreboardScreen }}
+      <ScoreboardScreen supabase={supabase!} />
+    {:catch}
+      {@render screenLoadFailed('scoreboard')}
+    {/await}
   </main>
 {:else if screen === 'team' && session.teamId}
   <main class="screen-body">

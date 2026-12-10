@@ -68,7 +68,10 @@ test('shell views and standalone host setup have one main and one banner', async
   assert.match(app, /<header class="top-bar"/)
   assert.match(
     app,
-    /\{:else if hostSetup\}\s*<header class="setup-bar">\s*<button class="btn btn-secondary"[\s\S]*?<\/header>\s*<main class="screen-body">\s*<Scoreboard supabase=\{supabase!\} setup \/>\s*<\/main>\s*<div class="report-footer">\{@render reportButton\('scoreboard'\)\}<\/div>\s*\{:else if !joined\}/,
+    // P-1511: the setup view's Scoreboard is a deferred chunk, so the branch
+    // renders it through the lazy wrapper — still one banner, one main, and
+    // the same setup-mode Scoreboard.
+    /\{:else if hostSetup\}\s*<header class="setup-bar">\s*<button class="btn btn-secondary"[\s\S]*?<\/header>\s*<main class="screen-body">\s*\{#await import\('\.\/screens\/Scoreboard\.svelte'\)\}[\s\S]*?<ScoreboardScreen supabase=\{supabase!\} setup \/>[\s\S]*?\{@render screenLoadFailed\('host setup'\)\}\s*\{\/await\}\s*<\/main>\s*<div class="report-footer">\{@render reportButton\('scoreboard'\)\}<\/div>\s*\{:else if !joined\}/,
   )
   const wrappers = [...app.matchAll(/<(section|main|div)\s+class="screen-body/g)]
   assert.equal(wrappers.length, 6)
