@@ -1,1 +1,0 @@
-import{bK as c,aK as o,bL as b,bM as i,bN as d}from"./index-BuVmM5Re.js";function u(e,n,f){c(()=>{var r=o(()=>n(e,f==null?void 0:f())||{});if(f&&(r!=null&&r.update)){var a=!1,t={};b(()=>{var s=f();i(s),a&&d(t,s)&&(t=s,r.update(s))}),a=!0}if(r!=null&&r.destroy)return()=>r.destroy()})}export{u as a};
