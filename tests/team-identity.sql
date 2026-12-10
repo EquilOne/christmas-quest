@@ -2,8 +2,13 @@
 
 select p1517_assert(has_column_privilege('anon', 'public.teams', 'mascot_key', 'select')
   and not has_function_privilege('anon', 'public.update_team_identity(uuid, uuid, text, text, text)', 'execute')
+  and not has_function_privilege('authenticated', 'public.update_team_identity(uuid, uuid, text, text, text)', 'execute')
+  and has_function_privilege('service_role', 'public.update_team_identity(uuid, uuid, text, text, text)', 'execute')
+  and not has_function_privilege('anon', 'public.pickup_free_agent(uuid, uuid, uuid)', 'execute')
   and not has_function_privilege('authenticated', 'public.pickup_free_agent(uuid, uuid, uuid)', 'execute')
   and has_function_privilege('service_role', 'public.pickup_free_agent(uuid, uuid, uuid)', 'execute')
+  and not has_function_privilege('anon', 'public.team_has_seat_for(uuid, boolean)', 'execute')
+  and not has_function_privilege('authenticated', 'public.team_has_seat_for(uuid, boolean)', 'execute')
   and (select count(*) from pg_publication_tables
     where pubname = 'supabase_realtime' and tablename = 'teams') = 1,
   'team identity is public-read, realtime, and service-role only');
@@ -164,3 +169,103 @@ select p1517_fails('P17TC', 'in_draft_pool', format(
 select pg_temp.fixture(3, 10, '{5}');
 select p1517_assert(not exists (select 1 from public.teams where mascot_key is not null)
   and not exists (select 1 from public.draft_pool), 'fixture reset clears identity and the pool snapshot');
+
+-- P-1523 M2: free-agent caps, host placement and tie-breaks, draft_log invariant.
+create function pg_temp.seat_sizes() returns void language plpgsql as $$
+begin
+  update public.people set team_id = null
+    where id in (pg_temp.pid(4), pg_temp.pid(5), pg_temp.pid(6), pg_temp.pid(7), pg_temp.pid(8), pg_temp.pid(9));
+  update public.people set team_id = pg_temp.team_id(1) where id = pg_temp.pid(4);
+  update public.people set team_id = pg_temp.team_id(2) where id in (pg_temp.pid(5), pg_temp.pid(6));
+  update public.people set team_id = pg_temp.team_id(3) where id in (pg_temp.pid(7), pg_temp.pid(8), pg_temp.pid(9));
+end;
+$$;
+
+select pg_temp.fixture(3, 6, '{}');
+select public.start_draft();
+insert into public.people (id, name, name_key, small_team) values
+  (pg_temp.pid(20), 'Small A', 'small a', true),
+  (pg_temp.pid(21), 'Small B', 'small b', true),
+  (pg_temp.pid(22), 'Plain', 'plain', false);
+select pg_temp.complete_draft();
+select pg_temp.seat_sizes();
+select p1517_assert((select count(*) from public.people where team_id = pg_temp.team_id(3)) = 4
+  and (select count(*) from public.people where team_id = pg_temp.team_id(2)) = 3
+  and (select count(*) from public.people where team_id = pg_temp.team_id(1)) = 2,
+  'seats are 2, 3, and 4 before the free-agent checks');
+select p1517_fails('P17TC', 'full', format(
+  'select public.pickup_free_agent(%L, %L, null)', pg_temp.captain_id(3), pg_temp.pid(20)));
+select public.pickup_free_agent(pg_temp.captain_id(2), pg_temp.pid(20), null);
+select p1517_assert((select team_id from public.people where id = pg_temp.pid(20)) = pg_temp.team_id(2),
+  'a small free agent seats on the 3-member team (cap 4 leaves one seat)');
+select p1517_fails('P17TC', 'full', format(
+  'select public.pickup_free_agent(%L, %L, null)', pg_temp.captain_id(2), pg_temp.pid(21)));
+select public.pickup_free_agent(pg_temp.captain_id(3), pg_temp.pid(22), null);
+select p1517_assert((select team_id from public.people where id = pg_temp.pid(22)) = pg_temp.team_id(3),
+  'a plain free agent still fills a 4-member team to 5');
+
+select pg_temp.fixture(3, 6, '{}');
+select public.start_draft();
+insert into public.people (id, name, name_key) values
+  (pg_temp.pid(20), 'Host 1', 'host 1'), (pg_temp.pid(21), 'Host 2', 'host 2'),
+  (pg_temp.pid(22), 'Host 3', 'host 3'), (pg_temp.pid(23), 'Host 4', 'host 4'),
+  (pg_temp.pid(24), 'Host 5', 'host 5'), (pg_temp.pid(25), 'Host 6', 'host 6'),
+  (pg_temp.pid(26), 'Host 7', 'host 7');
+select pg_temp.complete_draft();
+do $$
+declare
+  p uuid;
+  q uuid;
+  r uuid;
+  expected uuid[];
+  logs_before bigint;
+  logs_after bigint;
+begin
+  select id into p from public.teams order by id desc limit 1;
+  select id into q from public.teams order by id desc offset 1 limit 1;
+  select id into r from public.teams order by id limit 1;
+  update public.people set team_id = null
+    where id in (pg_temp.pid(4), pg_temp.pid(5), pg_temp.pid(6), pg_temp.pid(7), pg_temp.pid(8), pg_temp.pid(9));
+  update public.people set team_id = p where id = pg_temp.pid(4);
+  update public.people set team_id = q where id in (pg_temp.pid(5), pg_temp.pid(6));
+  update public.people set team_id = r where id in (pg_temp.pid(7), pg_temp.pid(8), pg_temp.pid(9));
+  update public.teams set created_at = '2026-12-01T00:00:00Z' where id = p;
+  update public.teams set created_at = '2026-12-02T00:00:00Z' where id = q;
+  update public.teams set created_at = '2026-12-03T00:00:00Z' where id = r;
+  expected := array[p, p, q, p, q, r];
+  select count(*) into logs_before from public.draft_log;
+  for i in 1..6 loop
+    perform p1517_assert((public.pickup_free_agent(null, pg_temp.pid(19 + i), null)->>'teamId')::uuid = expected[i],
+      format('host placement %s takes the fewest-member team, ties go to the earlier created_at', i));
+  end loop;
+  select count(*) into logs_after from public.draft_log;
+  perform p1517_assert(logs_before > 0 and logs_after = logs_before,
+    'free-agent pickups write no draft_log rows');
+end;
+$$;
+select p1517_fails('P17TC', 'full', format('select public.pickup_free_agent(null, %L, null)', pg_temp.pid(26)));
+
+select pg_temp.fixture(3, 6, '{}');
+select public.start_draft();
+insert into public.people (id, name, name_key) values
+  (pg_temp.pid(20), 'Tie 1', 'tie 1'), (pg_temp.pid(21), 'Tie 2', 'tie 2'), (pg_temp.pid(22), 'Tie 3', 'tie 3');
+select pg_temp.complete_draft();
+update public.people set team_id = null
+  where id in (pg_temp.pid(4), pg_temp.pid(5), pg_temp.pid(6), pg_temp.pid(7), pg_temp.pid(8), pg_temp.pid(9));
+update public.people set team_id = pg_temp.team_id(1) where id in (pg_temp.pid(4), pg_temp.pid(5));
+update public.people set team_id = pg_temp.team_id(2) where id in (pg_temp.pid(6), pg_temp.pid(7));
+update public.people set team_id = pg_temp.team_id(3) where id in (pg_temp.pid(8), pg_temp.pid(9));
+update public.teams set created_at = '2026-12-01T00:00:00Z';
+do $$
+declare
+  ids uuid[];
+begin
+  select array_agg(id order by id) into ids from public.teams;
+  perform p1517_assert((public.pickup_free_agent(null, pg_temp.pid(20), null)->>'teamId')::uuid = ids[1],
+    'equal counts and created_at: the lowest team id takes the first free agent');
+  perform p1517_assert((public.pickup_free_agent(null, pg_temp.pid(21), null)->>'teamId')::uuid = ids[2],
+    'the next tie goes to the next lowest id');
+  perform p1517_assert((public.pickup_free_agent(null, pg_temp.pid(22), null)->>'teamId')::uuid = ids[3],
+    'the last team with the fewest members takes the last free agent');
+end;
+$$;
