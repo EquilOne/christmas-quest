@@ -9,12 +9,11 @@ import { callFn, invoke } from './host'
 
 export type OnboardingPhase = 'none' | 'idle' | 'offers' | 'draft' | 'complete'
 
-// Scores and ranks surface only AFTER the host closes the round (phase
-// 'idle' hides them so a submission can never leak correctness).
 export interface OnboardingAttempt {
   startedAt: string | null
   submittedAt: string | null
-  score?: number | null
+  score?: number
+  total?: number
   rank?: number | null
 }
 
@@ -94,6 +93,13 @@ export interface TriviaRound {
   questions: TriviaQuestion[]
 }
 
+export interface TriviaSubmission {
+  status: string
+  submittedAt?: string
+  score?: number
+  total?: number
+}
+
 // Player action (no host code) — also starts the attempt on first fetch.
 export async function fetchTriviaQuestions(supabase: Supabase, personId: string): Promise<TriviaRound> {
   const res = await callFn(supabase, { action: 'trivia-questions', personId })
@@ -114,9 +120,14 @@ export async function submitTriviaAnswers(
   supabase: Supabase,
   personId: string,
   answers: Record<string, string | number>,
-): Promise<{ status: string; submittedAt?: string }> {
+): Promise<TriviaSubmission> {
   const res = await callFn(supabase, { action: 'submit-trivia', personId, answers })
-  return { status: typeof res.status === 'string' ? res.status : 'submitted', submittedAt: typeof res.submittedAt === 'string' ? res.submittedAt : undefined }
+  return {
+    status: typeof res.status === 'string' ? res.status : 'submitted',
+    submittedAt: typeof res.submittedAt === 'string' ? res.submittedAt : undefined,
+    score: typeof res.score === 'number' ? res.score : undefined,
+    total: typeof res.total === 'number' ? res.total : undefined,
+  }
 }
 
 export interface RespondOfferResult {

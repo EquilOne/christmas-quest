@@ -172,7 +172,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/rpc/submit_trivia') {
     record('submit_trivia', req.body ? await req.json() : null)
     if (triviaError) return json(triviaError, 400)
-    return json({ status: 'submitted', submittedAt: '2026-12-24T12:00:00Z' })
+    return json({ status: 'submitted', submittedAt: '2026-12-24T12:00:00Z', score: 6, total: 8 })
   }
   if (url.pathname === '/rest/v1/rpc/get_onboarding_state') {
     record('get_onboarding_state', null)
@@ -605,7 +605,7 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
     eq(captured.length, 0)
   })
 
-  await t.step('submit-trivia: answers must be an object; opaque status response', async () => {
+  await t.step('submit-trivia: answers must be an object; returns aggregate score', async () => {
     captured.length = 0
     const bad = await post(JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: [1] }))
     eq(bad.status, 400)
@@ -614,10 +614,10 @@ Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions ga
       JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: { q1: 'Alpha' } }),
     )
     eq(status, 200)
-    eq(body.ok, true)
-    eq(body.status, 'submitted')
-    eq(body.submittedAt, '2026-12-24T12:00:00Z')
-    eq(body.score, undefined, 'submit must not leak a score')
+    deq(body, {
+      ok: true, action: 'submit-trivia', personId: UUID,
+      status: 'submitted', submittedAt: '2026-12-24T12:00:00Z', score: 6, total: 8,
+    })
     eq(captured.length, 1)
     eq(captured[0].kind, 'submit_trivia')
     deq(captured[0].body, { p_person: UUID, p_answers: { q1: 'Alpha' } })
