@@ -8,6 +8,13 @@
   import { fetchTeam } from './lib/join'
   import { getOnboardingState, type OnboardingOffer, type OnboardingState } from './lib/trivia'
   import { serializeRefresh } from './lib/refresh'
+  import {
+    PHASE_TITLES,
+    parseHash,
+    routeTitle,
+    routeToHash,
+    type AppRoute,
+  } from './lib/routes'
   import type { BugReportScreen } from './lib/bugReports'
   import type { TaskRow, TeamInfo } from './lib/config'
   import CaptainBadgeDarkIcon from './lib/icons/CaptainBadgeDarkIcon.svelte'
@@ -36,8 +43,6 @@
   import Feed from './screens/Feed.svelte'
   import Scoreboard from './screens/Scoreboard.svelte'
   import BugReportDialog from './screens/BugReportDialog.svelte'
-  import Draft from './screens/Draft.svelte'
-  import TeamCard from './screens/TeamCard.svelte'
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const TasksIcon = $derived(darkScheme.current ? TasksDarkIcon : TasksLightIcon)
@@ -58,6 +63,16 @@
   let savedListTaskId = $state<string | null>(null)
   let team = $state<TeamInfo | null>(null)
   let teamLoadFailed = $state(false)
+  // P-1509 hash routing: notice shown on the task list when a deep-linked
+  // task id is unknown/deleted; deep-link load state for #/tasks/<id>; and
+  // the TaskDetail busy/capturing signal (in-flight upload guard: leaving
+  // while either is set warns first — see guardLeaveDetail).
+  let detailNotice = $state<string | null>(null)
+  let detailError = $state<string | null>(null)
+  let detailActive = $state(false)
+  let detailCapturing = $state(false)
+  let detailSeq = 0
+  let prevReady = false
   let reportDialog = $state<ReturnType<typeof BugReportDialog>>()
   // Shown on the welcome screen after a server-side removal/reset signs the
   // player out locally (roster DELETE event or a vanished person row).
@@ -226,6 +241,12 @@
     teamLoadFailed = false
     currentTask = null
     screen = 'list'
+    detailSeq++
+    detailError = null
+    clearDetailNotice()
+    detailActive = false
+    detailCapturing = false
+    replaceRoute({ name: 'tasks' })
     // Lock the host panel with the session: a removed host must re-enter the
     // host code, not act through a panel whose code just evaporated.
     hostSetup = false
@@ -493,6 +514,12 @@
     teamLoadFailed = false
     currentTask = null
     screen = 'list'
+    detailSeq++
+    detailError = null
+    clearDetailNotice()
+    detailActive = false
+    detailCapturing = false
+    replaceRoute({ name: 'tasks' })
   }
 
   async function openHostSetup() {
@@ -508,6 +535,179 @@
     hostSetupButton?.focus()
   }
 
+  // ---------------------------------------------------------------------------
+  // P-1509 hash routing. Buttons stay <button>s (wiring hash via
+  // location.hash keeps the existing nav tests and styling intact) and every
+  // nav pushes a history entry — Back/Forward, direct load/reload, and the
+  // address bar all restore the view through the hashchange handler below.
+  // Phase views (welcome/pool/trivia/offer/draft/host) always win over the
+  // route: the route only drives the shell once the session is seated, so a
+  // deep link to #/feed while in the pool simply waits for the seat.
+  // ---------------------------------------------------------------------------
+
+  function pushRoute(route: AppRoute) {
+    const hash = routeToHash(route)
+    if (location.hash !== hash) location.hash = hash
+    else applyRoute(route) // already on this hash — apply without a new entry
+  }
+
+  // replaceState canonicalizes (invalid hash, unknown task id, sign-out)
+  // without adding a history entry, so Back never loops onto a bad route.
+  function replaceRoute(route: AppRoute) {
+    history.replaceState(null, '', routeToHash(route))
+  }
+
+  function clearDetailNotice() {
+    detailNotice = null
+  }
+
+  // In-flight capture/upload policy: TaskDetail's busy (compress/check/
+  // upload) and capturing (in-app recording) signals arrive via onbusy. A
+  // video upload continues in the background and its draft persists in
+  // IndexedDB, resumable on return; a mid-recording take cannot survive
+  // unmount (VideoCapture cancels on destroy), so both warn before leaving.
+  function guardLeaveDetail(): boolean {
+    if (screen !== 'detail' || !detailActive) return true
+    const message = detailCapturing
+      ? "You're still recording a video. Leaving now discards the take. Leave this task?"
+      : 'An upload is still in progress. It continues in the background and can be resumed when you return. Leave this task?'
+    return confirm(message)
+  }
+
+  // Move keyboard/screen-reader focus to the destination heading on a
+  // deliberate transition. Skipped when TaskList's own restore effect will
+  // focus the tapped card (return from detail); async data loads inside a
+  // screen never re-focus, so focus is never stolen mid-load. Lazily
+  // imported screens (map/draft/team) briefly show a placeholder, so the
+  // lookup retries briefly until that screen's heading lands.
+  let focusSeq = 0
+  async function focusViewHeading() {
+    const seq = ++focusSeq
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await tick()
+      const heading = document.querySelector<HTMLElement>('main h1[tabindex="-1"], main h2[tabindex="-1"]')
+      if (heading) {
+        window.scrollTo(0, 0)
+        heading.focus({ preventScroll: true })
+        return
+      }
+      await new Promise<void>((r) => setTimeout(r, 50))
+      if (seq !== focusSeq) return
+    }
+  }
+
+  function applyRoute(route: AppRoute) {
+    if (route.name === 'draft') {
+      // Phase-gated: the live draft renders from the phase branch while a
+      // draft runs; otherwise the default view shows and the hash waits.
+      return
+    }
+    if (route.name === 'task-detail') {
+      const taskId = route.taskId ?? ''
+      if (screen === 'detail' && currentTask?.id === taskId) return
+      void loadTaskById(taskId)
+      return
+    }
+    if (screen === 'detail' && !guardLeaveDetail()) {
+      // Declined: the screen never left, so only the URL needs reverting.
+      if (currentTask) replaceRoute({ name: 'task-detail', taskId: currentTask.id })
+      return
+    }
+    detailSeq++
+    detailError = null
+    const next = { tasks: 'list', feed: 'feed', scoreboard: 'scoreboard', map: 'map', team: 'team' }[
+      route.name as 'tasks' | 'feed' | 'scoreboard' | 'map' | 'team'
+    ]
+    const changed = screen !== next || currentTask !== null
+    screen = next as typeof screen
+    currentTask = null
+    if (changed) {
+      // Returning to the list with a saved position keeps TaskList's card
+      // focus restoration (no heading focus in that case).
+      if (!(next === 'list' && savedListTaskId !== null)) void focusViewHeading()
+    }
+  }
+
+  async function loadTaskById(taskId: string) {
+    const seq = ++detailSeq
+    detailError = null
+    screen = 'detail'
+    currentTask = null
+    if (!supabase) {
+      detailError = "Couldn't load the task — the app isn't configured."
+      return
+    }
+    const { data, error } = await supabase.from('tasks').select('*').eq('id', taskId).maybeSingle()
+    if (seq !== detailSeq) return // navigated away while loading
+    // PGRST116 is PostgREST's no-rows signal surfacing as an error on some
+    // clients — treat it as "unknown id" like the null-data case.
+    const notFound = !error || (error as { code?: string }).code === 'PGRST116'
+    if (!notFound) {
+      detailError = "Couldn't reach the game to load that task. Check your connection and try again."
+      return
+    }
+    if (!data) {
+      // Unknown/deleted id: land on the task list with an announcement.
+      detailNotice = 'That task is no longer available.'
+      replaceRoute({ name: 'tasks' })
+      screen = 'list'
+      void focusViewHeading()
+      return
+    }
+    currentTask = data as TaskRow
+    void focusViewHeading()
+  }
+
+  const shellReady = $derived(joined && team !== null && !draftMode)
+
+  $effect(() => {
+    // Canonicalize a bad hash immediately (even before a session exists) so
+    // it never becomes a history trap; a good hash simply waits for the
+    // session/team to load and is applied by the ready effect below.
+    if (location.hash && parseHash(location.hash) === null) replaceRoute({ name: 'tasks' })
+    const onHash = () => {
+      if (!shellReady) return // waits for the session to resolve
+      const route = parseHash(location.hash)
+      if (route) applyRoute(route)
+      else replaceRoute({ name: 'tasks' })
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  })
+
+  $effect(() => {
+    // Session/team/chat arrival (join, seat, stored-session resync) applies
+    // the pending hash once. Phase eligibility is re-checked by applyRoute:
+    // a #/draft hash only takes effect while a draft is live.
+    if (shellReady && !prevReady) {
+      const route = parseHash(location.hash)
+      if (route) applyRoute(route)
+    }
+    prevReady = shellReady
+  })
+
+  // Every screen gets a meaningful document.title; phase-driven views map
+  // onto PHASE_TITLES while the shell maps onto routeTitle.
+  $effect(() => {
+    if (ENV_MISSING) document.title = PHASE_TITLES.setup
+    else if (hostSetup) document.title = PHASE_TITLES.hostSetup
+    else if (!joined) document.title = PHASE_TITLES.welcome
+    else if (draftMode && draft && !pendingOffer) document.title = routeTitle({ name: 'draft' })
+    else if (!session.teamId) {
+      document.title = offerToShow
+        ? PHASE_TITLES.offer
+        : onboarding?.phase === 'idle'
+          ? PHASE_TITLES.trivia
+          : PHASE_TITLES.pool
+    } else if (!team) document.title = PHASE_TITLES.loading
+    else if (screen === 'detail') document.title = routeTitle({ name: 'task-detail' }, currentTask?.title)
+    else if (screen === 'feed') document.title = routeTitle({ name: 'feed' })
+    else if (screen === 'scoreboard') document.title = routeTitle({ name: 'scoreboard' })
+    else if (screen === 'map') document.title = routeTitle({ name: 'map' })
+    else if (screen === 'team') document.title = routeTitle({ name: 'team' })
+    else document.title = routeTitle({ name: 'tasks' })
+  })
+
   function openTask(task: TaskRow) {
     if (screen === 'list') {
       savedListScroll = window.scrollY
@@ -517,38 +717,60 @@
       savedListScroll = null
       savedListTaskId = null
     }
+    clearDetailNotice()
+    detailSeq++
+    detailError = null
     currentTask = task
     screen = 'detail'
     // A pushed screen starts at the top, like a native drill-down.
     window.scrollTo(0, 0)
+    pushRoute({ name: 'task-detail', taskId: task.id })
+    void focusViewHeading()
   }
 
   function closeTask() {
+    if (!guardLeaveDetail()) return
+    const restoring = savedListTaskId !== null
     // The list remounts while loading; start at the top, then TaskList's
     // restore effect jumps to the saved position once content lands.
     window.scrollTo(0, 0)
     screen = 'list'
     currentTask = null
+    pushRoute({ name: 'tasks' })
+    // On a restore TaskList focuses the tapped card; otherwise the heading.
+    if (!restoring) void focusViewHeading()
   }
 
   function toFeed() {
+    clearDetailNotice()
     screen = 'feed'
     currentTask = null
+    pushRoute({ name: 'feed' })
+    void focusViewHeading()
   }
 
   function toScoreboard() {
+    clearDetailNotice()
     screen = 'scoreboard'
     currentTask = null
+    pushRoute({ name: 'scoreboard' })
+    void focusViewHeading()
   }
 
   function toTeam() {
+    clearDetailNotice()
     screen = 'team'
     currentTask = null
+    pushRoute({ name: 'team' })
+    void focusViewHeading()
   }
 
   function toMap() {
+    clearDetailNotice()
     screen = 'map'
     currentTask = null
+    pushRoute({ name: 'map' })
+    void focusViewHeading()
   }
 
   function restoreDone() {
@@ -557,9 +779,13 @@
   }
 
   function toTasks() {
+    if (screen === 'detail' && !guardLeaveDetail()) return
+    clearDetailNotice()
     restoreDone()
     screen = 'list'
     currentTask = null
+    pushRoute({ name: 'tasks' })
+    void focusViewHeading()
   }
 
   function reportBug(reportScreen: BugReportScreen, trigger: HTMLElement) {
@@ -580,6 +806,15 @@
   <button class="report-button" type="button" aria-haspopup="dialog" onclick={(event) => reportBug(reportScreen, event.currentTarget)}>
     Report a bug
   </button>
+{/snippet}
+
+{#snippet screenLoadFailed(name: string)}
+  <div class="card center">
+    <p class="error-box" role="alert">
+      Couldn't load the {name} screen. Check your connection and try again.
+    </p>
+    <button class="btn btn-primary" type="button" onclick={() => location.reload()}>Retry</button>
+  </div>
 {/snippet}
 
 {#if showShell && !hostSetup}
@@ -630,10 +865,20 @@
   <button class="btn btn-secondary" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
   <div class="report-footer">{@render reportButton('join')}</div>
 {:else if draftMode && draft && !pendingOffer}
-  {#key draft}
-    <Draft supabase={supabase!} store={draft} personId={session.personId!} seatReady={draftSeatReady}
-      oncontinue={finishDraft} onleave={leaveGame} onhostsetup={openHostSetup} />
-  {/key}
+  {#await import('./screens/Draft.svelte')}
+    <main class="screen">
+      <div class="card center">
+        <p class="muted" role="status">Loading draft…</p>
+      </div>
+    </main>
+  {:then { default: DraftScreen }}
+    {#key draft}
+      <DraftScreen supabase={supabase!} store={draft} personId={session.personId!} seatReady={draftSeatReady}
+        oncontinue={finishDraft} onleave={leaveGame} onhostsetup={openHostSetup} />
+    {/key}
+  {:catch}
+    <main class="screen">{@render screenLoadFailed('draft')}</main>
+  {/await}
 {:else if !session.teamId}
   {#if offerToShow || onboarding?.phase === 'idle'}
     <div class="setup-bar onboarding-actions">
@@ -705,7 +950,28 @@
     personId={session.personId!}
     onclose={closeTask}
     onreport={(trigger) => reportBug('task_detail', trigger)}
+    onbusy={(active, capturing) => {
+      detailActive = active
+      detailCapturing = capturing
+    }}
   />
+{:else if screen === 'detail' && detailError}
+  <main class="screen">
+    <div class="card center">
+      <p class="error-box" role="alert">{detailError}</p>
+      <button class="btn btn-primary" type="button" onclick={() => {
+        const route = parseHash(location.hash)
+        if (route?.name === 'task-detail' && route.taskId) void loadTaskById(route.taskId)
+      }}>Retry</button>
+      <button class="btn btn-secondary" type="button" onclick={closeTask}>Back to tasks</button>
+    </div>
+  </main>
+{:else if screen === 'detail'}
+  <main class="screen">
+    <div class="card center">
+      <p class="muted" role="status">Loading task…</p>
+    </div>
+  </main>
 {:else if screen === 'feed'}
   <main class="screen-body feed-screen">
     <Feed supabase={supabase!} />
@@ -716,20 +982,29 @@
   </main>
 {:else if screen === 'team' && session.teamId}
   <main class="screen-body">
-    <TeamCard supabase={supabase!} personId={session.personId!} teamId={session.teamId} onstandings={toScoreboard} />
+    {#await import('./screens/TeamCard.svelte')}
+      <p class="muted" role="status">Loading team…</p>
+    {:then { default: TeamCardScreen }}
+      <TeamCardScreen supabase={supabase!} personId={session.personId!} teamId={session.teamId} onstandings={toScoreboard} />
+    {:catch}
+      {@render screenLoadFailed('team')}
+    {/await}
   </main>
 {:else if screen === 'map'}
   <main class="screen-body">
     {#await import('./screens/Map.svelte')}
-      <p class="muted">Loading map…</p>
+      <p class="muted" role="status">Loading map…</p>
     {:then { default: MapScreen }}
       <MapScreen supabase={supabase!} />
     {:catch}
-      <p class="error-box">Couldn't load the map. Reload and try again.</p>
+      {@render screenLoadFailed('map')}
     {/await}
   </main>
 {:else}
   <main class="screen-body">
+    {#if detailNotice}
+      <p class="route-notice" role="status">{detailNotice}</p>
+    {/if}
     <TaskList
       supabase={supabase!}
       team={team!}
@@ -860,5 +1135,15 @@
 
   .bottom-nav .report-button:hover {
     color: var(--text);
+  }
+
+  .route-notice {
+    margin: 12px 16px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    color: var(--text);
+    font-size: 0.95rem;
   }
 </style>

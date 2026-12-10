@@ -273,7 +273,7 @@
 </script>
 
 <header class="header">
-  <h1><TrophyIcon /> Scoreboard</h1>
+  <h1 tabindex="-1"><TrophyIcon /> Scoreboard</h1>
   {#if clockError}
     <p class="status muted"><WarningIcon /> Clock unavailable{lastBoard ? ' — showing last verified scores' : ''}</p>
   {:else if ended}

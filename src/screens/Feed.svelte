@@ -283,7 +283,7 @@
 
 <header class="header">
   <div class="title-row">
-    <h1><FeedIcon /> Feed</h1>
+    <h1 tabindex="-1"><FeedIcon /> Feed</h1>
     {#if !connected}
       <span class="conn conn-off">reconnecting…</span>
     {:else}

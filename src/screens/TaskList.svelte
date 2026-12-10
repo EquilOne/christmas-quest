@@ -223,7 +223,7 @@
 <header class="header">
   <div class="team-line">
     <span class="dot" style="background: {colorHex(team)}"></span>
-    <h1>{colorName(team)}</h1>
+    <h1 tabindex="-1">{colorName(team)}</h1>
   </div>
   <p class="muted">Hi {personName} · <button class="link" type="button" onclick={onsignout}>leave</button></p>
   {#if clockError}

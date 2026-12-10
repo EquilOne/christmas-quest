@@ -80,7 +80,8 @@ test('shell views and standalone host setup have one main and one banner', async
     const src = await readFile(resolve(repoRoot, `src/screens/${screen}.svelte`), 'utf8')
     assert.equal([...src.matchAll(/<main\b/g)].length, 0, `${screen} must not render <main>`)
     assert.match(src, /<header class="header">/)
-    assert.match(src, /<h1>/)
+    // P-1509: the h1 carries tabindex="-1" so navigation can focus it.
+    assert.match(src, /<h1(\s|>)/)
   }
   // Standalone screens render the view's single main themselves (top-level
   // branches outside any .screen-body wrapper, never inside a section).

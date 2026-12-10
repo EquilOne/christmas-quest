@@ -55,6 +55,7 @@
     personId,
     onclose,
     onreport,
+    onbusy,
   }: {
     supabase: Supabase
     team: TeamInfo
@@ -62,6 +63,8 @@
     personId: string
     onclose: () => void
     onreport: (trigger: HTMLElement) => void
+    // P-1509: App warns before navigating away mid-upload/capture.
+    onbusy?: (active: boolean, capturing: boolean) => void
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
@@ -101,6 +104,10 @@
   let photoInput = $state<HTMLInputElement | null>(null)
   let videoInput = $state<HTMLInputElement | null>(null)
   let capturing = $state(false)
+
+  $effect(() => {
+    onbusy?.(busy || capturing, capturing)
+  })
 
   const canCapture = captureSupported()
 
@@ -363,7 +370,7 @@
 <main class="detail">
   <div class="card">
     <div class="task-top">
-      <h1>{task.title}</h1>
+      <h1 tabindex="-1">{task.title}</h1>
       <span class="badge badge-{task.difficulty}">{task.points} pts</span>
     </div>
     {#if task.description}<p class="desc">{task.description}</p>{/if}
