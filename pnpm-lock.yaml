@@ -30,6 +30,12 @@ importers:
       gh-pages:
         specifier: ^6.2.0
         version: 6.3.0
+      prettier:
+        specifier: 3.10.2
+        version: 3.10.2
+      prettier-plugin-svelte:
+        specifier: 4.2.0
+        version: 4.2.0(prettier@3.10.2)(svelte@5.57.3)
       supabase:
         specifier: 3.5.0
         version: 3.5.0
@@ -805,6 +811,18 @@ packages:
     resolution: {integrity: sha512-RVHEU9/Pp1Fnjr/MpAJsZoADukCKhfIi15OunEYiGktIkYLkPVvC1sioWolGDS7XByMTx9m/IGbro0Js13zhnQ==}
     engines: {node: ^10 || ^12 || >=14}
 
+  prettier-plugin-svelte@4.2.0:
+    resolution: {integrity: sha512-VgUFSR6+7/KLloVSIgKMwY/9OFxaixY/xsOBUCP95ZKaxSa6JBtLKzq6L1L/Tw6Jc1C7K+op7D1Yu5qD+YdPHA==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      prettier: ^3.0.0
+      svelte: ^5.0.0
+
+  prettier@3.10.2:
+    resolution: {integrity: sha512-VQGIFOC0JNYLvfT57+Tre9wvgpc1Njx0JcnTDwRD6IFQGPTfPMghvi2A7gSwa/I0emKTK4KpBIN4mWYHyCDNDQ==}
+    engines: {node: '>=14'}
+    hasBin: true
+
   proper-lockfile@4.1.2:
     resolution: {integrity: sha512-TjNPblN4BwAWMXU8s9AEz4JmQxnD1NNL7bNOY/AKUzyamc379FWASUhc/K1pL2noVb+XmZKLL68cjzLsiOAMaA==}
 
@@ -1534,6 +1552,13 @@ snapshots:
       nanoid: 3.3.20
       picocolors: 1.1.1
       source-map-js: 1.2.2
+
+  prettier-plugin-svelte@4.2.0(prettier@3.10.2)(svelte@5.57.3):
+    dependencies:
+      prettier: 3.10.2
+      svelte: 5.57.3
+
+  prettier@3.10.2: {}
 
   proper-lockfile@4.1.2:
     dependencies:
