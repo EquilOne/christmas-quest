@@ -4,8 +4,6 @@
   import type { TeamRow } from '../lib/config'
   import { describeTeamError, saveTeamIdentity } from '../lib/teamIdentity'
   import {
-    TEAM_COLOR_NAMES,
-    TEAM_COLORS,
     TEAM_MASCOT_LABELS,
     TEAM_MASCOTS,
     TEAM_NAME_MAX,
@@ -15,6 +13,7 @@
     type TeamColor,
     type TeamMascot,
   } from '../../supabase/functions/_shared/team-identity.ts'
+  import ColorSwatches from './ColorSwatches.svelte'
   import TeamMascotIcon from './TeamMascot.svelte'
 
   let {
@@ -105,19 +104,7 @@
 
   <fieldset class="picker">
     <legend>Team color</legend>
-    <div class="swatch-row">
-      {#each TEAM_COLORS as hex (hex)}
-        <button
-          class="swatch"
-          class:picked={color === hex}
-          type="button"
-          style="background: {hex}"
-          aria-label={TEAM_COLOR_NAMES[hex]}
-          aria-pressed={color === hex}
-          onclick={() => { color = hex; dirty = true; saved = false }}
-        ></button>
-      {/each}
-    </div>
+    <ColorSwatches value={color} label="Team color" onpick={(hex) => { color = hex; dirty = true; saved = false }} />
   </fieldset>
 
   {#if error}
@@ -190,25 +177,6 @@
   .mascot-option.picked {
     border-color: var(--green);
     background: var(--card-soft);
-  }
-
-  .swatch-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.6rem;
-  }
-
-  .swatch {
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    border: 3px solid var(--card);
-    box-shadow: 0 0 0 1px var(--border-strong);
-    padding: 0;
-  }
-
-  .swatch.picked {
-    box-shadow: 0 0 0 3px var(--text);
   }
 
   .tiny {
