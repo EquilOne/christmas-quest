@@ -136,19 +136,22 @@ function nextTeamColor(usedColors: Set<string>): string {
 // members, submissions, or bonus awards participates in scoring/history and
 // cannot be dropped (evidence_intents cascades, bug_reports null out).
 // Returns a message naming the first blocking team, or null when all clear.
+// Teams are referenced by NAME (color fallback) — never by join code, which
+// is host setup data that must not leak into player-visible error strings.
 async function teamRemovalBlocker(
   admin: SupabaseClient,
-  teams: { id: string; join_code: string }[],
+  teams: { id: string; name: string | null; color: string }[],
 ): Promise<string | null> {
+  const label = (t: { name: string | null; color: string }) => t.name ?? `the ${t.color} team`
   for (const team of teams) {
     const [{ data: members }, { data: subs }, { data: awards }] = await Promise.all([
       admin.from('people').select('id').eq('team_id', team.id).limit(1).throwOnError(),
       admin.from('submissions').select('id').eq('team_id', team.id).limit(1).throwOnError(),
       admin.from('bonus_awards').select('id').eq('team_id', team.id).limit(1).throwOnError(),
     ])
-    if (members?.length) return `${team.join_code} still has members — move or remove them first`
-    if (subs?.length) return `${team.join_code} has submissions — they must be preserved for scoring`
-    if (awards?.length) return `${team.join_code} has bonus awards — they must be preserved for scoring`
+    if (members?.length) return `${label(team)} still has members — move or remove them first`
+    if (subs?.length) return `${label(team)} has submissions — they must be preserved for scoring`
+    if (awards?.length) return `${label(team)} has bonus awards — they must be preserved for scoring`
   }
   return null
 }
@@ -735,7 +738,7 @@ Deno.serve(async (req) => {
         if (!isUuid(teamId)) return fail('teamId must be a uuid')
         const { data: team, error: fetchError } = await admin
           .from('teams')
-          .select('id, join_code')
+          .select('id, name, color')
           .eq('id', teamId!)
           .maybeSingle()
         if (fetchError) return fail(fetchError.message, 400)
@@ -758,7 +761,7 @@ Deno.serve(async (req) => {
         // created_at; the join_code tie-break keeps the order deterministic.
         const { data: rows, error: fetchError } = await admin
           .from('teams')
-          .select('id, join_code, color')
+          .select('id, name, join_code, color')
           .order('created_at', { ascending: false })
           .order('join_code', { ascending: false })
         if (fetchError) return fail(fetchError.message, 400)

@@ -239,9 +239,15 @@ commit;
 -- ---------------------------------------------------------------------------
 delete from public.people where name_key like 'joinp%' or name_key in ('zeta', 'zeta renamed', 'Beta', 'beta', 'chase k.')
   or name_key = (chr(963) || chr(959) || chr(966) || chr(959) || chr(963));
+-- The trivia/captains lineage (20261229000002) locks teams during a live
+-- game; these fixtures set up the voting table behind a started clock, so
+-- carry the sanctioned force marker (inert where the guard doesn't exist).
+begin;
+set local app.force_team_change = 'true';
 insert into public.teams (id, join_code, color) values
   ('11111111-1111-1111-1111-111111111111', 'AAAA', '#ff0000'),
   ('22222222-2222-2222-2222-222222222222', 'BBBB', '#00ff00');
+commit;
 insert into public.categories (name, display_order) values ('fetch', 1);
 insert into public.people (id, name, name_key, team_id) values
   ('aaaaaaaa-1111-1111-1111-111111111111', 'Alice TeamA', 'alice teama', '11111111-1111-1111-1111-111111111111'),

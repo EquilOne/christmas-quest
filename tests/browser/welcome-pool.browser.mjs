@@ -4,7 +4,8 @@
 // static suite cannot:
 //   - the share URL under a NESTED deployment base (the fixture is served at
 //     /quest/ with Vite's relative './' base): the QR and the displayed link
-//     must both be the nested app URL;
+//     must both be the nested app URL, and the rendered QR must be exactly
+//     uqr's encoding of that string with a 4-module quiet zone;
 //   - 200% text layout on tiny viewports with zero horizontal overflow, 44px
 //     touch targets, the visible name label + autocomplete + aria-describedby,
 //     the persistent aria-live validation region, and the QR rendered;
@@ -12,10 +13,14 @@
 //     convergence prompt ("That's me — sign in"), 429 → retry hint, required
 //     empty-name submit, IME composition guard, clipboard success and failure
 //     feedback, focus moved to each view's heading on join/leave;
-//   - the pool sync: a LIVE postgres_changes UPDATE seats the player without a
-//     reload (server-ack echo must match the client's bindings), a DELETE
-//     signs the player out locally with a notice, and a stored session
-//     survives reload and resyncs;
+//   - the people-sync state machine: a LIVE postgres_changes UPDATE seats the
+//     player without a reload; a DELAYED snapshot racing a seat event must
+//     NOT unseat them (per-field version guard); a failed-then-retried
+//     snapshot must never overwrite a newer event with older data; a snapshot
+//     that keeps failing surfaces a retryable error state; a roster DELETE
+//     signs the player out locally with a notice; switching players while a
+//     snapshot is in flight cannot leak the previous session (the Pat/Chase
+//     case — epoch guard); a stored session survives reload and resyncs;
 //   - the host path: unlocking the host panel, then drafting that same person
 //     mid-unlock keeps the host code (no re-lock) and a subsequent host action
 //     (clock start) still works.
@@ -33,11 +38,12 @@ import { existsSync } from 'node:fs'
 import { extname, join, resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import os from 'node:os'
+import { renderSVG } from 'uqr'
 
 const repoRoot = (() => {
   let dir = dirname(fileURLToPath(import.meta.url))
   while (dir !== dirname(dir) && !existsSync(join(dir, 'package.json'))) {
-    dir = dir && dirname(dir)
+    dir = dirname(dir)
   }
   if (!existsSync(join(dir, 'package.json'))) throw new Error('repo root not found')
   return dir
@@ -121,13 +127,22 @@ const TEAM = {
   captain_person_id: null,
   created_at: '2026-12-01T00:00:00Z',
 }
-const PERSON_ID = '99999999-4321-4321-4321-432143214321'
+const CHASE_ID = '99999999-4321-4321-4321-432143214321'
+const PAT_ID = '99999999-4321-4321-4321-432143214322'
 const HOST_CODE = 'fixture-host-code-123'
 
-// Mutable script state: the person row the REST mock serves, how the host-op
-// join-person action answers, and the game_state row the clock actions write.
-let personRow = null
-let joinMode = 'ok' // ok | dup | ratelimited
+// Mutable script state: the people rows the REST mock serves (per id), how
+// the host-op join-person action answers, a response delay / failure counter
+// for the people endpoint (the delayed-snapshot races), and the game_state
+// row the clock actions write.
+let peopleRows = new Map()
+let joinMode = 'ok' // ok | dup | ratelimited | conflict
+let dupAs = null // { id, name } — who a duplicate converges onto
+let peopleDelayMs = 0
+let peopleFailures = 0
+// When set, every people GET returns this frozen payload — the mock shape of
+// replication lag (a snapshot captured before a newer event).
+let peopleFreeze = null
 let gameState = {
   id: 1,
   game_start: null,
@@ -137,20 +152,29 @@ let gameState = {
   results_exported_at: null,
 }
 
-const JOIN_OK = {
-  ok: true, action: 'join-person', personId: PERSON_ID, name: 'Chase K.', teamId: null, created: true,
+function makePerson(id, name) {
+  return { id, name, name_key: name.toLowerCase(), team_id: null, small_team: false, created_at: '2026-12-09T00:00:00Z' }
 }
-const JOIN_DUP = {
-  ok: true, action: 'join-person', personId: PERSON_ID, name: 'Chase K.', teamId: null, created: false,
+
+function resetMockState() {
+  peopleRows = new Map()
+  joinMode = 'ok'
+  dupAs = null
+  peopleDelayMs = 0
+  peopleFailures = 0
+  peopleFreeze = null
+  gameState = { id: 1, game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
 }
 
 function openFixture(browserType, browser, width, rootFont, colorScheme, clipboard) {
-  return openInner(browserType, browser, width, rootFont, colorScheme, clipboard, [])
+  return openInner(browserType, browser, width, rootFont, colorScheme, clipboard)
 }
 
-// deliver() pushes a realtime postgres_changes event through the mocked
-// websocket the way the server would (columns-typed record + old_record).
-async function openInner(browserType, browser, width, rootFont, colorScheme, clipboard, _extra) {
+// getDeliver() pushes a realtime postgres_changes event through the mocked
+// websocket the way the server would (columns-typed record + old_record),
+// addressed to this person's pool channel — not whichever host-panel channel
+// joined last.
+async function openInner(browserType, browser, width, rootFont, colorScheme, clipboard) {
   const context = await browser.newContext({
     viewport: { width, height: 900 },
     isMobile: browserType === 'chromium',
@@ -179,9 +203,21 @@ async function openInner(browserType, browser, width, rootFont, colorScheme, cli
         if (joinMode === 'ratelimited') {
           return route.fulfill({ status: 429, headers: h, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Too many joins — try again in a minute' }) })
         }
-        personRow ??= { id: PERSON_ID, name: 'Chase K.', name_key: 'chase k.', team_id: null, small_team: false, created_at: '2026-12-09T00:00:00Z' }
-        const payload = joinMode === 'dup' ? JOIN_DUP : JOIN_OK
-        return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify(payload) })
+        if (joinMode === 'conflict') {
+          // Defensive 409: the UI must offer the same recovery affordance as
+          // a converged duplicate.
+          return route.fulfill({ status: 409, headers: h, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'That name is already taken' }) })
+        }
+        const who = joinMode === 'dup' ? (dupAs ?? { id: CHASE_ID, name: 'Chase K.' }) : { id: CHASE_ID, name: 'Chase K.' }
+        // join_person converges: created reflects whether the identity row
+        // pre-existed, not the request mode.
+        const created = !peopleRows.has(who.id)
+        peopleRows.set(who.id, peopleRows.get(who.id) ?? makePerson(who.id, who.name))
+        const row = peopleRows.get(who.id)
+        return route.fulfill({
+          status: 200, headers: h, contentType: 'application/json',
+          body: JSON.stringify({ ok: true, action: 'join-person', personId: row.id, name: row.name, teamId: row.team_id, created }),
+        })
       }
       if (body.action === 'ping') {
         return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify({ ok: true, action: 'ping' }) })
@@ -200,8 +236,22 @@ async function openInner(browserType, browser, width, rootFont, colorScheme, cli
       return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify({ ok: false, error: `Unknown action: ${body.action}` }) })
     }
     if (u.pathname === '/rest/v1/people') {
-      const row = personRow && u.searchParams.get('id')?.startsWith('eq.') ? personRow : null
-      return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify(row) })
+      // Capture the row at REQUEST time — a delayed response must reflect the
+      // read instant, exactly like a real snapshot. peopleFreeze overrides it
+      // with a pre-captured (stale) payload for the replication-lag race.
+      const pid = u.searchParams.get('id')?.startsWith('eq.') ? u.searchParams.get('id').slice(3) : null
+      const row = peopleFreeze ?? (pid ? (peopleRows.get(pid) ?? null) : null)
+      const respond = () => {
+        if (peopleFailures > 0) {
+          peopleFailures--
+          return route.fulfill({ status: 500, headers: h, contentType: 'application/json', body: JSON.stringify({ message: 'mock people endpoint down', code: 'P0001' }) })
+        }
+        return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify(row) })
+      }
+      if (peopleDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, peopleDelayMs))
+      }
+      return respond()
     }
     if (u.pathname === '/rest/v1/teams') {
       // maybeSingle() errors on multi-row arrays — object-ify id lookups.
@@ -239,9 +289,8 @@ async function openInner(browserType, browser, width, rootFont, colorScheme, cli
         ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, tpc, 'phx_reply', reply] : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
       }
     })
-    deliver = (type, record) => {
-      // The pool channel, not whichever host-panel channel joined last.
-      const topic = `realtime:pool:${PERSON_ID}`
+    deliver = (personId, type, record) => {
+      const topic = `realtime:pool:${personId}`
       const joinRef = joined.get(topic)
       if (!joinRef) throw new Error('pool realtime channel not joined')
       const columns = [
@@ -287,19 +336,33 @@ async function welcomeChecks(page, tag, rootFont) {
     inner: window.innerWidth,
     h1: document.querySelector('main h1')?.textContent ?? '',
     logo: !!document.querySelector('main img.logo'),
-    qr: document.querySelector('.qr svg')?.getBoundingClientRect(),
+    qrSvg: (() => {
+      const r = document.querySelector('.qr svg')?.getBoundingClientRect()
+      return r ? { width: r.width, height: r.height } : null
+    })(),
     link: document.querySelector('code.link')?.textContent ?? '',
     autocomplete: document.querySelector('#person-name')?.getAttribute('autocomplete'),
     required: document.querySelector('#person-name')?.getAttribute('required'),
     describedBy: document.querySelector('#person-name')?.getAttribute('aria-describedby') ?? '',
     label: document.querySelector('label[for="person-name"]')?.offsetParent !== null,
-    border: getComputedStyle(document.querySelector('#person-name')).borderColor,
   }))
   check(`${tag}: root font is ${rootFont}px (${m.root})`, Math.abs(m.root - rootFont) < 0.5)
   check(`${tag}: no horizontal overflow (${m.scroll} > ${m.inner})`, m.scroll <= m.inner)
   check(`${tag}: h1 is the game title (${m.h1})`, m.h1.trim() === 'Christmas Quest')
   check(`${tag}: logo visible`, m.logo)
-  check(`${tag}: QR rendered (${m.qr?.width}×${m.qr?.height})`, m.qr && m.qr.width > 80 && m.qr.height > 80)
+  const qrBox = m.qrSvg
+  check(`${tag}: QR rendered (${qrBox?.width}×${qrBox?.height})`, qrBox && qrBox.width > 80 && qrBox.height > 80)
+  // The rendered QR must be exactly uqr's encoding of the DISPLAYED URL.
+  const expected = renderSVG(appUrl, { ecc: 'M', border: 4 })
+  const dom = await page.evaluate(() => ({
+    d: document.querySelector('.qr svg path')?.getAttribute('d') ?? '',
+    viewBox: document.querySelector('.qr svg')?.getAttribute('viewBox') ?? '',
+  }))
+  const exD = /d="([^"]+)"/.exec(expected)?.[1]
+  const exViewBox = /viewBox="([^"]+)"/.exec(expected)?.[1]
+  check(`${tag}: QR encodes the displayed URL (uqr equality)`, dom.d === exD && dom.viewBox === exViewBox)
+  // uqr scales modules to 10 units: border 4 → the first module sits at 40.
+  check(`${tag}: QR quiet zone is 4 modules`, dom.d.startsWith('M40,40h') && exD.startsWith('M40,40h'))
   check(`${tag}: share URL is the nested app URL (${m.link})`, m.link === appUrl)
   check(`${tag}: input autocomplete=name (${m.autocomplete})`, m.autocomplete === 'name')
   check(`${tag}: input required + aria-required`, m.required !== null)
@@ -311,6 +374,11 @@ async function welcomeChecks(page, tag, rootFont) {
   }
   // The persistent live region exists before it has text to announce.
   check(`${tag}: live rule region mounted`, (await page.locator('#name-rule').count()) === 1 && (await page.getAttribute('#name-rule', 'aria-live')) === 'polite')
+  check(`${tag}: welcome heading keeps a visible focus indicator`, await page.evaluate(() => {
+    const h1 = document.querySelector('main h1')
+    h1.focus()
+    return getComputedStyle(h1).outlineStyle !== 'none' && parseFloat(getComputedStyle(h1).outlineWidth) > 0
+  }))
 
   // Validation announces politely and disables Join.
   await page.fill('#person-name', 'Bob\u200b')
@@ -346,16 +414,16 @@ async function copyChecks(page, tag, clipboard) {
   }
 }
 
-async function joinAndCheckPool(page, tag) {
-  await page.fill('#person-name', 'Chase K.')
+async function joinAndCheckPool(page, tag, name = 'Chase K.') {
+  await page.fill('#person-name', name)
   await page.click('main form button[type="submit"]')
-  await poolCheck(page, tag)
+  await poolCheck(page, tag, name)
 }
 
-async function poolCheck(page, tag) {
+async function poolCheck(page, tag, name = 'Chase K.') {
   await page.getByRole('heading', { name: /You're in the pool/ }).waitFor()
   const h1 = await page.locator('main h1').textContent()
-  check(`${tag}: pool card addresses the player (${h1})`, h1.includes("You're in the pool") && h1.includes('Chase K.'))
+  check(`${tag}: pool card addresses the player (${h1})`, h1.includes("You're in the pool") && h1.includes(name))
   check(`${tag}: 44px target — Leave button`, await targetOk(page, 'main .card button'))
   check(`${tag}: host setup reachable from the pool`, (await page.getByRole('button', { name: 'Host setup' }).count()) === 1)
   const focused = await page.evaluate(() => document.activeElement?.textContent ?? '')
@@ -383,16 +451,16 @@ for (const [type, impl, executablePath] of launchers) {
           { w: 320, font: 32, theme: 'light', flow: 'full' },
           { w: 320, font: 32, theme: 'dark', flow: 'delete' },
           { w: 360, font: 32, theme: 'light', flow: 'host' },
-          { w: 393, font: 32, theme: 'light', flow: 'seat' },
+          { w: 393, font: 32, theme: 'light', flow: 'race' },
+          { w: 360, font: 32, theme: 'dark', flow: 'resync' },
+          { w: 393, font: 32, theme: 'dark', flow: 'switch' },
         ]
       : [{ w: 320, font: 32, theme: 'light', flow: 'pool' }]
     for (const { w, font, theme, flow } of matrix) {
       const label = `${type} ${w}px ${font}px ${theme} ${flow}`
       let pageRef = null
       try {
-        personRow = null
-        joinMode = 'ok'
-        gameState = { id: 1, game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
+        resetMockState()
         const clipboard = flow === 'full' ? 'deny' : type === 'chromium' ? 'grant' : 'deny'
         const { context, page, getDeliver } = await openFixture(type, browser, w, font, theme, clipboard)
         pageRef = page
@@ -409,17 +477,40 @@ for (const [type, impl, executablePath] of launchers) {
           await page.waitForTimeout(300)
           check(`${tag}: mid-composition submit held`, (await page.evaluate(() => localStorage.getItem('csh-session'))) === null)
           await page.dispatchEvent('#person-name', 'compositionend')
+          // 429 surfaces a retry hint through a role=alert region.
+          joinMode = 'ratelimited'
+          await page.fill('#person-name', 'Chase K.')
+          await page.click('main form button[type="submit"]')
+          const alert429 = page.locator('main .error-box[role="alert"]')
+          await alert429.waitFor()
+          check(`${tag}: 429 retry hint`, (await alert429.textContent()).includes('wait a minute'))
+          check(`${tag}: busy resets after 429`, await page.locator('main form button[type="submit"]').isEnabled())
+          joinMode = 'ok'
           await joinAndCheckPool(page, tag)
           const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
-          check(`${tag}: session stores personId`, stored?.personId === PERSON_ID && stored?.personName === 'Chase K.')
+          check(`${tag}: session stores personId`, stored?.personId === CHASE_ID && stored?.personName === 'Chase K.')
           // Leave game: confirm then sign out locally.
           await page.getByRole('button', { name: 'Leave game' }).click()
           await page.locator('#person-name').waitFor()
           check(`${tag}: leave returns to welcome`, (await page.evaluate(() => localStorage.getItem('csh-session'))) === null)
           check(`${tag}: focus on the welcome heading after leave`, ((await page.evaluate(() => document.activeElement?.textContent ?? '')).includes('Christmas Quest')))
-          // Duplicate name: 200/created=false convergence prompt.
+          // Defensive 409: the same recovery affordance appears, and
+          // confirming re-runs the join (the mock stops 409ing), which
+          // converges straight in.
+          joinMode = 'conflict'
+          await page.fill('#person-name', 'Chase K.')
+          await page.click('main form button[type="submit"]')
+          const conflict = page.locator('main .error-box[role="alert"]')
+          await conflict.waitFor()
+          check(`${tag}: 409 shows the recovery affordance`, (await page.getByRole('button', { name: "That's me — sign in" }).count()) === 1)
           joinMode = 'dup'
-          personRow = null
+          await page.getByRole('button', { name: "That's me — sign in" }).click()
+          await poolCheck(page, tag)
+          const via409 = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
+          check(`${tag}: 409 recovery converges`, via409?.personId === CHASE_ID)
+          await page.getByRole('button', { name: 'Leave game' }).click()
+          await page.locator('#person-name').waitFor()
+          // Duplicate name: 200/created=false convergence prompt.
           await page.fill('#person-name', 'Chase K.')
           await page.click('main form button[type="submit"]')
           const dup = page.locator('main .error-box[role="alert"]')
@@ -428,31 +519,95 @@ for (const [type, impl, executablePath] of launchers) {
           await page.getByRole('button', { name: "That's me — sign in" }).click()
           await poolCheck(page, tag)
           const resumed = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
-          check(`${tag}: duplicate sign-in converges on the existing person`, resumed?.personId === PERSON_ID)
+          check(`${tag}: duplicate sign-in converges on the existing person`, resumed?.personId === CHASE_ID)
           // The stored session survives reload and resyncs against the server.
           await page.reload()
           await poolCheck(page, tag)
-        } else if (flow === 'seat') {
+        } else if (flow === 'race') {
           const tag = label
           await welcomeChecks(page, tag, font)
-          // Fresh join, reload (resync), then a LIVE seat: no reload involved.
           await joinAndCheckPool(page, tag)
-          await page.reload()
-          await poolCheck(page, tag)
-          personRow = { ...personRow, team_id: TEAM.id }
-          await getDeliver()('UPDATE', personRow)
+          // Delayed snapshot racing a seat event: the event lands first and
+          // the late snapshot must not unseat the player.
+          peopleDelayMs = 2500
+          await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+          await page.waitForTimeout(200)
+          const chase = peopleRows.get(CHASE_ID)
+          chase.team_id = TEAM.id
+          await getDeliver()(CHASE_ID, 'UPDATE', chase)
           await page.locator('header.top-bar').waitFor()
-          check(`${tag}: live draft seats the player without a reload`, (await page.getByText("You're in the pool").count()) === 0)
-          check(`${tag}: app shell renders after the live draft`, (await page.locator('header .brand-name').textContent()) === 'Christmas Quest')
-          // The seated session survives reload into the app shell.
-          await page.reload()
-          await page.locator('header.top-bar').waitFor()
-          check(`${tag}: seated session lands in the app shell`, (await page.locator('header .brand-name').textContent()) === 'Christmas Quest')
+          check(`${tag}: seat event lands without a reload`, (await page.getByText("You're in the pool").count()) === 0)
+          // The delayed snapshot (captured pre-seat: team_id null) must lose
+          // to the newer event.
+          await page.waitForTimeout(3000)
+          check(`${tag}: delayed snapshot does not unseat`, (await page.locator('header.top-bar').isVisible()))
+          const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
+          check(`${tag}: session keeps the drafted team`, kept?.teamId === TEAM.id)
+        } else if (flow === 'resync') {
+          const tag = label
+          await welcomeChecks(page, tag, font)
+          await joinAndCheckPool(page, tag)
+          // Failed-then-retried snapshot with a newer event in the middle:
+          // attempt 1 reads the pre-seat row and fails; the seat event lands
+          // live; attempts 2-3 return the frozen STALE payload — the version
+          // guard must skip it and the newer team must win.
+          peopleFailures = 2
+          await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+          await page.waitForTimeout(150)
+          const chase = peopleRows.get(CHASE_ID)
+          chase.team_id = TEAM.id
+          await getDeliver()(CHASE_ID, 'UPDATE', chase)
+          peopleFreeze = { ...chase, team_id: null }
+          await page.waitForTimeout(1600)
+          check(`${tag}: seat event lands without a reload`, await page.locator('header.top-bar').isVisible())
+          check(`${tag}: stale snapshot does not overwrite the newer event`, await page.locator('header.top-bar').isVisible())
+          const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
+          check(`${tag}: session keeps the newer team`, kept?.teamId === TEAM.id)
+          // Persistent failure surfaces a retryable error state on the pool.
+          await getDeliver()(CHASE_ID, 'UPDATE', { ...chase, team_id: null })
+          await page.getByRole('heading', { name: /You're in the pool/ }).waitFor()
+          peopleFailures = 9
+          await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+          const err = page.locator('main .error-box[role="alert"]')
+          await err.waitFor()
+          check(`${tag}: snapshot failure surfaces an error state`, (await err.textContent()).includes("Can't reach the game"))
+          peopleFailures = 0
+          await page.getByRole('button', { name: 'Retry' }).click()
+          await err.waitFor({ state: 'detached' })
+          check(`${tag}: retry clears the error state`, (await page.locator('main .error-box').count()) === 0)
+        } else if (flow === 'switch') {
+          const tag = label
+          await welcomeChecks(page, tag, font)
+          await joinAndCheckPool(page, tag)
+          // A snapshot for CHASE is in flight while the player leaves and PAT
+          // signs in — the old session's buffer/snapshot cannot leak.
+          peopleDelayMs = 2000
+          await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+          await page.waitForTimeout(200)
+          await page.getByRole('button', { name: 'Leave game' }).click()
+          await page.locator('#person-name').waitFor()
+          joinMode = 'dup'
+          dupAs = { id: PAT_ID, name: 'Pat Lee' }
+          peopleRows.set(PAT_ID, makePerson(PAT_ID, 'Pat Lee'))
+          await page.fill('#person-name', 'Pat Lee')
+          await page.click('main form button[type="submit"]')
+          const dup = page.locator('main .error-box[role="alert"]')
+          await dup.waitFor()
+          check(`${tag}: duplicate prompt for Pat`, (await dup.textContent()).includes('Pat Lee'))
+          await page.getByRole('button', { name: "That's me — sign in" }).click()
+          await poolCheck(page, tag, 'Pat Lee')
+          const pat = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
+          check(`${tag}: Pat is signed in`, pat?.personId === PAT_ID && pat?.personName === 'Pat Lee')
+          // The delayed CHASE snapshot lands now — the epoch guard drops it.
+          await page.waitForTimeout(2600)
+          const after = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
+          check(`${tag}: old snapshot cannot leak across sessions`, after?.personId === PAT_ID && after?.personName === 'Pat Lee' && after?.teamId === null)
+          await poolCheck(page, tag, 'Pat Lee')
         } else if (flow === 'delete') {
           const tag = label
           await welcomeChecks(page, tag, font)
           await joinAndCheckPool(page, tag)
-          await getDeliver()('DELETE', { id: PERSON_ID })
+          await getDeliver()(CHASE_ID, 'DELETE', { id: CHASE_ID })
           await page.locator('#person-name').waitFor()
           const notice = await page.locator('main .notice-box').textContent()
           check(`${tag}: removal signs out with a notice`, notice.includes('removed from the game'))
@@ -466,8 +621,9 @@ for (const [type, impl, executablePath] of launchers) {
           await page.getByLabel('Host code').fill(HOST_CODE)
           await page.getByRole('button', { name: 'Unlock' }).click()
           await page.getByRole('button', { name: /Game clock/ }).waitFor()
-          personRow = { ...personRow, team_id: TEAM.id }
-          await getDeliver()('UPDATE', personRow)
+          const chase = peopleRows.get(CHASE_ID)
+          chase.team_id = TEAM.id
+          await getDeliver()(CHASE_ID, 'UPDATE', chase)
           await page.waitForTimeout(400)
           check(`${tag}: draft does not re-lock the host panel`, (await page.getByLabel('Host code').count()) === 0)
           check(`${tag}: host panel still shows controls`, (await page.getByRole('button', { name: /Game clock/ }).count()) === 1)
@@ -491,7 +647,7 @@ for (const [type, impl, executablePath] of launchers) {
         console.log(`ok ${label}`)
       } catch (e) {
         failed++
-        console.error('  err:', e.message.split('\n').slice(0, 8).join(' | '))
+        console.error(`FAIL ${label}: ${e.message.split('\n')[0]}`)
         try {
           const p = pageRef
           if (p) {
@@ -499,11 +655,6 @@ for (const [type, impl, executablePath] of launchers) {
             console.error('  buttons:', JSON.stringify(await p.locator('button:visible').allTextContents()).slice(0, 400))
             console.error('  session:', await p.evaluate(() => localStorage.getItem('csh-session')))
           }
-        } catch {}
-        try {
-          console.error('  url:', page.url())
-          console.error('  h1s:', JSON.stringify(await page.locator('main h1, section h2').allTextContents()))
-          console.error('  buttons:', JSON.stringify(await page.locator('button:visible').allTextContents()).slice(0, 400))
         } catch {}
       }
     }

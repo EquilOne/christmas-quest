@@ -27,11 +27,17 @@
   let error = $state<string | null>(null)
   // A name that is already in the game: join_person converges onto that
   // identity, so the screen pauses and asks before signing in as them.
-  // There is deliberately no 409: convergence IS the duplicate policy. A
-  // second person joining from a shared device creates their own person
-  // (200, created=true) and the device switches to them — the previous
-  // person recovers by re-entering their name and confirming here.
-  let resume = $state<{ personId: string; personName: string; teamId: string | null } | null>(null)
+  // Contract: duplicates are ALWAYS 200 + created=false convergence — there
+  // is deliberately no 409 (a shared device signs the next person in by
+  // name; the previous person recovers by re-entering their name). A 409 is
+  // handled defensively anyway: it shows the same recovery affordance, and
+  // confirming re-runs the join, which converges.
+  let resume = $state<{
+    personId: string | null
+    personName: string
+    teamId: string | null
+    detail: string | null
+  } | null>(null)
   // IME guard: a native submit that fires mid-composition (Safari submits
   // before compositionend) is held until the composition ends.
   let composing = $state(false)
@@ -80,6 +86,58 @@
     onjoined({ personId, personName, teamId })
   }
 
+  async function doJoin(rawName: string): Promise<boolean> {
+    const normalized = normalizePersonName(rawName)
+    if (!normalized) return false
+    busy = true
+    try {
+      const joined = await joinPerson(supabase!, normalized)
+      if (joined.created) {
+        signIn(joined.personId, joined.name, joined.teamId)
+      } else {
+        resume = { personId: joined.personId, personName: joined.name, teamId: joined.teamId, detail: null }
+      }
+      return true
+    } catch (e) {
+      if (e instanceof HostOpError && e.status === 429) {
+        error = 'Too many people are joining right now — wait a minute and try again.'
+      } else if (e instanceof HostOpError && e.status === 409) {
+        // Defensive: join_person converges, so a 409 should not fire — but if
+        // one ever does, it gets the same recovery affordance as a converged
+        // duplicate (confirming re-runs the join, which converges).
+        resume = { personId: null, personName: normalized, teamId: null, detail: e.message }
+      } else if (e instanceof HostOpError && e.status !== undefined && e.status < 500) {
+        error = e.message
+      } else {
+        error = "Can't reach the game right now. Check your connection and try again."
+      }
+      return false
+    } finally {
+      busy = false
+    }
+  }
+
+  function confirmSignIn() {
+    if (!resume || busy) return
+    if (resume.personId) {
+      signIn(resume.personId, resume.personName, resume.teamId)
+      return
+    }
+    // No person id (409 path): re-run the join — convergence returns the
+    // existing person, which signs straight in.
+    const expected = resume.personName
+    resume = null
+    void (async () => {
+      if (!(await doJoin(name))) return
+      // doJoin may have repopulated resume with the converged person.
+      const r = resume as { personId: string; personName: string; teamId: string | null } | null
+      if (r?.personId && r.personName === expected) {
+        resume = null
+        signIn(r.personId, r.personName, r.teamId)
+      }
+    })()
+  }
+
   async function submitName(e: SubmitEvent) {
     e.preventDefault()
     if (busy || composing) return
@@ -90,27 +148,7 @@
       error = 'Enter your name to join.'
       return
     }
-    const normalized = normalizePersonName(name)
-    if (!normalized) return // the live rule region above the button is the message
-    busy = true
-    try {
-      const joined = await joinPerson(supabase!, normalized)
-      if (joined.created) {
-        signIn(joined.personId, joined.name, joined.teamId)
-      } else {
-        resume = { personId: joined.personId, personName: joined.name, teamId: joined.teamId }
-      }
-    } catch (e) {
-      if (e instanceof HostOpError && e.status === 429) {
-        error = 'Too many people are joining right now — wait a minute and try again.'
-      } else if (e instanceof HostOpError && e.status !== undefined && e.status < 500) {
-        error = e.message
-      } else {
-        error = "Can't reach the game right now. Check your connection and try again."
-      }
-    } finally {
-      busy = false
-    }
+    await doJoin(name)
   }
 </script>
 
@@ -165,14 +203,9 @@
 
       {#if resume}
         <p class="error-box" role="alert">
-          “{resume.personName}” is already in the game.
+          “{resume.personName}” {resume.detail ?? 'is already in the game.'}
         </p>
-        <button
-          class="btn btn-secondary"
-          type="button"
-          disabled={busy}
-          onclick={() => signIn(resume!.personId, resume!.personName, resume!.teamId)}
-        >
+        <button class="btn btn-secondary" type="button" disabled={busy} onclick={confirmSignIn}>
           That's me — sign in
         </button>
         <p class="muted tiny">Not you? Change the name above.</p>
@@ -204,7 +237,14 @@
   h1 {
     margin: 0;
     font-size: 1.6rem;
-    outline: none;
+  }
+
+  /* Programmatic focus lands here on every view change — keep the indicator
+     visible instead of suppressing it. */
+  h1:focus {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 4px;
+    border-radius: 4px;
   }
 
   .sub {
