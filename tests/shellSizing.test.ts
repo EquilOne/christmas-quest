@@ -322,8 +322,9 @@ test('joined top bar reaches host setup', () => {
   assert.match(app, /id="game-menu" hidden=\{menuScreen === null\}/)
   assert.match(app, /onclick=\{\(\) => runMenuAction\(openHostSetup\)\}>Host setup<\/button>/)
   assert.match(app, /bind:this=\{hostSetupButton\}\s*onclick=\{openHostSetup\}/)
-  // Exiting still clears the in-memory host code.
-  assert.match(app, /function exitHostSetup[\s\S]*?clearHostCode\(\)/)
+  // #16: exiting the panel keeps the host code (1-hour sliding TTL), so a
+  // back-navigation does not re-lock it; only the Lock button clears it.
+  assert.doesNotMatch(app, /clearHostCode/)
   // The setup bar carries the same safe-area insets as the shell bars, via
   // overridable :root tokens (env() cannot be faked; tests override the
   // tokens to fake a notch).

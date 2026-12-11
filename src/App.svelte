@@ -4,7 +4,6 @@
   import { supabase, ENV_MISSING } from './lib/supabase'
   import { draftScreen, seatReady, watchDraft, type DraftStore } from './lib/draft.svelte'
   import { session, setSession, clearSession } from './lib/session.svelte'
-  import { clearHostCode } from './lib/host'
   import { fetchTeam } from './lib/join'
   import { getOnboardingState, type OnboardingOffer, type OnboardingState } from './lib/trivia'
   import { serializeRefresh } from './lib/refresh'
@@ -264,8 +263,8 @@
     detailActive = false
     detailCapturing = false
     replaceRoute({ name: 'tasks' })
-    // Lock the host panel with the session: a removed host must re-enter the
-    // host code, not act through a panel whose code just evaporated.
+    // The panel closes with the session, but the host code survives (#16):
+    // host identity is independent of the player session.
     hostSetup = false
     leftNotice = message
   }
@@ -546,7 +545,8 @@
   }
 
   async function exitHostSetup() {
-    clearHostCode()
+    // #16: leaving the panel keeps the host code (1-hour sliding TTL) so a
+    // back-navigation does not re-lock it; only the Lock button clears it.
     hostSetup = false
     await tick()
     const trigger = menuButton ?? hostSetupButton

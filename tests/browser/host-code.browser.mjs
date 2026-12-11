@@ -1,0 +1,362 @@
+// Browser check for issue #16: the host code persists in localStorage for an
+// hour of inactivity, so reloading or leaving and returning keeps the host
+// panel unlocked, while an expired entry re-gates it.
+//
+// Fixture build (the harness intercepts Supabase; Vite base is './'):
+//   VITE_SUPABASE_URL=http://127.0.0.1:46150 \
+//   VITE_SUPABASE_PUBLISHABLE_KEY=fixture-anon-key \
+//   pnpm build
+// Run:
+//   node tests/browser/host-code.browser.mjs
+//   node tests/browser/host-code.browser.mjs --browser chromium|firefox
+import { createServer } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { existsSync, globSync } from 'node:fs'
+import { extname, join, resolve, dirname } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import os from 'node:os'
+
+const repoRoot = (() => {
+  let dir = dirname(fileURLToPath(import.meta.url))
+  while (dir !== dirname(dir) && !existsSync(join(dir, 'package.json'))) dir = dirname(dir)
+  if (!existsSync(join(dir, 'package.json'))) throw new Error('repo root not found')
+  return dir
+})()
+
+const args = process.argv.slice(2)
+const browserFilter = args.includes('--browser') ? args[args.indexOf('--browser') + 1] : null
+if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) {
+  console.error('--browser requires chromium or firefox')
+  process.exit(1)
+}
+
+const distDir = join(repoRoot, 'dist')
+if (!existsSync(join(distDir, 'index.html'))) {
+  console.error('dist/index.html missing: run the fixture-env pnpm build first (see file header)')
+  process.exit(1)
+}
+
+async function loadPlaywright() {
+  if (process.env.PLAYWRIGHT_PATH)
+    return import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href)
+  try {
+    return await import('playwright')
+  } catch {}
+  for (const p of globSync(join(os.homedir(), '.npm/_npx/*/node_modules/playwright/index.mjs'))) {
+    try {
+      return await import(pathToFileURL(p).href)
+    } catch {}
+  }
+  throw new Error('playwright module not found')
+}
+
+const { chromium, firefox } = await loadPlaywright()
+
+const APP_PATH = '/quest/'
+const MIME = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+}
+const server = createServer(async (req, res) => {
+  const path = req.url?.split('?')[0] ?? '/'
+  if (path === '/') {
+    res.writeHead(302, { location: APP_PATH })
+    res.end()
+    return
+  }
+  if (!path.startsWith(APP_PATH)) {
+    res.writeHead(404)
+    res.end('not found')
+    return
+  }
+  const rel = path.slice(APP_PATH.length)
+  const file = join(distDir, rel === '' ? 'index.html' : rel)
+  try {
+    const body = await readFile(file)
+    res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' })
+    res.end(body)
+  } catch {
+    res.writeHead(404)
+    res.end('not found')
+  }
+})
+await new Promise((r) => server.listen(0, '127.0.0.1', r))
+const origin = `http://127.0.0.1:${server.address().port}`
+const appUrl = `${origin}${APP_PATH}`
+const SUPABASE_ORIGIN = 'http://127.0.0.1:46150'
+
+const HOST_CODE = 'fixture-host-code-123'
+const HOST_KEY = 'csh-host-code'
+const HOUR = 60 * 60 * 1000
+
+function check(name, value) {
+  if (!value) throw new Error(name)
+}
+
+const TEAM = {
+  id: '11111111-4321-4321-4321-432143214321',
+  join_code: 'FIXT',
+  color: '#2563eb',
+  name: 'Fixture Team',
+  captain_person_id: null,
+  mascot_key: 'elf',
+  created_at: '2026-12-01T00:00:00Z',
+}
+
+// Minimal REST surface for the setup-mode scoreboard + host panel mount.
+function restBody(path, url) {
+  switch (path) {
+    case '/rest/v1/teams':
+      return [TEAM]
+    case '/rest/v1/people':
+      return []
+    case '/rest/v1/tasks':
+      return []
+    case '/rest/v1/submissions':
+      return []
+    case '/rest/v1/bonuses':
+      return []
+    case '/rest/v1/bonus_awards':
+      return []
+    case '/rest/v1/categories':
+      return []
+    case '/rest/v1/bug_reports':
+      return []
+    case '/rest/v1/game_state':
+      return [
+        {
+          id: 1,
+          game_start: null,
+          ended_at: null,
+          soft_limit_minutes: 60,
+          hard_limit_minutes: 90,
+          max_penalty: 50,
+          results_exported_at: null,
+        },
+      ]
+    default:
+      return []
+  }
+}
+
+async function openFixture(browserType, browser, width, colorScheme, seed) {
+  const context = await browser.newContext({
+    viewport: { width, height: 400 },
+    isMobile: browserType === 'chromium',
+    hasTouch: true,
+    colorScheme,
+  })
+  context.setDefaultTimeout(10_000)
+  await context.route('**/*', async (route) => {
+    const req = route.request()
+    const u = new URL(req.url())
+    if (u.origin === origin) return route.continue()
+    if (u.origin !== SUPABASE_ORIGIN) return route.abort()
+    const h = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': '*',
+      'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
+    }
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: h })
+    const fulfill = (body, status = 200) =>
+      route.fulfill({
+        status,
+        headers: h,
+        contentType: 'application/json',
+        body: JSON.stringify(body),
+      })
+    if (u.pathname === '/functions/v1/host-op') {
+      const body = req.postDataJSON() ?? {}
+      if (body.action === 'ping') {
+        return req.headers()['x-host-code'] === HOST_CODE
+          ? fulfill({ ok: true, action: 'ping' })
+          : fulfill({ ok: false, error: 'Invalid host code' }, 401)
+      }
+      return fulfill({ ok: true, action: body.action })
+    }
+    if (u.pathname.startsWith('/rest/v1/')) return fulfill(restBody(u.pathname, u))
+    return fulfill([])
+  })
+  await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
+    ws.onMessage((raw) => {
+      const m = JSON.parse(raw)
+      const [jref, ref, tpc, event, payload] = Array.isArray(m)
+        ? m
+        : [m.join_ref, m.ref, m.topic, m.event, m.payload]
+      if (event === 'phx_join') {
+        const bindings = (payload?.config?.postgres_changes ?? []).map((f, i) => ({
+          id: i + 1,
+          ...f,
+        }))
+        const reply = { status: 'ok', response: { status: 'ok', postgres_changes: bindings } }
+        return ws.send(
+          JSON.stringify(
+            Array.isArray(m)
+              ? [jref, ref, tpc, 'phx_reply', reply]
+              : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }
+          )
+        )
+      }
+      if (Array.isArray(m) || m.event) {
+        const reply = { status: 'ok', response: {} }
+        ws.send(
+          JSON.stringify(
+            Array.isArray(m)
+              ? [jref, ref, tpc, 'phx_reply', reply]
+              : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }
+          )
+        )
+      }
+    })
+  })
+  const page = await context.newPage()
+  await page.addInitScript(
+    ({ font, seedRecord }) => {
+      document.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.style.fontSize = `${font}px`
+      })
+      // A seeded record lands before the app boots; otherwise the first
+      // navigation starts from an empty store.
+      if (!sessionStorage.getItem('csh-host-code-boot')) {
+        sessionStorage.setItem('csh-host-code-boot', '1')
+        if (seedRecord) localStorage.setItem('csh-host-code', JSON.stringify(seedRecord))
+        else localStorage.removeItem('csh-host-code')
+      }
+    },
+    { font: 32, seedRecord: seed ?? null }
+  )
+  await page.goto(appUrl)
+  return { context, page }
+}
+
+const gateInput = (page) => page.locator('.host-panel .gate input[aria-label="Host code"]')
+const gate = (page) => page.locator('.host-panel .gate')
+const menuHeading = (page) => page.getByRole('heading', { name: 'Host controls' })
+
+async function openHostSetup(page) {
+  await page.getByRole('button', { name: 'Host setup', exact: true }).click()
+  await page.locator('.host-panel').waitFor()
+}
+
+async function unlock(page) {
+  await gateInput(page).fill(HOST_CODE)
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click()
+  await menuHeading(page).waitFor()
+}
+
+function storedRecord(page) {
+  return page.evaluate((key) => {
+    const raw = localStorage.getItem(key)
+    return raw ? JSON.parse(raw) : null
+  }, HOST_KEY)
+}
+
+async function scenarioUnlockReloadReturn(env) {
+  const { tag } = env
+  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme)
+  try {
+    await openHostSetup(page)
+    check(`${tag}: the gate is up before unlocking`, await gate(page).isVisible())
+    await unlock(page)
+    check(`${tag}: unlocking hides the gate`, (await gate(page).count()) === 0)
+
+    const record = await storedRecord(page)
+    check(`${tag}: the code is persisted`, record?.code === HOST_CODE)
+    const left = record ? record.expiresAt - Date.now() : -1
+    check(
+      `${tag}: expiry is ~1 hour ahead (${Math.round(left / 60000)} min)`,
+      left > 55 * 60 * 1000 && left <= HOUR
+    )
+
+    await page.reload()
+    await openHostSetup(page)
+    await menuHeading(page).waitFor()
+    check(`${tag}: a reload keeps the panel unlocked`, (await gate(page).count()) === 0)
+
+    await page.getByRole('button', { name: '← Back to join' }).click()
+    await openHostSetup(page)
+    await menuHeading(page).waitFor()
+    check(`${tag}: returning keeps the panel unlocked`, (await gate(page).count()) === 0)
+
+    // The explicit Lock button still clears it.
+    await page.getByRole('button', { name: 'Lock host panel', exact: true }).click()
+    await gate(page).waitFor()
+    check(`${tag}: Lock re-gates the panel`, (await storedRecord(page)) === null)
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioExpired(env) {
+  const { tag } = env
+  const seed = { code: HOST_CODE, expiresAt: Date.now() - 60_000 }
+  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme, seed)
+  try {
+    await openHostSetup(page)
+    await gate(page).waitFor()
+    check(`${tag}: an expired entry re-gates the panel`, await gateInput(page).isVisible())
+    check(`${tag}: the expired entry is removed`, (await storedRecord(page)) === null)
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioSeededLive(env) {
+  const { tag } = env
+  const seed = { code: HOST_CODE, expiresAt: Date.now() + HOUR - 60_000 }
+  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme, seed)
+  try {
+    await openHostSetup(page)
+    await menuHeading(page).waitFor()
+    check(`${tag}: a live stored code unlocks without typing`, (await gate(page).count()) === 0)
+  } finally {
+    await context.close()
+  }
+}
+
+const scenarios = [
+  ['unlock, reload, return', scenarioUnlockReloadReturn],
+  ['expired entry', scenarioExpired],
+  ['seeded live entry', scenarioSeededLive],
+]
+
+let failed = 0
+for (const browserName of browserFilter ? [browserFilter] : ['chromium', 'firefox']) {
+  const browserType = browserName === 'chromium' ? chromium : firefox
+  const browser = await browserType.launch(
+    browserName === 'chromium' ? { executablePath: '/usr/bin/chromium' } : {}
+  )
+  try {
+    for (const width of [320, 393]) {
+      for (const theme of ['light', 'dark']) {
+        const env = {
+          type: browserName,
+          browser,
+          width,
+          theme,
+          tag: `${browserName} ${width} ${theme}`,
+        }
+        for (const [name, run] of scenarios) {
+          try {
+            await run(env)
+            console.log(`✔ ${env.tag}: ${name}`)
+          } catch (e) {
+            failed += 1
+            console.error(`✖ ${env.tag}: ${name}: ${e.message}`)
+          }
+        }
+      }
+    }
+  } finally {
+    await browser.close()
+  }
+}
+server.close()
+if (failed > 0) {
+  console.error(`${failed} check(s) failed`)
+  process.exit(1)
+}
+console.log('host code persistence: all checks passed')

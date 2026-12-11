@@ -77,7 +77,8 @@
   } = $props()
 
   // -------------------------------------------------------------------------
-  // Host gate — code verified against the Edge Function, kept in sessionStorage.
+  // Host gate — code verified against the Edge Function, persisted for an hour
+  // of inactivity (host.ts) so reloads and back-navigation stay unlocked.
   // -------------------------------------------------------------------------
   let unlocked = $state(getHostCode() !== null)
   let codeInput = $state('')
@@ -111,6 +112,16 @@
     unlocked = false
   }
 
+  // A host op answered 401 (host.ts already dropped the stale code): re-gate
+  // instead of leaving a panel whose every action fails.
+  function regate(): void {
+    if (!unlocked) return
+    showCode = false
+    codeInput = ''
+    gateError = 'Host session expired. Enter the host code again.'
+    unlocked = false
+  }
+
   $effect(() => {
     if (!unlocked) return
     return startNarratorWatcher(supabase, () => ({ gameStart: clockError ? null : gameStart, ended })).stop
@@ -141,6 +152,7 @@
       try {
         await fn()
       } catch (e) {
+        if (e instanceof HostOpError && e.status === 401) regate()
         error = e instanceof HostOpError || e instanceof Error ? e.message : 'Something went wrong.'
       }
       busy = false
