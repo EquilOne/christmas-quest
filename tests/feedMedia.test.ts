@@ -103,6 +103,7 @@ test('buildThreads keeps rejected media grouped with its submission', () => {
     awards: [],
     narratorPosts: [],
     narratorGameStart: null,
+    endedAt: null,
   }
   const threads = buildThreads(snapshot)
   assert.equal(threads.length, 1)

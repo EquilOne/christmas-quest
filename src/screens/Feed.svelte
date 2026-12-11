@@ -37,7 +37,6 @@
   import BallotLightIcon from '../lib/icons/BallotLightIcon.svelte'
   import {
     buildLikeState,
-    voteBonusForTask,
     fetchReactionRows,
     fetchCommentCounts,
     fetchComments,
@@ -52,6 +51,7 @@
     toCommentViews,
     type CommentView,
   } from '../lib/engagement'
+  import { voteStackForTask, type VoteGateContext } from '../lib/voteGate'
   import {
     voteCandidates,
     buildVoteSlides,
@@ -578,6 +578,20 @@
     | { kind: 'bonus'; at: number; ev: FeedBonusEvent }
     | { kind: 'narrator'; at: number; post: NarratorPostRow }
 
+  // P-1529: the vote stack is gated on the same rule cast_bonus_vote enforces
+  // (src/lib/voteGate.ts). Mapped field-by-field so an approval, a team edit or
+  // the host ending the game re-evaluates visibility live, not only a new row.
+  const voteGate = $derived.by<VoteGateContext>(() => ({
+    submissions: (snap?.submissions ?? []).map((s) => ({
+      id: s.id,
+      task_id: s.task_id,
+      team_id: s.team_id,
+      status: s.status,
+    })),
+    teams: (snap?.teams ?? []).map((t) => ({ id: t.id })),
+    endedAt: snap?.endedAt ?? null,
+  }))
+
   const threads = $derived(snap ? buildThreads(snap) : [])
   const bonusEvents = $derived(snap ? buildBonusEvents(snap) : [])
   const narratorPosts = $derived(snap ? snap.narratorPosts.filter((p) => p.body) : [])
@@ -693,12 +707,13 @@
         {@const flagged = isNew(item.thread.key)}
         {@const seenStamp = `${item.thread.key}@${bumpAt[item.thread.key] ?? 0}`}
         <!--
-          Vote eligibility is decided once per card: an open, non-judged vote
-          bonus on the task plus at least one approved rival-team submission.
-          Everything else (own team, unapproved, closed or judged vote) falls
-          back to the normal card.
+          P-1529: the vote stack renders only once public.vote_is_open is true
+          — open non-judged vote bonus, every team entered on the task (or the
+          game ended) and at least two approved entries. Until then the card is
+          an ordinary thread: nothing locked, nothing disabled. Once open, the
+          stack still needs a rival-team approved submission from the viewer.
         -->
-        {@const vBonus = voteBonusForTask(snap?.bonuses ?? [], item.thread.task.id)}
+        {@const vBonus = voteStackForTask(snap?.bonuses ?? [], item.thread.task.id, voteGate)}
         {@const candidates = voteCandidates(item.thread.submissions, vBonus, session.teamId)}
         {@const slides = buildVoteSlides(candidates)}
         {@const voteCard = candidates.length > 0}

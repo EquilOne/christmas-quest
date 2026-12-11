@@ -42,11 +42,16 @@ node tests/browser/map-pills.browser.mjs --browser chromium
 # Feed engagement (P-1515)
 
 `feed-engagement.browser.mjs` covers the feed's per-submission Vote/Like row
-and comment threads on the same fixture build: Vote only when an open,
-non-judged vote bonus targets the task and the submission is approved from a
-rival team (own team, pending, judged, inactive, and no-bonus rows fall back
-to Like); keyboard voting and focus returning to Vote/Like after the busy
-state; optimistic like toggle with server reconcile and a 429 revert that
+and comment threads on the same fixture build: Vote only when the P-1529 vote
+gate is open (open, non-judged vote bonus; every team entered on the task or the
+game ended; two approved entries) and the submission is approved from a rival
+team (own team, pending, judged, inactive, and no-bonus rows fall back to
+Like); the gate itself — with one approved entry the card is an ordinary thread
+(no gold, no ballot, nothing disabled or locked), approving a second entry opens
+the stack live, closing the bonus hides it, and a team added or deleted without
+an entry closes or reopens it, all without a reload; keyboard voting and focus
+returning to Vote/Like after the busy state; optimistic like toggle with server
+reconcile and a 429 revert that
 keeps the retry hint; the bonus close (no winner) and reopen flipping
 Vote↔Like live; comments loaded lazily into an inline thread (oldest first,
 author + relative time, empty state, comment added while closed appears on

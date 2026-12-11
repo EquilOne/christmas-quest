@@ -21,13 +21,23 @@ export interface FeedSnapshot {
   awards: BonusAwardRow[]
   narratorPosts: NarratorPostRow[]
   narratorGameStart: string | null
+  /** game_state.ended_at — the vote gate's "game over" escape (P-1529). */
+  endedAt: string | null
+}
+
+// The vote stack's gate reads ended_at, so the snapshot carries it. A failed
+// read is non-fatal and reads as "still running": that can only hide a stack
+// the server would accept, never show one it would reject.
+export async function fetchEndedAt(sb: Supabase): Promise<string | null> {
+  const { data } = await sb.from('game_state').select('ended_at').eq('id', 1).maybeSingle()
+  return data?.ended_at ?? null
 }
 
 export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | null> {
   // Every list read pages (keyset — see paged.ts; C20/#22). The narrator
   // fetch is deliberately non-fatal (M31): a narrator_posts failure yields an
   // empty list instead of failing the whole feed.
-  const [tasks, teams, subs, media, bonuses, awards, narrator] = await Promise.all([
+  const [tasks, teams, subs, media, bonuses, awards, narrator, endedAt] = await Promise.all([
     pagedTable<TaskRow>(sb, 'tasks'),
     pagedTable<TeamRow>(sb, 'teams'),
     pagedAll<SubmissionRow>(() => sb.from('submissions').select('*'), tableOrder('submissions')),
@@ -35,6 +45,7 @@ export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | nu
     pagedAll<BonusRow>(() => sb.from('bonuses').select('*'), tableOrder('bonuses')),
     pagedAll<BonusAwardRow>(() => sb.from('bonus_awards').select('*'), tableOrder('bonus_awards')),
     fetchNarratorHistory(sb),
+    fetchEndedAt(sb),
   ])
   if (tasks.error || teams.error || subs.error || media.error || bonuses.error || awards.error) {
     return null
@@ -48,6 +59,7 @@ export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | nu
     awards: awards.data ?? [],
     narratorPosts: narrator.posts,
     narratorGameStart: narrator.gameStart,
+    endedAt,
   }
 }
 

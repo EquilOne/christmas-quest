@@ -10,8 +10,13 @@
 //     review-state badge inline with the poster name and pushed to the card
 //     edge, and 44px targets throughout;
 //   - vote cards: gold border only when the task has an open non-judged vote
-//     bonus and the thread holds an approved rival-team submission (own team,
-//     pending, judged, inactive and bonus-less rows stay normal cards);
+//     bonus AND the P-1529 gate is open (every team entered, two approved
+//     entries; own team, pending, judged, inactive and bonus-less rows stay
+//     normal cards);
+//   - the vote gate: with one approved entry the card is an ordinary thread
+//     (no gold, no ballot, nothing disabled or locked), approving a second
+//     entry opens the stack live, closing the bonus hides it, and a team
+//     added/deleted without an entry closes/reopens it — all without a reload;
 //   - the vote carousel: scroll-snap track, dots/arrows only for multiple
 //     candidates, keyboard scrolling, the overlay Vote button balloting for
 //     the DISPLAYED slide, the voted slide/target following the selection
@@ -145,6 +150,11 @@ function check(name, value) {
 //   sub-other      approved, rival, no bonus, 1 photo → normal card
 //   sub-single     approved, rival, open bonus, 1 photo → single-candidate card
 //   sub-bare       approved, rival, open bonus, no media → card-level ballot
+//   sub-red-*      the viewer's own team on each vote task: the P-1529 gate
+//                  needs EVERY team entered before a stack may render, so the
+//                  reds hold one approved entry per open vote task.
+//   sub-gate       the only approved entry on the gated vote task — the stack
+//                  stays hidden until a second team enters (voteGateChecks).
 // ---------------------------------------------------------------------------
 const RED = '11111111-4321-4321-4321-432143214321'
 const SNOW = '22222222-4321-4321-4321-432143214321'
@@ -156,6 +166,8 @@ const TASK_INACTIVE = '77777777-4321-4321-4321-432143214321'
 const TASK_PLAIN = '88888888-4321-4321-4321-432143214321'
 const TASK_SINGLE = '99999999-4321-4321-4321-432143214321'
 const TASK_BARE = '99888888-4321-4321-4321-432143214321'
+const TASK_GATE = '99777777-4321-4321-4321-432143214321'
+const NEW_TEAM = 'cccccccc-4321-4321-4321-432143214321'
 const PAT = '77777777-1111-4111-8111-111111111111'
 const SUB_VOTEABLE = 'a0000000-0000-4000-8000-000000000001'
 const SUB_JUDGED = 'a0000000-0000-4000-8000-000000000002'
@@ -166,10 +178,16 @@ const SUB_OTHER = 'a0000000-0000-4000-8000-000000000006'
 const SUB_VOTE2 = 'a0000000-0000-4000-8000-000000000007'
 const SUB_SINGLE = 'a0000000-0000-4000-8000-000000000008'
 const SUB_BARE = 'a0000000-0000-4000-8000-000000000009'
+const SUB_RED_VOTE = 'a0000000-0000-4000-8000-00000000000a'
+const SUB_RED_SINGLE = 'a0000000-0000-4000-8000-00000000000b'
+const SUB_RED_BARE = 'a0000000-0000-4000-8000-00000000000c'
+const SUB_GATE = 'a0000000-0000-4000-8000-00000000000d'
+const SUB_GATE_RIVAL = 'a0000000-0000-4000-8000-00000000000e'
 const VOTE_THREAD = `${SNOW}:${TASK_VOTE}`
 const SINGLE_THREAD = `${SNOW}:${TASK_SINGLE}`
 const BARE_THREAD = `${SNOW}:${TASK_BARE}`
 const PLAIN_THREAD = `${SNOW}:${TASK_PLAIN}`
+const GATE_THREAD = `${SNOW}:${TASK_GATE}`
 
 function fixture() {
   return {
@@ -250,6 +268,17 @@ function fixture() {
       {
         id: TASK_BARE,
         title: 'Medialess Vote Task',
+        category: 'sightings',
+        description: '',
+        difficulty: 'easy',
+        points: 10,
+        lat: null,
+        lng: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: TASK_GATE,
+        title: 'Gated Vote Task',
         category: 'sightings',
         description: '',
         difficulty: 'easy',
@@ -368,6 +397,57 @@ function fixture() {
         created_at: '2026-12-23T12:08:00Z',
         revision: 1,
       },
+      // The viewer's own team, one approved entry per open vote task: without
+      // them the P-1529 gate keeps every vote stack hidden.
+      {
+        id: SUB_RED_VOTE,
+        team_id: RED,
+        task_id: TASK_VOTE,
+        person_id: ME,
+        person_name: 'Ada',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T11:01:00Z',
+        revision: 1,
+      },
+      {
+        id: SUB_RED_SINGLE,
+        team_id: RED,
+        task_id: TASK_SINGLE,
+        person_id: ME,
+        person_name: 'Ada',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T11:02:00Z',
+        revision: 1,
+      },
+      {
+        id: SUB_RED_BARE,
+        team_id: RED,
+        task_id: TASK_BARE,
+        person_id: ME,
+        person_name: 'Ada',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T11:03:00Z',
+        revision: 1,
+      },
+      // The gated task: one approved entry only, so no ballot may render.
+      {
+        id: SUB_GATE,
+        team_id: SNOW,
+        task_id: TASK_GATE,
+        person_id: MATT,
+        person_name: 'Matt',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T11:04:00Z',
+        revision: 1,
+      },
     ],
     media: [
       {
@@ -404,6 +484,13 @@ function fixture() {
         type: 'photo',
         storage_path: 'single-1.webp',
         created_at: '2026-12-23T12:07:10Z',
+      },
+      {
+        id: 'm-g1',
+        submission_id: SUB_GATE,
+        type: 'photo',
+        storage_path: 'gate-1.webp',
+        created_at: '2026-12-23T11:04:10Z',
       },
     ],
     bonuses: [
@@ -455,6 +542,16 @@ function fixture() {
         rule_type: 'vote',
         active: true,
         config: { task_id: TASK_BARE },
+        vote_round: 1,
+      },
+      {
+        id: 'b-gate',
+        name: 'Gated vote',
+        description: '',
+        points: 20,
+        rule_type: 'vote',
+        active: true,
+        config: { task_id: TASK_GATE },
         vote_round: 1,
       },
     ],
@@ -873,11 +970,24 @@ async function mockRest(route) {
       body: '[]',
     })
   if (table === 'game_state') {
+    // PostgREST projects `select` and answers maybeSingle() with one object.
+    const select = u.searchParams.get('select')
+    const row =
+      select && select !== '*'
+        ? Object.fromEntries(
+            select
+              .split(',')
+              .map((c) => c.trim())
+              .filter(Boolean)
+              .map((c) => [c, db.game_state[c]])
+          )
+        : db.game_state
+    const accept = req.headers()['accept'] ?? ''
     return route.fulfill({
       status: 200,
       headers: CORS,
       contentType: 'application/json',
-      body: JSON.stringify([db.game_state]),
+      body: JSON.stringify(accept.includes('vnd.pgrst.object+json') ? row : [row]),
     })
   }
   // Membership is captured BEFORE any simulated latency: a request that was
@@ -1161,8 +1271,9 @@ async function badgeChecks(page, tag, inline) {
   )
 }
 
-// Gold border + overlay ballot only where a ballot is possible: an open
-// non-judged vote bonus on the task and an approved rival-team submission.
+// Gold border + overlay ballot only where a ballot is possible: the P-1529
+// gate is open (open non-judged vote bonus, every team entered, two approved
+// entries) AND this card holds an approved rival-team submission.
 async function voteCardChecks(page, tag) {
   const gold = rgbOf(await goldToken(page))
   const borders = await page.evaluate(() =>
@@ -1182,14 +1293,18 @@ async function voteCardChecks(page, tag) {
     `${SNOW}:${TASK_JUDGED}`,
     `${SNOW}:${TASK_INACTIVE}`,
     `${RED}:${TASK_PLAIN}`,
+    // Own-team entries on an open vote task: gate open, viewer not eligible.
+    `${RED}:${TASK_VOTE}`,
+    // One approved entry and a live vote bonus: the P-1529 gate keeps it shut.
+    GATE_THREAD,
   ]) {
     check(
       `${tag}: ${key} is a normal card (no gold, no vote)`,
       !byKey[key].vote && byKey[key].color !== gold
     )
   }
-  // 9 submissions: 6 on normal cards, 3 ballotable ones keep their Like too.
-  check(`${tag}: every row keeps a Like button`, (await page.locator('.like-btn').count()) === 9)
+  // 13 submissions: 10 on normal cards, 3 ballotable ones keep their Like too.
+  check(`${tag}: every row keeps a Like button`, (await page.locator('.like-btn').count()) === 13)
   // Ballots: the carousel overlay, the single-candidate overlay, the media-less card.
   check(
     `${tag}: three vote buttons (carousel, single, media-less)`,
@@ -1614,6 +1729,125 @@ async function carouselChecks(page, tag) {
     `${tag}: media-less vote card renders no carousel`,
     (await bare.locator('.carousel-track').count()) === 0
   )
+}
+
+// P-1529: the vote stack waits for the server gate (public.vote_is_open), and
+// follows the data live — a second approved entry opens it, closing the bonus
+// or seating a team without an entry shuts it again, all without a reload.
+// While shut the card is an ordinary thread: nothing locked, nothing disabled.
+async function voteGateChecks(page, tag) {
+  const gold = rgbOf(await goldToken(page))
+  const gated = page.locator(`.thread[data-thread-key="${GATE_THREAD}"]`)
+  await gated.scrollIntoViewIfNeeded()
+
+  check(
+    `${tag}: one approved entry shows no ballot`,
+    (await gated.locator('.vote-btn').count()) === 0
+  )
+  check(
+    `${tag}: one approved entry shows no carousel`,
+    (await gated.locator('.carousel-track').count()) === 0
+  )
+  check(
+    `${tag}: the gated card is not gold`,
+    (await gated.evaluate((el) => getComputedStyle(el).borderTopColor)) !== gold
+  )
+  // Exactly like any other task: its proof renders in the normal media cluster
+  // and its row keeps the same controls.
+  check(
+    `${tag}: the gated card renders its normal thread media`,
+    (await gated.locator('.media-cluster .photo').count()) === 1
+  )
+  check(
+    `${tag}: the gated card keeps its row controls`,
+    (await gated.locator('li.row .like-btn').count()) === 1 &&
+      (await gated.locator('li.row button[aria-controls^="thread-"]').count()) === 1
+  )
+  const gatedState = await gated.evaluate((el) => ({
+    text: (el.textContent ?? '').toLowerCase(),
+    disabled: el.querySelectorAll('[disabled], [aria-disabled="true"]').length,
+  }))
+  check(
+    `${tag}: the gated card shows no "voting opens later" placeholder`,
+    !gatedState.text.includes('voting opens') && !gatedState.text.includes('vote opens')
+  )
+  check(`${tag}: the gate disables nothing`, gatedState.disabled === 0)
+
+  // The rival's first entry on the task is approved: every team is in, the
+  // contest has two entries, so the stack appears on the live INSERT.
+  const second = {
+    id: SUB_GATE_RIVAL,
+    team_id: RED,
+    task_id: TASK_GATE,
+    person_id: ME,
+    person_name: 'Ada',
+    status: 'approved',
+    lat: null,
+    lng: null,
+    created_at: '2026-12-23T11:05:00Z',
+    revision: 1,
+  }
+  db.submissions.push(second)
+  deliverActivity('submissions', 'INSERT', second)
+  await page.waitForFunction(
+    (key) => {
+      const el = document.querySelector(`.thread[data-thread-key="${key}"]`)
+      return Boolean(el && el.classList.contains('vote-card') && el.querySelector('.vote-btn'))
+    },
+    GATE_THREAD,
+    { timeout: 5000 }
+  )
+  check(`${tag}: approving the second entry opens the stack without a reload`, true)
+
+  // Closing the bonus shuts it again (a close writes no award row, so only the
+  // bonuses subscription can report it).
+  const gate = db.bonuses.find((b) => b.id === 'b-gate')
+  gate.active = false
+  deliverActivity('bonuses', 'UPDATE', gate)
+  await page.waitForFunction(
+    (key) => {
+      const el = document.querySelector(`.thread[data-thread-key="${key}"]`)
+      return Boolean(el && !el.classList.contains('vote-card') && !el.querySelector('.vote-btn'))
+    },
+    GATE_THREAD,
+    { timeout: 5000 }
+  )
+  check(`${tag}: closing the vote hides the stack again`, true)
+
+  // The team set is part of the gate: a team seated with no entry on the task
+  // closes every open stack, and deleting it reopens them — both live, so the
+  // feed must be watching teams.
+  const late = {
+    id: NEW_TEAM,
+    join_code: 'NEW1',
+    color: '#14532d',
+    name: 'Late Team',
+    captain_person_id: null,
+    created_at: '2026-12-23T11:30:00Z',
+  }
+  db.teams.push(late)
+  deliverActivity('teams', 'INSERT', late)
+  await page.waitForFunction(
+    (key) => {
+      const el = document.querySelector(`.thread[data-thread-key="${key}"]`)
+      return Boolean(el && !el.classList.contains('vote-card') && !el.querySelector('.vote-btn'))
+    },
+    VOTE_THREAD,
+    { timeout: 8000 }
+  )
+  check(`${tag}: a new team with no entry closes the open stack live`, true)
+
+  db.teams = db.teams.filter((t) => t.id !== NEW_TEAM)
+  deliverActivity('teams', 'DELETE', { id: NEW_TEAM })
+  await page.waitForFunction(
+    (key) => {
+      const el = document.querySelector(`.thread[data-thread-key="${key}"]`)
+      return Boolean(el && el.classList.contains('vote-card') && el.querySelector('.vote-btn'))
+    },
+    VOTE_THREAD,
+    { timeout: 8000 }
+  )
+  check(`${tag}: deleting that team reopens it live`, true)
 }
 
 async function likeChecks(page, tag) {
@@ -2089,6 +2323,7 @@ async function runAll(browserType, browser) {
         await bonusChecks(page, `${tag} bonus`)
         await threadRaceChecks(page, `${tag} thread-race`)
         await realtimeChecks(page, `${tag} realtime`)
+        await voteGateChecks(page, `${tag} vote-gate`)
         console.log(`  ✓ ${tag}`)
       } finally {
         await context.close()
