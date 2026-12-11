@@ -633,6 +633,32 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
   })
   check(`${tag}: setup bar has side padding (${pad.left})`, parseFloat(pad.left) >= 16)
   check(`${tag}: setup bar has top padding (${pad.top})`, parseFloat(pad.top) >= 12)
+  // Setup mode keeps the scoreboard header in flow, but it still carries the
+  // body gutter so it lines up with the controls card below it.
+  const setupEdges = await page.evaluate(() => {
+    const header = document.querySelector('main.screen-body .header')
+    const controls = document.querySelector('.controls')
+    if (!header || !controls) return null
+    const h = header.getBoundingClientRect()
+    const c = controls.getBoundingClientRect()
+    return {
+      header: { left: h.left, right: h.right, top: h.top },
+      controls: { left: c.left, right: c.right, top: c.top },
+    }
+  })
+  check(`${tag}: setup header and controls card present`, setupEdges !== null)
+  check(
+    `${tag}: setup header left edge matches the controls card (${setupEdges?.header.left} vs ${setupEdges?.controls.left})`,
+    Math.abs(setupEdges.header.left - setupEdges.controls.left) <= 1
+  )
+  check(
+    `${tag}: setup header right edge matches the controls card (${setupEdges?.header.right} vs ${setupEdges?.controls.right})`,
+    Math.abs(setupEdges.header.right - setupEdges.controls.right) <= 1
+  )
+  check(
+    `${tag}: setup header stays in flow above the controls (${setupEdges?.header.top} vs ${setupEdges?.controls.top})`,
+    setupEdges.header.top <= setupEdges.controls.top
+  )
   const notch = await page.evaluate(() => {
     const style = document.createElement('style')
     style.textContent =
@@ -679,15 +705,80 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
       Math.abs(parseFloat(env.right) - 44) < 0.5
     )
   }
-  // Shell bars are unmounted — their scroll-padding reservation must be gone.
+  // Host setup still scrolls: the setup bar pins to the viewport top, the
+  // scoreboard header parks directly under it, and "Back to game" stays
+  // clickable at any offset.
+  await page.evaluate(() => window.scrollTo(0, 600))
+  await page.waitForTimeout(160)
+  const scrolled = await page.evaluate(() => {
+    const box = (el) => {
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { top: r.top, bottom: r.bottom, height: r.height, left: r.left, right: r.right }
+    }
+    const back = [...document.querySelectorAll('.setup-bar button')].find((b) =>
+      /Back to/.test(b.textContent ?? '')
+    )
+    const backBox = box(back)
+    const atPoint = backBox
+      ? document.elementFromPoint(
+          backBox.left + (backBox.right - backBox.left) / 2,
+          backBox.top + (backBox.bottom - backBox.top) / 2
+        )
+      : null
+    return {
+      bar: box(document.querySelector('header.setup-bar')),
+      header: box(document.querySelector('main.screen-body .header')),
+      back: backBox,
+      backHit: Boolean(back && atPoint && (atPoint === back || back.contains(atPoint))),
+      barVar: document.documentElement.style.getPropertyValue('--setup-bar-height'),
+      scrollY: window.scrollY,
+      scrollPadTop: getComputedStyle(document.documentElement).scrollPaddingTop,
+      scrollPadBottom: getComputedStyle(document.documentElement).scrollPaddingBottom,
+    }
+  })
+  check(`${tag}: host setup page scrolls away (${scrolled.scrollY})`, scrolled.scrollY > 0)
   check(
-    `${tag}: scroll-padding cleared (${pad.scrollPadTop})`,
-    Math.abs(parseFloat(pad.scrollPadTop) - 5) < 1
+    `${tag}: setup bar pins to the viewport top (${scrolled.bar?.top})`,
+    scrolled.bar !== null && Math.abs(scrolled.bar.top) <= 1
   )
   check(
-    `${tag}: scroll-padding-bottom cleared (${pad.scrollPadBottom})`,
-    Math.abs(parseFloat(pad.scrollPadBottom) - 5) < 1
+    `${tag}: setup bar height published (${scrolled.barVar} vs ${scrolled.bar?.height})`,
+    scrolled.barVar !== '' && Math.abs(parseFloat(scrolled.barVar) - scrolled.bar.height) <= 1
   )
+  check(
+    `${tag}: header parks directly under the setup bar (${scrolled.header?.top} vs ${scrolled.bar?.bottom})`,
+    Math.abs(scrolled.header.top - scrolled.bar.bottom) <= 1
+  )
+  check(
+    `${tag}: header sits below the bar, never over the back button (${scrolled.header?.top} vs ${scrolled.back?.bottom})`,
+    scrolled.header.top >= scrolled.back.bottom - 1
+  )
+  check(
+    `${tag}: back button is on screen (${scrolled.back?.top}…${scrolled.back?.bottom})`,
+    scrolled.back !== null &&
+      scrolled.back.top >= -1 &&
+      scrolled.back.bottom <= scrolled.bar.bottom + 1
+  )
+  check(`${tag}: back button is not covered`, scrolled.backHit)
+  if (SHOT_DIR && (width === 1280 || width === 320)) {
+    await page.screenshot({
+      path: `${SHOT_DIR}/host-setup-scrolled-${label.replace(/\s+/g, '-')}-${width}-${rootFont}-${theme}.png`,
+    })
+  }
+  // Shell bars are unmounted, but the setup bar and the now-pinned page
+  // header still reserve focus-scroll clearance.
+  check(
+    `${tag}: scroll-padding clears setup bar + header (${scrolled.scrollPadTop})`,
+    Math.abs(
+      parseFloat(scrolled.scrollPadTop) - (scrolled.bar.height + scrolled.header.height + 5)
+    ) <= 1
+  )
+  check(
+    `${tag}: scroll-padding-bottom cleared (${scrolled.scrollPadBottom})`,
+    Math.abs(parseFloat(scrolled.scrollPadBottom) - 5) < 1
+  )
+  await page.evaluate(() => window.scrollTo(0, 0))
   check(
     `${tag}: shell chrome hidden`,
     (await page.locator('.top-bar').count()) === 0 &&
@@ -696,6 +787,13 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
   check(`${tag}: one main`, (await page.getByRole('main').count()) === 1)
   await page.getByRole('button', { name: '← Back to game' }).press('Enter')
   await page.locator('.top-bar').waitFor()
+  await page.waitForFunction(
+    () => document.documentElement.style.getPropertyValue('--setup-bar-height') === ''
+  )
+  const barVarAfter = await page.evaluate(() =>
+    document.documentElement.style.getPropertyValue('--setup-bar-height')
+  )
+  check(`${tag}: setup bar height cleared on exit (${barVarAfter})`, barVarAfter === '')
   await page.waitForFunction(() =>
     document.activeElement?.matches('.menu-toggle[aria-expanded="false"]')
   )
@@ -795,6 +893,35 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     check(
       `${screenTag}: header height published (${m.headerHeightVar} vs ${m.header.height})`,
       m.headerHeightVar !== '' && Math.abs(parseFloat(m.headerHeightVar) - m.header.height) <= 1
+    )
+    // The header shares the body content's inline gutter, so it never sticks
+    // out past the cards on a window wider than the shell.
+    const edges = await page.evaluate((sel) => {
+      const header = document.querySelector('.header')
+      const card = document.querySelector(sel)
+      const shell = document.querySelector('#app')
+      if (!header || !card || !shell) return null
+      const h = header.getBoundingClientRect()
+      const c = card.getBoundingClientRect()
+      const s = shell.getBoundingClientRect()
+      return {
+        header: { left: h.left, right: h.right, width: h.width },
+        content: { left: c.left, right: c.right, width: c.width },
+        shell: { left: s.left, right: s.right, width: s.width },
+      }
+    }, selector)
+    check(`${screenTag}: header and body content both present`, edges !== null)
+    check(
+      `${screenTag}: header left edge is the body content's left edge (${edges?.header.left} vs ${edges?.content.left})`,
+      Math.abs(edges.header.left - edges.content.left) <= 1
+    )
+    check(
+      `${screenTag}: header right edge is the body content's right edge (${edges?.header.right} vs ${edges?.content.right})`,
+      Math.abs(edges.header.right - edges.content.right) <= 1
+    )
+    check(
+      `${screenTag}: header is narrower than the shell by its gutters (${edges?.shell.width} vs ${edges?.header.width})`,
+      Math.abs(edges.shell.width - edges.header.width - 32) <= 1
     )
     check(
       `${screenTag}: scroll-padding clears bar + header (${m.scrollPadTop})`,
@@ -1040,7 +1167,10 @@ try {
           // scoreboard is opened (an eager import rides the entry bundle).
           // Measured before the header check, which visits Scores too.
           const mascotsBefore = await mascotChunkCount(assetRequests)
-          const shotBase = w === 320 || w === 393 ? `${type}-${w}-${font}-${theme}` : null
+          const shotBase =
+            w === 320 || w === 393 || w === 1280
+              ? `${type}${forced ? '-forced' : ''}-${w}-${font}-${theme}`
+              : null
           await headerCheck(page, w, font, theme, label, shotBase)
           await feedCheck(page, w, theme, label, font)
           await championCheck(page, w, theme, label, points, font)

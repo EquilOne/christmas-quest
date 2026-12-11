@@ -70,13 +70,12 @@
   let now = $state(Date.now())
   let headerHeight = $state(0)
 
-  // The header sticks under the shell bar; publish its height so
-  // scroll-padding-top (app.css) keeps focused elements clear of it. Host
-  // setup keeps the header in flow (no shell bar above it) and publishes
-  // nothing.
+  // The header sticks under the shell bar — and, in host setup, under the
+  // setup bar; publish its height so scroll-padding-top (app.css) keeps
+  // focused elements clear of it.
   $effect(() => {
     const root = document.documentElement.style
-    if (!setup) root.setProperty('--screen-header-height', `${headerHeight}px`)
+    root.setProperty('--screen-header-height', `${headerHeight}px`)
     return () => root.removeProperty('--screen-header-height')
   })
 
@@ -320,7 +319,7 @@
   })
 </script>
 
-<header class="header" class:pinned={!setup} bind:offsetHeight={headerHeight}>
+<header class="header" bind:offsetHeight={headerHeight}>
   <h1 tabindex="-1"><TrophyIcon /> Scoreboard</h1>
 </header>
 
@@ -524,14 +523,11 @@
     );
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
+    margin-inline: 16px;
     border-bottom: 1px solid var(--border);
-    position: relative;
-    z-index: 1;
-  }
-
-  .header.pinned {
+    border-radius: var(--radius) var(--radius) 0 0;
     position: sticky;
-    top: var(--top-bar-height, 0px);
+    top: calc(var(--top-bar-height, 0px) + var(--setup-bar-height, 0px));
     z-index: 5;
   }
 

@@ -99,6 +99,7 @@
   let viewportHeight = $state(0)
   let topBarHeight = $state(0)
   let bottomNavHeight = $state(0)
+  let setupBarHeight = $state(0)
 
   let hostSetup = $state(false)
   let hostSetupButton = $state<HTMLButtonElement>()
@@ -132,6 +133,13 @@
       root.removeProperty('--top-bar-height')
       root.removeProperty('--bottom-nav-height')
     }
+  })
+
+  $effect(() => {
+    if (!hostSetup) return
+    const root = document.documentElement.style
+    root.setProperty('--setup-bar-height', `${setupBarHeight}px`)
+    return () => root.removeProperty('--setup-bar-height')
   })
 
   $effect(() => {
@@ -1064,7 +1072,7 @@
     </div>
   </main>
 {:else if hostSetup}
-  <header class="setup-bar">
+  <header class="setup-bar" bind:offsetHeight={setupBarHeight}>
     <button
       class="btn btn-secondary"
       type="button"
@@ -1484,6 +1492,17 @@
   .setup-bar {
     padding: max(12px, var(--inset-top)) max(16px, var(--inset-right)) 12px
       max(16px, var(--inset-left));
+  }
+
+  /* Host setup unmounts the shell bars but the page still scrolls: this bar
+     pins to the viewport top so "Back to game" never scrolls away. It sits
+     above the scoreboard header (z-index 5), which pins under it. */
+  header.setup-bar {
+    position: sticky;
+    top: 0;
+    z-index: 45;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
   }
 
   .onboarding-actions {

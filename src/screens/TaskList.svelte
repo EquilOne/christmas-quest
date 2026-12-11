@@ -268,7 +268,9 @@
     );
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
+    margin-inline: 16px;
     border-bottom: 1px solid var(--border);
+    border-radius: var(--radius) var(--radius) 0 0;
     position: sticky;
     top: var(--top-bar-height, 0px);
     z-index: 5;
