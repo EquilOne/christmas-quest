@@ -1152,7 +1152,7 @@
     {#await import('./screens/Feed.svelte')}
       <p class="muted" role="status">Loading feed…</p>
     {:then { default: FeedScreen }}
-      <FeedScreen supabase={supabase!} />
+      <FeedScreen supabase={supabase!} onstandings={toScoreboard} />
     {:catch}
       {@render screenLoadFailed('feed')}
     {/await}
