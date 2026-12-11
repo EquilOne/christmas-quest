@@ -8,6 +8,7 @@ import {
   randomTeamMascot,
   TEAM_COLORS,
   TEAM_MASCOTS,
+  TEAM_MASCOT_LABELS,
   TEAM_NAME_MAX,
   validateTeamIdentity,
 } from '../_shared/team-identity.ts'
@@ -884,7 +885,11 @@ Deno.serve(async (req) => {
         if (mascotKey != null && !isTeamMascot(mascotKey)) {
           return fail(`mascotKey must be one of: ${TEAM_MASCOTS.join(', ')}`)
         }
-        const teamName = name == null || name === '' ? null : normalizeTeamName(name)
+        // A blank name defaults to the mascot label (same rule as the seed), so
+        // a team created here never lands with a null name either.
+        const resolvedMascot = isTeamMascot(mascotKey) ? mascotKey : randomTeamMascot()
+        const teamName =
+          name == null || name === '' ? TEAM_MASCOT_LABELS[resolvedMascot] : normalizeTeamName(name)
         if (name != null && name !== '' && teamName === null) {
           return fail(`name must be 1–${TEAM_NAME_MAX} characters`)
         }
@@ -897,7 +902,7 @@ Deno.serve(async (req) => {
             join_code: joinCode,
             color: hex,
             name: teamName,
-            mascot_key: mascotKey ?? randomTeamMascot(),
+            mascot_key: resolvedMascot,
           })
           .select('id, join_code')
           .single()

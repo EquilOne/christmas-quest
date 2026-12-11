@@ -17,6 +17,7 @@ import { seedGame } from '../scripts/seed-game.mjs'
 import {
   isTeamColor,
   isTeamMascot,
+  TEAM_MASCOT_LABELS,
   TEAM_MASCOTS,
 } from '../supabase/functions/_shared/team-identity.ts'
 
@@ -65,10 +66,18 @@ test('seed posts the whole definition and supplies team mascots (taskTitle is re
   const { teams: originalTeams, ...originalSetup } = definition
   assert.deepEqual(setup, originalSetup)
   assert.ok(teams.every((team) => isTeamMascot(team.mascot_key)))
+  // A null config name is replaced by the label of the resolved mascot; an
+  // explicit name always wins.
   assert.deepEqual(
     teams.map(({ mascot_key, ...team }) => team),
-    originalTeams
+    originalTeams.map((team, i) => ({
+      ...team,
+      name: team.name ?? TEAM_MASCOT_LABELS[teams[i].mascot_key as keyof typeof TEAM_MASCOT_LABELS],
+    }))
   )
+  assert.equal(teams[0].name, 'Red')
+  assert.equal(teams[1].name, TEAM_MASCOT_LABELS[teams[1].mascot_key])
+  assert.notEqual(teams[1].name, null)
   // The exact payload (resolved mascots included) is the stored snapshot a
   // host-panel reset rebuilds from, so names/mascots/colors return as seeded.
   assert.equal(calls[1].path, '/rest/v1/rpc/store_setup')
@@ -100,6 +109,41 @@ test('each seed draws fresh mascot defaults with replacement and preserves a con
     ]
   )
   assert.ok(seeded.teams.every((team) => !('mascot_key' in team)))
+  // The name follows the resolved mascot: 'Santa'/'Nutcracker' for the two
+  // random draws, the mascot's own label for the third team (no config name),
+  // and the explicit "Red" untouched.
+  assert.deepEqual(
+    calls
+      .filter(({ path }) => path === '/rest/v1/rpc/reset_game')
+      .map(({ payload }) => payload.p_setup.teams.map((team) => team.name)),
+    [
+      ['Red', TEAM_MASCOT_LABELS[first!], TEAM_MASCOT_LABELS.Snowman],
+      ['Red', TEAM_MASCOT_LABELS[last!], TEAM_MASCOT_LABELS.Snowman],
+    ]
+  )
+})
+
+test('an explicit config name is preserved even when the mascot has a label', async () => {
+  calls.length = 0
+  const result = await seedGame(
+    {
+      ...definition,
+      teams: [
+        { join_code: 'AAAA', color: '#a61b1b', name: 'Snow Patrol', mascot: 'PolarBear' },
+        { join_code: 'BBBB', color: '#1e4e36', name: '', mascot: 'Elf' },
+      ],
+    },
+    { baseUrl: 'http://mock', apiKey: 'k', transport: transportOf(200, {}) }
+  )
+  assert.equal(result.ok, true)
+  assert.deepEqual(
+    calls[0].payload.p_setup.teams.map(({ name, mascot_key }) => ({ name, mascot_key })),
+    [
+      { name: 'Snow Patrol', mascot_key: 'PolarBear' },
+      // Only null/undefined default; reset_game's nullif blanks '' on insert.
+      { name: '', mascot_key: 'Elf' },
+    ]
+  )
 })
 
 const execFileAsync = promisify(execFile)
@@ -157,8 +201,13 @@ test('game seed CLI posts checked-in trivia after reset_game and reports the que
   assert.ok(seededTeams.every((team) => isTeamMascot(team.mascot_key)))
   assert.deepEqual(
     seededTeams.map(({ mascot_key, ...team }) => team),
-    gameJson.teams
+    gameJson.teams.map((team, i) => ({
+      ...team,
+      name: team.name ?? TEAM_MASCOT_LABELS[seededTeams[i].mascot_key],
+    }))
   )
+  // config/game.json leaves names null; the seeded names are mascot labels.
+  assert.ok(seededTeams.every((team) => typeof team.name === 'string' && team.name.length > 0))
   // The snapshot is saved after each reset: the game payload first (so a full
   // reset can rebuild teams), then the trivia replacing only the questions.
   assert.equal(requests[1].path, '/rest/v1/rpc/store_setup')

@@ -8,7 +8,7 @@
 // Boots a mock Supabase REST/RPC server in-process and spawns the real edge
 // function (`deno run supabase/functions/host-op/index.ts`, default port 8000)
 // against it.
-import { isTeamMascot } from '../_shared/team-identity.ts'
+import { isTeamMascot, TEAM_MASCOT_LABELS } from '../_shared/team-identity.ts'
 
 // Tiny assertion helpers (avoid node:assert so no @types/node is needed).
 function ok(cond: unknown, msg?: string): asserts cond {
@@ -1640,12 +1640,26 @@ Deno.test(
           ).status,
           200
         )
+        eq(
+          (
+            await post(
+              JSON.stringify({ action: 'create-team', color: '#a61b1b', mascotKey: 'Snowman' }),
+              host
+            )
+          ).status,
+          200
+        )
         const inserts = captured
           .filter((call) => call.kind === 'teams.insert')
-          .map((call) => (call.body as { mascot_key?: string }).mascot_key)
-        eq(inserts.length, 2)
-        ok(isTeamMascot(inserts[0]))
-        eq(inserts[1], 'Elf')
+          .map((call) => call.body as { name?: string | null; mascot_key?: string })
+        eq(inserts.length, 3)
+        ok(isTeamMascot(inserts[0].mascot_key))
+        eq(inserts[0].name, 'Ok')
+        eq(inserts[1].mascot_key, 'Elf')
+        eq(inserts[1].name, 'Elf')
+        // A blank name defaults to the mascot label, same rule as the seed.
+        eq(inserts[2].mascot_key, 'Snowman')
+        eq(inserts[2].name, TEAM_MASCOT_LABELS.Snowman)
       }
     )
 
