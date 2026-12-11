@@ -1,9 +1,11 @@
 // Browser regression for the P-1527 scoring mechanic UI: the task badges
 // (first-mover award, return-to-start), the live return penalty on the
-// scoreboard, the return-task instructions, and the host clock start's
-// geolocation success/failure path. Fixture build + mocked Supabase
-// REST/functions/realtime (no live backend). Run at 320 and 360 CSS px with
-// 32px root text (200%), alternating light and dark.
+// scoreboard, the return-task instructions, the host clock start's
+// geolocation success/failure path, and the single reset control (issue #17:
+// the restart button is gone; the reset dialog names the export first).
+// Fixture build + mocked Supabase REST/functions/realtime (no live backend).
+// Run at 320 and 360 CSS px with 32px root text (200%), alternating light and
+// dark.
 //
 // Fixture build (the harness intercepts Supabase; Vite base is './'):
 //   VITE_SUPABASE_URL=http://127.0.0.1:46150 \
@@ -383,7 +385,7 @@ async function scenarioBadgesAndPenalty(env) {
   }
 }
 
-async function scenarioRestartCopy(env) {
+async function scenarioResetControl(env) {
   resetFixture({ started: true })
   gameState.ended_at = new Date().toISOString()
   const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme)
@@ -398,9 +400,32 @@ async function scenarioRestartCopy(env) {
     await page.getByRole('button', { name: 'Unlock' }).click()
     await page.getByRole('button', { name: /Game clock/ }).click()
     await page.getByText(/are WIPED/).waitFor()
-    check(`${tag}: restart copy states the wipe`, (await page.getByText(/are WIPED/).count()) >= 1)
-    check(`${tag}: the restart control names the wipe`,
-      (await page.getByRole('button', { name: /Restart as a new game/ }).count()) === 1)
+    check(`${tag}: the ended state states the wipe`, (await page.getByText(/are WIPED/).count()) >= 1)
+    // Issue #17: ONE reset control. The restart-as-a-new-game button and its
+    // next-game limits are gone.
+    check(`${tag}: exactly one reset control`,
+      (await page.getByRole('button', { name: /Reset game/ }).count()) === 1)
+    check(`${tag}: the restart button is gone`,
+      (await page.getByRole('button', { name: /Restart as a new game/ }).count()) === 0)
+    check(`${tag}: no next-game limit fields`,
+      (await page.getByText('Optional limits for the next game:').count()) === 0)
+
+    await page.getByRole('button', { name: /Reset game/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Reset for a new game?' })
+    await dialog.waitFor()
+    check(`${tag}: the dialog offers export before any reset attempt`,
+      await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible())
+    check(`${tag}: the dialog names the export first`,
+      await dialog.getByText('Export the results before resetting an ended game.').isVisible())
+    check(`${tag}: the plain reset is the primary`,
+      await dialog.getByRole('button', { name: 'Reset game', exact: true }).isVisible())
+    check(`${tag}: the force path is not offered up front`,
+      (await dialog.getByRole('button', { name: 'Reset anyway' }).count()) === 0)
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    check(`${tag}: cancelling runs no reset`,
+      capturedOps.every((o) => o.action !== 'clock-reset'))
+    check(`${tag}: clock screen does not overflow horizontally`, await noHorizontalOverflow(page))
   } finally {
     await context.close()
   }
@@ -424,7 +449,7 @@ async function scenarioClockStart(env, accuracy) {
       console.log('PAGE TEXT:', (await page.locator('body').innerText()).slice(0, 1200))
       console.log('HAS WIPES NODE:', await page.getByText(/WIPES/).count())
       const html = await page.locator('section.host-panel').innerHTML()
-      console.log('HAS RESTART BTN:', html.includes('Restart as a new game'), 'HAS WIPES:', html.includes('WIPES'), 'LEN:', html.length)
+      console.log('HAS RESET BTN:', html.includes('Reset game'), 'HAS WIPES:', html.includes('WIPES'), 'LEN:', html.length)
       console.log('ERROR BOXES:', await page.locator('.error-box').count(), JSON.stringify(await page.locator('.error-box').allInnerTexts()))
       throw e
     })
@@ -472,7 +497,7 @@ for (const env of envs) {
     await scenarioClockStart(env, 120000)
     await scenarioClockStart(env, 151)
     await scenarioClockStart(env, null)
-    await scenarioRestartCopy(env)
+    await scenarioResetControl(env)
   } finally {
     await env.browser.close()
   }

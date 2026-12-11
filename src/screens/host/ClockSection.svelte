@@ -75,60 +75,13 @@
   // -------------------------------------------------------------------------
   // Game clock.
   // -------------------------------------------------------------------------
+  // P-1527: the start marker is load-bearing (the return task validates
+  // against it) — it is captured below and blocks the start on failure.
   const doStartClock = wrapOp(async () => {
     if (clockError) return
-    const restart = ended
-    // Restart-carries-limits (P-1503): the optional fields below are
-    // prefilled with the current values; sending them only when changed.
-    // Empty/unchanged keeps the current values; the server stays
-    // authoritative. maxPenalty follows the same one-shot rule.
-    // P-1527: the start marker is load-bearing (the return task validates
-    // against it) — it is captured below and blocks the start on failure.
-    let limits: { soft: number; hard: number } | undefined
-    let maxPenalty: number | undefined
-    if (restart) {
-      const softEmpty = restartLimitEmpty(restartSoft)
-      const hardEmpty = restartLimitEmpty(restartHard)
-      const penaltyEmpty = restartLimitEmpty(restartMaxPenalty)
-      if ((!softEmpty && hardEmpty) || (softEmpty && !hardEmpty)) {
-        fail('Set both limits, or clear both to keep the current values.')
-        return
-      }
-      if (!softEmpty && !hardEmpty) {
-        const soft = Number(restartSoft)
-        const hard = Number(restartHard)
-        if (soft !== activeLimits.soft || hard !== activeLimits.hard) {
-          if (!Number.isInteger(soft) || soft < 1 || !Number.isInteger(hard) || hard < 1) {
-            fail('Limits must be whole minutes, at least 1.')
-            return
-          }
-          if (hard > 600) {
-            fail('Hard limit capped at 600 minutes.')
-            return
-          }
-          if (soft >= hard) {
-            fail('Soft limit must be less than the hard limit.')
-            return
-          }
-          limits = { soft, hard }
-        }
-      }
-      if (!penaltyEmpty) {
-        const pen = Number(restartMaxPenalty)
-        if (pen !== activeLimits.maxPenalty) {
-          if (!Number.isInteger(pen) || pen < 0 || pen > 1000) {
-            fail('Max penalty must be a whole number between 0 and 1000.')
-            return
-          }
-          maxPenalty = pen
-        }
-      }
-    }
     if (
       !confirm(
-        restart
-          ? `Restart the game as a NEW game? This WIPES the previous game's submissions, votes, bonuses, and penalties, sets fresh ${restartPreview.soft}/${restartPreview.hard}-minute timers, and captures this phone's location as the start marker. The previous records are gone unless you downloaded the results.`
-          : `Start the game clock now? This sets fresh ${restartPreview.soft}/${restartPreview.hard}-minute timers and captures this phone's location as the start marker.`,
+        `Start the game clock now? This sets fresh ${activeLimits.soft}/${activeLimits.hard}-minute timers and captures this phone's location as the start marker.`,
       )
     ) {
       return
@@ -142,37 +95,9 @@
       return
     }
     coarseStartLocation = marker.accuracy != null && marker.accuracy > 150
-    const start = (bypass: boolean) =>
-      startGameClockWithMarker(supabase, {
-        force: restart,
-        bypassExportGuard: bypass,
-        limits,
-        maxPenalty,
-        marker,
-      })
-    try {
-      await start(false)
-    } catch (e) {
-      // P-1526 guard: an ended game that was never exported (or changed
-      // since the export) refuses the restart. Offer the explicit bypass
-      // only after naming what is lost — never bypass silently.
-      if (!restart || !(e instanceof HostOpError) || e.code !== 'results_not_exported') throw e
-      if (
-        !confirm(
-          "This game's results have not been exported since it ended. Restarting now DISCARDS them permanently. Restart anyway?",
-        )
-      ) {
-        fail(e.message)
-        return
-      }
-      await start(true)
-    }
+    await startGameClockWithMarker(supabase, { marker })
     await onChanged()
-    done(
-      restart
-        ? 'New game started — the previous records were cleared.'
-        : 'Game on!',
-    )
+    done('Game on!')
   })
 
   const doStopClock = wrapOp(async () => {
@@ -244,31 +169,6 @@
       limitsSoft = limits.soft
       limitsHard = limits.hard
       limitsPenalty = limits.maxPenalty
-    }
-  })
-
-  // Restart-carries-limits: restart-only fields, seeded from the effective
-  // values while the game shows as ended; reseeding stops once the host edits.
-  // Svelte binds cleared number inputs as null, so empty means '' or null.
-  let restartSoft = $state<number | ''>('')
-  let restartHard = $state<number | ''>('')
-  let restartMaxPenalty = $state<number | ''>('')
-  let restartLimitsTouched = false
-  const restartLimitEmpty = (v: number | '' | null | undefined): boolean => v === '' || v == null
-  const restartPreview = $derived(
-    restartLimitEmpty(restartSoft) || restartLimitEmpty(restartHard)
-      ? activeLimits
-      : { soft: Number(restartSoft), hard: Number(restartHard), maxPenalty: activeLimits.maxPenalty },
-  )
-  $effect(() => {
-    if (!ended) {
-      restartLimitsTouched = false
-      return
-    }
-    if (!restartLimitsTouched) {
-      restartSoft = activeLimits.soft
-      restartHard = activeLimits.hard
-      restartMaxPenalty = activeLimits.maxPenalty
     }
   })
 
@@ -359,6 +259,15 @@
       )
     })()
   }
+
+  // The guard's bypass is the only path that discards an unexported archive:
+  // it names the loss in a second confirm, never a silent force.
+  function confirmForcedReset() {
+    if (!confirm('Results were not exported — resetting discards them permanently. Reset anyway?')) {
+      return
+    }
+    runReset(true)
+  }
 </script>
 
 <SectionShell title="Game clock" {backLabel} {onback}>
@@ -373,31 +282,9 @@
       <!-- P-1527 H1 (owner decision): a restart is a NEW game and wipes the
            previous one; the export archive is the only record. -->
       <p class="error-box">
-        A restart is a new game: submissions, votes, bonuses, and penalties from the
-        previous game are WIPED. Download the results first if you want to keep them.
+        A restart is a new game: submissions, votes, bonuses, and penalties from the previous game
+        are WIPED. Reset only after exporting the results.
       </p>
-      <!-- Restart-carries-limits (P-1503): optional new limits applied
-           atomically with the fresh game_start; as-is keeps current. -->
-      <p class="muted tiny">Optional limits for the next game:</p>
-      <div class="two-col">
-        <label class="limit-field">
-          <span class="muted tiny">Soft (decay starts)</span>
-          <input type="number" min="1" max="599" bind:value={restartSoft} oninput={() => (restartLimitsTouched = true)} disabled={ctx.busy} />
-        </label>
-        <label class="limit-field">
-          <span class="muted tiny">Hard (submissions close)</span>
-          <input type="number" min="2" max="600" bind:value={restartHard} oninput={() => (restartLimitsTouched = true)} disabled={ctx.busy} />
-        </label>
-      </div>
-      <div class="two-col">
-        <label class="limit-field">
-          <span class="muted tiny">Max late penalty</span>
-          <input type="number" min="0" max="1000" bind:value={restartMaxPenalty} oninput={() => (restartLimitsTouched = true)} disabled={ctx.busy} />
-        </label>
-      </div>
-      <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={doStartClock}>
-        Restart as a new game (wipe + fresh {restartPreview.soft}/{restartPreview.hard})
-      </button>
     {:else if gameStart == null}
       <p class="muted">Game hasn't started.</p>
       <p class="muted tiny">Starting captures this phone's location as the start marker.</p>
@@ -462,7 +349,7 @@
     <div class="card reset-card">
       <h3 class="sub">New game</h3>
       <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={openReset}>
-        <ResetIcon /> Reset for a new game…
+        <ResetIcon /> Reset game…
       </button>
     </div>
   {/if}
@@ -474,6 +361,7 @@
     The game clock clears to “not started”, and time limits become editable again. A fresh
     <strong>Start game</strong> begins the new game.
   </p>
+  <p class="muted tiny">Export the results before resetting an ended game.</p>
   <label class="dialog-wipe">
     <input type="checkbox" bind:checked={resetWipe} />
     <span>
@@ -491,12 +379,12 @@
     <button class="btn btn-sm btn-secondary" type="button" autofocus onclick={() => resetDialog?.close()}>
       Cancel
     </button>
+    <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={exportFromDialog}>
+      Export results
+    </button>
     {#if resetGuarded}
-      <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={exportFromDialog}>
-        Export results
-      </button>
-      <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={() => runReset(true)}>
-        Reset anyway (force)
+      <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={confirmForcedReset}>
+        Reset anyway
       </button>
     {:else}
       <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={() => runReset(false)}>

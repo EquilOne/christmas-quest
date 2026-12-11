@@ -373,6 +373,10 @@ echo "reset vs ballot: refused on the changed archive, no deadlock"
 # above; P-1514's toggle race and engagement suite append after it.
 psqlq -f tests/scoring.sql
 
+# Issue #17 reset (clock-reset wipe/non-wipe, setup data untouched, and the
+# WHERE-clause guard the hosted delete rule needs). Reseeds its own game.
+psqlq -f tests/reset.sql
+
 # P-1514 toggle race: 5 parallel toggles on the SAME (submission, person) must
 # serialize on the submission row (FOR UPDATE). Without the lock, concurrent
 # insert attempts race the unique constraint and at least one transaction
@@ -423,4 +427,4 @@ fi
 # P-1514 feed engagement: grants, limits, cascade, wipe, person-delete guard.
 psqlq -f tests/engagement.sql
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + scoring mechanic + feed engagement)"
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + scoring mechanic + reset wipe + feed engagement)"

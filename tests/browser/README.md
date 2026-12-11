@@ -72,8 +72,11 @@ first-mover and return-to-start badges, the live return penalty on the
 scoreboard (row badge, champion note, breakdown), the return task's 150 m +
 team-selfie instructions, and the host clock start with a mocked geolocation
 failure (blocked, actionable message, no host-op call) and success (the
-marker coordinates ride `scoring-start`). 320/360 px at 32px text, light and
-dark; no horizontal overflow on any screen it opens.
+marker coordinates ride `scoring-start`), and the single reset control: the
+ended state keeps only the wipe warning (no restart button, no next-game limit
+fields), and the reset dialog offers Export results before any reset attempt.
+320/360 px at 32px text, light and dark; no horizontal overflow on any screen
+it opens.
 
 ```sh
 node tests/browser/scoring.browser.mjs

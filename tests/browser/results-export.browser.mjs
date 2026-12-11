@@ -253,7 +253,7 @@ async function saveDownload(download) {
 }
 
 async function openGuardDialog(page) {
-  await page.getByRole('button', { name: /Reset for a new game/ }).click()
+  await page.getByRole('button', { name: /Reset game/ }).click()
   const dialog = page.getByRole('dialog', { name: 'Reset for a new game?' })
   await dialog.waitFor()
   await dialog.getByRole('button', { name: 'Reset game', exact: true }).click()
@@ -262,7 +262,7 @@ async function openGuardDialog(page) {
 }
 
 async function guardStands(dialog, tag) {
-  check(`${tag}: force is still offered`, await dialog.getByRole('button', { name: 'Reset anyway (force)' }).isVisible())
+  check(`${tag}: the forced reset is still offered`, await dialog.getByRole('button', { name: 'Reset anyway' }).isVisible())
   check(`${tag}: the plain reset is not offered`, (await dialog.getByRole('button', { name: 'Reset game', exact: true }).count()) === 0)
 }
 
@@ -327,7 +327,7 @@ async function scenarioGuardExport(browser, tag) {
     await dialog.getByText('Results saved to christmas-quest-').waitFor()
     check(`${tag}: the success notice is inside the dialog`, await dialog.getByText('A reset is allowed now').isVisible())
     check(`${tag}: the guard prompt clears after acknowledgement`, !(await dialog.getByText('Results were not exported').isVisible()))
-    check(`${tag}: force is no longer offered after acknowledgement`, (await dialog.getByRole('button', { name: 'Reset anyway (force)' }).count()) === 0)
+    check(`${tag}: force is no longer offered after acknowledgement`, (await dialog.getByRole('button', { name: 'Reset anyway' }).count()) === 0)
     check(`${tag}: the plain reset is offered after acknowledgement`, await dialog.getByRole('button', { name: 'Reset game', exact: true }).isVisible())
 
     await dialog.getByRole('button', { name: 'Reset game', exact: true }).click()
@@ -359,9 +359,57 @@ async function scenarioStandingsWarning(browser, tag) {
   }
 }
 
+// Issue #17: the guard's force path is the only way to discard an unexported
+// archive, so it must ask first and a dismissed confirm must change nothing.
+async function scenarioForceRequiresConfirm(browser, tag) {
+  game = { id: 1, game_start: minutesAgo(120), ended_at: minutesAgo(30), soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
+  guardOn = true
+  const { context, page } = await openFixture(browser, 360)
+  try {
+    await joinAndOpenClock(page)
+    await page.getByRole('button', { name: /Reset game/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Reset for a new game?' })
+    await dialog.waitFor()
+    check(`${tag}: the dialog offers export before any reset attempt`,
+      await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible())
+    check(`${tag}: the dialog names the export first`,
+      await dialog.getByText('Export the results before resetting an ended game.').isVisible())
+    check(`${tag}: the force path is not offered up front`,
+      (await dialog.getByRole('button', { name: 'Reset anyway' }).count()) === 0)
+
+    await dialog.getByRole('button', { name: 'Reset game', exact: true }).click()
+    await dialog.getByText('Results were not exported after the game ended').waitFor()
+    await guardStands(dialog, `${tag} (guarded)`)
+
+    let confirmMessage = null
+    page.once('dialog', (d) => {
+      confirmMessage = d.message()
+      void d.dismiss()
+    })
+    await dialog.getByRole('button', { name: 'Reset anyway' }).click()
+    check(`${tag}: the forced reset names the loss before discarding`,
+      (confirmMessage ?? '').includes('resetting discards them permanently'),
+      `confirm said: ${confirmMessage}`)
+    check(`${tag}: a dismissed confirm runs no forced reset`,
+      capturedOps.filter((op) => op.kind === 'clock-reset' && op.body.force === true).length === 0)
+    await guardStands(dialog, `${tag} (after a dismissed confirm)`)
+
+    page.once('dialog', (d) => void d.accept())
+    await dialog.getByRole('button', { name: 'Reset anyway' }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    const resets = capturedOps.filter((op) => op.kind === 'clock-reset')
+    check(`${tag}: the accepted confirm forces the reset`,
+      resets.length === 2 && resets[1].body.force === true)
+    await page.getByText('New game ready — clock cleared').waitFor()
+  } finally {
+    await context.close()
+  }
+}
+
 const SCENARIOS = [
   ['export-from-card', scenarioExportFromCard],
   ['guard-export', scenarioGuardExport],
+  ['force-confirm', scenarioForceRequiresConfirm],
   ['standings-warning', scenarioStandingsWarning],
 ]
 
