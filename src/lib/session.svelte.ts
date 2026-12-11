@@ -1,5 +1,3 @@
-import { clearHostCode } from './host'
-
 export interface SessionData {
   teamCode: string | null
   teamId: string | null
@@ -35,10 +33,9 @@ function load(): SessionData {
 export const session = $state<SessionData>(load())
 
 export function setSession(next: Partial<SessionData>): void {
-  // A person change re-locks the host panel; a team change must NOT — the
-  // host is a player too, and the draft seating them while the panel is
-  // unlocked would otherwise kill their host code mid-session.
-  if ('personId' in next && next.personId !== session.personId) clearHostCode()
+  // #16: a person or team change never touches the host code — host identity
+  // is independent of the player session, and a draft seating the host must
+  // not re-lock their panel.
   Object.assign(session, next)
   try {
     localStorage.setItem(KEY, JSON.stringify({ ...session }))
@@ -49,7 +46,6 @@ export function setSession(next: Partial<SessionData>): void {
 
 export function clearSession(): void {
   Object.assign(session, { teamCode: null, teamId: null, personId: null, personName: null })
-  clearHostCode()
   try {
     localStorage.removeItem(KEY)
   } catch {

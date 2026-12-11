@@ -83,6 +83,36 @@ node tests/browser/scoring.browser.mjs
 node tests/browser/scoring.browser.mjs --browser chromium
 ```
 
+# Host code persistence (#16)
+
+`host-code.browser.mjs` covers the host code's 1-hour sliding persistence:
+unlocking stores `{ code, expiresAt }` with an expiry about an hour out, a
+reload and a leave-and-return keep the panel unlocked, the explicit Lock
+button re-gates it, and a seeded expired entry re-gates it on boot (while a
+seeded live entry unlocks without typing; the run asserts the expired record
+is removed). 320/393 px at 32px text, light and dark.
+
+```sh
+node tests/browser/host-code.browser.mjs
+node tests/browser/host-code.browser.mjs --browser chromium
+```
+
+# Hidden scrollbars (#15)
+
+`scrollbars.browser.mjs` proves scrolling still works with scrollbars hidden:
+the document overflows and `window.scrollTo` moves it, `scrollbar-width`
+computes to `none` on the document and on an inner `overflow: auto` scroller,
+Chromium's loaded stylesheet carries `::-webkit-scrollbar { display: none }`,
+and `html:has(dialog[open]) { overflow: hidden }` still locks the page with the
+report dialog open. Scrollbar *width* is only measurable where the engine uses
+classic scrollbars (both engines here use overlay scrollbars, which report
+none in every configuration); the script reports which engines that covered.
+
+```sh
+node tests/browser/scrollbars.browser.mjs
+node tests/browser/scrollbars.browser.mjs --browser chromium
+```
+
 ## Requirements
 
 - The fixture build and a Playwright module resolvable by the harness.

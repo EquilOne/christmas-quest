@@ -3,9 +3,17 @@ import type { ResultsExport } from './results'
 
 // Host ops all go through the `host-op` Edge Function, which holds the
 // service-role key. The client authenticates with a shared host code sent in a
-// header — the code lives only in memory.
+// header.
 
+// #16: the host code persists in localStorage with a 1-hour sliding TTL, so a
+// reload, a back-navigation, or a player-session change cannot re-lock the
+// panel mid-game — host identity is independent of the player session. Every
+// successful host op slides the window. The only clears are the explicit Lock
+// button and a host-op 401 (stale or rotated code), which re-gates the panel
+// instead of letting every later action fail. Ending the game does NOT clear
+// it: the post-game export/reset flow still needs host ops.
 const HOST_CODE_KEY = 'csh-host-code'
+const HOST_CODE_TTL_MS = 60 * 60 * 1000
 
 // #13: lockout buckets are keyed per browser instance (not globally), so
 // anonymous bad host-code attempts from elsewhere can never lock THIS
@@ -28,23 +36,88 @@ export function hostInstanceId(): string {
   }
 }
 
-let memoryHostCode: string | null = null
-
-export function getHostCode(): string | null {
-  return memoryHostCode
+interface HostCodeRecord {
+  code: string
+  expiresAt: number
 }
 
-export function setHostCode(code: string): void {
-  memoryHostCode = code
+interface HostCodeStorage {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+  removeItem(key: string): void
+}
+
+let memoryHostCode: HostCodeRecord | null = null
+
+// Denied storage (Safari private mode) throws on access; Node tests have no
+// localStorage at all. The in-memory mirror keeps this tab unlocked either way.
+function hostStorage(): HostCodeStorage | null {
+  try {
+    return globalThis.localStorage ?? null
+  } catch {
+    return null
+  }
+}
+
+function readStoredHostCode(): HostCodeRecord | null {
+  const storage = hostStorage()
+  if (!storage) return null
+  try {
+    const raw = storage.getItem(HOST_CODE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<HostCodeRecord> | null
+    if (!parsed || typeof parsed.code !== 'string' || typeof parsed.expiresAt !== 'number') return null
+    return { code: parsed.code, expiresAt: parsed.expiresAt }
+  } catch {
+    return null
+  }
+}
+
+function writeStoredHostCode(record: HostCodeRecord | null): void {
+  const storage = hostStorage()
+  if (!storage) return
+  try {
+    if (record) storage.setItem(HOST_CODE_KEY, JSON.stringify(record))
+    else storage.removeItem(HOST_CODE_KEY)
+  } catch {
+    // noop — the in-memory mirror still holds this tab's code
+  }
+}
+
+// The live record: memory while unexpired, otherwise storage. An expired entry
+// is deleted on sight so a stale code can never come back.
+function liveHostCode(now: number): HostCodeRecord | null {
+  if (memoryHostCode && memoryHostCode.expiresAt > now) return memoryHostCode
+  memoryHostCode = null
+  const stored = readStoredHostCode()
+  if (!stored) return null
+  if (stored.expiresAt <= now) {
+    writeStoredHostCode(null)
+    return null
+  }
+  memoryHostCode = stored
+  return stored
+}
+
+export function getHostCode(now: number = Date.now()): string | null {
+  return liveHostCode(now)?.code ?? null
+}
+
+export function setHostCode(code: string, now: number = Date.now()): void {
+  const record = { code, expiresAt: now + HOST_CODE_TTL_MS }
+  memoryHostCode = record
+  writeStoredHostCode(record)
+}
+
+// Called after a successful host op: the 1-hour window slides with use.
+export function touchHostCode(now: number = Date.now()): void {
+  const live = liveHostCode(now)
+  if (live) setHostCode(live.code, now)
 }
 
 export function clearHostCode(): void {
   memoryHostCode = null
-  try {
-    sessionStorage.removeItem(HOST_CODE_KEY)
-  } catch {
-    // noop
-  }
+  writeStoredHostCode(null)
 }
 
 export interface HostOpResponse {
@@ -94,7 +167,17 @@ export async function invoke<T extends HostOpResponse = HostOpResponse>(
 ): Promise<T> {
   const code = getHostCode()
   if (!code) throw new HostOpError('Host code missing — unlock the host panel first.')
-  return callFn<T>(supabase, { action, ...payload }, { 'x-host-code': code })
+  let result: T
+  try {
+    result = await callFn<T>(supabase, { action, ...payload }, { 'x-host-code': code })
+  } catch (e) {
+    // 401 means the code is stale or rotated: drop it so the panel re-gates
+    // instead of every later action failing against a dead code.
+    if (e instanceof HostOpError && e.status === 401) clearHostCode()
+    throw e
+  }
+  touchHostCode()
+  return result
 }
 
 // Player action (feed "flag for review") — routes through the Edge Function

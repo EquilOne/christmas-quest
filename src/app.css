@@ -74,6 +74,16 @@
 
 * {
   box-sizing: border-box;
+  /* #15: scrollbars are hidden app-wide (the document and every inner
+     scroller: the feed's standings header, the map check-in list, dialogs,
+     the host panel). Scrolling itself is untouched; only the indicator is
+     gone. */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
 }
 
 html,
