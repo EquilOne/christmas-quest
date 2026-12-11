@@ -104,8 +104,11 @@ test('shell views and standalone host setup have one main and one banner', async
 test('page headers pin under the shell top bar', async () => {
   const taskList = await readFile(resolve(repoRoot, 'src/screens/TaskList.svelte'), 'utf8')
   const sources = { TaskList: taskList, Feed: feed, Scoreboard: scoreboard }
-  // The shell bar already spent the notch inset: subtract its height, floor 12px.
-  const notch = /padding-block-start: max\(12px, env\(safe-area-inset-top\) - var\(--top-bar-height, 0px\)\);/
+  // The shell bar already spent the notch inset: subtract its height, floor
+  // 12px. The inset flows through the --inset-top token seam (app.css) so the
+  // browser suites can fake a notch on both engines.
+  const notch =
+    /padding-block-start: max\(\s*12px,\s*var\(--inset-top, env\(safe-area-inset-top, 0px\)\) - var\(--top-bar-height, 0px\)\s*\);/
   const sticky = [/position: sticky;/, /top: var\(--top-bar-height, 0px\);/, /z-index: 5;/]
   const blockOf = (src: string, selector: string): string => {
     const m = src.match(new RegExp(`${selector.replace(/\./g, '\\.')} \\{([^}]*)\\}`))
@@ -114,6 +117,15 @@ test('page headers pin under the shell top bar', async () => {
   }
   for (const [name, src] of Object.entries(sources)) {
     assert.equal([...src.matchAll(new RegExp(notch.source, 'g'))].length, 1, `${name} header subtracts the shell bar from the notch inset`)
+    // A raw env() inside a header rule would bypass the token seam the notch
+    // fixtures override on both engines.
+    const headerRules = src.match(/\.header(?:\.[a-z]+)? \{[^}]*\}/g) ?? []
+    assert.ok(headerRules.length >= 1, `${name} has a header rule`)
+    for (const rule of headerRules) {
+      for (const line of rule.split('\n').filter((l) => l.includes('env(safe-area-inset-top'))) {
+        assert.match(line, /var\(--inset-top/, `${name} header reads the notch through --inset-top (${line.trim()})`)
+      }
+    }
     // Pinned height is published for scroll-padding-top.
     assert.match(src, /bind:offsetHeight=\{headerHeight\}/, `${name} measures its header`)
     assert.match(
@@ -163,8 +175,41 @@ test('page headers carry no clock or status line', async () => {
   assert.match(taskList, /inDecay/)
 })
 
+// The floating pill must never flash a placeholder: it renders nothing until
+// a clock read resolves, and it remembers the last good read across the shell
+// unmount a task detail causes. Its label is the pure, unit-tested state
+// machine in src/lib/countdown.ts (tests/countdown.test.ts).
+test('floating countdown pill waits for its first clock read', async () => {
+  const pill = await readFile(resolve(repoRoot, 'src/lib/CountdownPill.svelte'), 'utf8')
+  assert.match(pill, /<script module lang="ts">/)
+  assert.match(pill, /let lastGood: GameClockSnapshot \| null = null/)
+  assert.match(pill, /let ready = \$state\(lastGood !== null\)/)
+  // No error label before an actual failed read.
+  assert.match(pill, /let clockError = \$state\(false\)/)
+  assert.match(pill, /\{#if ready\}[\s\S]*?role="timer"[\s\S]*?\{\/if\}/)
+  // The realtime channel keeps running while nothing renders.
+  assert.match(pill, /subscribeGameState\(supabase, \(\) => void apply\(\)\)/)
+  // Seeds from the snapshot and only publishes the last good read.
+  assert.match(pill, /lastGood = \{ gameStart: gs\.gameStart, endedAt: gs\.endedAt, limits: gs\.limits \}/)
+  assert.match(pill, /countdownLabel\(\{/)
+  assert.ok(existsSync(resolve(repoRoot, 'tests/countdown.test.ts')), 'label state machine has a unit test')
+  // Mounted with the nav on every joined shell view, never inside <main>.
+  assert.match(app, /\{#if showShell && !hostSetup\}[\s\S]{0,300}?<CountdownPill supabase=\{supabase!\} \/>[\s\S]{0,200}?<footer class="bottom-nav"/)
+  assert.equal([...app.matchAll(/<CountdownPill/g)].length, 1)
+})
+
 // The feed's standings live inside the pinned header, not above the cards.
-test('feed standings sit inside the header', () => {
+test('feed standings sit inside the header', async () => {
+  const standingsSrc = await readFile(resolve(repoRoot, 'src/lib/StandingsMini.svelte'), 'utf8')
+  // The accordion lives in a sticky header: an uncapped expansion would pin
+  // the header's own top and hide the rows below the viewport fold.
+  const flat = standingsSrc.match(/\.accordion\.flat \.accordion-preview \{([^}]*)\}/)
+  assert.ok(flat, '.accordion.flat .accordion-preview block')
+  assert.match(flat[1], /max-block-size: min\(40dvh, 18rem\);/)
+  assert.match(flat[1], /overflow-y: auto;/)
+  assert.match(flat[1], /overscroll-behavior: contain;/)
+  // The 44px leader target is never capped by the preview rule.
+  assert.doesNotMatch(standingsSrc.match(/\.leader \{([^}]*)\}/)?.[1] ?? '', /max-block-size/)
   const start = feed.indexOf('<header class="header"')
   const standings = feed.indexOf('<StandingsMini')
   const end = feed.indexOf('</header>', start)

@@ -23,8 +23,12 @@
 // when the bars legitimately stay unpinned at 200% text), the pill is centred
 // on the shell and sits 12px above the nav, the last card clears the pill,
 // the feed header still shows the standings leader row, and a rejected
-// submission keeps its photo with a "Rejected" tag. Screenshots at 320/393px
-// land in /tmp/opencode/headers-pill-shots.
+// submission keeps its photo with a "Rejected" tag. The frame also proves the
+// pill never flashes a placeholder across a task-detail remount, that a faked
+// --inset-top notch reaches the header padding, and that the expanded
+// standings stay reachable inside the sticky header at 200% text on a 350px
+// viewport. Screenshots are written only when HEADERS_PILL_SCREENSHOT_DIR is
+// set (same convention as TEAM_STANDINGS_SCREENSHOT_DIR).
 //
 // Run (after the fixture build from tests/browser/README.md):
 //   node tests/browser/restyle.browser.mjs
@@ -147,7 +151,9 @@ const sub4 = { ...sub(4, otherTeam.id, task(1).id, 'rejected'), lat: 51.5, lng: 
 // survive wide scores at 320px with 200% text; small ones (0) keep the score
 // assertion honest. Only the full-submission variant keeps the four-thread
 // inventory the feed checks count on.
-function buildTables(points) {
+// extraTeams pads the roster so the standings preview can fill its scroll
+// cap (the preview lists the top three, so three teams are the minimum).
+function buildTables(points, extraTeams = 0) {
   const base = points >= 20 ? 20 : points >= 10 ? 10 : 0
   const submissions = base === 20 ? [sub1, sub2, sub3, sub4] : base === 10 ? [sub1, sub2] : [sub2]
   const mediaRows =
@@ -157,8 +163,15 @@ function buildTables(points) {
         ? [media(1, sub1.id), media(2, sub1.id)]
         : []
   const bonusPoints = points - base
+  const extras = Array.from({ length: extraTeams }, (_, i) => ({
+    id: `5555555${i}-1111-4111-8111-11111111111${i}`,
+    name: `Extra Team ${i + 1}`,
+    color: '#92600a',
+    join_code: `EXT${i}`,
+    mascot_key: 'Elf',
+  }))
   return {
-    teams: [team, otherTeam],
+    teams: [team, otherTeam, ...extras],
     people,
     tasks: [task(1), task(2), task(3)],
     // Threads are one per (team, task): two photos, no photos, one photo, one photo.
@@ -220,13 +233,13 @@ function check(name, value) {
   if (!value) throw new Error(name)
 }
 
-const SHOT_DIR = '/tmp/opencode/headers-pill-shots'
-await mkdir(SHOT_DIR, { recursive: true })
+const SHOT_DIR = process.env.HEADERS_PILL_SCREENSHOT_DIR ?? null
+if (SHOT_DIR) await mkdir(SHOT_DIR, { recursive: true })
 
-async function openRestyle(browserType, browser, width, rootFont, colorScheme, forcedColors = false, points = 20, block = { mascots: false }) {
-  const tables = buildTables(points)
+async function openRestyle(browserType, browser, width, rootFont, colorScheme, forcedColors = false, points = 20, block = { mascots: false }, height = 760, extraTeams = 0) {
+  const tables = buildTables(points, extraTeams)
   const context = await browser.newContext({
-    viewport: { width, height: 760 },
+    viewport: { width, height },
     isMobile: browserType === 'chromium',
     hasTouch: true,
     colorScheme,
@@ -588,6 +601,8 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
 
   async function screenCheck(name, selector) {
     const screenTag = `${tag} ${name}`
+    // The pill renders only after its first game_state read resolves.
+    await page.locator('.pill').waitFor()
     await settle()
     const m = await geometry()
     check(`${screenTag}: page header present`, m.header !== null && m.header.height > 0)
@@ -629,7 +644,7 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     }, selector)
     check(`${screenTag}: last card clear of the pill (${last?.bottom} vs ${last?.pillTop})`, Boolean(last) && last.bottom <= last.pillTop)
 
-    if (shotBase) {
+    if (shotBase && SHOT_DIR) {
       await page.screenshot({ path: `${SHOT_DIR}/${shotBase}-${name}.png` })
     }
   }
@@ -637,6 +652,39 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   await page.getByRole('button', { name: 'Tasks', exact: true }).click()
   await page.locator('.task-open').last().waitFor()
   await screenCheck('tasks', '.list .card')
+
+  // The notch inset flows through the --inset-top token seam the restyle
+  // envelope already overrides: a faked 44px notch must reach the header's
+  // top padding (minus the pinned bar height, never below the 12px floor).
+  const inset = await page.evaluate(() => {
+    const style = document.createElement('style')
+    style.textContent = ':root { --inset-top: 44px !important; }'
+    document.head.appendChild(style)
+    const padding = parseFloat(getComputedStyle(document.querySelector('.header')).paddingTop)
+    const bar = parseFloat(document.documentElement.style.getPropertyValue('--top-bar-height') || '0')
+    style.remove()
+    return { padding, bar }
+  })
+  check(
+    `${tag} tasks: faked 44px notch reaches the header top (${inset.padding} vs max(12, 44-${inset.bar}))`,
+    Math.abs(inset.padding - Math.max(12, 44 - inset.bar)) <= 0.5,
+  )
+
+  // Opening a task unmounts the shell (and the pill); coming back must show
+  // the last known label, never a placeholder such as "Clock unavailable".
+  await page.locator('.task-open').first().click()
+  await page.locator('.pill').waitFor({ state: 'detached' })
+  await page.goBack()
+  await page.locator('.task-open').first().waitFor()
+  const samples = []
+  for (let i = 0; i < 12; i++) {
+    samples.push(await page.evaluate(() => document.querySelector('.pill')?.textContent?.trim() ?? null))
+    await page.waitForTimeout(50)
+  }
+  check(
+    `${tag} tasks: no placeholder clock label after a task remount (${samples.join('|')})`,
+    samples.every((s) => s === null || s === "Game hasn't started"),
+  )
 
   await page.getByRole('button', { name: 'Feed', exact: true }).click()
   await page.locator('.thread').first().waitFor()
@@ -702,7 +750,7 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     `${tag} map: last check-in clears the pill (${map?.itemBottom} vs ${map?.pillTop})`,
     map.itemBottom === null || map.itemBottom <= map.pillTop,
   )
-  if (shotBase) await page.screenshot({ path: `${SHOT_DIR}/${shotBase}-map.png` })
+  if (shotBase && SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/${shotBase}-map.png` })
 }
 
 const chromiumMatrix = []
@@ -764,9 +812,12 @@ try {
           await feedCheck(page, w, theme, label, font)
           await championCheck(page, w, theme, label, points, font)
           await hostActionCheck(page, label, w, font, theme, cdp)
-          // The profile and rows share the same imports (one chunk per visible mascot).
+          // The profile and rows share the same imports (one chunk per visible
+          // mascot), fetched on the first Scores visit — which is the header
+          // check's, not championCheck's.
           const mascots = await mascotChunkCount(assetRequests)
-          check(`${label}: two mascot chunks fetched after opening the scoreboard, got ${mascots} (before: ${mascotsBefore})`, mascots === 2 && mascotsBefore === 0)
+          check(`${label}: the entry bundle fetched no mascot chunk (before: ${mascotsBefore})`, mascotsBefore === 0)
+          check(`${label}: one mascot chunk per visible mascot after the first Scores visit (got ${mascots})`, mascots === 2)
           console.log(`ok ${label} ${w}px ${font}px ${theme}`)
         } catch (error) {
           failures++
@@ -781,11 +832,67 @@ try {
         try {
           await championCheck(page, w, theme, label, points, font)
           const mascots = await mascotChunkCount(assetRequests)
-          check(`${label}: two mascot chunks fetched, got ${mascots}`, mascots === 2)
+          check(`${label}: one mascot chunk per visible mascot, got ${mascots}`, mascots === 2)
           console.log(`ok ${label} ${w}px ${font}px ${theme}`)
         } catch (error) {
           failures++
           console.error(`FAIL ${label} ${w}px ${font}px ${theme}: ${error.message}`)
+        } finally {
+          await context.close()
+        }
+      }
+      // P-1529: the expanded standings live in a sticky header. At 200% text
+      // on a 350px-tall phone the uncapped list was taller than the viewport,
+      // which pins the header's own top and hides the rows below it.
+      for (const theme of ['light', 'dark']) {
+        const label = `${type} feed-expanded`
+        const { context, page } = await openRestyle(type, browser, 320, 32, theme, false, 20, { mascots: false }, 350, 1)
+        try {
+          await page.getByRole('button', { name: 'Feed', exact: true }).click()
+          await page.locator('.header .leader').waitFor()
+          await page.locator('.pill').waitFor()
+          await page.waitForFunction(() => /pts/.test(document.querySelector('.header .leader .points')?.textContent ?? ''))
+          await page.locator('.header .leader').click()
+          await page.waitForFunction(() => document.querySelectorAll('.header .ranked li').length === 3)
+          // Scroll past the (unpinned) top bar so the header is actually
+          // pinned, then scroll both scrollers to their ends.
+          await page.evaluate(() => window.scrollTo(0, 200))
+          await page.waitForTimeout(150)
+          const m = await page.evaluate(() => {
+            const header = document.querySelector('.header')
+            const preview = document.querySelector('.header .accordion-preview')
+            const rows = [...document.querySelectorAll('.header .ranked li')]
+            header.scrollTop = header.scrollHeight
+            preview.scrollTop = preview.scrollHeight
+            const last = rows[rows.length - 1]
+            const headerBox = header.getBoundingClientRect()
+            const previewBox = preview.getBoundingClientRect()
+            return {
+              viewport: window.innerHeight,
+              scrolled: window.scrollY,
+              headerTop: headerBox.top,
+              headerHeight: headerBox.height,
+              topBar: parseFloat(document.documentElement.style.getPropertyValue('--top-bar-height') || '0'),
+              headerOverflow: getComputedStyle(header).overflowY,
+              overflowY: getComputedStyle(preview).overflowY,
+              previewClient: preview.clientHeight,
+              previewScroll: preview.scrollHeight,
+              previewBottom: previewBox.bottom,
+              rows: rows.length,
+              lastBottom: last.getBoundingClientRect().bottom,
+            }
+          })
+          const probeTag = `${label} ${theme} 320px 32px`
+          check(`${probeTag}: header is pinned under the bar (${m.headerTop} vs ${m.topBar}, scrolled ${m.scrolled})`, m.scrolled > 100 && Math.abs(m.headerTop - m.topBar) <= 1)
+          check(`${probeTag}: header never outgrows the viewport (${m.headerTop}+${m.headerHeight} of ${m.viewport})`, m.headerTop + m.headerHeight <= m.viewport + 1)
+          check(`${probeTag}: cap is 40dvh at most (${m.previewClient} of ${m.viewport})`, m.previewClient <= Math.min(0.4 * m.viewport, 18 * 32) + 1)
+          check(`${probeTag}: expanded preview scrolls (${m.previewClient}/${m.previewScroll} ${m.overflowY})`, m.overflowY === 'auto' && m.previewScroll > m.previewClient)
+          check(`${probeTag}: last standings row reachable (${m.lastBottom} vs preview ${m.previewBottom}, viewport ${m.viewport})`, m.rows === 3 && m.lastBottom <= Math.min(m.previewBottom, m.viewport) + 1)  // top three
+          if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/${type}-320-32-${theme}-feed-expanded.png` })
+          console.log(`ok ${probeTag}`)
+        } catch (error) {
+          failures++
+          console.error(`FAIL ${label} ${theme}: ${error.message}`)
         } finally {
           await context.close()
         }

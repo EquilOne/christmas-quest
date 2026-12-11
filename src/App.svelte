@@ -40,6 +40,9 @@
   import Trivia from './screens/Trivia.svelte'
   import TaskList from './screens/TaskList.svelte'
   import BugReportDialog from './screens/BugReportDialog.svelte'
+  // Permanent shell chrome, not a screen: it mounts and unmounts with the
+  // bottom nav, so it ships with the shell instead of being lazily imported
+  // (a deferred import mounted the bottom band late, after the nav was up).
   import CountdownPill from './lib/CountdownPill.svelte'
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')

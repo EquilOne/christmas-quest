@@ -469,9 +469,17 @@
     background: var(--card);
     color: var(--text);
     /* The shell bar already consumed the notch inset: subtract its published
-       height (never below the 12px floor) instead of adding the inset twice. */
+       height (never below the 12px floor) instead of adding the inset twice.
+       The inset flows through the :root --inset-top token, which the browser
+       tests override to fake a notch. When the bar is NOT pinned (200% text)
+       --top-bar-height is unset, so the notch is counted here at scroll 0 as
+       well as on the bar: an accepted edge (the bar has scrolled away by the
+       time the header pins). */
     padding: 12px 16px 14px;
-    padding-block-start: max(12px, env(safe-area-inset-top) - var(--top-bar-height, 0px));
+    padding-block-start: max(
+      12px,
+      var(--inset-top, env(safe-area-inset-top, 0px)) - var(--top-bar-height, 0px)
+    );
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
     border-bottom: 1px solid var(--border);

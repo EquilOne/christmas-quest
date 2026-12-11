@@ -211,6 +211,12 @@
 
   .accordion.flat .accordion-preview {
     padding-inline: 0;
+    /* The accordion lives in a sticky header: a header taller than the
+       viewport would pin its own top and hide the rest of its rows, so the
+       expanded list scrolls in a capped box instead of growing forever. */
+    max-block-size: min(40dvh, 18rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .leader {

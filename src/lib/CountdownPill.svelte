@@ -1,47 +1,61 @@
+<script module lang="ts">
+  import type { GameClockSnapshot } from './countdown'
+
+  // Last successful game_state read, kept for the lifetime of the page: the
+  // shell unmounts on a task detail, and a remounted pill must show the last
+  // known label instead of flashing a placeholder.
+  let lastGood: GameClockSnapshot | null = null
+</script>
+
 <script lang="ts">
   import {
     DEFAULT_LIMITS,
     elapsedMinutes,
-    fmtCountdown,
     getGameState,
     subscribeGameState,
     type GameLimits,
   } from './game'
+  import { countdownLabel } from './countdown'
   import type { Supabase } from './supabase'
 
   let { supabase }: { supabase: Supabase } = $props()
 
-  let gameStart = $state<number | null>(null)
-  let endedAt = $state<number | null>(null)
-  let limits = $state<GameLimits>(DEFAULT_LIMITS)
-  // C21 fail-closed: until a good read lands, and again after any failed one,
-  // the pill says "Clock unavailable" instead of inventing a countdown.
-  let clockError = $state(true)
+  let gameStart = $state<number | null>(lastGood?.gameStart ?? null)
+  let endedAt = $state<number | null>(lastGood?.endedAt ?? null)
+  let limits = $state<GameLimits>(lastGood?.limits ?? DEFAULT_LIMITS)
+  // Nothing renders until a read has resolved, so a remount never shows a
+  // placeholder that reads as a real clock state.
+  let ready = $state(lastGood !== null)
+  // C21 fail-closed: a failed read keeps the last known numbers but flags the
+  // clock unavailable instead of inventing a countdown.
+  let clockError = $state(false)
   let now = $state(Date.now())
   let pillHeight = $state(0)
 
-  const minutes = $derived(elapsedMinutes(gameStart, now))
-
-  const label = $derived.by(() => {
-    if (clockError) return 'Clock unavailable'
-    if (endedAt !== null) return 'Game over'
-    if (gameStart == null) return "Game hasn't started"
-    if (now < gameStart) return 'Starting soon'
-    if (minutes >= limits.hard) return "Time's up"
-    const left = `${fmtCountdown(minutes, limits.hard)} left`
-    return minutes >= limits.soft ? `${left} · points decaying` : left
-  })
+  const label = $derived(
+    countdownLabel({
+      clockError,
+      endedAt,
+      gameStart,
+      minutes: elapsedMinutes(gameStart, now),
+      limits,
+      now,
+    })
+  )
 
   async function apply(): Promise<void> {
     const gs = await getGameState(supabase)
     if (gs.status === 'error') {
       clockError = true
+      ready = true
       return
     }
     clockError = false
     gameStart = gs.gameStart
     endedAt = gs.endedAt
     limits = gs.limits
+    lastGood = { gameStart: gs.gameStart, endedAt: gs.endedAt, limits: gs.limits }
+    ready = true
   }
 
   $effect(() => {
@@ -65,7 +79,9 @@
   })
 </script>
 
-<p class="pill" role="timer" aria-live="off" bind:offsetHeight={pillHeight}>{label}</p>
+{#if ready}
+  <p class="pill" role="timer" aria-live="off" bind:offsetHeight={pillHeight}>{label}</p>
+{/if}
 
 <style>
   .pill {
@@ -98,7 +114,8 @@
     text-align: center;
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
-    /* Chrome only: a tap under the pill still reaches the content it covers. */
+    /* It covers the page, so it must never eat a tap: pointer events fall
+       through to whatever sits underneath. */
     pointer-events: none;
   }
 </style>
