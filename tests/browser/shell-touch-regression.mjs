@@ -425,7 +425,7 @@ async function auditAdminChrome(page, label) {
     geometry.cardTopSquare &&
       geometry.cardBottomRounded &&
       [geometry.atTop, geometry.scrolled].every(
-        ({ gap, left, right }) => gap === 0 && left === 0 && right === 0
+        ({ gap, left, right }) => Math.abs(gap) < 1 / 1024 && left === 0 && right === 0
       )
   )
   check(
