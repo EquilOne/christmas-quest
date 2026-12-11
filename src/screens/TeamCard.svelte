@@ -274,7 +274,12 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 0.9rem;
-    padding-bottom: 1rem;
+    /* Match the standard screen insets (TaskList/Feed): App wraps this route
+       in .screen-body, which carries no padding of its own. */
+    padding: max(12px, env(safe-area-inset-top)) 16px
+      calc(24px + env(safe-area-inset-bottom));
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
   }
 
   .team-head {
