@@ -833,6 +833,8 @@
     list-style: none;
     margin: 0;
     padding: 0;
+    /* Clear the floating countdown pill at the end of the list's own scroll. */
+    padding-block-end: calc(var(--countdown-pill-height, 0px) + 12px);
     display: flex;
     flex-direction: column;
     gap: 8px;

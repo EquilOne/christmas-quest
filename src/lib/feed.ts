@@ -111,6 +111,17 @@ export function buildThreads(snap: FeedSnapshot): FeedThread[] {
   return threads
 }
 
+// Rejected proof stays in the thread: a host's rejection is information,
+// not a deletion, so the media tile is tagged instead of filtered away. The
+// review note itself is never exposed (no column leaves the host surface).
+export function threadedSubmissions(submissions: FeedSubmission[]): FeedSubmission[] {
+  return submissions.filter((s) => s.media.length > 0)
+}
+
+export function mediaTagFor(status: string): 'Rejected' | null {
+  return status === 'rejected' ? 'Rejected' : null
+}
+
 export interface FeedBonusEvent {
   id: string
   bonusName: string

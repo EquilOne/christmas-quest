@@ -4,19 +4,12 @@
   import { categoryLabel, earliestApproved } from '../lib/bonuses'
   import { firstMoverPoints } from '../lib/scoring'
   import { categoryIcon } from '../lib/category-icons'
-    import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
-  import ClockDarkIcon from '../lib/icons/ClockDarkIcon.svelte'
-  import ClockLightIcon from '../lib/icons/ClockLightIcon.svelte'
-  import FinishFlagDarkIcon from '../lib/icons/FinishFlagDarkIcon.svelte'
-  import FinishFlagLightIcon from '../lib/icons/FinishFlagLightIcon.svelte'
-    import WarningDarkIcon from '../lib/icons/WarningDarkIcon.svelte'
-  import WarningLightIcon from '../lib/icons/WarningLightIcon.svelte'
+  import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
   import {
     getGameState,
     subscribeGameState,
     elapsedMinutes,
     decayedPoints,
-    fmtCountdown,
     DEFAULT_LIMITS,
     type GameLimits,
     type GameState,
@@ -45,9 +38,6 @@
   type Category = string
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
-  const ClockIcon = $derived(darkScheme.current ? ClockDarkIcon : ClockLightIcon)
-  const FinishFlagIcon = $derived(darkScheme.current ? FinishFlagDarkIcon : FinishFlagLightIcon)
-  const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
 
   const FALLBACK_ORDER: Category[] = ['fetch', 'sightings', 'challenges']
 
@@ -66,15 +56,22 @@
   let clockError = $state(false)
   let now = $state(Date.now())
   let listEl = $state<HTMLElement | null>(null)
+  let headerHeight = $state(0)
+
+  // The header sticks under the shell bar: publish its height so
+  // scroll-padding-top (app.css) keeps focused elements clear of it.
+  $effect(() => {
+    const root = document.documentElement.style
+    root.setProperty('--screen-header-height', `${headerHeight}px`)
+    return () => root.removeProperty('--screen-header-height')
+  })
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
-  const notStarted = $derived(gameStart !== null && now < gameStart)
-  const gameEnded = $derived(endedAt !== null)
   const inDecay = $derived(
-    !gameEnded && gameStart !== null && minutes >= limits.soft && minutes < limits.hard,
+    endedAt === null && gameStart !== null && minutes >= limits.soft && minutes < limits.hard,
   )
   const hardStopped = $derived(
-    gameEnded || (gameStart !== null && minutes >= limits.hard),
+    endedAt !== null || (gameStart !== null && minutes >= limits.hard),
   )
   const approvedTasks = $derived(new Set(submissions.filter((s) => s.status === 'approved').map((s) => s.task_id)))
   const eligibleTasks = $derived(new Set(earliestApproved(submissions, gameStart, limits, endedAt).map((s) => s.taskId)))
@@ -189,28 +186,11 @@
   }
 </script>
 
-<header class="header">
+<header class="header" bind:offsetHeight={headerHeight}>
   <div class="team-line">
     <span class="dot" style="background: {colorHex(team)}"></span>
     <h1 tabindex="-1">{personName}</h1>
   </div>
-  {#if clockError}
-    <div class="clock stopped"><WarningIcon /> Clock unavailable — submissions paused</div>
-  {:else if gameStart}
-    <div class="clock" class:decay={inDecay} class:stopped={hardStopped}>
-      {#if notStarted}
-        <ClockIcon /> Starting soon
-      {:else if gameEnded}
-        <FinishFlagIcon /> Game over — thanks for playing!
-      {:else if hardStopped}
-        <ClockIcon /> Time's up — submissions closed
-      {:else if inDecay}
-        <ClockIcon /> {fmtCountdown(minutes, limits.hard)} left · points are decaying!
-      {:else}
-        <ClockIcon /> {fmtCountdown(minutes, limits.hard)} left
-      {/if}
-    </div>
-  {/if}
 </header>
 
 <div class="list" bind:this={listEl}>
@@ -266,12 +246,16 @@
   .header {
     background: var(--card);
     color: var(--text);
-    padding: max(12px, env(safe-area-inset-top)) 16px 14px;
+    /* The shell bar already consumed the notch inset: subtract its published
+       height (never below the 12px floor) instead of adding the inset twice. */
+    padding: 12px 16px 14px;
+    padding-block-start: max(12px, env(safe-area-inset-top) - var(--top-bar-height, 0px));
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
     border-bottom: 1px solid var(--border);
-    position: relative;
-    z-index: 1;
+    position: sticky;
+    top: var(--top-bar-height, 0px);
+    z-index: 5;
   }
 
   .team-line {
@@ -301,33 +285,11 @@
     border-radius: 8px;
   }
 
-  .clock {
-    margin-top: 12px;
-    background: var(--card-soft);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 10px 14px;
-    font-weight: 700;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .clock.decay {
-    background: var(--warn-bg);
-    border-color: var(--warn-text);
-    color: var(--warn-text);
-  }
-
-  .clock.stopped {
-    background: var(--danger-bg);
-    border-color: var(--danger-text);
-    color: var(--danger-text);
-  }
-
   .list {
     flex: 1;
     padding: 16px;
-    padding-bottom: 24px;
+    /* Clear the floating countdown pill when the list is scrolled to the end. */
+    padding-bottom: calc(24px + var(--countdown-pill-height, 0px) + 12px);
     display: flex;
     flex-direction: column;
     gap: 12px;

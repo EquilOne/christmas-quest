@@ -3,14 +3,8 @@
   import type { Component } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { colorName, colorHex, type TeamRow } from '../lib/config'
-  import ClockDarkIcon from '../lib/icons/ClockDarkIcon.svelte'
-  import ClockLightIcon from '../lib/icons/ClockLightIcon.svelte'
-  import FinishFlagDarkIcon from '../lib/icons/FinishFlagDarkIcon.svelte'
-  import FinishFlagLightIcon from '../lib/icons/FinishFlagLightIcon.svelte'
   import TrophyDarkIcon from '../lib/icons/TrophyDarkIcon.svelte'
   import TrophyLightIcon from '../lib/icons/TrophyLightIcon.svelte'
-  import WarningDarkIcon from '../lib/icons/WarningDarkIcon.svelte'
-  import WarningLightIcon from '../lib/icons/WarningLightIcon.svelte'
   import MedalIcon from '../lib/medals/MedalIcon.svelte'
   import {
     computeScoreboard,
@@ -21,12 +15,7 @@
     type SubmissionRow,
     type TaskRow,
   } from '../lib/scoring'
-  import {
-    elapsedMinutes,
-    fmtCountdown,
-    getGameState,
-    type GameLimits,
-  } from '../lib/game'
+  import { getGameState, type GameLimits } from '../lib/game'
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
   import type { Supabase } from '../lib/supabase'
@@ -43,9 +32,6 @@
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const TrophyIcon = $derived(darkScheme.current ? TrophyDarkIcon : TrophyLightIcon)
-  const ClockIcon = $derived(darkScheme.current ? ClockDarkIcon : ClockLightIcon)
-  const FinishFlagIcon = $derived(darkScheme.current ? FinishFlagDarkIcon : FinishFlagLightIcon)
-  const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
 
   let teams = $state<TeamRow[]>([])
   let tasks = $state<TaskRow[]>([])
@@ -70,9 +56,19 @@
   let loadError = $state<string | null>(null)
   let expanded = $state<Set<string>>(new Set())
   let now = $state(Date.now())
+  let headerHeight = $state(0)
+
+  // The header sticks under the shell bar; publish its height so
+  // scroll-padding-top (app.css) keeps focused elements clear of it. Host
+  // setup keeps the header in flow (no shell bar above it) and publishes
+  // nothing.
+  $effect(() => {
+    const root = document.documentElement.style
+    if (!setup) root.setProperty('--screen-header-height', `${headerHeight}px`)
+    return () => root.removeProperty('--screen-header-height')
+  })
 
   const ended = $derived(endedAt !== null)
-  const minutes = $derived(elapsedMinutes(gameStart, now))
   const lastBoard = $derived(boardInputs ? computeScoreboard({ ...boardInputs, now }) : null)
   const ranked = $derived(lastBoard ? rankScores(lastBoard.scores) : [])
 
@@ -283,21 +279,8 @@
   })
 </script>
 
-<header class="header">
+<header class="header" class:pinned={!setup} bind:offsetHeight={headerHeight}>
   <h1 tabindex="-1"><TrophyIcon /> Scoreboard</h1>
-  {#if clockError}
-    <p class="status muted"><WarningIcon /> Clock unavailable{lastBoard ? ' — showing last verified scores' : ''}</p>
-  {:else if ended}
-    <p class="status muted"><FinishFlagIcon /> Final standings</p>
-  {:else if gameStart == null}
-    <p class="status muted">Game hasn't started.</p>
-  {:else if limits && minutes >= limits.hard}
-    <p class="status muted"><ClockIcon /> Submissions closed.</p>
-  {:else if limits && minutes >= limits.soft}
-    <p class="status muted" class:decay={true}><ClockIcon /> {fmtCountdown(minutes, limits.hard)} left · points decaying</p>
-  {:else}
-    <p class="status muted"><ClockIcon /> {fmtCountdown(minutes, limits?.hard ?? 90)} left</p>
-  {/if}
 </header>
 
 {#if setup}
@@ -485,7 +468,10 @@
   .header {
     background: var(--card);
     color: var(--text);
-    padding: max(12px, env(safe-area-inset-top)) 16px 14px;
+    /* The shell bar already consumed the notch inset: subtract its published
+       height (never below the 12px floor) instead of adding the inset twice. */
+    padding: 12px 16px 14px;
+    padding-block-start: max(12px, env(safe-area-inset-top) - var(--top-bar-height, 0px));
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
     border-bottom: 1px solid var(--border);
@@ -493,14 +479,10 @@
     z-index: 1;
   }
 
-  .status {
-    margin: 6px 0 0;
-    font-size: 0.9rem;
-  }
-
-  .status.decay {
-    color: var(--warn-text);
-    font-weight: 700;
+  .header.pinned {
+    position: sticky;
+    top: var(--top-bar-height, 0px);
+    z-index: 5;
   }
 
   .list {
@@ -509,6 +491,8 @@
     flex-direction: column;
     gap: 12px;
     padding: 16px;
+    /* Clear the floating countdown pill past the last row. */
+    padding-bottom: calc(16px + var(--countdown-pill-height, 0px) + 12px);
   }
 
   /* Host & captain controls: one card whose header row is the disclosure

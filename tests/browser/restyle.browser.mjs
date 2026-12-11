@@ -17,12 +17,21 @@
 // that a failed chunk import clears the stale icon and recovers via the
 // bounded retry timer / connectivity event.
 //
+// P-1529: the pinned page headers (Tasks, Feed, Scores), the floating
+// countdown pill and the feed's rejected-media tag ride the same matrix. After
+// scrolling, each page header's top equals the top bar's published height (0
+// when the bars legitimately stay unpinned at 200% text), the pill is centred
+// on the shell and sits 12px above the nav, the last card clears the pill,
+// the feed header still shows the standings leader row, and a rejected
+// submission keeps its photo with a "Rejected" tag. Screenshots at 320/393px
+// land in /tmp/opencode/headers-pill-shots.
+//
 // Run (after the fixture build from tests/browser/README.md):
 //   node tests/browser/restyle.browser.mjs
 //   node tests/browser/restyle.browser.mjs --browser chromium|firefox
 //   node tests/browser/restyle.browser.mjs --champ-points 100000
 import { createServer } from 'node:http'
-import { readFile, realpath } from 'node:fs/promises'
+import { mkdir, readFile, realpath } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { extname, join, resolve, dirname, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -128,7 +137,9 @@ const media = (n, submissionId) => ({
 const sub1 = sub(1, team.id, task(1).id, 'approved')
 const sub2 = sub(2, team.id, task(2).id, 'flagged')
 const sub3 = sub(3, team.id, task(3).id, 'approved')
-const sub4 = sub(4, otherTeam.id, task(1).id, 'approved')
+// Rejected proof stays in the thread (tagged, not hidden): the rival
+// thread's only media belongs to a rejected submission.
+const sub4 = { ...sub(4, otherTeam.id, task(1).id, 'rejected'), lat: 51.5, lng: -0.12 }
 
 // Fixture for a champion worth exactly `points`: 20 base from approved tasks
 // 1+3 (10 from task 1 alone, 0 with neither), topped up by a manual bonus
@@ -208,6 +219,9 @@ const SUPABASE_ORIGIN = 'http://127.0.0.1:46150' // baked into the fixture build
 function check(name, value) {
   if (!value) throw new Error(name)
 }
+
+const SHOT_DIR = '/tmp/opencode/headers-pill-shots'
+await mkdir(SHOT_DIR, { recursive: true })
 
 async function openRestyle(browserType, browser, width, rootFont, colorScheme, forcedColors = false, points = 20, block = { mascots: false }) {
   const tables = buildTables(points)
@@ -344,6 +358,7 @@ async function feedCheck(page, width, theme, label, rootFont = 16) {
         time: Boolean(card.querySelector('.thread-time')),
         flag: Boolean(card.querySelector('.flag-btn')),
         badges: [...card.querySelectorAll('.badge')].map((b) => b.textContent.trim()),
+        tags: [...card.querySelectorAll('.media-tag')].map((t) => t.textContent.trim()),
       })
     }
     return out
@@ -368,6 +383,25 @@ async function feedCheck(page, width, theme, label, rootFont = 16) {
   }
   const span = doubles[0].content.right - doubles[0].content.left
   check(`${tag}: 2-up tiles split the card`, doubles[0].photos.every((p) => p.width < span) && doubles[0].photos.every((p) => p.width > span * 0.35))
+
+  // Rejected proof stays in the thread: its photo renders, tagged "Rejected"
+  // (visible text is the accessible text) and never alarming (muted, not red).
+  const rejected = s.find((card) => card.badges.includes('rejected'))
+  check(`${tag}: the rejected submission keeps its row`, Boolean(rejected))
+  check(`${tag}: rejected media is not filtered out (${rejected?.photos.length} photo)`, rejected?.photos.length === 1)
+  check(`${tag}: rejected media carries exactly one tag (${rejected?.tags.join('|')})`, rejected?.tags.length === 1 && rejected.tags[0] === 'Rejected')
+  check(`${tag}: the other threads stay untagged`, s.filter((card) => card.tags.length > 0).length === 1)
+  const tagStyle = await page.locator('.media-tag').first().evaluate((el) => {
+    const muted = document.createElement('p')
+    muted.className = 'muted'
+    muted.textContent = 'x'
+    document.body.appendChild(muted)
+    const color = getComputedStyle(el).color
+    const mutedColor = getComputedStyle(muted).color
+    muted.remove()
+    return { color, mutedColor, weight: getComputedStyle(el).fontWeight }
+  })
+  check(`${tag}: rejected tag is muted, not an alarm colour (${tagStyle.color} vs ${tagStyle.mutedColor})`, tagStyle.color === tagStyle.mutedColor)
 
   // Media viewer still opens from the full-bleed photo.
   await page.locator('.photo-btn').first().click()
@@ -513,6 +547,164 @@ async function mascotChunkCount(assetRequests) {
   return assetRequests.filter((p) => /Icon-[A-Za-z0-9_-]+\.js$/.test(p) && /Santa|Reindeer|Snowman|Elf|Penguin|PolarBear|Gingerbread|Nutcracker/.test(p)).length
 }
 
+// P-1529: pinned page headers + floating countdown pill. Measures the real
+// geometry after scrolling to the end of each screen's document.
+async function headerCheck(page, width, rootFont, theme, label, shotBase) {
+  const tag = `${label} headers ${width}px ${rootFont}px ${theme}`
+
+  const geometry = () =>
+    page.evaluate(() => {
+      const root = document.documentElement
+      const rect = (el) => (el ? el.getBoundingClientRect() : null)
+      const nav = document.querySelector('.bottom-nav')
+      const pill = document.querySelector('.pill')
+      const header = document.querySelector('.header')
+      return {
+        topBarVar: root.style.getPropertyValue('--top-bar-height'),
+        headerHeightVar: root.style.getPropertyValue('--screen-header-height'),
+        navVar: root.style.getPropertyValue('--bottom-nav-height'),
+        pillHeightVar: root.style.getPropertyValue('--countdown-pill-height'),
+        scrollPadTop: getComputedStyle(root).scrollPaddingTop,
+        header: rect(header),
+        pill: rect(pill),
+        pillRole: pill?.getAttribute('role'),
+        pillText: pill?.textContent?.trim() ?? '',
+        nav: rect(nav),
+        topBar: rect(document.querySelector('.top-bar')),
+        shell: rect(document.querySelector('#app')),
+        viewport: window.innerHeight,
+        viewportWidth: window.innerWidth,
+      }
+    })
+
+  async function settle() {
+    // Two passes: lazy images/mascot chunks land after the first scroll and
+    // grow the page, which would otherwise leave the measurement mid-page.
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await page.waitForTimeout(150)
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await page.waitForTimeout(120)
+  }
+
+  async function screenCheck(name, selector) {
+    const screenTag = `${tag} ${name}`
+    await settle()
+    const m = await geometry()
+    check(`${screenTag}: page header present`, m.header !== null && m.header.height > 0)
+    // The header pins directly under the shell bar: its top is the bar's
+    // published height (0 when the bars legitimately stay unpinned at 200%).
+    const topBar = m.topBarVar ? parseFloat(m.topBarVar) : 0
+    check(`${screenTag}: header top is the top-bar height (${m.header.top} vs ${topBar})`, Math.abs(m.header.top - topBar) <= 1)
+    // The bar's own box agrees with its published height while pinned.
+    if (m.topBarVar) {
+      check(`${screenTag}: top bar is pinned at the viewport top (${m.topBar.top})`, Math.abs(m.topBar.top) <= 1)
+      check(`${screenTag}: header starts where the top bar ends (${m.header.top} vs ${m.topBar.bottom})`, Math.abs(m.header.top - m.topBar.bottom) <= 1)
+    }
+    // Pinned header height is published for focus scrolling.
+    check(
+      `${screenTag}: header height published (${m.headerHeightVar} vs ${m.header.height})`,
+      m.headerHeightVar !== '' && Math.abs(parseFloat(m.headerHeightVar) - m.header.height) <= 1,
+    )
+    check(
+      `${screenTag}: scroll-padding clears bar + header (${m.scrollPadTop})`,
+      Math.abs(parseFloat(m.scrollPadTop) - (topBar + m.header.height + 5)) <= 1,
+    )
+    // Floating pill geometry.
+    check(`${screenTag}: pill exists and is a timer`, m.pill !== null && m.pillRole === 'timer')
+    check(`${screenTag}: pill is not empty (${m.pillText})`, m.pillText.length > 0)
+    check(`${screenTag}: pill height published (${m.pillHeightVar})`, Math.abs(parseFloat(m.pillHeightVar || '0') - m.pill.height) <= 1)
+    const shellCentre = m.shell.left + m.shell.width / 2
+    const pillCentre = m.pill.left + m.pill.width / 2
+    check(`${screenTag}: pill centred over the shell (${pillCentre} vs ${shellCentre})`, Math.abs(pillCentre - shellCentre) <= 1)
+    const navTop = m.navVar ? m.nav.top : m.viewport
+    check(`${screenTag}: pill floats 12px above the nav (${navTop - m.pill.bottom})`, Math.abs(navTop - m.pill.bottom - 12) <= 1)
+    check(`${screenTag}: pill stays inside the viewport (${m.pill.left}…${m.pill.right})`, m.pill.left >= -0.5 && m.pill.right <= m.viewportWidth + 0.5)
+    // Nothing is left permanently under the pill.
+    const last = await page.evaluate((sel) => {
+      const cards = [...document.querySelectorAll(sel)]
+      const card = cards[cards.length - 1]
+      const pill = document.querySelector('.pill')
+      if (!card || !pill) return null
+      return { bottom: card.getBoundingClientRect().bottom, pillTop: pill.getBoundingClientRect().top }
+    }, selector)
+    check(`${screenTag}: last card clear of the pill (${last?.bottom} vs ${last?.pillTop})`, Boolean(last) && last.bottom <= last.pillTop)
+
+    if (shotBase) {
+      await page.screenshot({ path: `${SHOT_DIR}/${shotBase}-${name}.png` })
+    }
+  }
+
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click()
+  await page.locator('.task-open').last().waitFor()
+  await screenCheck('tasks', '.list .card')
+
+  await page.getByRole('button', { name: 'Feed', exact: true }).click()
+  await page.locator('.thread').first().waitFor()
+  // The standings moved into the pinned header: the leader row is there.
+  await page.waitForFunction(() => {
+    const leader = document.querySelector('.header .leader .points')
+    return leader && /\d/.test(leader.textContent ?? '')
+  })
+  const standings = await page.evaluate(() => {
+    const header = document.querySelector('.header')
+    const leader = header?.querySelector('.leader')
+    const preview = header?.querySelector('.ranked')
+    return {
+      inHeader: Boolean(leader),
+      leaderText: leader?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+      expanded: leader?.getAttribute('aria-expanded') ?? null,
+      // Flat chrome: a top separator line, no nested card edge.
+      accordion: header ? getComputedStyle(header.querySelector('.accordion')).borderTopWidth : null,
+      radius: header ? getComputedStyle(header.querySelector('.accordion')).borderTopLeftRadius : null,
+      shadow: header ? getComputedStyle(header.querySelector('.accordion')).boxShadow : null,
+      leaderHeight: leader?.getBoundingClientRect().height ?? 0,
+      previewCollapsed: preview === null,
+    }
+  })
+  check(`${tag} feed: standings leader row lives inside the header (${standings.leaderText})`, standings.inHeader && standings.leaderText.includes('pts'))
+  check(`${tag} feed: leader row keeps a 44px target (${standings.leaderHeight})`, standings.leaderHeight >= 44)
+  check(`${tag} feed: accordion starts collapsed`, standings.expanded === 'false' && standings.previewCollapsed)
+  check(`${tag} feed: flattened chrome keeps one separator line (${standings.accordion})`, parseFloat(standings.accordion) === 1)
+  check(`${tag} feed: no nested card edge or shadow (${standings.radius}, ${standings.shadow})`, parseFloat(standings.radius) === 0 && standings.shadow === 'none')
+  await screenCheck('feed', '.feed .card')
+
+  // Expanding grows the pinned header and republishes its height.
+  await page.locator('.header .leader').click()
+  await page.waitForFunction(() => document.querySelectorAll('.header .ranked li').length > 0)
+  await settle()
+  const expanded = await geometry()
+  check(`${tag} feed: expanded standings publish the taller header (${expanded.headerHeightVar})`, Math.abs(parseFloat(expanded.headerHeightVar) - expanded.header.height) <= 1)
+  await page.locator('.header .leader').click()
+
+  await page.getByRole('button', { name: 'Scores', exact: true }).click()
+  await page.locator('.champ-profile').waitFor()
+  await screenCheck('scores', '.list .card, .list .team-card')
+
+  // The pill also rides the Map screen; its check-in list clears the pill.
+  await page.getByRole('button', { name: 'Map', exact: true }).click()
+  await page.locator('.map-screen').waitFor()
+  const map = await page.evaluate(() => {
+    const pill = document.querySelector('.pill')?.getBoundingClientRect()
+    const list = document.querySelector('.check-in-list')
+    const items = [...document.querySelectorAll('.check-in-item')]
+    if (!pill) return null
+    if (list) list.scrollTop = list.scrollHeight
+    const last = items[items.length - 1]
+    return {
+      pillTop: pill.top,
+      pillCentre: pill.left + pill.width / 2,
+      shellCentre: document.querySelector('#app').getBoundingClientRect().left + document.querySelector('#app').getBoundingClientRect().width / 2,
+      itemBottom: last ? last.getBoundingClientRect().bottom : null,
+    }
+  })
+  check(`${tag} map: pill rides the map screen`, map !== null && Math.abs(map.pillCentre - map.shellCentre) <= 1)
+  check(
+    `${tag} map: last check-in clears the pill (${map?.itemBottom} vs ${map?.pillTop})`,
+    map.itemBottom === null || map.itemBottom <= map.pillTop,
+  )
+  if (shotBase) await page.screenshot({ path: `${SHOT_DIR}/${shotBase}-map.png` })
+}
+
 const chromiumMatrix = []
 for (const w of [320, 360, 393, 1280]) {
   for (const font of [16, 32]) {
@@ -522,7 +714,16 @@ for (const w of [320, 360, 393, 1280]) {
 for (const w of [320, 1280]) {
   for (const theme of ['light', 'dark']) chromiumMatrix.push({ w, font: 16, theme, forced: true })
 }
-const firefoxMatrix = [320, 393, 1280].map((w) => ({ w, font: 16, theme: 'light', forced: false }))
+// Firefox runs the two phone widths the header/pill lane is about, at
+// 100% and 200% text in both themes (where Chromium's full matrix does), plus
+// one desktop pass.
+const firefoxMatrix = []
+for (const w of [320, 393]) {
+  for (const font of [16, 32]) {
+    for (const theme of ['light', 'dark']) firefoxMatrix.push({ w, font, theme, forced: false })
+  }
+}
+firefoxMatrix.push({ w: 1280, font: 16, theme: 'light', forced: false })
 // P-1513 review: champion reflow at 320px with 200% text under both a normal
 // and an extreme score, on every engine. --champ-points N replaces the pair
 // with a single N-point scenario.
@@ -556,7 +757,10 @@ try {
           await shellCheck(page, w, font, theme, label)
           // Laziness proof point: no mascot chunk may arrive before the
           // scoreboard is opened (an eager import rides the entry bundle).
+          // Measured before the header check, which visits Scores too.
           const mascotsBefore = await mascotChunkCount(assetRequests)
+          const shotBase = w === 320 || w === 393 ? `${type}-${w}-${font}-${theme}` : null
+          await headerCheck(page, w, font, theme, label, shotBase)
           await feedCheck(page, w, theme, label, font)
           await championCheck(page, w, theme, label, points, font)
           await hostActionCheck(page, label, w, font, theme, cdp)

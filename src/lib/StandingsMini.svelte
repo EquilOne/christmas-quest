@@ -16,12 +16,16 @@
     onstandings,
     collapsible = false,
     defaultOpen = false,
+    // In a page header the accordion must not read as a card inside a card:
+    // one separator line, full header width, no nested card edge.
+    flat = false,
   }: {
     supabase: Supabase
     teamId?: string | null
     onstandings: () => void
     collapsible?: boolean
     defaultOpen?: boolean
+    flat?: boolean
   } = $props()
 
   const id = $props.id()
@@ -107,7 +111,7 @@
 {/snippet}
 
 {#if collapsible}
-  <div class="card accordion">
+  <div class="card accordion" class:flat>
     <button
       class="leader"
       type="button"
@@ -189,6 +193,24 @@
 
   .accordion {
     padding: 0;
+  }
+
+  .accordion.flat {
+    margin-block-start: 10px;
+    border: 0;
+    border-block-start: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .accordion.flat .leader {
+    padding: 0;
+    border-radius: 0;
+  }
+
+  .accordion.flat .accordion-preview {
+    padding-inline: 0;
   }
 
   .leader {

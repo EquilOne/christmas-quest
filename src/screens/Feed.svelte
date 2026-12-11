@@ -20,6 +20,8 @@
     subscribeFeed,
     mediaPublicUrl,
     submissionKey,
+    threadedSubmissions,
+    mediaTagFor,
     teamView,
     fmtFeedTime,
     flagSubmission,
@@ -65,6 +67,16 @@
   let loadError = $state(false)
   let connected = $state(false)
   let now = $state(Date.now())
+  let headerHeight = $state(0)
+
+  // The header sticks under the shell bar (and grows when the standings
+  // accordion expands): publish its height so scroll-padding-top (app.css)
+  // keeps focused elements clear of it.
+  $effect(() => {
+    const root = document.documentElement.style
+    root.setProperty('--screen-header-height', `${headerHeight}px`)
+    return () => root.removeProperty('--screen-header-height')
+  })
 
   // Issue #5: one shared native <dialog> opened with showModal() for
   // fullscreen photo viewing; the page behind stays modal-inert.
@@ -571,7 +583,7 @@
 
   </script>
 
-<header class="header">
+<header class="header" bind:offsetHeight={headerHeight}>
   <div class="title-row">
     <h1 tabindex="-1"><FeedIcon /> Feed</h1>
     {#if !connected}
@@ -580,10 +592,10 @@
       <span class="conn conn-on">live</span>
     {/if}
   </div>
+  <StandingsMini {supabase} teamId={session.teamId} {onstandings} collapsible flat />
 </header>
 
 <div class="feed">
-  <StandingsMini {supabase} teamId={session.teamId} {onstandings} collapsible />
   {#if loading}
     <p class="muted center-note">Loading feed…</p>
   {:else if loadError}
@@ -637,33 +649,39 @@
             <span class="thread-time">{fmtFeedTime(item.thread.lastActivityAt, now)}</span>
           </div>
 
-          {#each item.thread.submissions.filter((s) => s.media.length > 0 && s.status !== 'rejected') as sub (sub.id)}
-            <div class="media-cluster">
-              {#each sub.media as m (m.id)}
-                <!-- svelte-ignore a11y_media_has_caption -->
-                {#if m.type === 'video'}
-                  <video
-                    class="video"
-                    controls
-                    playsinline
-                    preload="metadata"
-                    src={mediaPublicUrl(supabase, m)}
-                  ></video>
-                {:else}
-                  <button
-                    class="photo-btn"
-                    type="button"
-                    onclick={() => openViewer(mediaPublicUrl(supabase, m), `Evidence from ${sub.person_name}`)}
-                  >
-                    <img
-                      class="photo"
-                      loading="lazy"
-                      alt="Evidence from {sub.person_name}"
+          {#each threadedSubmissions(item.thread.submissions) as sub (sub.id)}
+            {@const mediaTag = mediaTagFor(sub.status)}
+            <div class="media-cluster-wrap">
+              {#if mediaTag}
+                <p class="media-tag">{mediaTag}</p>
+              {/if}
+              <div class="media-cluster">
+                {#each sub.media as m (m.id)}
+                  <!-- svelte-ignore a11y_media_has_caption -->
+                  {#if m.type === 'video'}
+                    <video
+                      class="video"
+                      controls
+                      playsinline
+                      preload="metadata"
                       src={mediaPublicUrl(supabase, m)}
-                    />
-                  </button>
-                {/if}
-              {/each}
+                    ></video>
+                  {:else}
+                    <button
+                      class="photo-btn"
+                      type="button"
+                      onclick={() => openViewer(mediaPublicUrl(supabase, m), `Evidence from ${sub.person_name}`)}
+                    >
+                      <img
+                        class="photo"
+                        loading="lazy"
+                        alt="Evidence from {sub.person_name}"
+                        src={mediaPublicUrl(supabase, m)}
+                      />
+                    </button>
+                  {/if}
+                {/each}
+              </div>
             </div>
           {/each}
 
@@ -872,12 +890,16 @@
   .header {
     background: var(--card);
     color: var(--text);
-    padding: max(12px, env(safe-area-inset-top)) 16px 14px;
+    /* The shell bar already consumed the notch inset: subtract its published
+       height (never below the 12px floor) instead of adding the inset twice. */
+    padding: 12px 16px 14px;
+    padding-block-start: max(12px, env(safe-area-inset-top) - var(--top-bar-height, 0px));
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
     border-bottom: 1px solid var(--border);
-    position: relative;
-    z-index: 1;
+    position: sticky;
+    top: var(--top-bar-height, 0px);
+    z-index: 5;
   }
 
   .title-row {
@@ -913,7 +935,10 @@
   .feed {
     flex: 1;
     padding: 16px;
-    padding-bottom: calc(84px + env(safe-area-inset-bottom));
+    /* Clear the floating countdown pill past the last card. */
+    padding-bottom: calc(
+      84px + env(safe-area-inset-bottom) + var(--countdown-pill-height, 0px) + 12px
+    );
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -985,6 +1010,31 @@
 
   /* Proof media: full-bleed across the card. Single item spans the card
      width; multiple items fall back to a 2-up grid. */
+  .media-cluster-wrap {
+    position: relative;
+    display: grid;
+  }
+
+  /* A host rejection is information, not a deletion: the proof stays in the
+     thread with a quiet tag over the tile. The review note is never shown. */
+  .media-tag {
+    position: absolute;
+    inset-block-start: 8px;
+    inset-inline-start: 8px;
+    z-index: 1;
+    margin: 0;
+    padding: 2px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--card);
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-weight: 700;
+    line-height: 1.5;
+    /* The tile underneath stays fully tappable. */
+    pointer-events: none;
+  }
+
   .media-cluster {
     display: grid;
     grid-template-columns: 1fr;

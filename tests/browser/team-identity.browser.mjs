@@ -445,7 +445,7 @@ const SCENARIOS = {
         return route.fallback()
       })
       await page.goto(`${appUrl}#/feed`)
-      const feedCard = page.locator('.feed > .card').first()
+      const feedCard = page.locator('header .accordion').first()
       const toggle = feedCard.getByRole('button', { name: /^Standings:/ })
       await toggle.getByText('Loading standings…', { exact: true }).waitFor()
       const placeholderBox = await toggle.boundingBox()

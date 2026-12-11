@@ -83,7 +83,9 @@ body {
 }
 
 html {
-  scroll-padding-top: calc(var(--top-bar-height, 0px) + 5px);
+  /* Focus scrolling clears the shell bar AND the raw page header that sticks
+     under it (Tasks, Feed, Scores). */
+  scroll-padding-top: calc(var(--top-bar-height, 0px) + var(--screen-header-height, 0px) + 5px);
   scroll-padding-bottom: calc(var(--bottom-nav-height, 0px) + 5px);
   /* Notch insets behind tokens so tests can override them engine-neutrally:
      Chromium's experimental CDP Emulation.setSafeAreaInsetsOverride can

@@ -40,6 +40,7 @@
   import Trivia from './screens/Trivia.svelte'
   import TaskList from './screens/TaskList.svelte'
   import BugReportDialog from './screens/BugReportDialog.svelte'
+  import CountdownPill from './lib/CountdownPill.svelte'
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const TasksIcon = $derived(darkScheme.current ? TasksDarkIcon : TasksLightIcon)
@@ -1206,6 +1207,7 @@
 
 {#if showShell && !hostSetup}
   {#if pinNav}<div class="nav-spacer" aria-hidden="true"></div>{/if}
+  <CountdownPill supabase={supabase!} />
   <footer class="bottom-nav" class:pinned={pinNav} bind:offsetHeight={bottomNavHeight}>
     <nav class="nav-links" aria-label="Main">
       <button class="nav-item" aria-current={screen === 'list' ? 'page' : undefined} type="button" onclick={toTasks}>

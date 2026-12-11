@@ -100,9 +100,16 @@ export async function getGameLimits(supabase: Supabase): Promise<GameLimits> {
 // Realtime subscription to game_state (M12): host clock/limit edits reach
 // TaskList/TaskDetail live instead of on next full load. game_state is in the
 // supabase_realtime publication. Returns an unsubscribe fn.
+//
+// The pill and the task list watch game_state at the same time, and
+// supabase-js hands back the EXISTING channel for a repeated topic — whose
+// postgres_changes filters can no longer be added once subscribed. One
+// unique topic per subscription keeps every listener independent.
+let gameStateSubscriptions = 0
+
 export function subscribeGameState(sb: Supabase, onChange: () => void): () => void {
   const channel = sb
-    .channel('game-state')
+    .channel(`game-state:${++gameStateSubscriptions}`)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, onChange)
     .subscribe()
   return () => {

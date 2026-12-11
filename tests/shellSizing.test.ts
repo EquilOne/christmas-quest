@@ -59,7 +59,10 @@ test('shell clearance variables are set and consumed for scroll padding', () => 
   for (const name of ['--top-bar-height', '--bottom-nav-height']) {
     assert.match(app, new RegExp(`setProperty\\('${name}'`))
   }
-  assert.match(appCss, /scroll-padding-top: calc\(var\(--top-bar-height, 0px\)/)
+  assert.match(
+    appCss,
+    /scroll-padding-top: calc\(var\(--top-bar-height, 0px\) \+ var\(--screen-header-height, 0px\) \+ 5px\)/,
+  )
   assert.match(appCss, /scroll-padding-bottom: calc\(var\(--bottom-nav-height, 0px\)/)
 })
 
@@ -82,7 +85,7 @@ test('shell views and standalone host setup have one main and one banner', async
   for (const screen of ['TaskList', 'Feed', 'Scoreboard']) {
     const src = await readFile(resolve(repoRoot, `src/screens/${screen}.svelte`), 'utf8')
     assert.equal([...src.matchAll(/<main\b/g)].length, 0, `${screen} must not render <main>`)
-    assert.match(src, /<header class="header">/)
+    assert.match(src, /<header class="header"[\s>]/)
     // P-1509: the h1 carries tabindex="-1" so navigation can focus it.
     assert.match(src, /<h1(\s|>)/)
   }
@@ -92,6 +95,84 @@ test('shell views and standalone host setup have one main and one banner', async
     const src = await readFile(resolve(repoRoot, `src/screens/${screen}.svelte`), 'utf8')
     assert.equal([...src.matchAll(/<main\b/g)].length, 1)
   }
+})
+
+// Page headers stick under the shell bar (Tasks, Feed, Scores) so the
+// screen title never scrolls away on a phone. Scoreboard keeps setup mode in
+// flow (host setup has no shell bar above it), the notch inset is not added
+// twice, and the pinned height feeds focus scrolling.
+test('page headers pin under the shell top bar', async () => {
+  const taskList = await readFile(resolve(repoRoot, 'src/screens/TaskList.svelte'), 'utf8')
+  const sources = { TaskList: taskList, Feed: feed, Scoreboard: scoreboard }
+  // The shell bar already spent the notch inset: subtract its height, floor 12px.
+  const notch = /padding-block-start: max\(12px, env\(safe-area-inset-top\) - var\(--top-bar-height, 0px\)\);/
+  const sticky = [/position: sticky;/, /top: var\(--top-bar-height, 0px\);/, /z-index: 5;/]
+  const blockOf = (src: string, selector: string): string => {
+    const m = src.match(new RegExp(`${selector.replace(/\./g, '\\.')} \\{([^}]*)\\}`))
+    assert.ok(m, `${selector} block`)
+    return m[1]
+  }
+  for (const [name, src] of Object.entries(sources)) {
+    assert.equal([...src.matchAll(new RegExp(notch.source, 'g'))].length, 1, `${name} header subtracts the shell bar from the notch inset`)
+    // Pinned height is published for scroll-padding-top.
+    assert.match(src, /bind:offsetHeight=\{headerHeight\}/, `${name} measures its header`)
+    assert.match(
+      src,
+      /setProperty\('--screen-header-height', `\$\{headerHeight\}px`\)/,
+      `${name} publishes --screen-header-height`,
+    )
+    assert.match(
+      src,
+      /removeProperty\('--screen-header-height'\)/,
+      `${name} clears --screen-header-height on destroy`,
+    )
+  }
+  // TaskList and Feed pin unconditionally.
+  for (const name of ['TaskList', 'Feed'] as const) {
+    const block = blockOf(sources[name], '.header')
+    for (const rule of sticky) assert.match(block, rule, `${name} header pins under the top bar`)
+  }
+  // Scoreboard pins only outside host setup, and publishes nothing there.
+  assert.match(scoreboard, /<header class="header" class:pinned=\{!setup\}/)
+  const pinned = blockOf(scoreboard, '.header.pinned')
+  for (const rule of sticky) assert.match(pinned, rule, 'setup-mode header stays in flow')
+  assert.match(
+    scoreboard,
+    /if \(!setup\) root\.setProperty\('--screen-header-height'/,
+    'scoreboard setup mode publishes no header height',
+  )
+})
+
+// The header clocks are replaced by the shell's floating countdown pill: no
+// screen title area carries a clock or status line any more.
+test('page headers carry no clock or status line', async () => {
+  const taskList = await readFile(resolve(repoRoot, 'src/screens/TaskList.svelte'), 'utf8')
+  for (const src of [taskList, scoreboard]) {
+    for (const icon of ['ClockDarkIcon', 'ClockLightIcon', 'FinishFlagDarkIcon', 'FinishFlagLightIcon', 'WarningDarkIcon', 'WarningLightIcon']) {
+      assert.doesNotMatch(src, new RegExp(`import ${icon} from`))
+    }
+    assert.doesNotMatch(src, /fmtCountdown/)
+  }
+  assert.doesNotMatch(taskList, /class="clock"/)
+  assert.doesNotMatch(scoreboard, /class="status/)
+  // Titles and the task list's team/person line stay.
+  assert.match(taskList, /<h1 tabindex="-1">\{personName\}<\/h1>/)
+  assert.match(scoreboard, /<h1 tabindex="-1"><TrophyIcon \/> Scoreboard<\/h1>/)
+  // Scoring/decay logic is untouched by the header change.
+  assert.match(taskList, /decayedPoints\(task\.points, minutes, limits\)/)
+  assert.match(taskList, /inDecay/)
+})
+
+// The feed's standings live inside the pinned header, not above the cards.
+test('feed standings sit inside the header', () => {
+  const start = feed.indexOf('<header class="header"')
+  const standings = feed.indexOf('<StandingsMini')
+  const end = feed.indexOf('</header>', start)
+  assert.ok(start !== -1 && standings !== -1 && end !== -1, 'header + standings present')
+  assert.ok(start < standings && standings < end, 'standings render inside <header>')
+  // And nowhere else (the .feed body no longer opens with them).
+  assert.equal([...feed.matchAll(/<StandingsMini/g)].length, 1)
+  assert.match(feed, /<StandingsMini [^>]* collapsible flat \/>/)
 })
 
 // P-1513: the 72rem desktop tier is replaced by a hard 36rem shell cap.
