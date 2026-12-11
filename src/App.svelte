@@ -1473,17 +1473,30 @@
 
   /* #13: the welcome card is 24rem wide (Join.svelte) inside the shell's
      inline gutters; these actions share that column so nothing overlaps the
-     card and the button never spans the wider shell. */
+     card and neither action spans the wider shell. They share ONE row (the
+     welcome page must fit the window): the row wraps only when its own two
+     cells cannot fit side by side (200% text). */
   .welcome-actions {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
     align-items: center;
-    gap: 8px;
-    /* 24rem of button + the same 16px gutters the card sits inside. */
+    gap: 8px 24px;
+    /* 24rem of card + the same 16px gutters the card sits inside. */
     inline-size: 100%;
     max-inline-size: calc(24rem + 32px);
     margin-inline: auto;
-    padding: 0 max(16px, var(--inset-right)) 0 max(16px, var(--inset-left));
+    /* The row owns the safe-area padding; the card above it already spends
+       the top gutter. */
+    padding: 0 max(16px, var(--inset-right)) max(8px, var(--inset-bottom))
+      max(16px, var(--inset-left));
+  }
+
+  /* Inside the row the report button is just a cell: the row's own padding
+     and gap place it, so it contributes no footer block of its own. */
+  .welcome-actions .report-footer {
+    padding: 0;
   }
 
   /* Same inset treatment as the shell bars — the setup view replaces them.

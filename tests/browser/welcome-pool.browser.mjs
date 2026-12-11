@@ -23,7 +23,18 @@
 //     case — epoch guard); a stored session survives reload and resyncs;
 //   - the host path: unlocking the host panel, then drafting that same person
 //     mid-unlock keeps the host code (no re-lock) and a subsequent host action
-//     (clock start) still works.
+//     (clock start) still works;
+//   - welcome fit (owner, 390×844 / 430×932 / 1280×800, light and dark): the
+//     page never scrolls vertically and never overflows horizontally, the
+//     card is not smaller than its floors (QR ≥ 140px square, logo ≥ 56px,
+//     input/Join ≥ 44px), and "Host setup" + "Report a bug" share ONE row
+//     (same top within 2px, both hit-testable, both open their surface).
+//     360×640 may scroll a little, but the Join button and both footer links
+//     stay reachable with no horizontal overflow.
+//
+// Screenshots of the welcome page are written only when
+// WELCOME_FIT_SCREENSHOT_DIR is set (same convention as
+// HEADERS_PILL_SCREENSHOT_DIR in restyle.browser.mjs).
 //
 // Fixture build (env intercepted by the harness; Vite base is './'):
 //   VITE_SUPABASE_URL=http://127.0.0.1:46150 \
@@ -33,7 +44,7 @@
 //   node tests/browser/welcome-pool.browser.mjs
 //   node tests/browser/welcome-pool.browser.mjs --browser chromium|firefox
 import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { extname, join, resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -61,6 +72,8 @@ if (!existsSync(join(distDir, 'index.html'))) {
   console.error('dist/index.html missing — fixture-env pnpm build first (see file header)')
   process.exit(1)
 }
+const FIT_SHOT_DIR = process.env.WELCOME_FIT_SCREENSHOT_DIR ?? null
+if (FIT_SHOT_DIR) await mkdir(FIT_SHOT_DIR, { recursive: true })
 
 async function loadPlaywright() {
   if (process.env.PLAYWRIGHT_PATH) {
@@ -188,17 +201,25 @@ function resetMockState() {
   }
 }
 
-function openFixture(browserType, browser, width, rootFont, colorScheme, clipboard) {
-  return openInner(browserType, browser, width, rootFont, colorScheme, clipboard)
+function openFixture(browserType, browser, width, rootFont, colorScheme, clipboard, height = 900) {
+  return openInner(browserType, browser, width, rootFont, colorScheme, clipboard, height)
 }
 
 // getDeliver() pushes a realtime postgres_changes event through the mocked
 // websocket the way the server would (columns-typed record + old_record),
 // addressed to this person's pool channel — not whichever host-panel channel
 // joined last.
-async function openInner(browserType, browser, width, rootFont, colorScheme, clipboard) {
+async function openInner(
+  browserType,
+  browser,
+  width,
+  rootFont,
+  colorScheme,
+  clipboard,
+  height = 900
+) {
   const context = await browser.newContext({
-    viewport: { width, height: 900 },
+    viewport: { width, height },
     isMobile: browserType === 'chromium',
     hasTouch: true,
     colorScheme,
@@ -579,8 +600,8 @@ async function welcomeChecks(page, tag, rootFont) {
     `${tag}: welcome heading has no focus ring (${headingFocus.style} ${headingFocus.width}px)`,
     headingFocus.style === 'none' || headingFocus.width === 0
   )
-  // #12/#13: copy sits under the address, and the host action stays a quiet
-  // link centred in the card's column instead of spanning the wider shell.
+  // #12/#13: copy sits under the address, and both footer actions stay inside
+  // the card's column instead of spanning the wider shell.
   const share = await page.evaluate(() => {
     const link = document.querySelector('code.link')?.getBoundingClientRect()
     const copy = document.querySelector('.share button')?.getBoundingClientRect()
@@ -588,20 +609,23 @@ async function welcomeChecks(page, tag, rootFont) {
     const host = [...document.querySelectorAll('button')].find(
       (b) => b.textContent.trim() === 'Host setup'
     )
+    const report = [...document.querySelectorAll('button')].find(
+      (b) => b.textContent.trim() === 'Report a bug'
+    )
     const hostBox = host?.getBoundingClientRect()
+    const reportBox = report?.getBoundingClientRect()
+    const inside = (box) =>
+      card && box ? box.left >= card.left - 1 && box.right <= card.right + 1 : false
     return {
       copyBelow: link && copy ? copy.top >= link.bottom - 1 : false,
       copyInsideCard:
         link && copy ? copy.left >= link.left - 1 && copy.right <= link.right + 1 : false,
-      hostInsideCard:
-        card && hostBox ? hostBox.left >= card.left - 1 && hostBox.right <= card.right + 1 : false,
-      hostOffset:
-        card && hostBox
-          ? Math.abs((hostBox.left + hostBox.right) / 2 - (card.left + card.right) / 2)
-          : null,
+      hostInsideCard: inside(hostBox),
+      reportInsideCard: inside(reportBox),
       hostWidth: hostBox?.width ?? null,
+      reportWidth: reportBox?.width ?? null,
       cardWidth: card?.width ?? null,
-      gap: card && hostBox ? hostBox.top - card.bottom : null,
+      gap: card && hostBox ? Math.min(hostBox.top, reportBox?.top ?? Infinity) - card.bottom : null,
       hostStyle: host
         ? {
             underline: getComputedStyle(host).textDecorationLine,
@@ -614,16 +638,17 @@ async function welcomeChecks(page, tag, rootFont) {
   check(`${tag}: copy button sits under the share link`, share.copyBelow)
   check(`${tag}: copy button within the share column`, share.copyInsideCard)
   check(`${tag}: host action stays inside the card column`, share.hostInsideCard)
-  check(
-    `${tag}: host action is centred under the card (offset ${share.hostOffset}px)`,
-    share.hostOffset !== null && share.hostOffset < 1
-  )
+  check(`${tag}: report action stays inside the card column`, share.reportInsideCard)
   check(
     `${tag}: host action is content-width, not full-width (${share.hostWidth} of ${share.cardWidth})`,
     share.hostWidth !== null && share.hostWidth < 160 && share.hostWidth < share.cardWidth * 0.75
   )
+  check(
+    `${tag}: report action is content-width, not full-width (${share.reportWidth} of ${share.cardWidth})`,
+    share.reportWidth !== null && share.reportWidth < share.cardWidth * 0.75
+  )
   console.log(
-    `  ${tag}: host setup link ${Math.round(share.hostWidth)}px in a ${Math.round(share.cardWidth)}px card column`
+    `  ${tag}: footer actions ${Math.round(share.hostWidth)}+${Math.round(share.reportWidth)}px in a ${Math.round(share.cardWidth)}px card column`
   )
   check(
     `${tag}: host action reads as a quiet link (${share.hostStyle?.underline}, ${share.hostStyle?.minHeight})`,
@@ -688,6 +713,127 @@ async function joinAndCheckPool(page, tag, name = 'Chase K.') {
   await page.fill('#person-name', name)
   await page.click('main form button[type="submit"]')
   await poolCheck(page, tag, name)
+}
+
+// Welcome fit (owner): the whole page fits the window at phone and desktop
+// sizes, the card keeps its floors, and the two footer actions share one row.
+// `allowScroll` is only for 360×640, where a small scroll is accepted as long
+// as everything stays reachable without horizontal overflow.
+async function fitChecks(page, tag, { allowScroll = false } = {}) {
+  await page.locator('#person-name').waitFor()
+  const m = await page.evaluate(() => {
+    const doc = document.documentElement
+    const box = (sel) => document.querySelector(sel)?.getBoundingClientRect() ?? null
+    const qr = box('.qr')
+    const qrSvg = box('.qr svg')
+    const logo = box('img.logo')
+    const input = box('#person-name')
+    const join = box('main form button[type="submit"]')
+    const card = box('main form.card')
+    return {
+      docH: doc.scrollHeight,
+      clientH: doc.clientHeight,
+      scrollW: doc.scrollWidth,
+      innerW: window.innerWidth,
+      card: card && { top: card.top, bottom: card.bottom, w: card.width },
+      qr: qr && { w: qr.width, h: qr.height },
+      qrSvg: qrSvg && { w: qrSvg.width, h: qrSvg.height },
+      logo: logo && { w: logo.width, h: logo.height },
+      input: input && { h: input.height },
+      join: join && { h: join.height, w: join.width },
+    }
+  })
+  check(`${tag}: no horizontal overflow (${m.scrollW} > ${m.innerW})`, m.scrollW <= m.innerW)
+  if (allowScroll) {
+    check(
+      `${tag}: page scroll stays small (${m.docH - m.clientH}px over ${m.clientH})`,
+      m.docH - m.clientH <= 160
+    )
+  } else {
+    check(`${tag}: page fits the window (${m.docH} > ${m.clientH})`, m.docH <= m.clientH)
+  }
+  check(
+    `${tag}: QR is at least 140px and square (${m.qr?.w}×${m.qr?.h}, svg ${m.qrSvg?.w}×${m.qrSvg?.h})`,
+    m.qr &&
+      m.qr.w >= 140 &&
+      Math.abs(m.qr.w - m.qr.h) < 2 &&
+      m.qrSvg &&
+      Math.abs(m.qrSvg.w - m.qrSvg.h) < 2
+  )
+  check(
+    `${tag}: logo is at least 56px (${m.logo?.w}×${m.logo?.h})`,
+    m.logo && m.logo.w >= 56 && Math.abs(m.logo.w - m.logo.h) < 2
+  )
+  check(`${tag}: name input keeps a 44px target (${m.input?.h})`, m.input && m.input.h >= 44)
+  check(`${tag}: Join keeps a 44px target (${m.join?.h})`, m.join && m.join.h >= 44)
+
+  // The footer row sits below the card; scroll it into view (360×640) so the
+  // hit tests measure what a player can actually tap.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  const row = await page.evaluate(() => {
+    const byText = (t) =>
+      [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === t)
+    const host = byText('Host setup')
+    const report = byText('Report a bug')
+    const hit = (el) => {
+      if (!el) return false
+      const r = el.getBoundingClientRect()
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return !!top && (top === el || el.contains(top))
+    }
+    const box = (el) => {
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      const s = getComputedStyle(el)
+      return {
+        top: r.top,
+        left: r.left,
+        right: r.right,
+        w: r.width,
+        h: r.height,
+        visible: r.width > 0 && r.height > 0 && s.visibility === 'visible',
+        minHeight: s.minHeight,
+        hit: hit(el),
+      }
+    }
+    return { host: box(host), report: box(report) }
+  })
+  const { host, report } = row
+  check(`${tag}: host setup action present`, host && host.visible)
+  check(`${tag}: report action present`, report && report.visible)
+  check(
+    `${tag}: footer actions share a row (tops ${host?.top} / ${report?.top})`,
+    Math.abs(host.top - report.top) <= 2
+  )
+  check(
+    `${tag}: footer actions sit side by side (host right ${host.right} <= report left ${report.left})`,
+    host.right <= report.left
+  )
+  check(
+    `${tag}: each footer action keeps its own tap target (${host.h}/${report.h})`,
+    host.h >= 44 && report.h >= 44 && host.minHeight === '48px' && report.minHeight === '48px'
+  )
+  check(`${tag}: host setup is tappable where it is drawn`, host.hit)
+  check(`${tag}: report is tappable where it is drawn`, report.hit)
+  await page.evaluate(() => window.scrollTo(0, 0))
+}
+
+// Both footer actions actually open their surface (they are real controls, not
+// just present in the DOM).
+async function fitActionChecks(page, tag) {
+  const report = page.getByRole('button', { name: 'Report a bug' })
+  await report.click()
+  const dialog = page.getByRole('dialog', { name: 'Report a bug' })
+  await dialog.waitFor()
+  check(`${tag}: report action opens the dialog`, await dialog.isVisible())
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: 'Host setup' }).click()
+  await page.locator('header.setup-bar').waitFor()
+  check(
+    `${tag}: host setup opens the setup view`,
+    await page.locator('header.setup-bar').isVisible()
+  )
 }
 
 async function poolCheck(page, tag, name = 'Chase K.') {
@@ -1045,6 +1191,67 @@ for (const [type, impl, executablePath] of launchers) {
               JSON.stringify(await p.locator('button:visible').allTextContents()).slice(0, 400)
             )
             console.error('  session:', await p.evaluate(() => localStorage.getItem('csh-session')))
+          }
+        } catch {}
+      }
+    }
+    // Welcome fit: page height vs window, card floors, and the shared footer
+    // row — at 100% text only (the fit target is the real device size).
+    const fitScenarios =
+      type === 'chromium'
+        ? [
+            { w: 390, h: 844, theme: 'light', click: true, shot: true },
+            { w: 390, h: 844, theme: 'dark', shot: true },
+            { w: 430, h: 932, theme: 'light' },
+            { w: 430, h: 932, theme: 'dark' },
+            { w: 1280, h: 800, theme: 'light', shot: true },
+            { w: 1280, h: 800, theme: 'dark', shot: true },
+            { w: 360, h: 640, theme: 'light', allowScroll: true },
+          ]
+        : [
+            { w: 390, h: 844, theme: 'light', click: true, shot: true },
+            { w: 1280, h: 800, theme: 'dark', shot: true },
+          ]
+    for (const fit of fitScenarios) {
+      const label = `${type} ${fit.w}x${fit.h} ${fit.theme} fit`
+      let pageRef = null
+      try {
+        resetMockState()
+        const { context, page } = await openFixture(
+          type,
+          browser,
+          fit.w,
+          16,
+          fit.theme,
+          type === 'chromium' ? 'grant' : 'deny',
+          fit.h
+        )
+        pageRef = page
+        await fitChecks(page, label, { allowScroll: fit.allowScroll === true })
+        if (fit.shot && FIT_SHOT_DIR) {
+          await page.screenshot({
+            path: `${FIT_SHOT_DIR}/welcome-${fit.w}x${fit.h}-${fit.theme}.png`,
+          })
+        }
+        if (fit.click) await fitActionChecks(page, label)
+        await context.close()
+        console.log(`ok ${label}`)
+      } catch (e) {
+        failed++
+        console.error(`FAIL ${label}: ${e.message.split('\n')[0]}`)
+        try {
+          if (pageRef) {
+            console.error(
+              '  geometry:',
+              JSON.stringify(
+                await pageRef.evaluate(() => ({
+                  docH: document.documentElement.scrollHeight,
+                  clientH: document.documentElement.clientHeight,
+                  scrollW: document.documentElement.scrollWidth,
+                  innerW: innerWidth,
+                }))
+              )
+            )
           }
         } catch {}
       }
