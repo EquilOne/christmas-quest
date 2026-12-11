@@ -23,10 +23,21 @@ insert into public.teams (id, join_code, color) values
   ('b1000000-0000-0000-0000-000000000002', 'VG02', '#1e4e36');
 insert into public.categories (name, display_order) values ('vote', 1);
 insert into public.tasks (id, title, category, difficulty, points) values
-  ('c1000000-0000-0000-0000-000000000001', 'Vote task', 'vote', 'easy', 10);
+  ('c1000000-0000-0000-0000-000000000001', 'Vote task', 'vote', 'easy', 10),
+  ('c1000000-0000-0000-0000-000000000002', 'Turned off', 'vote', 'easy', 10);
 insert into public.bonuses (id, name, description, points, rule_type, config) values
   ('d1000000-0000-0000-0000-000000000001', 'Best vote', '', 10, 'vote',
    '{"task_id": "c1000000-0000-0000-0000-000000000001"}'::jsonb);
+update public.tasks set votable = true;
+select public.replace_tasks(
+  (select jsonb_agg(to_jsonb(t) - 'votable' ||
+    case when title = 'Turned off' then '{"votable":false}'::jsonb else '{}'::jsonb end)
+   from public.tasks t));
+select p1517_assert(
+  (select votable from public.tasks where title = 'Vote task')
+    and not (select votable from public.tasks where title = 'Turned off')
+    and (select count(*) from public.bonuses where rule_type = 'vote') = 2,
+  'enabling reuses a configured round, and bulk edits retain omitted flags and apply off');
 insert into public.people (id, name, name_key, team_id) values
   ('a1000000-0000-0000-0000-000000000001', 'Voter One', 'voter one',
    'b1000000-0000-0000-0000-000000000001'),
@@ -131,6 +142,20 @@ update public.submissions set status = 'approved'
   where id = 'e1000000-0000-0000-0000-000000000002';
 select p1517_assert(public.vote_is_open('d1000000-0000-0000-0000-000000000001'),
   'vote_is_open is true once every team has an approved entry');
+
+insert into public.submissions (id, task_id, team_id, person_id, person_name) values
+  ('e1000000-0000-0000-0000-000000000011', 'c1000000-0000-0000-0000-000000000002',
+   'b1000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'Voter One'),
+  ('e1000000-0000-0000-0000-000000000012', 'c1000000-0000-0000-0000-000000000002',
+   'b1000000-0000-0000-0000-000000000002', 'a1000000-0000-0000-0000-000000000002', 'Voter Two');
+select p1517_assert(
+  not public.vote_is_open((select id from public.bonuses where name = 'Best entry: Turned off')),
+  'turning votable off blocks the open round even when every team entered');
+select p1517_fails('P17VG', '',
+  $q$select public.cast_bonus_vote(
+    (select id from public.bonuses where name = 'Best entry: Turned off'),
+    'e1000000-0000-0000-0000-000000000011',
+    'a1000000-0000-0000-0000-000000000002')$q$);
 
 select public.cast_bonus_vote(
   'd1000000-0000-0000-0000-000000000001',

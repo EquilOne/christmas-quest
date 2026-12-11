@@ -40,6 +40,7 @@ const sub = (id: string, teamId: string, over: Partial<SubmissionLike> = {}): Su
 })
 
 const ctx = (over: Partial<VoteGateContext> = {}): VoteGateContext => ({
+  votableTaskIds: new Set([TASK_A, TASK_B]),
   submissions: [],
   teams: [{ id: RED }, { id: SNOW }],
   endedAt: null,
@@ -91,6 +92,16 @@ test('voteStackOpen: pending/flagged entries do not count toward the two', () =>
     sub('c', SNOW, { status: 'flagged' }),
   ]
   assert.equal(voteStackOpen(bonus(), ctx({ submissions: rows })), false)
+})
+
+test('voteStackOpen: a finished contest on a non-votable task still hides the stack', () => {
+  const off = ctx({
+    votableTaskIds: new Set(),
+    submissions: [sub('a', RED), sub('b', SNOW)],
+    endedAt: '2026-12-23T18:00:00Z',
+  })
+  assert.equal(voteStackOpen(bonus(), off), false)
+  assert.equal(voteStackForTask([bonus()], TASK_A, off), null)
 })
 
 test('voteStackOpen: a team missing an approved entry keeps the stack hidden', () => {

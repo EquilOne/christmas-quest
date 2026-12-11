@@ -212,6 +212,7 @@ function fixture() {
     tasks: [
       {
         id: TASK_VOTE,
+        votable: true,
         title: 'Vote Task',
         category: 'sightings',
         description: '',
@@ -223,6 +224,7 @@ function fixture() {
       },
       {
         id: TASK_JUDGED,
+        votable: true,
         title: 'Judged Task',
         category: 'sightings',
         description: '',
@@ -234,6 +236,7 @@ function fixture() {
       },
       {
         id: TASK_INACTIVE,
+        votable: true,
         title: 'Inactive Task',
         category: 'sightings',
         description: '',
@@ -245,6 +248,7 @@ function fixture() {
       },
       {
         id: TASK_PLAIN,
+        votable: false,
         title: 'Plain Task',
         category: 'sightings',
         description: '',
@@ -256,6 +260,7 @@ function fixture() {
       },
       {
         id: TASK_SINGLE,
+        votable: true,
         title: 'Single Vote Task',
         category: 'sightings',
         description: '',
@@ -267,6 +272,7 @@ function fixture() {
       },
       {
         id: TASK_BARE,
+        votable: true,
         title: 'Medialess Vote Task',
         category: 'sightings',
         description: '',
@@ -278,6 +284,7 @@ function fixture() {
       },
       {
         id: TASK_GATE,
+        votable: false,
         title: 'Gated Vote Task',
         category: 'sightings',
         description: '',
@@ -1789,6 +1796,15 @@ async function voteGateChecks(page, tag) {
   }
   db.submissions.push(second)
   deliverActivity('submissions', 'INSERT', second)
+  await page.locator(`.thread[data-thread-key="${RED}:${TASK_GATE}"]`).waitFor()
+  check(
+    `${tag}: both teams entered but Votable is off`,
+    (await gated.locator('.vote-btn').count()) === 0
+  )
+
+  const task = db.tasks.find((t) => t.id === TASK_GATE)
+  task.votable = true
+  deliverActivity('tasks', 'UPDATE', task)
   await page.waitForFunction(
     (key) => {
       const el = document.querySelector(`.thread[data-thread-key="${key}"]`)
@@ -1797,7 +1813,7 @@ async function voteGateChecks(page, tag) {
     GATE_THREAD,
     { timeout: 5000 }
   )
-  check(`${tag}: approving the second entry opens the stack without a reload`, true)
+  check(`${tag}: a votable task with every team entered opens the stack without a reload`, true)
 
   // Closing the bonus shuts it again (a close writes no award row, so only the
   // bonuses subscription can report it).

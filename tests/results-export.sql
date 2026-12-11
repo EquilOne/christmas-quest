@@ -45,7 +45,7 @@ select public.reset_game('{
   "tasks": [{"title": "Snowball", "category": "fetch", "difficulty": "easy", "points": 10,
              "description": "Find the snowball", "lat": 44.5, "lng": -88.5},
             {"title": "Mistletoe", "category": "fetch", "difficulty": "medium", "points": 25},
-            {"title": "Reindeer", "category": "sightings", "difficulty": "hard", "points": 50}],
+            {"title": "Reindeer", "category": "sightings", "difficulty": "hard", "points": 50, "votable": true}],
   "bonuses": [{"name": "Fetch sweep", "points": 0, "ruleType": "sweep_category", "config": {"category": "fetch"}},
               {"name": "Best sighting", "points": 20, "ruleType": "vote",
                "config": {"taskTitle": "Reindeer", "tiebreak": "latest"}},

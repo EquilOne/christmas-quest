@@ -56,9 +56,10 @@ select public.store_setup($json$
   "categories": ["snow", "sightings"],
   "tasks": [
     {"title": "Snow angel", "description": "Make one", "category": "snow",
-     "difficulty": "easy", "points": 10, "first_team": true},
+     "difficulty": "easy", "points": 10, "first_team": true, "votable": true},
     {"title": "Back to base", "description": "Team selfie", "category": "sightings",
-     "difficulty": "medium", "points": 30, "is_return": true}
+     "difficulty": "medium", "points": 30, "is_return": true},
+    {"title": "Snowman", "category": "snow", "difficulty": "easy", "points": 10, "votable": true}
   ],
   "bonuses": [
     {"name": "Snow sweep", "points": 0, "ruleType": "sweep_category",
@@ -117,8 +118,8 @@ select public.reset_stored_game(false) as reset \gset
 select p1517_assert(
   (select count(*) from public.teams) = 2
     and (select count(*) from public.categories) = 2
-    and (select count(*) from public.tasks) = 2
-    and (select count(*) from public.bonuses) = 2,
+    and (select count(*) from public.tasks) = 3
+    and (select count(*) from public.bonuses) = 3,
   'reset_stored_game rebuilds teams, categories, tasks, and bonuses');
 select p1517_assert(
   (select t.name || '|' || t.color || '|' || t.mascot_key from public.teams t
@@ -127,13 +128,17 @@ select p1517_assert(
       where t.join_code = 'BBB2') = 'Mistletoe Mob|#1e4e36|Snowman',
   'team names, colors, and mascots come back exactly as seeded');
 select p1517_assert(
-  (select first_team from public.tasks where title = 'Snow angel')
-    and (select is_return from public.tasks where title = 'Back to base'),
+  (select first_team and votable from public.tasks where title = 'Snow angel')
+    and (select is_return and not votable from public.tasks where title = 'Back to base'),
   'the task flags survive the stored reset');
 select p1517_assert(
   (select b.config ->> 'task_id' from public.bonuses b where b.name = 'Best angel')
     = (select t.id::text from public.tasks t where t.title = 'Snow angel'),
   'a stored vote bonus resolves its taskTitle to the rebuilt task');
+select p1517_assert(
+  (select count(*) from public.bonuses b join public.tasks t on b.config->>'task_id' = t.id::text
+   where t.title = 'Snowman' and t.votable and b.rule_type = 'vote' and b.active and b.points = 10) = 1,
+  'an enabled seed task without a configured bonus gets one default round');
 select p1517_assert(
   (select count(*) from public.trivia_questions where active) = 8
     and (select count(*) from public.trivia_answer_key) = 8
@@ -159,11 +164,13 @@ select p1517_assert(
 select p1517_assert(
   (:'reset'::jsonb ->> 'teams')::int = 2
     and (:'reset'::jsonb ->> 'categories')::int = 2
-    and (:'reset'::jsonb ->> 'tasks')::int = 2
-    and (:'reset'::jsonb ->> 'bonuses')::int = 2
+    and (:'reset'::jsonb ->> 'tasks')::int = 3
+    and (:'reset'::jsonb ->> 'bonuses')::int = 3
     and (:'reset'::jsonb ->> 'trivia')::int = 8
     and (:'reset'::jsonb ->> 'phase') = 'idle',
   'the reset reports the rebuilt counts, trivia cycle, and phase');
+
+update public.tasks set votable = false where title = 'Snowman';
 
 -- ---------------------------------------------------------------------------
 -- A PLAYED game: seats, an open offer, a submission, then the end.
@@ -210,7 +217,8 @@ select p1517_assert(
        from public.game_state where id = 1)
     and (select phase = 'idle' from public.draft_state order by cycle desc limit 1)
     and (select count(*) from public.teams) = 2
-    and (select count(*) from public.trivia_questions where active) = 8,
+    and (select count(*) from public.trivia_questions where active) = 8
+    and (select votable from public.tasks where title = 'Snowman'),
   'an acknowledged archive lets the stored reset rebuild a clean game');
 select p1517_assert(
   exists (select 1 from public.game_setup where id = 1),

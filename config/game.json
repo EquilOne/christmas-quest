@@ -68,7 +68,8 @@
       "description": "Photograph the best holiday decoration you can see right now. This one gets voted on later.",
       "category": "test",
       "difficulty": "easy",
-      "points": 10
+      "points": 10,
+      "votable": true
     },
     {
       "title": "Clap clap clap",

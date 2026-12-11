@@ -143,6 +143,7 @@
         scheduleRefresh
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'teams' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, scheduleRefresh)
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') scheduleRefresh()
       })

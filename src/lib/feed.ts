@@ -258,6 +258,7 @@ export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void
     .channel('feed')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, h.onResync)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'teams' }, h.onResync)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, h.onResync)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, (payload) => {
       const row = payload.new as unknown as SubmissionRow
       if (!row?.id) return

@@ -217,17 +217,25 @@
           tableOrder('bonus_votes')
         ),
       ])
-      if (!aliveEffect) return
       if (!bonusRes.error && !subRes.error && !votesRes.error) {
-        voteBonuses = bonusRes.data.filter(
-          (b) => !(b.config as { judged?: boolean } | null)?.judged
+        const open = await Promise.all(
+          bonusRes.data.map((b) => supabase.rpc('vote_is_open', { p_bonus: b.id }))
         )
+        if (!aliveEffect) return
+        voteBonuses = bonusRes.data.filter((_, i) => open[i].data === true)
         candidates = subRes.data
         myVotes = Object.fromEntries(votesRes.data.map((v) => [v.bonus_id, v.submission_id]))
       }
     })
     const channel = supabase
       .channel(`task-votes:${taskId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'tasks', filter: `id=eq.${taskId}` },
+        loadVotes
+      )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'teams' }, loadVotes)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, loadVotes)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bonuses' }, loadVotes)
       .on(
         'postgres_changes',

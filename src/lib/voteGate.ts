@@ -6,7 +6,7 @@ import { isOpenVoteBonus, type SubmissionLike, type VoteBonusLike } from './enga
 // (supabase/migrations/20270110000002_vote_task_gate.sql) from feed data so
 // the card needs no round trip:
 //
-//   * the bonus is a vote, still active, not host-judged;
+//   * the task is votable and the bonus is an active player vote;
 //   * at least two approved submissions exist on the bonus's task;
 //   * every team in public.teams has an approved submission on that task, or
 //     game_state.ended_at is set (the game is over; ballots on what was
@@ -18,6 +18,7 @@ import { isOpenVoteBonus, type SubmissionLike, type VoteBonusLike } from './enga
 // ---------------------------------------------------------------------------
 
 export interface VoteGateContext {
+  votableTaskIds: ReadonlySet<string>
   submissions: readonly SubmissionLike[]
   /** The current team set (public.teams) — added/deleted teams open or close the gate. */
   teams: readonly { id: string }[]
@@ -57,7 +58,7 @@ export function allTeamsEntered(
 export function voteStackOpen(bonus: VoteBonusLike | null, ctx: VoteGateContext): boolean {
   if (!bonus || !isOpenVoteBonus(bonus)) return false
   const taskId = voteBonusTaskId(bonus)
-  if (!taskId) return false
+  if (!taskId || !ctx.votableTaskIds.has(taskId)) return false
   const approved = approvedEntriesOnTask(ctx.submissions, taskId)
   if (approved.length < 2) return false
   return allTeamsEntered(approved, ctx.teams, ctx.endedAt)

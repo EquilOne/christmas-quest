@@ -69,6 +69,10 @@ implementation files; the Deno test lane type-checks and runs the test files.
   teams/categories/tasks/bonuses (bonus `config.taskTitle` → `task_id`
   resolved inside SQL). It then seeds `config/trivia.json`, if present, via
   `rpc/reset_trivia`. People are never seeded; joining creates them.
+- Set `"votable": true` on a task to allow a player vote round. An explicitly
+  configured player vote bonus supplies the award; otherwise the task gets a
+  10-point vote bonus. Omit `votable` or set it to `false` to leave voting off.
+  A full host reset restores this flag from the last seed, not from live edits.
 - If trivia seeding fails, the command exits nonzero; the game reset has
   already succeeded. Fix the error and run `scripts/seed-trivia.mjs` for
   a trivia-only reseed.

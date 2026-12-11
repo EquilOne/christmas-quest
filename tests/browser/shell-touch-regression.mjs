@@ -74,6 +74,7 @@ const tasks = Array.from({ length: 24 }, (_, i) => ({
   category: 'sightings',
   difficulty: 'easy',
   points: 10,
+  votable: false,
 }))
 const tables = {
   people: [
@@ -237,7 +238,11 @@ async function openFixture(
     permissions: ['geolocation'],
     geolocation: { latitude: 47.6062, longitude: -122.3321, accuracy: 12 },
   })
-  const fixtureTables = failTiles ? { ...tables, submissions: [checkIn] } : tables
+  const fixtureTables = {
+    ...tables,
+    tasks: tables.tasks.map((task) => ({ ...task })),
+    ...(failTiles ? { submissions: [checkIn] } : {}),
+  }
   context.setDefaultTimeout(10_000)
   await context.route('**/*', async (route) => {
     const req = route.request()
@@ -250,8 +255,23 @@ async function openFixture(
         'access-control-allow-methods': 'GET,POST,OPTIONS',
       }
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: h })
-      if (u.pathname === '/functions/v1/host-op' && req.postDataJSON()?.action === 'ping') {
-        return route.fulfill({ headers: h, json: { ok: true, action: 'ping' } })
+      if (u.pathname === '/functions/v1/host-op') {
+        const body = req.postDataJSON()
+        if (body?.action === 'ping') {
+          return route.fulfill({ headers: h, json: { ok: true, action: 'ping' } })
+        }
+        if (body?.action === 'update-task') {
+          const task = fixtureTables.tasks.find((t) => t.id === body.taskId)
+          if (!task || typeof body.patch?.votable !== 'boolean') {
+            return route.fulfill({
+              status: 400,
+              headers: h,
+              json: { error: 'Missing votable flag' },
+            })
+          }
+          task.votable = body.patch.votable
+          return route.fulfill({ headers: h, json: { ok: true, action: 'update-task' } })
+        }
       }
       const list = u.searchParams.has('or')
         ? []
@@ -501,6 +521,21 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
         check(`${label}: no Teams strip in ${name}`, (await teamsHeading.count()) === 0)
       }
       check(`${label}: no standings in ${name}`, (await champion.count()) === 0)
+      if (name === 'Tasks & categories') {
+        const row = page.locator('.task-edit').filter({
+          has: page.getByRole('button', { name: /^Task 01\b/ }),
+        })
+        const edit = row.getByRole('button', { name: /^Task 01\b/ })
+        await edit.click()
+        const votable = row.getByRole('checkbox', { name: 'Votable' })
+        check(`${label}: task starts with Votable off`, !(await votable.isChecked()))
+        await votable.check()
+        await row.getByRole('button', { name: 'Save task' }).click()
+        await row.getByRole('button', { name: /^Task 01\b.*Votable/ }).waitFor()
+        await votable.uncheck()
+        await row.getByRole('button', { name: 'Save task' }).click()
+        await row.getByRole('button', { name: /^Task 01 easy · 10 pts$/ }).waitFor()
+      }
       await page.getByRole('button', { name: '‹ Host menu', exact: true }).click()
     }
     return `${label} 7 views + open menu; admin title, card junction and Teams scope`

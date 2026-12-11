@@ -260,9 +260,9 @@ insert into public.people (id, name, name_key, team_id) values
   ('cccccccc-3333-3333-3333-333333333333', 'Carol Solo',  'carol solo',  null),
   ('bbbbbbbb-5555-5555-5555-555555555555', 'Chris',       'chris b1',    '22222222-2222-2222-2222-222222222222'),
   ('bbbbbbbb-6666-6666-6666-666666666666', 'Chris',       'chris b2',    '22222222-2222-2222-2222-222222222222');
-insert into public.tasks (id, title, category, difficulty, points) values
-  ('33333333-1111-1111-1111-111111111111', 'Vote task', 'fetch', 'easy', 10),
-  ('33333333-2222-2222-2222-222222222222', 'Other task', 'fetch', 'easy', 10);
+insert into public.tasks (id, title, category, difficulty, points, votable) values
+  ('33333333-1111-1111-1111-111111111111', 'Vote task', 'fetch', 'easy', 10, true),
+  ('33333333-2222-2222-2222-222222222222', 'Other task', 'fetch', 'easy', 10, false);
 -- Team fixtures are created with the clock STOPPED (the P-1519 teams guard
 -- refuses team mutations during a live game); the clock starts again before
 -- the submissions, which require an admission window.

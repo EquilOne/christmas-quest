@@ -206,7 +206,14 @@
   let proxyVoterId = $state('')
   let proxySubmissionId = $state('')
 
-  const openVoteBonuses = $derived(voteBonuses.filter((b) => b.active && !isJudged(b)))
+  function votingEnabled(b: BonusRow): boolean {
+    const taskId = voteTaskId(b)
+    return taskId != null && taskById.get(taskId)?.votable === true
+  }
+
+  const openVoteBonuses = $derived(
+    voteBonuses.filter((b) => b.active && !isJudged(b) && votingEnabled(b))
+  )
   const proxyCandidates = $derived.by(() => {
     const b = bonuses.find((x) => x.id === proxyBonusId)
     const taskId = b ? voteTaskId(b) : undefined
@@ -300,10 +307,10 @@
             <span class="muted tiny">
               {voteBonusTaskTitle(b)}
               {#if isJudged(b)}· judged{:else}· voted{/if}
-              · {b.active ? 'OPEN' : 'closed'}
+              · {!isJudged(b) && !votingEnabled(b) ? 'Votable off' : b.active ? 'OPEN' : 'closed'}
             </span>
           </div>
-          {#if !isJudged(b)}
+          {#if !isJudged(b) && votingEnabled(b)}
             <button
               class="btn btn-sm btn-secondary"
               type="button"

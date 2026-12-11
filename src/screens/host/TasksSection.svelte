@@ -74,6 +74,7 @@
     difficulty: 'easy' | 'medium' | 'hard'
     points: number
     customPoints: boolean
+    votable: boolean
     dirty: boolean
   }
 
@@ -89,6 +90,7 @@
         difficulty: t.difficulty,
         points: t.points,
         customPoints: t.points !== DIFFICULTY_POINTS[t.difficulty as TaskEdit['difficulty']],
+        votable: t.votable,
         dirty: false,
       }
     )
@@ -141,9 +143,10 @@
         category: edit.category,
         difficulty: edit.difficulty,
         points,
+        votable: edit.votable,
       })
-      taskEdits = { ...taskEdits, [taskId]: { ...edit, dirty: false } }
-      onChanged()
+      await onChanged()
+      delete taskEdits[taskId]
       done(`Task “${title}” updated.`)
     })
 
@@ -158,6 +161,7 @@
   let taskLng = $state('')
   let taskIsReturn = $state(false)
   let taskFirstTeam = $state(false)
+  let taskVotable = $state(false)
   // L8: the roles are mutually exclusive — setting one clears the other.
   function setNewTaskIsReturn(on: boolean): void {
     taskIsReturn = on
@@ -223,6 +227,7 @@
       lng,
       is_return: taskIsReturn,
       first_team: taskFirstTeam,
+      votable: taskVotable,
     })
     taskTitle = ''
     taskDesc = ''
@@ -230,6 +235,7 @@
     taskLng = ''
     taskIsReturn = false
     taskFirstTeam = false
+    taskVotable = false
     taskDifficulty = 'easy'
     taskPoints = DIFFICULTY_POINTS.easy
     taskCustomPoints = false
@@ -468,6 +474,10 @@
         />
         <span class="muted tiny">First team bonus (+20% of points)</span>
       </label>
+      <label class="custom-points">
+        <input type="checkbox" bind:checked={taskVotable} />
+        <span class="muted tiny">Votable</span>
+      </label>
     </div>
 
     <h3 class="sub">Edit tasks</h3>
@@ -482,7 +492,10 @@
             aria-expanded={openTaskEditorId === t.id}
           >
             <span>{t.title}</span>
-            <span class="muted tiny">{t.difficulty} · {t.points} pts {edit.dirty ? '·' : ''}</span>
+            <span class="muted tiny">
+              {t.difficulty} · {t.points} pts{t.votable ? ' · Votable' : ''}
+              {edit.dirty ? '·' : ''}
+            </span>
           </button>
           {#if openTaskEditorId === t.id}
             <input
@@ -539,6 +552,15 @@
                 <span class="muted tiny">custom points</span>
               </label>
             </div>
+            <label class="custom-points">
+              <input
+                type="checkbox"
+                checked={edit.votable}
+                onchange={(e) =>
+                  setTaskEdit(t.id, { votable: (e.target as HTMLInputElement).checked })}
+              />
+              <span class="muted tiny">Votable</span>
+            </label>
             <button
               class="btn btn-sm btn-primary"
               type="button"

@@ -209,9 +209,9 @@ created }` — `teamId` is the person's current team (null for a fresh
   submission's team. Upsert on `(bonus_id, person_id)` — changing your vote
   replaces it, recorded at server `now()`; `voter_name` is a display
   snapshot of `people.name`, never read back for identity. Ballots also wait
-  for the vote gate (`P17VG`): every team needs one approved submission on the
-  bonus's task (an ended game lifts that), and the task needs at least two
-  approved entries. The failure body carries `code` so the client can tell the
+  for the vote gate (`P17VG`): the task must be `votable`, every team needs one
+  approved submission on it (an ended game lifts that), and the task needs at
+  least two approved entries. The failure body carries `code` so the client can tell the
   gate apart from a bad ballot; `rpc/vote_is_open(p_bonus)` is the same
   predicate for read-only use, and `close_vote` with fewer than two approved
   entries answers `{"awarded": false, "reason": "no contest"}` without awarding,
@@ -306,7 +306,7 @@ created }` — `teamId` is the person's current team (null for a fresh
 - `update-task { taskId, patch }` (C15/C9): patch keys are validated
   (`title`, `category` must exist, `difficulty`, `points` int 1–1000 — sent
   explicitly only when the host overrides the difficulty-snapped value — and
-  optional `lat`/`lng`). A task with submissions is frozen: the clean 409
+  optional `lat`/`lng` and boolean `votable`). A task with submissions is frozen: the clean 409
   comes from this function; the DB trigger is the backstop.
 - `rename-person { personId, name }` (P-1517, owner amendment #1): allowed
   only BEFORE the game starts — `rename_person` updates `name` and

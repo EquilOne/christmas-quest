@@ -27,7 +27,16 @@ const definition = {
   ],
   categories: ['sightings', 'challenges'],
   difficultyPoints: { easy: 10, medium: 25, hard: 50 },
-  tasks: [{ title: 'T1', description: '', category: 'sightings', difficulty: 'easy', points: 10 }],
+  tasks: [
+    {
+      title: 'T1',
+      description: '',
+      category: 'sightings',
+      difficulty: 'easy',
+      points: 10,
+      votable: true,
+    },
+  ],
   bonuses: [
     { name: 'Vote', description: '', points: 10, ruleType: 'vote', config: { taskTitle: 'T1' } },
   ],

@@ -541,6 +541,7 @@ export type Database = {
           lng: number | null;
           points: number;
           title: string;
+          votable: boolean;
         };
         ComputedFields: never;
         Insert: {
@@ -555,6 +556,7 @@ export type Database = {
           lng?: number | null;
           points: number;
           title: string;
+          votable?: boolean;
         };
         Update: {
           category?: string;
@@ -568,6 +570,7 @@ export type Database = {
           lng?: number | null;
           points?: number;
           title?: string;
+          votable?: boolean;
         };
         Relationships: [
           {

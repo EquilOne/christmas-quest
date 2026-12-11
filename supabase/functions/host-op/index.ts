@@ -84,6 +84,7 @@ interface TaskDef {
   /** P-1527 task roles. `null` = omitted (keep the existing row's value). */
   is_return: boolean | null
   first_team: boolean | null
+  votable: boolean | null
 }
 
 // Shared shape for create-task and the replace-tasks bulk action — same task
@@ -114,6 +115,9 @@ function validateTaskDef(raw: unknown): { def?: TaskDef; error?: string } {
   if (t.first_team != null && typeof t.first_team !== 'boolean') {
     return { error: 'first_team must be a boolean' }
   }
+  if (t.votable != null && typeof t.votable !== 'boolean') {
+    return { error: 'votable must be a boolean' }
+  }
   if (t.is_return === true && t.first_team === true) {
     return { error: 'a task cannot be both the return task and a first-mover task' }
   }
@@ -128,6 +132,7 @@ function validateTaskDef(raw: unknown): { def?: TaskDef; error?: string } {
       lng: (t.lng as number) ?? null,
       is_return: typeof t.is_return === 'boolean' ? t.is_return : null,
       first_team: typeof t.first_team === 'boolean' ? t.first_team : null,
+      votable: typeof t.votable === 'boolean' ? t.votable : null,
     },
   }
 }
@@ -1233,6 +1238,7 @@ Deno.serve(async (req) => {
             ...check.def,
             is_return: check.def.is_return ?? false,
             first_team: check.def.first_team ?? false,
+            votable: check.def.votable ?? false,
           })
           .select('id')
           .single()
@@ -1280,6 +1286,10 @@ Deno.serve(async (req) => {
           if (p.lng != null && !isNum(p.lng, -180, 180))
             return fail('lng must be between -180 and 180')
           merged.lng = p.lng ?? null
+        }
+        if ('votable' in p) {
+          if (typeof p.votable !== 'boolean') return fail('votable must be a boolean')
+          merged.votable = p.votable
         }
         if (Object.keys(merged).length === 0) return fail('patch has no updatable fields')
         if (merged.category) {
@@ -1349,7 +1359,7 @@ Deno.serve(async (req) => {
         const { data: existing } = await admin
           .from('tasks')
           .select(
-            'id, title, description, category, difficulty, points, lat, lng, is_return, first_team, submissions (id)'
+            'id, title, description, category, difficulty, points, lat, lng, is_return, first_team, votable, submissions (id)'
           )
         // Friendly pre-check for the exclusive roles, including the effective
         // values when a payload sets only one flag (the SQL CHECK is the
@@ -1382,24 +1392,15 @@ Deno.serve(async (req) => {
             def.lat !== (t.lat === null ? null : Number(t.lat)) ||
             def.lng !== (t.lng === null ? null : Number(t.lng)) ||
             (def.is_return ?? t.is_return === true) !== (t.is_return === true) ||
-            (def.first_team ?? t.first_team === true) !== (t.first_team === true)
+            (def.first_team ?? t.first_team === true) !== (t.first_team === true) ||
+            (def.votable ?? t.votable) !== t.votable
           ) {
             return fail(`Task “${t.title}” has submissions and cannot be modified`, 409)
           }
         }
 
         const { data, error } = await admin.rpc('replace_tasks', {
-          p_tasks: defs.map((d) => ({
-            title: d.title,
-            description: d.description,
-            category: d.category,
-            difficulty: d.difficulty,
-            points: d.points,
-            lat: d.lat,
-            lng: d.lng,
-            is_return: d.is_return,
-            first_team: d.first_team,
-          })),
+          p_tasks: defs,
         })
         if (error) return fail(error.message, 400)
         const counts = data as { inserted: number; updated: number; removed: number }

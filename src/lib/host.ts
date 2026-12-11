@@ -485,6 +485,7 @@ export interface TaskInput {
   /** P-1527 task roles (snake_case = the server payload shape). */
   is_return?: boolean
   first_team?: boolean
+  votable?: boolean
 }
 
 export async function createTask(supabase: Supabase, input: TaskInput): Promise<string> {

@@ -582,6 +582,7 @@
   // (src/lib/voteGate.ts). Mapped field-by-field so an approval, a team edit or
   // the host ending the game re-evaluates visibility live, not only a new row.
   const voteGate = $derived.by<VoteGateContext>(() => ({
+    votableTaskIds: new Set((snap?.tasks ?? []).filter((t) => t.votable).map((t) => t.id)),
     submissions: (snap?.submissions ?? []).map((s) => ({
       id: s.id,
       task_id: s.task_id,
