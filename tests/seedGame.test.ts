@@ -58,7 +58,7 @@ test('seed posts the whole definition and supplies team mascots (taskTitle is re
   })
   assert.equal(result.ok, true)
   assert.deepEqual(result.counts, { teams: 2, categories: 2, tasks: 1, bonuses: 1 })
-  assert.equal(calls.length, 1)
+  assert.equal(calls.length, 2)
   assert.equal(calls[0].path, '/rest/v1/rpc/reset_game')
   assert.equal(calls[0].payload.p_force, false)
   const { teams, ...setup } = calls[0].payload.p_setup
@@ -69,6 +69,10 @@ test('seed posts the whole definition and supplies team mascots (taskTitle is re
     teams.map(({ mascot_key, ...team }) => team),
     originalTeams
   )
+  // The exact payload (resolved mascots included) is the stored snapshot a
+  // host-panel reset rebuilds from, so names/mascots/colors return as seeded.
+  assert.equal(calls[1].path, '/rest/v1/rpc/store_setup')
+  assert.deepEqual(calls[1].payload, { p_game: calls[0].payload.p_setup })
 })
 
 test('each seed draws fresh mascot defaults with replacement and preserves a configured mascot', async (t) => {
@@ -87,7 +91,9 @@ test('each seed draws fresh mascot defaults with replacement and preserves a con
   const first = TEAM_MASCOTS[0]
   const last = TEAM_MASCOTS.at(-1)
   assert.deepEqual(
-    calls.map(({ payload }) => payload.p_setup.teams.map((team) => team.mascot_key)),
+    calls
+      .filter(({ path }) => path === '/rest/v1/rpc/reset_game')
+      .map(({ payload }) => payload.p_setup.teams.map((team) => team.mascot_key)),
     [
       [first, first, 'Snowman'],
       [last, last, 'Snowman'],
@@ -137,7 +143,9 @@ test('game seed CLI posts checked-in trivia after reset_game and reports the que
     stderr,
   } = await runSeedCli(t, [
     [200, gameCounts],
+    [200, { stored: true }],
     [200, { questions: 8 }],
+    [200, { stored: true }],
   ])
   assert.equal(code, 0, stderr)
   assert.equal(requests[0].path, '/rest/v1/rpc/reset_game')
@@ -151,8 +159,14 @@ test('game seed CLI posts checked-in trivia after reset_game and reports the que
     seededTeams.map(({ mascot_key, ...team }) => team),
     gameJson.teams
   )
-  assert.equal(requests[1].path, '/rest/v1/rpc/reset_trivia')
-  assert.deepEqual(requests[1].payload, { p_questions: triviaJson })
+  // The snapshot is saved after each reset: the game payload first (so a full
+  // reset can rebuild teams), then the trivia replacing only the questions.
+  assert.equal(requests[1].path, '/rest/v1/rpc/store_setup')
+  assert.deepEqual(requests[1].payload, { p_game: requests[0].payload.p_setup })
+  assert.equal(requests[2].path, '/rest/v1/rpc/reset_trivia')
+  assert.deepEqual(requests[2].payload, { p_questions: triviaJson })
+  assert.equal(requests[3].path, '/rest/v1/rpc/store_setup')
+  assert.deepEqual(requests[3].payload, { p_game: null, p_trivia: triviaJson })
   assert.match(stdout, /trivia: 8 questions/)
 })
 
@@ -172,6 +186,7 @@ test('game seed CLI stops without reseeding trivia if reset_game fails', async (
 test('game seed CLI reports partial failure and tells the host how to retry trivia alone', async (t) => {
   const { code, stdout, stderr } = await runSeedCli(t, [
     [200, gameCounts],
+    [200, { stored: true }],
     [
       400,
       {
@@ -189,6 +204,16 @@ test('game seed CLI reports partial failure and tells the host how to retry triv
   assert.match(stderr, /node scripts\/seed-trivia\.mjs/)
 })
 
+test('game seed CLI fails loudly when the setup snapshot cannot be saved', async (t) => {
+  const { code, stdout, stderr } = await runSeedCli(t, [
+    [200, gameCounts],
+    [400, { message: 'store_setup unavailable' }],
+  ])
+  assert.equal(code, 1)
+  assert.equal(stdout, '')
+  assert.match(stderr, /saving the setup snapshot failed: store_setup unavailable/)
+})
+
 test('GAME_RESET_FORCE / force flag passes p_force to the export guard', async () => {
   calls.length = 0
   await seedGame(definition, {
@@ -198,6 +223,7 @@ test('GAME_RESET_FORCE / force flag passes p_force to the export guard', async (
     transport: transportOf(200, {}),
   })
   assert.equal(calls[0].payload.p_force, true)
+  assert.equal(calls[1].path, '/rest/v1/rpc/store_setup')
 })
 
 test('Postgres message/detail/hint propagate to the returned error', async () => {

@@ -642,6 +642,22 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: 'clock-stop', ended_at: now })
       }
 
+      case 'reset-game': {
+        // Full reset from the stored seed snapshot (reset_game + reset_trivia
+        // in one SQL transaction). The P-1526 export guard lives in reset_game,
+        // so an ended, unexported game still maps to the same 409 as a restart.
+        const force = (body as { force?: unknown }).force === true
+        const { data, error } = await admin.rpc('reset_stored_game', { p_force: force })
+        if (error) {
+          if (error.code === 'P17IX') {
+            return json({ ok: false, error: error.message, code: 'results_not_exported' }, 409)
+          }
+          if (error.code === 'P0002') return fail(error.message, 404)
+          return fail(error.message, 400)
+        }
+        return json({ ok: true, action: 'reset-game', forced: force, ...(data as object) })
+      }
+
       case 'clock-reset': {
         // New game: clear the clock back to the pre-game row (game_start and
         // ended_at null). The lock-time-limits trigger permits limit edits

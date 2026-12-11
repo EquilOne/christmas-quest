@@ -5,7 +5,7 @@
     startGameClockWithMarker,
     stopGameClock,
     setScoringSettings,
-    resetGame,
+    resetStoredGame,
     exportResults,
     acknowledgeResultsExport,
     HostOpError,
@@ -39,6 +39,7 @@
     done,
     backLabel,
     onback,
+    onreset,
   }: {
     supabase: Supabase
     gameStart: number | null
@@ -52,6 +53,7 @@
     done: HostOps['done']
     backLabel: string
     onback: () => void
+    onreset?: ((message: string) => void) | null
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
@@ -179,20 +181,21 @@
   const limitsLocked = $derived(gameStart != null)
 
   // -------------------------------------------------------------------------
-  // New game / reset (issue #6): clear the clock back to "not started" so a
-  // fresh game can be timed and the time limits unlock again. Optionally wipe
-  // per-game scoring data for a clean board. Confirmed through a modal
-  // <dialog> — destructive actions get an explicit, cancelable step.
+  // Full game reset (owner decision): the stored seed setup is the source of
+  // truth. One confirmed action returns the game to its start — clock and
+  // start marker cleared, teams/categories/tasks/bonuses rebuilt from the
+  // saved config (names, mascots, and colors back to their seeded values),
+  // seats/offers/picks and every score gone, trivia reopened. The guard keeps
+  // an unexported archive from being discarded silently. Confirmed through a
+  // modal <dialog> — destructive actions get an explicit, cancelable step.
   // -------------------------------------------------------------------------
   let resetDialog = $state<HTMLDialogElement | null>(null)
-  let resetWipe = $state(false)
   let resetGuarded = $state(false)
   let resetGuardMessage = $state<string | null>(null)
   let dialogExportError = $state<string | null>(null)
   let dialogExportNotice = $state<string | null>(null)
 
   function openReset() {
-    resetWipe = false
     resetGuarded = false
     resetGuardMessage = null
     dialogExportError = null
@@ -203,7 +206,6 @@
   function onResetClose() {
     // Esc / back gesture / cancel — no reset ran; clear the guard state so
     // the next open starts clean.
-    resetWipe = false
     resetGuarded = false
     resetGuardMessage = null
     dialogExportError = null
@@ -238,10 +240,9 @@
   }
 
   function runReset(force: boolean) {
-    const wipe = resetWipe
     void wrap(async () => {
       try {
-        await resetGame(supabase, wipe, force)
+        await resetStoredGame(supabase, force)
       } catch (e) {
         // P-1526 guard: results_not_exported keeps the dialog open for export or force.
         if (e instanceof HostOpError && e.status === 409 && e.code === 'results_not_exported') {
@@ -253,12 +254,15 @@
       }
       coarseStartLocation = false
       resetDialog?.close()
-      await onChanged()
-      done(
-        wipe
-          ? 'New game ready — clock cleared and scores wiped.'
-          : 'New game ready — clock cleared. Old scores are still on the board.'
-      )
+      // The people rows no longer exist: sign this device out and land on the
+      // join screen (the host code survives, #16). Without the callback the
+      // panel just refreshes in place.
+      const message = 'Game reset — everyone rejoins at the start.'
+      if (onreset) onreset(message)
+      else {
+        await onChanged()
+        done(message)
+      }
     })()
   }
 
@@ -393,17 +397,18 @@
 <dialog bind:this={resetDialog} aria-labelledby="reset-title" onclose={onResetClose}>
   <h3 id="reset-title">Reset for a new game?</h3>
   <p>
-    The game clock clears to “not started”, and time limits become editable again. A fresh
+    The game returns to its saved start: the clock clears to “not started”, and a fresh
     <strong>Start game</strong> begins the new game.
   </p>
-  <p class="muted tiny">Export the results before resetting an ended game.</p>
-  <label class="dialog-wipe">
-    <input type="checkbox" bind:checked={resetWipe} />
-    <span>
-      Also wipe all scores — deletes every submission, vote, and bonus award so the new game starts
-      at zero. <strong>This cannot be undone.</strong> Without it, old points stay on the board.
-    </span>
-  </label>
+  <p>
+    Teams, categories, tasks, and bonuses are rebuilt from the saved config — team names, mascots,
+    and colors go back to their seeded values. Trivia reopens, and every score, seat, captain offer,
+    and pick is cleared.
+  </p>
+  <p class="muted tiny">
+    Everyone rejoins by name at the start. Export the results before resetting an ended game — this
+    cannot be undone.
+  </p>
   {#if resetGuarded}
     <p class="error-box">
       {resetGuardMessage ?? 'Results were not exported after the game ended.'}

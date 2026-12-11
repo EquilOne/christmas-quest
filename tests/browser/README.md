@@ -74,7 +74,8 @@ team-selfie instructions, and the host clock start with a mocked geolocation
 failure (blocked, actionable message, no host-op call) and success (the
 marker coordinates ride `scoring-start`), and the single reset control: the
 ended state keeps only the wipe warning (no restart button, no next-game limit
-fields), and the reset dialog offers Export results before any reset attempt.
+fields), and the reset dialog offers Export results before any reset attempt
+(with no wipe checkbox — a reset always rebuilds from the stored setup).
 320/360 px at 32px text, light and dark; no horizontal overflow on any screen
 it opens.
 

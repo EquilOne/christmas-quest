@@ -7,6 +7,10 @@
 // risk in the repo, accepted for a family party — but they NEVER leave SQL at
 // runtime: the key table is RLS deny-all with no anon grant.
 //
+// The payload is then saved to public.game_setup via store_setup (with a null
+// game, so the stored game config is preserved), so a full reset from the host
+// panel reopens this exact question cycle.
+//
 // Usage:
 //   SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... node scripts/seed-trivia.mjs
 //
@@ -62,6 +66,29 @@ export async function seedTrivia(definition, { baseUrl, apiKey, transport } = {}
         message: body?.message ?? `HTTP ${res.status}`,
         details: body?.details,
         hint: body?.hint,
+      },
+    }
+  }
+  // Snapshot the payload for reset_stored_game. p_game stays null so the
+  // stored game config is preserved (only the questions are replaced).
+  const stored = await post('/rest/v1/rpc/store_setup', undefined, {
+    p_game: null,
+    p_trivia: definition,
+  })
+  if (!stored.ok) {
+    const storeText = await stored.text()
+    let storeBody = null
+    try {
+      storeBody = storeText ? JSON.parse(storeText) : null
+    } catch {
+      storeBody = null
+    }
+    return {
+      ok: false,
+      error: {
+        message: `Trivia seeding succeeded, but saving the setup snapshot failed: ${storeBody?.message ?? `HTTP ${stored.status}`}`,
+        details: storeBody?.details,
+        hint: storeBody?.hint,
       },
     }
   }

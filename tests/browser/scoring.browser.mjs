@@ -505,7 +505,21 @@ async function scenarioResetControl(env) {
     )
     check(
       `${tag}: the dialog names the export first`,
-      await dialog.getByText('Export the results before resetting an ended game.').isVisible()
+      await dialog.getByText('Export the results before resetting an ended game').isVisible()
+    )
+    check(
+      `${tag}: the dialog explains the full reset from the saved config`,
+      await dialog
+        .getByText('rebuilt from the saved config — team names, mascots, and colors go back')
+        .isVisible()
+    )
+    check(
+      `${tag}: there is no wipe checkbox any more`,
+      (await dialog.locator('input[type="checkbox"]').count()) === 0
+    )
+    check(
+      `${tag}: the two-option wipe wording is gone`,
+      (await dialog.getByText(/Also wipe all scores/).count()) === 0
     )
     check(
       `${tag}: the plain reset is the primary`,
@@ -519,7 +533,7 @@ async function scenarioResetControl(env) {
     await dialog.waitFor({ state: 'hidden' })
     check(
       `${tag}: cancelling runs no reset`,
-      capturedOps.every((o) => o.action !== 'clock-reset')
+      capturedOps.every((o) => o.action !== 'reset-game')
     )
     check(`${tag}: clock screen does not overflow horizontally`, await noHorizontalOverflow(page))
   } finally {

@@ -377,6 +377,10 @@ psqlq -f tests/scoring.sql
 # WHERE-clause guard the hosted delete rule needs). Reseeds its own game.
 psqlq -f tests/reset.sql
 
+# Stored-setup full reset: the host panel's single control rebuilds from the
+# seeded snapshot (teams/mascots/colors/trivia) behind the same P17IX guard.
+psqlq -f tests/stored-setup.sql
+
 # P-1514 toggle race: 5 parallel toggles on the SAME (submission, person) must
 # serialize on the submission row (FOR UPDATE). Without the lock, concurrent
 # insert attempts race the unique constraint and at least one transaction
@@ -433,4 +437,4 @@ psqlq -f tests/engagement.sql
 # alongside.
 psqlq -f tests/vote-gate.sql
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + scoring mechanic + reset wipe + feed engagement + vote task gate)"
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + scoring mechanic + reset wipe + stored-setup reset + feed engagement + vote task gate)"

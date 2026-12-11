@@ -273,6 +273,13 @@
     leftNotice = message
   }
 
+  // Full game reset from the host panel: every people row is gone, so this
+  // device signs out and lands on the join screen with the notice. The host
+  // code survives (#16) — the panel can be reopened and unlocked as before.
+  function handleGameReset(message: string) {
+    signOutWithNotice(message)
+  }
+
   async function reconcilePerson(pid: string) {
     if (machine.pendingSnapshot || machine.personId !== pid) return
     const epoch = machine.epoch
@@ -1071,7 +1078,7 @@
     {#await import('./screens/Scoreboard.svelte')}
       <p class="muted" role="status">Loading host setup…</p>
     {:then { default: ScoreboardScreen }}
-      <ScoreboardScreen supabase={supabase!} setup />
+      <ScoreboardScreen supabase={supabase!} setup onreset={handleGameReset} />
     {:catch}
       {@render screenLoadFailed('host setup')}
     {/await}
