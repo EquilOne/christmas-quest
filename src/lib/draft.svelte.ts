@@ -112,11 +112,12 @@ export function draftScreen(
   store: DraftStore | undefined,
   personId: string | null,
   teamId: string | null
-): 'live' | 'complete' | 'syncing' | null {
+): 'captains' | 'ready' | 'live' | 'complete' | 'syncing' | null {
   const view = store?.view
-  if (!store || !personId || store.owner !== personId || !view?.state.started_at) return null
-  if (view.state.phase === 'draft') return 'live'
-  if (view.state.phase !== 'complete') return null
+  if (!store || !personId || store.owner !== personId || !view) return null
+  if (view.state.phase === 'offers') return 'captains'
+  if (view.state.phase === 'draft') return view.state.started_at ? 'live' : 'ready'
+  if (view.state.phase !== 'complete' || !view.state.started_at) return null
   if (store.completionPending) return 'complete'
   return seatReady(view, personId, teamId) ? null : 'syncing'
 }
@@ -214,7 +215,8 @@ export function watchDraft(supabase: Supabase, owner: string, inSession: () => b
           (state.turn_seq === latest.turn_seq && state.version < latest.version))
       )
         return
-      if (state.phase !== 'draft' && state.phase !== 'complete') return accept(state, null)
+      if (state.phase !== 'offers' && state.phase !== 'draft' && state.phase !== 'complete')
+        return accept(state, null)
       if (state.phase === 'complete' && view?.state.turn_seq === state.turn_seq)
         return accept(state, view)
       const board = await readBoard(state, signal)

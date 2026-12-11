@@ -1,36 +1,51 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte'
+  import { onDestroy, tick, type Snippet } from 'svelte'
   import {
     draftFailure,
     draftMove,
+    type draftScreen,
     type DraftLogEntry,
     type DraftPerson,
     type DraftStore,
     type DraftTeam,
   } from '../lib/draft.svelte'
   import type { Supabase } from '../lib/supabase'
+  import type { OnboardingAttempt, OnboardingOffer } from '../lib/trivia'
+  import CaptainOffer from './CaptainOffer.svelte'
 
   let {
     supabase,
     store,
+    mode,
+    attempt,
+    offer,
+    oncaptainresponse,
     personId,
     seatReady,
     oncontinue,
     onleave,
     onhostsetup,
+    report,
   }: {
     supabase: Supabase
     store: DraftStore
+    mode: NonNullable<ReturnType<typeof draftScreen>>
+    attempt: OnboardingAttempt | null
+    offer: OnboardingOffer | null
+    oncaptainresponse: () => void
     personId: string
     seatReady: boolean
     oncontinue: () => void
     onleave: () => void
     onhostsetup: () => void
+    report: Snippet
   } = $props()
 
   let blockedTurn = $state<number>()
 
-  const board = $derived(store.view)
+  const board = $derived(
+    mode === 'captains' && store.view?.state.phase !== 'offers' ? null : store.view
+  )
   const turn = $derived(board?.state)
   const complete = $derived(turn?.phase === 'complete')
   const picking = $derived(board?.teams.find(({ id }) => id === turn?.current_team_id))
@@ -142,7 +157,7 @@
   })
 
   $effect(() => {
-    void complete
+    void mode
     heading?.focus()
   })
 
@@ -247,18 +262,37 @@
 {/snippet}
 
 <main class="draft">
-  <h1 bind:this={heading} tabindex="-1">{complete ? 'Draft complete' : 'Live draft'}</h1>
-  {#if myTeam}
+  <h1 bind:this={heading} tabindex="-1">
+    {complete ? 'Draft complete' : mode === 'live' ? 'Live draft' : 'Draft'}
+  </h1>
+  {#if attempt?.score != null && attempt.total != null}
+    <p>Trivia score: {attempt.score}/{attempt.total}</p>
+  {/if}
+  {#if mode === 'captains'}
+    <h2>Stage 1: Choose captains</h2>
+    <CaptainOffer
+      {supabase}
+      {personId}
+      {offer}
+      rank={attempt?.rank}
+      onresponse={oncaptainresponse}
+    />
+  {:else if !complete}
+    <h2>Stage 2: Pick teammates</h2>
+  {/if}
+  {#if myTeam && mode !== 'captains'}
     {@render roster(myTeam, true)}
   {/if}
-  {#if complete}
+  {#if mode === 'ready'}
+    <p class="muted" role="status">Captains are set. Waiting for the host to start picks.</p>
+  {:else if complete}
     {#if completeCopy}
       <p class="muted">{completeCopy}</p>
     {/if}
     {#if seatReady && amCaptain}
       <button class="btn btn-primary" type="button" onclick={oncontinue}>Continue to game</button>
     {/if}
-  {:else if board}
+  {:else if mode === 'live' && board}
     <div class="turn">
       {#if picking}
         <strong>{teamName(picking)} is picking{captain ? ` — ${captain.name}` : ''}</strong>
@@ -267,7 +301,7 @@
         <strong>Draft paused.</strong>
       {/if}
     </div>
-  {:else}
+  {:else if mode !== 'captains'}
     <p class="muted">Loading draft…</p>
   {/if}
 
@@ -326,7 +360,7 @@
     </section>
   {/if}
 
-  {#if board && (!complete || !amCaptain)}
+  {#if mode !== 'captains' && board && (!complete || !amCaptain)}
     {@const others = board.teams.filter(({ id }) => id !== myTeam?.id)}
     {#if others.length}
       <section class="teams" aria-labelledby="draft-teams-heading">
@@ -341,6 +375,7 @@
   <div class="actions">
     <button class="text-link-button" type="button" onclick={onhostsetup}>Host setup</button>
     <button class="btn btn-secondary btn-sm" type="button" onclick={onleave}>Leave game</button>
+    {#if mode === 'captains'}{@render report()}{/if}
   </div>
 </main>
 

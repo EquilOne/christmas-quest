@@ -155,8 +155,8 @@ insert into public.draft_pool (cycle, person_id, small_team) values
   (1, (select id from public.people where name_key = 'eli'), true);
 insert into public.draft_log (cycle, seq, team_id, person_id, action, actor) values
   (1, 1, (select id from public.teams where join_code = 'BLU1'), (select id from public.people where name_key = 'dee'), 'pick', 'host');
-insert into public.captain_offers (cycle, person_id, rank, status, expires_at, team_id) values
-  (1, (select id from public.people where name_key = 'ada'), 1, 'accepted', now() + interval '30 seconds',
+insert into public.captain_offers (cycle, person_id, rank, status, team_id) values
+  (1, (select id from public.people where name_key = 'ada'), 1, 'accepted',
    (select id from public.teams where join_code = 'RED1'));
 
 update public.game_state set ended_at = game_start + interval '100 minutes' where id = 1;

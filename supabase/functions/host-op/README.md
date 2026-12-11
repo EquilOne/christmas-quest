@@ -72,21 +72,17 @@ person's `people.small_team` flag — shapes the draft's 4-max/5-max sizing),
 `create-category`, `update-category`, `delete-category`, `create-task`,
 `update-task`, `delete-task`, `replace-tasks`, the P-1527 scoring actions
 `scoring-start`, `set-scoring-settings`, `set-task-flags`, the P-1519 trivia actions
-`start-trivia`, `close-trivia`, `restart-captains`, `issue-captain-offers`
-(optional `teamCount`, advisory — the captainless teams in the DB are the
-truth), `expire-captain-offers`, `skip-current-offer` (`personId`, expires
-that pending offer immediately and advances the queue), the draft actions
+`start-trivia`, `close-trivia`, `get-trivia-scores`, `restart-captains`,
+`skip-current-offer` (`personId`, passes that pending offer and advances the queue), the draft actions
 `start-draft`, `draft-skip`, `draft-auto-pick`, and the bug-report triage
 actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and
 `retry-bug-report-github`.
 
-### Trivia + captain offers (P-1519)
+### Trivia and draft stage 1: Choose captains
 
-The onboarding chain is fully server-side and needs **no scheduler**:
-`advance_offers()` (private SQL) expires overdue 30-second pending offers and
-issues the next ranked candidates, and it runs at the top of every onboarding
-call — `get_onboarding_state` (the one anon RPC), `respond_captain_offer`,
-`close_trivia`, and both host kick actions. Any poll advances the chain.
+Captain offers have no deadline. `advance_offers()` fills openings with the
+next ranked candidates after the round closes or a player passes or is skipped.
+The onboarding read can also top up offers if an offered player is deleted.
 Global lock order (all writers): game_state → draft_state → trivia_attempts →
 captain_offers → teams → people — resets and polls block, never deadlock.
 
@@ -106,15 +102,15 @@ captain_offers → teams → people — resets and polls block, never deadlock.
 - `respond-captain-offer { personId, accept }` → transactional accept (seats
   the captain on the lowest-seated captainless team) or pass (next ranked
   candidate is offered immediately). Returns a STATUS object, never raises
-  for onboarding state: `none` (no offer), `expired` (inclusive 30 s
-  boundary — the expiry and the next offer stay committed), `accepted`,
+  for onboarding state: `none` (no offer), `accepted`,
   `passed`, `full` (accept raced the last empty team away).
 - `close-trivia` → deterministic ranking (score desc, elapsed asc,
   submitted asc, person_id) persists into `trivia_attempts.rank`; unsubmitted
   players are never ranked or offered; the offer batch rolls BEFORE the call
   returns. When the last team gets a captain the phase advances to `draft`
-  and `draft_order` is materialized in captain-rank order (snake draft,
-  P-1520).
+  and `draft_order` is materialized. The host can then start stage 2 and lock the pool.
+- `get-trivia-scores` → host-only `scores` array of `{personId, name, rank, score, total}`,
+  ordered by persisted rank. Empty before close or when nobody submitted.
 - `restart-captains` → explicit recovery for `candidatesExhausted` (fewer
   ranked players than captainless teams — surfaced in
   `get_onboarding_state`) or a botched draft: seats, offers, and attempts

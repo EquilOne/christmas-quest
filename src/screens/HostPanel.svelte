@@ -290,7 +290,7 @@
         id: 'onboarding',
         icon: ElfIcon,
         title: 'Trivia & captains',
-        blurb: 'Open trivia, offers, pool, small-team flags',
+        blurb: 'Trivia scores, captain selection, pool, small-team flags',
       },
       {
         id: 'tasks',

@@ -1,25 +1,19 @@
--- P-1519: trivia scoring and timed captain offers, all server-side.
+-- Trivia scoring and draft stage 1: captain selection.
 --
 -- The onboarding chain (P-1516 design): everyone answers one 8-question
 -- trivia round; the host closes it; the SQL engine ranks deterministically
--- (score desc, elapsed asc, submitted asc, person_id) and rolls 30-second
+-- (score desc, elapsed asc, submitted asc, person_id) and sends
 -- captain offers to the top candidates. Accepting seats the captain on a
--- captainless team; passing or expiring rolls the offer to the next
+-- captainless team; passing or a host skip rolls the offer to the next
 -- candidate. When every team has a captain the phase advances to 'draft'
 -- and draft_order is materialized in captain-rank order for the snake draft
 -- (P-1520 consumes all of this).
 --
--- NO SCHEDULER (owner constraint): offer expiry is LAZY. advance_offers()
--- expires overdue pendings and issues the next ranked candidates, and it
--- runs at the top of every onboarding read/write (get_onboarding_state,
--- respond_captain_offer, close_trivia, issue/expire) — any poll advances
--- the chain. Someone always has the app open at a party.
---
 -- Trust shape (unchanged, P-1517): player actions run as service_role
 -- through host-op (`trivia-questions`, `submit-trivia`,
 -- `respond-captain-offer` — no host code); host actions carry the host
--- code (`start-trivia`, `close-trivia`, `issue-captain-offers`,
--- `expire-captain-offers`). Anon keeps the public read set only. The
+-- code (`start-trivia`, `close-trivia`, `skip-current-offer`).
+-- Anon keeps the public read set only. The
 -- answer key NEVER leaves SQL: RLS deny-all, no anon grant, not in the
 -- realtime publication, never returned by any function.
 --
@@ -119,11 +113,10 @@ create table public.captain_offers (
   person_id uuid not null references public.people (id) on delete cascade,
   rank int not null check (rank >= 1),
   status text not null default 'pending'
-    check (status in ('pending', 'accepted', 'passed', 'expired')),
+    check (status in ('pending', 'accepted', 'passed')),
   offered_at timestamptz not null default now(),
-  expires_at timestamptz not null,
   team_id uuid references public.teams (id) on delete set null,
-  -- one offer per person per cycle: passed/expired candidates are never
+  -- one offer per person per cycle: passed candidates are never
   -- re-offered (the chain moves on to the next ranked person)
   unique (cycle, person_id)
 );
@@ -291,10 +284,7 @@ create trigger bump_draft_state
   execute function public.bump_draft_state();
 
 -- ---------------------------------------------------------------------------
--- (c) The lazy offer chain. advance_offers() is the only writer of offer
---     states besides respond_captain_offer: every caller holds the
---     draft_state FOR UPDATE lock first, so accepts/passes/expiries
---     serialize on one row.
+-- (c) The offer chain. Every writer serializes on the draft_state row.
 -- ---------------------------------------------------------------------------
 create function public.advance_offers()
 returns jsonb
@@ -308,36 +298,13 @@ declare
   empty_teams int;
   next_person uuid;
   next_rank int;
-  expired int := 0;
   offered int := 0;
-  ts timestamptz;
 begin
   select * into ds from public.draft_state order by cycle desc limit 1 for update;
   if not found or ds.phase is distinct from 'offers' then
-    return jsonb_build_object('expired', 0, 'offered', 0, 'pending', 0,
+    return jsonb_build_object('offered', 0, 'pending', 0,
       'captainless', 0, 'phase', coalesce(ds.phase, 'none'), 'candidatesExhausted', false);
   end if;
-
-  -- Wall-clock AFTER the lock: transaction-start now() would shrink every
-  -- 30-second offer window by however long this txn waited on the lock.
-  ts := clock_timestamp();
-
-  -- Expire overdue pendings (inclusive: at expires_at the offer is gone) and
-  -- log each as a system auto-skip. The seq subquery reads the pre-statement
-  -- max, so the window numbers cleanly.
-  with gone as (
-    update public.captain_offers
-      set status = 'expired'
-      where cycle = ds.cycle and status = 'pending' and expires_at <= ts
-      returning person_id
-  )
-  insert into public.draft_log (cycle, seq, team_id, person_id, action, actor)
-  select ds.cycle,
-         (select coalesce(max(l.seq), 0) from public.draft_log l where l.cycle = ds.cycle)
-           + row_number() over (order by g.person_id),
-         null::uuid, g.person_id, 'auto', 'expired'
-  from gone g;
-  get diagnostics expired = row_count;
 
   -- Top up: pending offers must not exceed the captainless teams, and the
   -- next ranked never-offered, team-less candidate fills each gap.
@@ -356,8 +323,8 @@ begin
       order by a.rank
       limit 1;
     exit when next_person is null;
-    insert into public.captain_offers (cycle, person_id, rank, status, offered_at, expires_at)
-      values (ds.cycle, next_person, next_rank, 'pending', ts, ts + interval '30 seconds');
+    insert into public.captain_offers (cycle, person_id, rank, offered_at)
+      values (ds.cycle, next_person, next_rank, clock_timestamp());
     offered := offered + 1;
   end loop;
 
@@ -366,56 +333,25 @@ begin
   select count(*) into empty_teams from public.teams where captain_person_id is null;
   -- Keep the team_count column a snapshot for the record: the authority is
   -- the live teams table, refreshed whenever the chain actually advanced.
-  if offered > 0 or expired > 0 then
+  if offered > 0 then
     update public.draft_state
       set team_count = (select count(*) from public.teams)
       where cycle = ds.cycle;
   end if;
-  return jsonb_build_object('expired', expired, 'offered', offered, 'pending', pending,
+  return jsonb_build_object('offered', offered, 'pending', pending,
     'captainless', empty_teams, 'phase', ds.phase,
     'candidatesExhausted', pending < empty_teams);
 end;
 $$;
 
--- Host entry points over the same lazy chain (both idempotent). The host
--- panel's team count is advisory only — captainless teams in the DB are
--- the source of truth.
-create function public.expire_captain_offers()
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-begin
-  return public.advance_offers();
-end;
-$$;
-
-create function public.issue_captain_offers(p_team_count int default null)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-begin
-  if p_team_count is not null and p_team_count not between 1 and 16 then
-    raise exception 'teamCount must be between 1 and 16';
-  end if;
-  return public.advance_offers();
-end;
-$$;
-
--- Transactional accept/pass. The expiry-advance runs FIRST and, because the
--- whole chain is one transaction and state conflicts RETURN instead of raise,
--- an expired response PERSISTS the expiry and the next candidate's offer
--- (nothing rolls back). Accept seats the captain on the lowest-seated
+-- Transactional accept/pass. Accept seats the captain on the lowest-seated
 -- captainless team (created_at, id order) — concurrent accepts serialize on
 -- the draft_state lock. The last acceptance materializes draft_order in
 -- captain-rank order and advances the phase to 'draft'. Pass rolls to the
 -- next ranked candidate immediately.
 --
 -- Status contract (never raises for onboarding state): none (no offer row),
--- expired (window passed — inclusive boundary), accepted, passed, full
+-- accepted, passed, full
 -- (accept raced the last empty team away). Validation errors still raise.
 create function public.respond_captain_offer(p_person uuid, p_accept boolean)
 returns jsonb
@@ -432,7 +368,6 @@ begin
   if p_person is null or p_accept is null then
     raise exception 'personId and accept are required';
   end if;
-  perform public.advance_offers();
   select * into ds from public.draft_state order by cycle desc limit 1 for update;
   if not found then
     return jsonb_build_object('status', 'none');
@@ -448,20 +383,8 @@ begin
   if offer.status = 'passed' then
     return jsonb_build_object('status', 'passed');
   end if;
-  if offer.status is distinct from 'pending' then
-    return jsonb_build_object('status', offer.status);
-  end if;
-  -- Inclusive expiry boundary: an accept landing exactly at expires_at is
-  -- deterministically an expiry, never a last-instant accept.
-  if clock_timestamp() >= offer.expires_at then
-    update public.captain_offers set status = 'expired'
-      where cycle = ds.cycle and person_id = p_person;
-    insert into public.draft_log (cycle, seq, team_id, person_id, action, actor)
-      values (ds.cycle,
-        (select coalesce(max(l.seq), 0) from public.draft_log l where l.cycle = ds.cycle) + 1,
-        null, p_person, 'auto', 'expired');
-    perform public.advance_offers();
-    return jsonb_build_object('status', 'expired');
+  if ds.phase <> 'offers' then
+    return jsonb_build_object('status', 'none');
   end if;
   select * into who from public.people where id = p_person;
   if not found then
@@ -485,8 +408,11 @@ begin
       values (ds.cycle,
         (select coalesce(max(l.seq), 0) from public.draft_log l where l.cycle = ds.cycle) + 1,
         v_team_id, p_person, 'pick', who.name);
-    if not exists (select 1 from public.teams where captain_person_id is null) then
-      update public.draft_state set phase = 'draft' where cycle = ds.cycle;
+    update public.draft_state
+      set phase = case when exists (select 1 from public.teams where captain_person_id is null)
+        then 'offers' else 'draft' end
+      where cycle = ds.cycle returning * into ds;
+    if ds.phase = 'draft' then
       insert into public.draft_order (cycle, team_id, ordinal)
         select ds.cycle, t.id, row_number() over (order by a.rank)
         from public.teams t
@@ -495,7 +421,6 @@ begin
         join public.trivia_attempts a on a.cycle = ds.cycle and a.person_id = o.person_id
         order by a.rank;
     end if;
-    select * into ds from public.draft_state where cycle = ds.cycle;
     return jsonb_build_object('status', 'accepted', 'teamId', v_team_id,
       'phase', ds.phase, 'version', ds.version);
   end if;
@@ -715,8 +640,7 @@ $$;
 -- Host closes the round: deterministic ranking (score desc, elapsed asc,
 -- submitted asc, person_id) persists into trivia_attempts.rank; unsubmitted
 -- attempts stay unranked and are never offered captaincies. The phase flips
--- to 'offers' and the first offer batch rolls BEFORE the function returns —
--- the close is the moment the leaderboard becomes public.
+-- to 'offers' and the first offer batch rolls before the function returns.
 create function public.close_trivia()
 returns jsonb
 language plpgsql
@@ -726,20 +650,13 @@ as $$
 declare
   ds public.draft_state;
   ranked int;
-  summary jsonb;
 begin
   select * into ds from public.draft_state order by cycle desc limit 1 for update;
   if not found then
     raise exception 'No trivia round is running' using errcode = 'P17TC';
   end if;
-  -- Re-closing an already-closed round still ADVANCES the chain first (an
-  -- overdue pending offer expires and the next candidate rolls out — the
-  -- advance is committed), then returns a conflict status instead of
-  -- raising, so the expiry never rolls back.
   if ds.phase is distinct from 'idle' then
-    summary := public.advance_offers();
-    return jsonb_build_object('status', 'already_closed', 'phase', ds.phase)
-      || coalesce(summary, '{}'::jsonb);
+    return jsonb_build_object('status', 'already_closed', 'phase', ds.phase);
   end if;
   with ranked as (
     select id, row_number() over (
@@ -761,8 +678,7 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
--- (e) Onboarding state read (anon-executable). Runs the lazy chain first,
---     so ANY poll advances offer expiry. Person-scoped attempt/offer data
+-- (e) Onboarding state read (anon-executable). Person-scoped attempt/offer data
 --     comes from here — trivia_attempts and the answer key are denied to
 --     anon at the table level.
 -- ---------------------------------------------------------------------------
@@ -830,7 +746,7 @@ begin
         'score', a.score, 'rank', a.rank) end,
     'offer', case when o.id is null then null else jsonb_build_object(
       'status', o.status, 'teamId', o.team_id,
-      'offeredAt', o.offered_at, 'expiresAt', o.expires_at) end,
+      'offeredAt', o.offered_at) end,
     'candidatesExhausted', ds.phase = 'offers' and pending < empty_teams and eligible = 0);
 end;
 $$;
@@ -1262,9 +1178,7 @@ revoke all on function
   public.get_trivia_questions(uuid),
   public.submit_trivia(uuid, jsonb),
   public.close_trivia(),
-  public.issue_captain_offers(int),
   public.respond_captain_offer(uuid, boolean),
-  public.expire_captain_offers(),
   public.reset_trivia(jsonb),
   public.restart_captains(),
   public.clear_onboarding_for_team_change(boolean),
@@ -1278,14 +1192,12 @@ grant execute on function
   public.get_trivia_questions(uuid),
   public.submit_trivia(uuid, jsonb),
   public.close_trivia(),
-  public.issue_captain_offers(int),
   public.respond_captain_offer(uuid, boolean),
-  public.expire_captain_offers(),
   public.reset_trivia(jsonb),
   public.restart_captains(),
   public.clear_onboarding_for_team_change(boolean)
   to service_role;
--- The one anon surface: a public read that also advances the lazy chain.
+-- The anon onboarding read.
 grant execute on function public.get_onboarding_state(uuid) to anon;
 
 -- Realtime: the draft surfaces the party watches live. The answer key and

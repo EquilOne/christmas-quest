@@ -160,9 +160,8 @@ psql -X -qAt -v ON_ERROR_STOP=1 \
 wait "$hold_pid"
 
 # Race 2 — contended close: close_trivia waits out a long draft_state holder,
-# then stamps offered_at/expires_at with the WALL CLOCK after the lock. The
-# offer window must be exactly 30 s (never eaten by the wait) and the offer
-# must be freshly stamped (offered_at < 0.6 s old at check time; the old
+# then stamps offered_at with the WALL CLOCK after the lock. The offer
+# must be freshly stamped (offered_at < 0.6 s old at check time; the
 # transaction-start now() behavior would leave it ~1.2 s stale). The identity
 # races above wiped the roster, so this race seats its own person.
 psql -X -qAt -v ON_ERROR_STOP=1 -c "
@@ -182,18 +181,13 @@ sleep 0.4
 psql -X -qAt -v ON_ERROR_STOP=1 -c "select public.close_trivia()" >/dev/null
 wait "$hold_pid"
 pend=$(psqlq -c "select count(*) from public.captain_offers where status = 'pending'")
-dur=$(psqlq -c "select extract(epoch from (expires_at - offered_at))::int
-  from public.captain_offers where status = 'pending' limit 1")
 fresh=$(psqlq -c "select extract(epoch from (clock_timestamp() - min(offered_at)))
   from public.captain_offers where status = 'pending'")
 if [[ "$pend" != "1" ]]; then
   echo "offer race: expected 1 pending offer, got $pend" >&2; exit 1
 fi
-if [[ "$dur" != "30" ]]; then
-  echo "offer race: offer window is ${dur}s, expected 30s" >&2; exit 1
-fi
 if ! awk "BEGIN{exit !($fresh < 0.6)}"; then
-  echo "offer race: offered_at stamped ${fresh}s ago — the window was eaten by the lock wait" >&2
+  echo "offer race: offered_at stamped ${fresh}s ago — before the lock wait" >&2
   exit 1
 fi
 

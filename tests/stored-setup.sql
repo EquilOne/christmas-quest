@@ -182,8 +182,8 @@ update public.people set team_id = (select id from public.teams where join_code 
 update public.teams set captain_person_id = (select id from public.people where name_key = 'setter')
   where join_code = 'AAA1';
 update public.draft_state set phase = 'offers';
-insert into public.captain_offers (cycle, person_id, team_id, rank, status, offered_at, expires_at)
-  select 1, p.id, t.id, 1, 'pending', now(), now() + interval '30 seconds'
+insert into public.captain_offers (cycle, person_id, team_id, rank, status)
+  select 1, p.id, t.id, 1, 'pending'
   from public.people p, public.teams t
   where p.name_key = 'setter' and t.join_code = 'AAA1';
 update public.game_state set

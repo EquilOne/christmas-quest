@@ -1,12 +1,6 @@
 import type { Supabase } from './supabase'
 import { callFn, invoke } from './host'
 
-// -------------------------------------------------------------------------
-// P-1519 server contracts, consumed by the P-1520 UI. The onboarding chain
-// is lazy: every get_onboarding_state call expires overdue captain offers
-// and issues the next ranked candidate, so the poll is doing real work.
-// -------------------------------------------------------------------------
-
 export type OnboardingPhase = 'none' | 'idle' | 'offers' | 'draft' | 'complete'
 
 export interface OnboardingAttempt {
@@ -21,7 +15,6 @@ export interface OnboardingOffer {
   status: 'pending' | 'accepted'
   teamId: string | null
   offeredAt: string
-  expiresAt: string
 }
 
 export interface OnboardingState {
@@ -30,7 +23,6 @@ export interface OnboardingState {
   version?: number
   teamCount?: number
   currentPickIndex?: number
-  serverTime: string
   clockRunning: boolean
   attempt: OnboardingAttempt | null
   offer: OnboardingOffer | null
@@ -59,7 +51,6 @@ export function toOnboardingState(raw: unknown): OnboardingState | null {
     version: typeof r.version === 'number' ? r.version : undefined,
     teamCount: typeof r.teamCount === 'number' ? r.teamCount : undefined,
     currentPickIndex: typeof r.currentPickIndex === 'number' ? r.currentPickIndex : undefined,
-    serverTime: typeof r.serverTime === 'string' ? r.serverTime : new Date().toISOString(),
     clockRunning: r.clockRunning === true,
     attempt:
       attempt && typeof attempt === 'object' && !Array.isArray(attempt)
@@ -134,9 +125,7 @@ export async function submitTriviaAnswers(
 }
 
 export interface RespondOfferResult {
-  status: 'none' | 'expired' | 'accepted' | 'passed' | 'full' | string
-  teamId?: string | null
-  phase?: string
+  status: string
 }
 
 export async function respondToCaptainOffer(
@@ -147,8 +136,6 @@ export async function respondToCaptainOffer(
   const res = await callFn(supabase, { action: 'respond-captain-offer', personId, accept })
   return {
     status: typeof res.status === 'string' ? res.status : 'none',
-    teamId: typeof res.teamId === 'string' ? res.teamId : null,
-    phase: typeof res.phase === 'string' ? res.phase : undefined,
   }
 }
 
@@ -181,6 +168,19 @@ export async function closeTrivia(
     ranked: typeof res.ranked === 'number' ? res.ranked : undefined,
     phase: typeof res.phase === 'string' ? res.phase : undefined,
   }
+}
+
+interface TriviaStanding {
+  personId: string
+  name: string
+  rank: number
+  score: number
+  total: number
+}
+
+export async function fetchTriviaScores(supabase: Supabase): Promise<TriviaStanding[]> {
+  const res = await invoke(supabase, 'get-trivia-scores', {})
+  return res.scores as TriviaStanding[]
 }
 
 export async function restartCaptains(supabase: Supabase): Promise<StartTriviaResult> {

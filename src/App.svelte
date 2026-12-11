@@ -5,7 +5,7 @@
   import { draftScreen, seatReady, watchDraft, type DraftStore } from './lib/draft.svelte'
   import { session, setSession, clearSession } from './lib/session.svelte'
   import { fetchTeam } from './lib/join'
-  import { getOnboardingState, type OnboardingOffer, type OnboardingState } from './lib/trivia'
+  import { getOnboardingState, type OnboardingState } from './lib/trivia'
   import { serializeRefresh } from './lib/refresh'
   import {
     PHASE_TITLES,
@@ -109,7 +109,12 @@
   // them (people.team_id).
   const joined = $derived(Boolean(session.personId))
   let draft = $state<DraftStore>()
-  const draftMode = $derived(draftScreen(draft, session.personId, session.teamId))
+  let onboarding = $state<OnboardingState | null>(null)
+  const draftMode = $derived(
+    onboarding?.phase === 'offers'
+      ? 'captains'
+      : draftScreen(draft, session.personId, session.teamId)
+  )
   const draftSeatReady = $derived(seatReady(draft?.view, session.personId, session.teamId))
   const showShell = $derived(joined && team !== null && screen !== 'detail' && !draftMode)
   const pinNav = $derived(bottomNavHeight > 0 && bottomNavHeight <= viewportHeight * 0.4)
@@ -404,37 +409,25 @@
     }
   })
 
-  const WITHDRAWN_NOTICE_MS = 4500
-
-  let onboarding = $state<OnboardingState | null>(null)
-  let withdrawnOffer = $state<OnboardingOffer | null>(null)
   let triviaRound = $state(0)
   let onTriviaSubmitted: () => void = () => {}
+  let refreshOnboarding: () => void = () => {}
 
   $effect(() => {
     const pid = session.personId
-    if (!pid || session.teamId || ENV_MISSING || !supabase) return
     onboarding = null
-    withdrawnOffer = null
+    if (!pid || ENV_MISSING || !supabase) return
     const epoch = machine.epoch
     let stopped = false
     let issued = 0
     let applied = 0
     let submittedSince: number | null = null
     let previous: OnboardingState | null = null
-    let withdrawnTimer: ReturnType<typeof setTimeout> | undefined
     const refresh = serializeRefresh(async () => {
       if (stopped) return
       const id = ++issued
       const state = await getOnboardingState(supabase!, pid)
-      if (
-        stopped ||
-        id < applied ||
-        machine.epoch !== epoch ||
-        session.personId !== pid ||
-        session.teamId
-      )
-        return
+      if (stopped || id < applied || machine.epoch !== epoch || session.personId !== pid) return
       applied = id
       if (!state) return
       const roundChanged =
@@ -451,16 +444,9 @@
         !state.attempt?.submittedAt
       if (submittedSince !== null && id > submittedSince) submittedSince = null
       if (roundChanged || lostSubmission) triviaRound += 1
-      if (state.offer) {
-        clearTimeout(withdrawnTimer)
-        withdrawnOffer = null
-      } else if (previous?.offer && !withdrawnOffer) {
-        withdrawnOffer = previous.offer
-        withdrawnTimer = setTimeout(() => (withdrawnOffer = null), WITHDRAWN_NOTICE_MS)
-      }
       previous = state
       onboarding = state
-      if (state.offer?.status === 'accepted') void reconcilePerson(pid)
+      if (state.offer?.status === 'accepted' && !session.teamId) void reconcilePerson(pid)
     })
     const channel = supabase!
       .channel(`onboarding:${pid}`)
@@ -486,23 +472,18 @@
       submittedSince = issued
       void refresh()
     }
+    refreshOnboarding = () => void refresh()
     void refresh()
     return () => {
       stopped = true
       clearInterval(timer)
-      clearTimeout(withdrawnTimer)
       document.removeEventListener('visibilitychange', onVisible)
       void supabase!.removeChannel(channel)
     }
   })
 
-  const offerToShow = $derived(onboarding?.offer ?? withdrawnOffer)
-  const pendingOffer = $derived(!session.teamId && onboarding?.offer?.status === 'pending')
-
   const waitingCopy = $derived.by(() => {
     switch (onboarding?.phase) {
-      case 'offers':
-        return 'Choosing captains…'
       case 'draft':
         return 'Drafting teams…'
       case 'complete':
@@ -630,7 +611,7 @@
   // location.hash keeps the existing nav tests and styling intact) and every
   // nav pushes a history entry — Back/Forward, direct load/reload, and the
   // address bar all restore the view through the hashchange handler below.
-  // Phase views (welcome/pool/trivia/offer/draft/host) always win over the
+  // Phase views (welcome/pool/trivia/draft/host) always win over the
   // route: the route only drives the shell once the session is seated, so a
   // deep link to #/feed while in the pool simply waits for the seat.
   // ---------------------------------------------------------------------------
@@ -843,13 +824,9 @@
     if (ENV_MISSING) document.title = PHASE_TITLES.setup
     else if (hostSetup) document.title = PHASE_TITLES.hostSetup
     else if (!joined) document.title = PHASE_TITLES.welcome
-    else if (draftMode && draft && !pendingOffer) document.title = routeTitle({ name: 'draft' })
+    else if (draftMode && draft) document.title = routeTitle({ name: 'draft' })
     else if (!session.teamId) {
-      document.title = offerToShow
-        ? PHASE_TITLES.offer
-        : onboarding?.phase === 'idle'
-          ? PHASE_TITLES.trivia
-          : PHASE_TITLES.pool
+      document.title = onboarding?.phase === 'idle' ? PHASE_TITLES.trivia : PHASE_TITLES.pool
     } else if (!team) document.title = PHASE_TITLES.loading
     else if (screen === 'detail')
       document.title = routeTitle({ name: 'task-detail' }, currentTask?.title)
@@ -1097,7 +1074,7 @@
     </button>
     <div class="report-footer">{@render reportButton('join')}</div>
   </div>
-{:else if draftMode && draft && !pendingOffer}
+{:else if draftMode && draft}
   {#await import('./screens/Draft.svelte')}
     <main class="screen">
       <div class="card center">
@@ -1109,45 +1086,28 @@
       <DraftScreen
         supabase={supabase!}
         store={draft}
+        mode={draftMode}
+        attempt={onboarding?.attempt ?? null}
+        offer={onboarding?.offer ?? null}
+        oncaptainresponse={() => refreshOnboarding()}
         personId={session.personId!}
         seatReady={draftSeatReady}
         oncontinue={finishDraft}
         onleave={leaveGame}
         onhostsetup={openHostSetup}
-      />
+      >
+        {#snippet report()}{@render reportButton('join')}{/snippet}
+      </DraftScreen>
     {/key}
   {:catch}
     <main class="screen">{@render screenLoadFailed('draft')}</main>
   {/await}
 {:else if !session.teamId}
-  {#if offerToShow || onboarding?.phase === 'idle'}
+  {#if onboarding?.phase === 'idle' && session.personId}
     <div class="setup-bar onboarding-actions">
       <button class="top-action" type="button" onclick={leaveGame}>Leave game</button>
       {@render reportButton('join')}
     </div>
-  {/if}
-  {#if offerToShow}
-    {#await import('./screens/CaptainOffer.svelte')}
-      <main class="screen">
-        <div class="card center">
-          <p class="muted" role="status">Loading captain offer…</p>
-        </div>
-      </main>
-    {:then { default: CaptainOfferScreen }}
-      {#key offerToShow.offeredAt}
-        <CaptainOfferScreen
-          supabase={supabase!}
-          personId={session.personId!}
-          offer={offerToShow}
-          rank={onboarding?.attempt?.rank}
-          serverTime={onboarding?.serverTime ?? ''}
-          withdrawn={onboarding?.offer == null}
-        />
-      {/key}
-    {:catch}
-      <main class="screen">{@render screenLoadFailed('captain offer')}</main>
-    {/await}
-  {:else if onboarding?.phase === 'idle' && session.personId}
     {#key triviaRound}
       <Trivia
         supabase={supabase!}
@@ -1164,6 +1124,9 @@
           <HourglassIcon width="64" height="64" />
         </div>
         <p class="muted">{waitingCopy}</p>
+        {#if onboarding?.attempt?.score != null && onboarding.attempt.total != null}
+          <p role="status">Trivia score: {onboarding.attempt.score}/{onboarding.attempt.total}</p>
+        {/if}
         {#if personLoadFailed}
           <p class="error-box" role="alert">Can't reach the game. Showing the last known state.</p>
           <button class="btn btn-secondary" type="button" onclick={retryPerson}>Retry</button>
@@ -1264,7 +1227,7 @@
     {#await import('./screens/Scoreboard.svelte')}
       <p class="muted" role="status">Loading scoreboard…</p>
     {:then { default: ScoreboardScreen }}
-      <ScoreboardScreen supabase={supabase!} />
+      <ScoreboardScreen supabase={supabase!} triviaAttempt={onboarding?.attempt ?? null} />
     {:catch}
       {@render screenLoadFailed('scoreboard')}
     {/await}

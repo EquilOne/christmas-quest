@@ -172,7 +172,7 @@ const eqParam = (url, key) => {
   const v = url.searchParams.get(key)
   return v?.startsWith('eq.') ? v.slice(3) : null
 }
-function setOfferPending(expiresInMs) {
+function setOfferPending() {
   const now = Date.now()
   ob = {
     ...ob,
@@ -180,13 +180,14 @@ function setOfferPending(expiresInMs) {
     attempt: {
       startedAt: new Date(now - 120000).toISOString(),
       submittedAt: new Date(now - 60000).toISOString(),
+      score: 6,
+      total: QUESTIONS.length,
       rank: 2,
     },
     offer: {
       status: 'pending',
       teamId: null,
-      offeredAt: new Date(now - 5000).toISOString(),
-      expiresAt: new Date(now + expiresInMs).toISOString(),
+      offeredAt: new Date(now - 86_400_000).toISOString(),
     },
   }
 }
@@ -264,7 +265,7 @@ async function hostOp(body, fulfill) {
       const result = faults.respondResult ?? { status: 'accepted', teamId: TEAM.id }
       if (result.status === 'accepted')
         ob = { ...ob, offer: { ...ob.offer, status: 'accepted', teamId: TEAM.id } }
-      if (result.status === 'passed' || result.status === 'expired') ob = { ...ob, offer: null }
+      if (result.status === 'passed') ob = { ...ob, offer: null }
       return fulfill({ ok: true, action: body.action, personId: body.personId, ...result })
     }
     case 'skip-current-offer': {
@@ -276,7 +277,6 @@ async function hostOp(body, fulfill) {
       return fulfill({
         ok: true,
         action: body.action,
-        expired: 1,
         offered: 0,
         pending: 0,
         captainless: 3,
@@ -297,6 +297,14 @@ async function hostOp(body, fulfill) {
     case 'close-trivia':
       ob = { ...ob, phase: 'offers' }
       return fulfill({ ok: true, action: body.action, cycle: 1, ranked: 6, phase: 'offers' })
+    case 'get-trivia-scores':
+      return fulfill({
+        ok: true,
+        scores: [
+          { personId: PAT_ID, name: 'Pat M.', rank: 1, score: 8, total: QUESTIONS.length },
+          { personId: CHASE_ID, name: 'Chase K.', rank: 2, score: 6, total: QUESTIONS.length },
+        ],
+      })
     case 'restart-captains':
       ob = { ...ob, phase: 'idle', attempt: null, offer: null }
       return fulfill({
@@ -410,6 +418,23 @@ async function openFixture(browserType, browser, width, colorScheme) {
       if (u.searchParams.has('or')) return fulfill([])
       return fulfill([...peopleRows.values()])
     }
+    if (u.pathname === '/rest/v1/draft_state') {
+      return fulfill(
+        ob.phase === 'none'
+          ? []
+          : [
+              {
+                cycle: 1,
+                phase: ob.phase,
+                started_at: null,
+                turn_seq: ob.phase === 'complete' ? 2 : 1,
+                version: 1,
+                current_team_id: null,
+                current_pick_index: 0,
+              },
+            ]
+      )
+    }
     if (u.pathname === '/rest/v1/captain_offers') {
       return fulfill(
         ob.offer?.status === 'pending'
@@ -420,7 +445,6 @@ async function openFixture(browserType, browser, width, colorScheme) {
                 rank: 2,
                 status: 'pending',
                 team_id: null,
-                expires_at: ob.offer.expiresAt,
               },
             ]
           : []
@@ -541,10 +565,6 @@ async function open(env) {
 const focusedText = (page) => page.evaluate(() => document.activeElement?.textContent ?? '')
 const liveText = (page) =>
   page.evaluate(() => document.querySelector('.sr-only')?.textContent ?? '')
-const statusText = (page) =>
-  page.evaluate(
-    () => document.querySelector('main [role="status"]:not(.sr-only)')?.textContent?.trim() ?? ''
-  )
 const questionHeading = (page, n) =>
   page.getByRole('heading', { name: new RegExp(`Fixture question ${n}\\?`) })
 
@@ -680,6 +700,13 @@ async function scenarioTrivia(env) {
     check(
       `${tag}: resume lands on waiting without refetching`,
       captured('trivia-questions').length === 1
+    )
+    ob = { ...ob, phase: 'offers' }
+    await page.getByRole('heading', { name: 'Stage 1: Choose captains' }).waitFor()
+    await page.getByText('Trivia score: 6/8', { exact: true }).waitFor()
+    check(
+      `${tag}: no captain choice for an unoffered player`,
+      (await page.getByRole('button', { name: 'Accept', exact: true }).count()) === 0
     )
   } finally {
     await context.close()
@@ -876,30 +903,46 @@ async function scenarioAccept(env, viaRealtime) {
   const { tag } = env
   const { context, page, getDeliver } = await open(env)
   try {
-    setOfferPending(25000)
+    setOfferPending()
     await joinChase(page, tag)
+    await page.getByRole('heading', { name: 'Stage 1: Choose captains' }).waitFor()
     await page.getByRole('heading', { name: /be a captain\?/ }).waitFor()
-    await waitFocus(page, 'be a captain?')
     check(
-      `${tag}: countdown is shown`,
-      /\d+s left/.test(await page.locator('.countdown').innerText())
+      `${tag}: draft owns the document title`,
+      (await page.title()) === 'Draft — Christmas Quest'
     )
+    check(`${tag}: no countdown`, (await page.getByRole('timer').count()) === 0)
+    await page.getByText('Trivia score: 6/8', { exact: true }).waitFor()
     check(`${tag}: accept target is at least 44px`, await targetsOk(page, '.accept'))
     await fits(page, `${tag}: offer`)
     await page.getByRole('button', { name: 'Accept', exact: true }).click()
     await page.getByRole('heading', { name: /You.re the captain!/ }).waitFor()
-    check(`${tag}: captain copy is announced`, (await statusText(page)) === 'Setting up your team…')
+    await page.getByRole('status').filter({ hasText: 'Waiting for the other captains.' }).waitFor()
     const resps = captured('respond-captain-offer')
     check(
-      `${tag}: one accept request with accept=true`,
+      `${tag}: the day-old offer accepts in one request`,
       resps.length === 1 && resps[0].body.accept === true
     )
     await sleep(1200)
     const row = { ...mkPerson(CHASE_ID, 'Chase K.'), team_id: TEAM.id }
     peopleRows.set(CHASE_ID, row)
     if (viaRealtime) getDeliver()(CHASE_ID, row)
-    await page.locator('.bottom-nav').waitFor({ timeout: 12000 })
-    check(`${tag}: the seat lands in the game shell (${viaRealtime ? 'realtime' : 'poll'})`, true)
+    await page.waitForFunction(
+      (team) => JSON.parse(localStorage.getItem('csh-session')).teamId === team,
+      TEAM.id
+    )
+    check(
+      `${tag}: the seated captain stays in stage 1`,
+      await page.getByRole('heading', { name: 'Stage 1: Choose captains' }).isVisible()
+    )
+    ob = { ...ob, phase: 'draft' }
+    await page.getByRole('heading', { name: 'Stage 2: Pick teammates' }).waitFor()
+    await page.getByText('Captains are set. Waiting for the host to start picks.').waitFor()
+    await page.getByText('Trivia score: 6/8', { exact: true }).waitFor()
+    ob = { ...ob, phase: 'complete' }
+    await page.locator('.bottom-nav').waitFor()
+    await page.evaluate(() => (location.hash = '#/scoreboard'))
+    await page.getByText('Your trivia score: 6/8', { exact: true }).waitFor()
   } finally {
     await context.close()
   }
@@ -909,7 +952,7 @@ async function scenarioPassRetry(env) {
   const { tag } = env
   const { context, page } = await open(env)
   try {
-    setOfferPending(25000)
+    setOfferPending()
     faults.respond = 1
     faults.respondResult = { status: 'passed' }
     await joinChase(page, tag)
@@ -932,57 +975,23 @@ async function scenarioPassRetry(env) {
   }
 }
 
-async function scenarioLocalZero(env) {
+async function scenarioHostSkip(env) {
   const { tag } = env
   const { context, page } = await open(env)
   try {
-    setOfferPending(2500)
-    await joinChase(page, tag)
-    await page.getByRole('heading', { name: /be a captain\?/ }).waitFor()
-    await sleep(4200)
-    check(
-      `${tag}: countdown shows zero`,
-      (await page.locator('.countdown').innerText()).startsWith('0s')
-    )
-    check(
-      `${tag}: controls stay enabled at zero`,
-      (await page.getByRole('button', { name: 'Accept', exact: true }).isEnabled()) &&
-        (await page.getByRole('button', { name: 'Pass', exact: true }).isEnabled())
-    )
-    check(
-      `${tag}: the local timer shows no expired card`,
-      (await page.getByRole('heading', { name: 'Offer expired' }).count()) === 0
-    )
-    await page.getByRole('button', { name: 'Accept', exact: true }).click()
-    await page.getByRole('heading', { name: /You.re the captain!/ }).waitFor()
-    check(
-      `${tag}: the server decides, so the accept was sent at zero`,
-      captured('respond-captain-offer').length === 1
-    )
-  } finally {
-    await context.close()
-  }
-}
-
-async function scenarioServerExpiry(env) {
-  const { tag } = env
-  const { context, page } = await open(env)
-  try {
-    setOfferPending(25000)
+    setOfferPending()
     await joinChase(page, tag)
     await page.getByRole('heading', { name: /be a captain\?/ }).waitFor()
     ob = { ...ob, offer: null }
-    await page.getByRole('heading', { name: 'Offer expired' }).waitFor({ timeout: 8000 })
+    await page.getByRole('heading', { name: 'Offer withdrawn' }).waitFor({ timeout: 8000 })
     check(
-      `${tag}: expired copy is shown once`,
-      (await statusText(page)) === 'Waiting for the draft.'
-    )
-    check(
-      `${tag}: no accept after the server expiry`,
+      `${tag}: no accept after a host skip`,
       (await page.getByRole('button', { name: 'Accept', exact: true }).count()) === 0
     )
-    await page.getByRole('heading', { name: /in the pool/ }).waitFor({ timeout: 12000 })
-    check(`${tag}: the expired notice gives way to the pool card`, true)
+    check(
+      `${tag}: a skipped player stays in stage 1`,
+      await page.getByRole('heading', { name: 'Stage 1: Choose captains' }).isVisible()
+    )
   } finally {
     await context.close()
   }
@@ -992,7 +1001,7 @@ async function scenarioFull(env) {
   const { tag } = env
   const { context, page } = await open(env)
   try {
-    setOfferPending(25000)
+    setOfferPending()
     faults.respondResult = { status: 'full' }
     await joinChase(page, tag)
     await page.getByRole('button', { name: 'Accept', exact: true }).click()
@@ -1009,8 +1018,7 @@ async function scenarioRoutingChrome(env) {
   try {
     ob = { ...ob, phase: 'draft' }
     await joinChase(page, tag)
-    await page.getByText('Drafting teams…', { exact: true }).waitFor()
-    check(`${tag}: draft phase shows the waiting card`, true)
+    await page.getByRole('heading', { name: 'Stage 2: Pick teammates' }).waitFor()
     ob = { ...ob, phase: 'complete' }
     await page.getByText('Ask the host for a seat.', { exact: true }).waitFor()
     check(`${tag}: complete phase shows the pool card`, true)
@@ -1025,7 +1033,7 @@ async function scenarioRoutingChrome(env) {
       (await page.getByRole('button', { name: 'Report a bug' }).count()) === 1
     )
     await fits(page, `${tag}: trivia header`)
-    setOfferPending(25000)
+    setOfferPending()
     await page.getByRole('heading', { name: /be a captain\?/ }).waitFor()
     check(
       `${tag}: the offer route keeps Leave game`,
@@ -1077,9 +1085,19 @@ async function scenarioHost(env) {
 
     await page.getByRole('button', { name: 'Open trivia' }).click()
     await page.locator('strong', { hasText: 'Trivia open' }).waitFor()
-    await page.getByRole('button', { name: 'Close & issue offers' }).click()
-    await page.locator('strong', { hasText: 'Offers out' }).waitFor()
-    setOfferPending(25000)
+    check(
+      `${tag}: no leaderboard before close`,
+      (await page.getByRole('list', { name: 'Top trivia scores' }).count()) === 0
+    )
+    await page.getByRole('button', { name: 'Close trivia & choose captains' }).click()
+    await page.locator('strong', { hasText: 'Draft stage 1: Choose captains' }).waitFor()
+    const scores = page.getByRole('list', { name: 'Top trivia scores' }).getByRole('listitem')
+    await scores.last().waitFor()
+    check(
+      `${tag}: leaderboard shows the ranked names and scores`,
+      (await scores.allTextContents()).join('|') === 'Pat M.: 8/8|Chase K.: 6/8'
+    )
+    setOfferPending()
     const skip = page.getByRole('button', { name: 'Skip the offer to Chase K.' })
     await skip.waitFor()
     faults.skip = true
@@ -1109,6 +1127,7 @@ async function scenarioHost(env) {
 
     await page.getByRole('button', { name: 'Restart captains' }).click()
     await page.getByText('Trivia reopened').waitFor()
+    await page.getByRole('list', { name: 'Top trivia scores' }).waitFor({ state: 'detached' })
     check(`${tag}: restart sent once`, captured('restart-captains').length === 1)
 
     faults.teamCount = 'locked'
@@ -1146,8 +1165,7 @@ const SCENARIOS = [
   ['offer-accept-realtime', (env) => scenarioAccept(env, true)],
   ['offer-accept-poll', (env) => scenarioAccept(env, false)],
   ['offer-pass-retry', scenarioPassRetry],
-  ['offer-local-zero', scenarioLocalZero],
-  ['offer-server-expiry', scenarioServerExpiry],
+  ['offer-host-skip', scenarioHostSkip],
   ['offer-full', scenarioFull],
   ['routing-chrome', scenarioRoutingChrome],
   ['host-controls', scenarioHost],
@@ -1167,7 +1185,7 @@ const FIREFOX_RUNS = [{ width: 320, theme: 'light' }]
 
 let failed = 0
 const launchers = [
-  ['chromium', chromium, '/usr/bin/chromium'],
+  ['chromium', chromium, process.env.CHROME_BIN],
   ['firefox', firefox, undefined],
 ]
 for (const [type, impl, executablePath] of launchers) {

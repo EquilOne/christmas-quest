@@ -146,7 +146,33 @@ begin
       end,
     'offer', case when o.id is null then null else jsonb_build_object(
       'status', o.status, 'teamId', o.team_id,
-      'offeredAt', o.offered_at, 'expiresAt', o.expires_at) end,
+      'offeredAt', o.offered_at) end,
     'candidatesExhausted', ds.phase = 'offers' and pending < empty_teams and eligible = 0);
 end;
 $$;
+
+create function public.get_trivia_scores()
+returns jsonb
+language sql
+stable
+set search_path = ''
+as $$
+  with round as (
+    select cycle from public.draft_state order by cycle desc limit 1
+  ), total as (
+    select count(*) as questions
+    from public.trivia_questions q join round r using (cycle)
+    where q.active
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'personId', p.id, 'name', p.name, 'rank', a.rank, 'score', a.score,
+      'total', total.questions) order by a.rank), '[]'::jsonb)
+  from public.trivia_attempts a
+  join round r using (cycle)
+  join public.people p on p.id = a.person_id
+  cross join total
+  where a.rank is not null;
+$$;
+
+revoke all on function public.get_trivia_scores() from public, anon, authenticated;
+grant execute on function public.get_trivia_scores() to service_role;

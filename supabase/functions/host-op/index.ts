@@ -1408,13 +1408,7 @@ Deno.serve(async (req) => {
       }
 
       // -------------------------------------------------------------
-      // P-1519: trivia scoring + captain offers. Player actions run
-      // without a host code (service-role RPCs, same trust shape as
-      // cast-vote). The offer chain advances LAZILY inside the SQL
-      // functions — every onboarding call expires overdue offers and
-      // issues the next ranked candidates first, so no scheduler exists.
-      // P17TC = onboarding state conflict (wrong phase, stale/expired
-      // offer) → 409.
+      // Trivia scoring and draft stage 1: captain selection.
       // -------------------------------------------------------------
       case 'trivia-questions': {
         const { personId } = body as { personId?: unknown }
@@ -1489,20 +1483,10 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: body.action, ...data })
       }
 
-      case 'issue-captain-offers':
-      case 'expire-captain-offers': {
-        const { teamCount } = body as { teamCount?: unknown }
-        if (teamCount != null && (!isInt(teamCount, 1) || (teamCount as number) > 16)) {
-          return fail('teamCount must be an integer between 1 and 16')
-        }
-        const { data, error } =
-          body.action === 'issue-captain-offers'
-            ? await admin.rpc('issue_captain_offers', {
-                p_team_count: (teamCount as number) ?? null,
-              })
-            : await admin.rpc('expire_captain_offers')
-        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
-        return json({ ok: true, action: body.action, ...(data as object) })
+      case 'get-trivia-scores': {
+        const { data, error } = await admin.rpc('get_trivia_scores')
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: body.action, scores: data })
       }
 
       case 'start-draft':

@@ -10,15 +10,13 @@
     personId,
     offer,
     rank = null,
-    serverTime,
-    withdrawn,
+    onresponse,
   }: {
     supabase: Supabase
     personId: string
-    offer: OnboardingOffer
+    offer: OnboardingOffer | null
     rank?: number | null
-    serverTime: string
-    withdrawn: boolean
+    onresponse: () => void
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
@@ -26,56 +24,35 @@
     darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon
   )
 
-  // Display only. The server decides expiry (inclusive boundary inside
-  // respond_captain_offer); this offset just keeps a skewed phone clock from
-  // showing the wrong countdown.
-  let offsetMs = $state(0)
-  $effect(() => {
-    const parsed = Date.parse(serverTime)
-    if (Number.isFinite(parsed)) offsetMs = parsed - Date.now()
-  })
-
-  let now = $state(Date.now())
-  $effect(() => {
-    const t = setInterval(() => (now = Date.now()), 1000)
-    return () => clearInterval(t)
-  })
-
-  const remainingSeconds = $derived(
-    Math.min(30, Math.max(0, Math.ceil((Date.parse(offer.expiresAt) - (now + offsetMs)) / 1000)))
-  )
-
-  type View = 'offer' | 'sending' | 'failed' | 'captain' | 'passed' | 'full' | 'expired'
+  type View = 'offer' | 'sending' | 'failed' | 'captain' | 'passed' | 'full' | 'withdrawn'
 
   let view = $state<View>('offer')
-  // The choice the player made. A retry re-sends exactly this value.
+  let sawOffer = $state(false)
   let decision = $state<boolean | null>(null)
   let actionError = $state<string | null>(null)
-  let heading = $state<HTMLHeadingElement>()
 
   const current = $derived<View>(
-    offer.status === 'accepted'
+    offer?.status === 'accepted'
       ? 'captain'
-      : withdrawn && (view === 'offer' || view === 'failed')
-        ? 'expired'
+      : sawOffer && !offer && (view === 'offer' || view === 'failed')
+        ? 'withdrawn'
         : view
   )
 
   const terminalCopy: Partial<Record<View, [string, string]>> = {
-    captain: ["You're the captain!", 'Setting up your team…'],
-    passed: ['Maybe next time', 'Waiting for the draft.'],
+    captain: ["You're the captain!", 'Waiting for the other captains.'],
+    passed: ['Maybe next time', 'Waiting for captain selection to finish.'],
     full: ['All teams are set', "You're in the pool."],
-    expired: ['Offer expired', 'Waiting for the draft.'],
+    withdrawn: ['Offer withdrawn', "You're still in the draft pool."],
   }
   const terminal = $derived(terminalCopy[current])
 
   $effect(() => {
-    void current
-    heading?.focus({ preventScroll: true })
+    if (offer?.status === 'pending') sawOffer = true
   })
 
   async function respond(accept: boolean) {
-    if (view !== 'offer' && view !== 'failed') return
+    if (offer?.status !== 'pending' || (current !== 'offer' && current !== 'failed')) return
     decision = accept
     view = 'sending'
     actionError = null
@@ -88,7 +65,8 @@
             ? 'passed'
             : res.status === 'full'
               ? 'full'
-              : 'expired'
+              : 'withdrawn'
+      onresponse()
     } catch (e) {
       actionError = e instanceof Error ? e.message : "Couldn't send your answer."
       view = 'failed'
@@ -100,17 +78,16 @@
   }
 </script>
 
-<main class="stage">
-  <div class="card center">
-    <h1 tabindex="-1" bind:this={heading}>
+{#if offer || terminal || current === 'sending'}
+  <div class="card">
+    <h3>
       <CaptainBadgeIcon />
       {terminal?.[0] ?? (rank ? `You scored #${rank}: be a captain?` : 'Be a captain?')}
-    </h1>
+    </h3>
     <p class="muted" role="status">
-      {terminal?.[1] ?? 'Name your team and pick teammates.'}
+      {terminal?.[1] ?? 'Accept to pick teammates in stage 2.'}
     </p>
     {#if !terminal}
-      <p class="countdown" role="timer">{remainingSeconds}s left</p>
       {#if current === 'sending'}
         <p class="muted tiny">Sending your answer…</p>
       {:else if view === 'failed'}
@@ -128,53 +105,22 @@
       {/if}
     {/if}
   </div>
-</main>
+{:else}
+  <p class="muted" role="status">Waiting for captains to accept.</p>
+{/if}
 
 <style>
-  .stage {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    padding: max(24px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
-      max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
-  }
-
   .card {
-    width: min(100%, 24rem);
-    margin-inline: auto;
     overflow-wrap: anywhere;
-  }
-
-  .center {
-    text-align: center;
   }
 
   .tiny {
     font-size: 0.8rem;
   }
 
-  .card h1 {
-    margin-bottom: 8px;
-  }
-
-  .countdown {
-    font-size: 2rem;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    color: var(--gold);
-    margin: 10px 0 16px;
-  }
-
   .offer-actions {
     display: flex;
-    flex-direction: column;
-    gap: 10px;
-    max-inline-size: 320px;
-    margin-inline: auto;
-  }
-
-  .accept {
-    min-height: 52px;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 </style>

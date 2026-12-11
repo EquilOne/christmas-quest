@@ -21,6 +21,7 @@
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
   import type { Supabase } from '../lib/supabase'
+  import type { OnboardingAttempt } from '../lib/trivia'
   import { mascotLoader } from '../lib/mascots'
   import {
     TEAM_MASCOTS,
@@ -38,10 +39,12 @@
     supabase,
     setup = false,
     onreset = null,
+    triviaAttempt = null,
   }: {
     supabase: Supabase
     setup?: boolean
     onreset?: ((message: string) => void) | null
+    triviaAttempt?: OnboardingAttempt | null
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
@@ -382,6 +385,11 @@
 {/snippet}
 
 <div class="list" hidden={adminMode}>
+  {#if triviaAttempt?.score != null && triviaAttempt.total != null}
+    <p class="card">
+      Your trivia score: <strong>{triviaAttempt.score}/{triviaAttempt.total}</strong>
+    </p>
+  {/if}
   {#if loading}
     <p class="muted center-note">Loading scores…</p>
   {:else if loadError}

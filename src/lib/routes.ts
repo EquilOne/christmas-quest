@@ -12,11 +12,11 @@
 //   #/map              map
 //   #/scoreboard       scoreboard
 //   #/team             team card
-//   #/draft            live draft (phase-gated: only while a draft runs;
+//   #/draft            draft (phase-gated: only while a draft runs;
 //                      otherwise the phase-driven view wins and the hash is
 //                      reconciled on exit)
 //
-// Welcome / player pool / trivia / captain offer are phase-driven, not
+// Welcome / player pool / trivia are phase-driven, not
 // routable; they still get a document title (see routeTitleForView).
 
 export type RouteName = 'tasks' | 'feed' | 'map' | 'scoreboard' | 'team' | 'draft' | 'task-detail'
@@ -108,7 +108,6 @@ export const PHASE_TITLES = {
   welcome: `Welcome${APP_SUFFIX}`,
   pool: `Player pool${APP_SUFFIX}`,
   trivia: `Trivia${APP_SUFFIX}`,
-  offer: `Captain offer${APP_SUFFIX}`,
   hostSetup: `Host setup${APP_SUFFIX}`,
   loading: `Loading${APP_SUFFIX}`,
   setup: `Setup needed${APP_SUFFIX}`,

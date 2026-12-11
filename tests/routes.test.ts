@@ -112,7 +112,6 @@ test('phase titles cover the phase-driven views', () => {
   assert.equal(PHASE_TITLES.welcome, 'Welcome — Christmas Quest')
   assert.equal(PHASE_TITLES.pool, 'Player pool — Christmas Quest')
   assert.equal(PHASE_TITLES.trivia, 'Trivia — Christmas Quest')
-  assert.equal(PHASE_TITLES.offer, 'Captain offer — Christmas Quest')
   assert.equal(PHASE_TITLES.hostSetup, 'Host setup — Christmas Quest')
   assert.equal(PHASE_TITLES.loading, 'Loading — Christmas Quest')
   assert.equal(PHASE_TITLES.setup, 'Setup needed — Christmas Quest')

@@ -664,7 +664,6 @@ export type Database = {
       captain_offers: {
         Row: {
           cycle: number;
-          expires_at: string;
           id: string;
           offered_at: string;
           person_id: string;
@@ -675,7 +674,6 @@ export type Database = {
         ComputedFields: never;
         Insert: {
           cycle: number;
-          expires_at: string;
           id?: string;
           offered_at?: string;
           person_id: string;
@@ -685,7 +683,6 @@ export type Database = {
         };
         Update: {
           cycle?: number;
-          expires_at?: string;
           id?: string;
           offered_at?: string;
           person_id?: string;
@@ -1096,10 +1093,6 @@ export type Database = {
         Args: { p_stop_clock?: boolean };
         Returns: Json;
       };
-      expire_captain_offers: {
-        Args: Record<string, never>;
-        Returns: Json;
-      };
       get_onboarding_state: {
         Args: { p_person?: string };
         Returns: Json;
@@ -1108,8 +1101,8 @@ export type Database = {
         Args: { p_person: string };
         Returns: Json;
       };
-      issue_captain_offers: {
-        Args: { p_team_count?: number | null };
+      get_trivia_scores: {
+        Args: Record<string, never>;
         Returns: Json;
       };
       respond_captain_offer: {

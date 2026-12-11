@@ -164,10 +164,10 @@ function startDraft(w) {
   }
 }
 
-function restart(w, onboarding = { phase: 'offers', offer: null }) {
+function restart(w, onboarding = { phase: 'idle', offer: null }) {
   w.state = {
     cycle: 1,
-    phase: 'idle',
+    phase: onboarding.phase,
     started_at: null,
     turn_seq: w.state.turn_seq + 5,
     version: 0,
@@ -306,7 +306,6 @@ function pendingOffer() {
     status: 'pending',
     teamId: null,
     offeredAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 120_000).toISOString(),
   }
 }
 
@@ -400,6 +399,12 @@ async function open(
           pick: body.pickPersonId ?? null,
         })
         if (body.action === 'ping') return send({ ok: true, action: 'ping' })
+        if (body.action === 'trivia-questions')
+          return send({
+            ok: true,
+            cycle: 1,
+            questions: [{ id: id(8), ordinal: 1, prompt: 'Fixture trivia?', options: ['A', 'B'] }],
+          })
         if (body.action === 'join-person') {
           const person = w.people.find(
             (p) => p.name.toLowerCase() === String(body.name).toLowerCase()
@@ -428,8 +433,8 @@ async function open(
       }
       const table = url.pathname.split('/').at(-1)
       if (w.holds.has(table)) await w.holds.get(table).promise
-      const id = url.searchParams.get('id')?.slice(3)
-      const rows = tableRows(w, table).filter((row) => !id || row.id === id)
+      const filterId = url.searchParams.get('id')?.slice(3)
+      const rows = tableRows(w, table).filter((row) => !filterId || row.id === filterId)
       return send(req.headers().accept?.includes('vnd.pgrst.object') ? (rows[0] ?? null) : rows)
     } catch {}
   })
@@ -622,15 +627,22 @@ async function layoutAndPick(browser, width, scheme) {
 
 async function hostDrivesDraft(browser) {
   const w = newWorld({ started: false, pool: [SAM, AVERY] })
+  w.state.phase = 'offers'
   const host = await open(browser, w, { width: 320 })
   const page = host.page
   try {
     await openHostSetup(page)
+    await page.getByRole('heading', { name: 'Stage 1: Choose captains' }).waitFor()
+    assert.equal(await button(page, 'Start picks').count(), 0)
+    w.state.phase = 'draft'
+    w.state.version++
+    publish(w, DRAFT_TABLES)
+    await page.getByRole('heading', { name: 'Stage 2: Pick teammates' }).waitFor()
     await wait(page, '2 waiting · 2 teams')
     w.nextError = { code: 'would_strand', message: STRAND }
-    await button(page, 'Start draft').click()
+    await button(page, 'Start picks').click()
     await page
-      .getByRole('dialog', { name: 'Start the draft and lock the pool?', exact: true })
+      .getByRole('dialog', { name: 'Start picks and lock the pool?', exact: true })
       .waitFor()
     await dialogOf(page).getByRole('button', { name: 'Confirm', exact: true }).click()
     await dialogOf(page).getByRole('alert').filter({ hasText: STRAND }).waitFor()
@@ -640,16 +652,18 @@ async function hostDrivesDraft(browser) {
     const inline = page.getByRole('region', { name: 'Draft', exact: true }).getByRole('alert')
     assert.equal(await inline.textContent(), STRAND)
     await inViewport(inline)
-    await confirm(page, 'Start draft', 'Start the draft and lock the pool?')
+    await confirm(page, 'Start picks', 'Start picks and lock the pool?')
     await wait(page, 'Team Blue · Pat · Pick 1')
     await confirm(page, 'Skip pick', "Skip Team Blue's pick?")
     await wait(page, 'Team Red · Jules with a long surname · Pick 2')
     await button(page, 'Auto-pick').click()
     await page.getByRole('dialog', { name: 'Auto-pick for Team Red?', exact: true }).waitFor()
+    hold(w, 'draft_state')
     w.state.turn_seq++
     w.state.version++
     await dialogOf(page).getByRole('button', { name: 'Confirm', exact: true }).click()
     await dialogOf(page).getByRole('alert').filter({ hasText: STALE }).waitFor()
+    release(w, 'draft_state')
     await dialogOf(page).getByRole('button', { name: 'Close', exact: true }).click()
     await dialogOf(page).waitFor({ state: 'hidden' })
     await page
@@ -663,7 +677,7 @@ async function hostDrivesDraft(browser) {
     await confirm(page, 'Auto-pick', 'Auto-pick for Team Red?')
     await wait(page, 'Draft complete.')
     assert.equal(await button(page, 'Skip pick').count(), 0)
-    assert.equal(await button(page, 'Start draft').count(), 0)
+    assert.equal(await button(page, 'Start picks').count(), 0)
     assert.deepEqual(
       w.calls.filter(({ action }) => action !== 'ping').map(({ action }) => action),
       [
@@ -685,6 +699,7 @@ async function hostDrivesDraft(browser) {
       '  host setup: verbatim start error near Start, skip, stale turn, auto-pick to completion'
     )
   } finally {
+    release(w, 'draft_state')
     await host.dispose()
   }
 }
@@ -839,9 +854,9 @@ async function emptyPoolStart(browser) {
   try {
     await openHostSetup(host.page)
     await wait(host.page, '0 waiting · 2 teams')
-    await confirm(host.page, 'Start draft', 'Start the draft and lock the pool?')
+    await confirm(host.page, 'Start picks', 'Start picks and lock the pool?')
     await wait(host.page, 'Draft complete.')
-    assert.equal(await button(host.page, 'Start draft').count(), 0)
+    assert.equal(await button(host.page, 'Start picks').count(), 0)
     assert.equal(w.state.phase, 'complete')
     console.log('  empty pool: start completes the draft instantly, no error')
   } finally {
@@ -872,21 +887,19 @@ async function reloadMidDraft(browser) {
   }
 }
 
-async function restartReturnsToPool(browser) {
+async function restartReopensTrivia(browser) {
   const w = newWorld()
   const avery = await open(browser, w, { who: AVERY, width: 393 })
   const page = avery.page
   try {
     await liveHeading(page).waitFor()
     restart(w)
-    await page
-      .getByRole('heading', { name: "You're in the pool, Avery!" })
-      .waitFor({ timeout: 8_000 })
+    await page.getByRole('heading', { name: 'Fixture trivia?' }).waitFor({ timeout: 8_000 })
     assert.equal(await liveHeading(page).count(), 0)
     startDraft(w)
     publish(w, DRAFT_TABLES)
     await liveHeading(page).waitFor({ timeout: 8_000 })
-    console.log('  restart: the draft route yields to the pool, then a new run takes it back')
+    console.log('  restart: the draft route yields to trivia, then a new run takes it back')
   } finally {
     await avery.dispose()
   }
@@ -960,6 +973,7 @@ async function pendingOfferBeatsStaleDraft(browser) {
     await page
       .getByRole('heading', { name: 'Be a captain?', exact: true })
       .waitFor({ timeout: 8_000 })
+    assert.equal(await page.getByRole('heading', { name: 'Stage 1: Choose captains' }).count(), 1)
     assert.equal(await liveHeading(page).count(), 0)
     release(w, 'draft_state')
     await page.getByRole('heading', { name: 'Be a captain?', exact: true }).waitFor()
@@ -984,9 +998,10 @@ async function restartIssuesOffer(browser) {
     await page
       .getByRole('heading', { name: 'Be a captain?', exact: true })
       .waitFor({ timeout: 8_000 })
+    assert.equal(await page.getByRole('heading', { name: 'Stage 1: Choose captains' }).count(), 1)
     assert.equal(await liveHeading(page).count(), 0)
     await fit(page, 360)
-    console.log('  draft, restart, offer reappears: the offer screen replaces the draft route')
+    console.log('  draft, restart, offer reappears: the draft returns to stage 1')
   } finally {
     await avery.dispose()
   }
@@ -1002,7 +1017,7 @@ const scenarios = [
   ['reload after completion skips the summary', reloadAfterCompletion],
   ['empty pool start completes instantly', emptyPoolStart],
   ['reload mid-draft resumes the board', reloadMidDraft],
-  ['restart routes back to the pool', restartReturnsToPool],
+  ['restart reopens trivia', restartReopensTrivia],
   ['session switch while a read is delayed', sessionSwitch],
   ['member realtime, poll, and reconnect', memberRealtime],
   ['pending offer beats a stale live draft', pendingOfferBeatsStaleDraft],
@@ -1014,7 +1029,9 @@ const browsers = requested.length ? requested : ['chromium', 'firefox']
 try {
   for (const name of browsers) {
     const browser = await playwright[name].launch(
-      name === 'chromium' ? { executablePath: '/usr/bin/chromium' } : {}
+      name === 'chromium' && process.env.CHROME_BIN
+        ? { executablePath: process.env.CHROME_BIN }
+        : {}
     )
     try {
       console.log(`${name}:`)

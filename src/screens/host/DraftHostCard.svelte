@@ -25,6 +25,10 @@
   const board = $derived(store.view)
   const turn = $derived(board?.state)
   const started = $derived(Boolean(turn?.started_at))
+  const choosingCaptains = $derived(turn?.phase === 'offers')
+  const captains = $derived(
+    board?.teams.filter(({ captain_person_id }) => captain_person_id).length ?? 0
+  )
   const complete = $derived(turn?.phase === 'complete')
   const picking = $derived(board?.teams.find(({ id }) => id === turn?.current_team_id))
   const captain = $derived(board?.people.find(({ id }) => id === picking?.captain_person_id))
@@ -40,6 +44,8 @@
   const summary = $derived.by(() => {
     if (!store.loaded) return 'Loading draft…'
     if (!board || !turn) return 'No draft yet.'
+    if (choosingCaptains)
+      return `${captains}/${board.teams.length} captains accepted. Manage offers in Trivia & captains.`
     if (!started) return `${waiting} waiting · ${board.teams.length} teams`
     if (complete) return 'Draft complete.'
     if (!picking) return 'Draft paused.'
@@ -76,7 +82,7 @@
     inlineError = ''
     pending =
       action === 'start-draft'
-        ? { action, prompt: 'Start the draft and lock the pool?' }
+        ? { action, prompt: 'Start picks and lock the pool?' }
         : {
             action,
             turnSeq: turn.turn_seq,
@@ -133,6 +139,11 @@
 
 <section class="card draft-host" aria-labelledby="draft-host-title">
   <h3 id="draft-host-title" tabindex="-1" bind:this={heading}>Draft</h3>
+  {#if choosingCaptains}
+    <h4>Stage 1: Choose captains</h4>
+  {:else if turn?.phase === 'draft'}
+    <h4>Stage 2: Pick teammates</h4>
+  {/if}
   <p>{summary}</p>
   {#if store.failed}
     <div class="notice-row">
@@ -142,7 +153,7 @@
       </button>
     </div>
   {/if}
-  {#if board && !complete}
+  {#if board && !complete && !choosingCaptains}
     <div class="actions">
       {#if started}
         <button
@@ -171,7 +182,7 @@
           aria-haspopup="dialog"
           onclick={(event) => ask('start-draft', event.currentTarget)}
         >
-          Start draft
+          Start picks
         </button>
       {/if}
     </div>

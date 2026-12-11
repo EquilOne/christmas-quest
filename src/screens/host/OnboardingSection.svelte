@@ -5,6 +5,7 @@
   import { serializeRefresh } from '../../lib/refresh'
   import {
     getOnboardingState,
+    fetchTriviaScores,
     startTrivia,
     closeTrivia,
     restartCaptains,
@@ -64,6 +65,9 @@
   let players = $state<PlayerRow[]>([])
   let pendingOffers = $state<PendingOffer[]>([])
   let loadError = $state<string | null>(null)
+  let scores = $state<Awaited<ReturnType<typeof fetchTriviaScores>> | null>(null)
+  let scoresError = $state<string | null>(null)
+  let scoresRetry = $state(0)
   let teamCountInput = $state<number | null>(null)
   let countTouched = $state(false)
 
@@ -99,6 +103,28 @@
     return () => clearInterval(t)
   })
 
+  const ranked = $derived(onboarding != null && !['none', 'idle'].includes(onboarding.phase))
+
+  $effect(() => {
+    void scoresRetry
+    scores = null
+    scoresError = null
+    if (!ranked) return
+    let current = true
+    void fetchTriviaScores(supabase).then(
+      (rows) => {
+        if (current) scores = rows
+      },
+      (error) => {
+        if (current)
+          scoresError = error instanceof Error ? error.message : "Couldn't load trivia scores."
+      }
+    )
+    return () => {
+      current = false
+    }
+  })
+
   function wrapOp(fn: () => Promise<void>): () => void {
     return () => {
       void wrap(fn)()
@@ -110,9 +136,9 @@
       case 'idle':
         return 'Trivia open'
       case 'offers':
-        return 'Offers out'
+        return 'Draft stage 1: Choose captains'
       case 'draft':
-        return 'Draft running'
+        return 'Draft stage 2: Pick teammates'
       case 'complete':
         return 'Selection done'
       default:
@@ -292,7 +318,7 @@
         disabled={ctx.busy || onboarding?.phase !== 'idle'}
         onclick={doClose}
       >
-        Close & issue offers
+        Close trivia & choose captains
       </button>
       <button
         class="btn btn-sm btn-danger"
@@ -307,8 +333,28 @@
       </button>
     </div>
 
-    {#if pendingOffers.length > 0}
-      <h3 class="sub">Offers out</h3>
+    {#if ranked}
+      <h3 class="sub">Top trivia scores</h3>
+      {#if scoresError}
+        <p class="error-box" role="alert">{scoresError}</p>
+        <button class="btn btn-sm btn-secondary" type="button" onclick={() => (scoresRetry += 1)}>
+          Retry scores
+        </button>
+      {:else if scores == null}
+        <p class="muted tiny" role="status">Loading trivia scores…</p>
+      {:else if scores.length === 0}
+        <p class="muted tiny">No one submitted trivia.</p>
+      {:else}
+        <ol class="trivia-scores" aria-label="Top trivia scores">
+          {#each scores as row (row.personId)}
+            <li value={row.rank}>{row.name}: {row.score}/{row.total}</li>
+          {/each}
+        </ol>
+      {/if}
+    {/if}
+
+    {#if onboarding?.phase === 'offers' && pendingOffers.length > 0}
+      <h3 class="sub">Stage 1: Pending captain offers</h3>
       {#each pendingOffers as offer (offer.id)}
         {@const name = nameOf(offer.person_id) ?? 'Player'}
         <div class="setup-row">
@@ -399,6 +445,10 @@
   .round-actions .btn {
     max-inline-size: 100%;
     white-space: normal;
+  }
+
+  .trivia-scores {
+    padding-inline-start: 1.5em;
   }
 
   .count-row input {

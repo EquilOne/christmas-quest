@@ -4,8 +4,8 @@
 -- the private answer key is anon-invisible AND not in the realtime
 -- publication, exactly-8-per-round, one attempt with idempotent-equal /
 -- refused-different submissions, person-scoped score after submission,
--- rank only after close, deterministic ranking including an exact tie, wall-clock offer
--- windows (never eaten by lock waits), lazy offer expiry advanced BY A READ,
+-- rank and host leaderboard only after close, deterministic ranking including
+-- an exact tie, captain offers without deadlines,
 -- transactional accept/pass returning STATUS objects (no raises for
 -- onboarding state), idempotent starts, teams locked during offers/draft
 -- with the force + restart-captains recovery paths, seat-clearing resets,
@@ -157,6 +157,10 @@ select p1517_assert(not has_function_privilege('anon', 'public.submit_trivia(uui
   and not has_function_privilege('anon', 'public.reset_trivia(jsonb)', 'execute')
   and has_function_privilege('service_role', 'public.submit_trivia(uuid, jsonb)', 'execute'),
   'writes are service_role only');
+select p1517_assert(has_function_privilege('service_role', 'public.get_trivia_scores()', 'execute')
+  and not has_function_privilege('anon', 'public.get_trivia_scores()', 'execute')
+  and not has_function_privilege('authenticated', 'public.get_trivia_scores()', 'execute'),
+  'the trivia leaderboard is service_role only');
 
 set role anon;
 select p1517_fails('42501', '', 'select * from public.trivia_answer_key');
@@ -286,6 +290,8 @@ update public.trivia_attempts set submitted_at = now(), elapsed_ms = 5000
                                     'aaaaaaaa-0000-0000-0000-000000000004',
                                     'aaaaaaaa-0000-0000-0000-000000000005');
 
+select p1517_assert(public.get_trivia_scores() = '[]'::jsonb,
+  'no leaderboard before the round closes');
 select p1517_assert((public.close_trivia() ->> 'ranked') = '5', 'close ranks 5 submissions');
 select p1517_assert((select phase from public.draft_state) = 'offers', 'close advances to offers');
 select p1517_assert((select rank from public.trivia_attempts
@@ -298,6 +304,18 @@ select p1517_assert((select rank from public.trivia_attempts where score = 6
   and (select rank from public.trivia_attempts where score = 6
     order by person_id desc limit 1) = 3,
   'exact ties break by person_id (deterministic)');
+set role service_role;
+select p1517_assert((select jsonb_agg(entry - 'personId' order by position)
+  from jsonb_array_elements(public.get_trivia_scores()) with ordinality as scores(entry, position))
+  = '[
+    {"name":"Ada","rank":1,"score":8,"total":8},
+    {"name":"Ben","rank":2,"score":6,"total":8},
+    {"name":"Cleo","rank":3,"score":6,"total":8},
+    {"name":"Dov","rank":4,"score":1,"total":8},
+    {"name":"Eve","rank":5,"score":0,"total":8}
+  ]'::jsonb,
+  'host leaderboard follows persisted rank without answers or unsubmitted players');
+reset role;
 
 select p1517_assert((public.get_onboarding_state(
     'aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'attempt') - 'startedAt' - 'submittedAt'
@@ -319,20 +337,20 @@ select p1517_fails('P17TC', 'Trivia is closed',
   $f$select public.get_trivia_questions('aaaaaaaa-0000-0000-0000-000000000006'::uuid)$f$);
 
 -- ---------------------------------------------------------------------------
--- Offers: top 3 ranked candidates, one per captainless team; the offer
--- window is the full 30 seconds (wall-clock stamped after the locks).
+-- Draft stage 1: top 3 ranked candidates, one per captainless team.
 -- ---------------------------------------------------------------------------
 select p1517_assert((select count(*) from public.captain_offers where status = 'pending') = 3,
   'close issued one offer per captainless team');
 select p1517_assert((select min(rank) from public.captain_offers) = 1
   and (select max(rank) from public.captain_offers) = 3,
   'offers go to the top ranked candidates');
-select p1517_assert((select count(*) from public.captain_offers
-    where status = 'pending'
-      and extract(epoch from (expires_at - offered_at)) between 29.9 and 30.1) = 3,
-  'every offer window is a full 30 seconds');
-select p1517_assert((public.issue_captain_offers(3) ->> 'offered') = '0',
-  'issue is idempotent while the batch stands');
+update public.captain_offers set offered_at = now() - interval '1 day' where rank in (2, 3);
+set role anon;
+select p1517_assert((public.get_onboarding_state(
+    'aaaaaaaa-0000-0000-0000-000000000003') -> 'offer' ->> 'status') = 'pending',
+  'a day-old offer remains pending when the player returns');
+reset role;
+select p1517_fails('P17TC', 'only after every captain accepts', 'select public.start_draft()');
 
 begin;
 select p1517_assert(not has_function_privilege('anon', 'public.skip_current_offer(uuid)', 'EXECUTE'),
@@ -344,8 +362,11 @@ set local role service_role;
 select public.skip_current_offer('aaaaaaaa-0000-0000-0000-000000000002'::uuid);
 reset role;
 select p1517_assert((select status from public.captain_offers
-    where person_id = 'aaaaaaaa-0000-0000-0000-000000000002') = 'expired',
-  'the skip expires exactly the targeted offer');
+    where person_id = 'aaaaaaaa-0000-0000-0000-000000000002') = 'passed',
+  'the skip passes exactly the targeted offer');
+select p1517_assert(exists (select 1 from public.draft_log
+    where person_id = 'aaaaaaaa-0000-0000-0000-000000000002' and action = 'skip' and actor = 'host'),
+  'the host skip is logged');
 select p1517_assert((select status from public.captain_offers
     where person_id = 'aaaaaaaa-0000-0000-0000-000000000004') = 'pending',
   'the skip issues the next ranked candidate (Dov, rank 4)');
@@ -375,27 +396,16 @@ select p1517_assert((select count(*) from public.captain_offers where status = '
 select p1517_assert((select count(*) from public.draft_log where action = 'skip'
     and person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 1, 'the pass is logged');
 
--- Lazy expiry advanced BY A READ: force rank-3's offer overdue, poll as anon.
-update public.captain_offers set expires_at = now() - interval '5 seconds'
-  where cycle = 1 and status = 'pending'
-    and person_id = (select person_id from public.captain_offers where cycle = 1 and rank = 3);
-set role anon;
-select p1517_assert((public.get_onboarding_state(null) ->> 'phase') = 'offers',
-  'anon poll reads the offers phase');
-reset role;
+select public.skip_current_offer('aaaaaaaa-0000-0000-0000-000000000003');
 select p1517_assert((select status from public.captain_offers
     where person_id = (select person_id from public.captain_offers where cycle = 1 and rank = 3))
-  = 'expired', 'the read expired the overdue offer');
+  = 'passed', 'an explicit host skip replaces the pending offer');
 select p1517_assert((select status from public.captain_offers
     where person_id = 'aaaaaaaa-0000-0000-0000-000000000005') = 'pending',
-  'rank 5 (Eve) was offered by the same read');
-select p1517_assert((select count(*) from public.draft_log where action = 'auto') >= 1,
-  'the expiry is logged as an auto skip');
--- Responding to an expired offer RETURNS a status (the expiry and the
--- re-offer above are already durable — nothing rolls back).
+  'rank 5 (Eve) was offered by the same skip');
 select p1517_assert((public.respond_captain_offer(
     (select person_id from public.captain_offers where cycle = 1 and rank = 3), true)
-    ->> 'status') = 'expired', 'an expired offer responds with status expired');
+    ->> 'status') = 'passed', 'a stale accept cannot reclaim a skipped offer');
 select p1517_assert((public.respond_captain_offer(
     'aaaaaaaa-0000-0000-0000-000000000006'::uuid, true) ->> 'status') = 'none',
   'a person without an offer responds with status none');
@@ -405,8 +415,9 @@ select p1517_assert((public.respond_captain_offer(
 -- at all after P-1518's drop — accepts must succeed without it and seat
 -- exactly the person who accepted.
 -- Ben vs Cleo tie: the rank-2 offer belongs to the lower person_id.
-select public.respond_captain_offer(
-  (select person_id from public.trivia_attempts where cycle = 1 and rank = 2), true);
+select p1517_assert(public.respond_captain_offer(
+  (select person_id from public.trivia_attempts where cycle = 1 and rank = 2), true)
+  ->> 'status' = 'accepted', 'a day-old offer can still be accepted');
 select p1517_assert((select count(*) from public.teams where captain_person_id is not null) = 1,
   'first accept seats one captain');
 select p1517_assert((select count(*) from public.people where team_id is not null) = 1,
@@ -430,8 +441,7 @@ select p1517_assert(not exists (
   where p.pronamespace = 'public'::regnamespace
     and p.proname in ('respond_captain_offer', 'advance_offers', 'close_trivia',
       'submit_trivia', 'reset_trivia', 'start_trivia', 'start_trivia_attempt',
-      'get_trivia_questions', 'get_onboarding_state', 'issue_captain_offers',
-      'expire_captain_offers')
+      'get_trivia_questions', 'get_onboarding_state', 'skip_current_offer')
     and pg_get_functiondef(p.oid) ~ 'player_pairs|propagate_player_pairing'),
   'trivia/offer functions reference no pairing machinery');
 select p1517_assert((select count(*) from public.people
@@ -495,6 +505,7 @@ select p1517_assert((select count(*) from public.trivia_attempts) = 0
   'reset_trivia wipes the chain, reopens trivia and keeps teams/people');
 select p1517_assert((select count(*) from public.trivia_questions) = 8,
   'reset_trivia re-seeded the questions');
+select p1517_assert(public.get_trivia_scores() = '[]'::jsonb, 'reset clears the trivia leaderboard');
 
 -- Teams are editable again once the chain is cleared.
 select p1517_assert((select count(*) from public.teams where join_code = 'TRVD') = 0,
@@ -587,8 +598,7 @@ select p1517_assert((select score from public.trivia_attempts
   '1 and 1.0 normalize to the same option (numeric-aware scoring)');
 
 -- ---------------------------------------------------------------------------
--- H5: re-closing with an overdue offer advances FIRST (the expiry and any
--- re-offer are committed), then returns a conflict status — no rollback.
+-- Re-closing does not change pending offers.
 -- ---------------------------------------------------------------------------
 select p1517_assert((public.reset_trivia('{"questions": [
   {"ordinal":1,"prompt":"P1","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
@@ -614,15 +624,15 @@ select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000002'::uuid,
            where o <> q.correct_option limit 1) end)
    from _q5 q));
 select p1517_assert((public.close_trivia() ->> 'status') is null, 'the first close is a real close');
-update public.captain_offers set expires_at = clock_timestamp() - interval '1 second'
+update public.captain_offers set offered_at = clock_timestamp() - interval '1 day'
   where cycle = 1 and rank = 1 and status = 'pending';
 select p1517_assert((public.close_trivia() ->> 'status') = 'already_closed',
   're-closing returns a conflict status, not a raise');
-select p1517_assert((select status from public.captain_offers where cycle = 1 and rank = 1) = 'expired'
+select p1517_assert((select status from public.captain_offers where cycle = 1 and rank = 1) = 'pending'
   and (select status from public.captain_offers where cycle = 1 and rank = 2) = 'pending',
-  'the overdue offer STAYED expired — the advance was not rolled back');
-select p1517_assert((public.get_onboarding_state(null) ->> 'candidatesExhausted') = 'true',
-  'the advance left a consistent (short) candidate pool');
+  're-close leaves both offers pending, even if they are old');
+select p1517_assert((public.get_onboarding_state(null) ->> 'candidatesExhausted') = 'false',
+  'the pending offers still cover the captain positions');
 
 -- ---------------------------------------------------------------------------
 -- C1: the destructive onboarding clears refuse while the clock runs; the
@@ -704,6 +714,6 @@ select p1517_assert((select score from public.trivia_attempts
     where cycle = 1 and person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 8,
   'the clamped submission still scores');
 -- The round stays OPEN here: run-sql.sh races close_trivia against a long
--- draft_state holder and asserts the offer window survives the wait.
+-- draft_state holder and asserts the offer is issued after the wait.
 
 \echo 'trivia.sql: ALL ASSERTIONS PASSED'

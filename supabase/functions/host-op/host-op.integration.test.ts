@@ -314,32 +314,14 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
       poolRemaining: 4,
     })
   }
-  if (url.pathname === '/rest/v1/rpc/issue_captain_offers') {
-    record('issue_captain_offers', req.body ? await req.json() : null)
-    return json({
-      expired: 0,
-      offered: 4,
-      pending: 4,
-      captainless: 4,
-      phase: 'offers',
-      candidatesExhausted: false,
-    })
-  }
-  if (url.pathname === '/rest/v1/rpc/expire_captain_offers') {
-    record('expire_captain_offers', null)
-    return json({
-      expired: 1,
-      offered: 1,
-      pending: 4,
-      captainless: 4,
-      phase: 'offers',
-      candidatesExhausted: false,
-    })
+  if (url.pathname === '/rest/v1/rpc/get_trivia_scores') {
+    record('get_trivia_scores', null)
+    return json([{ personId: UUID, name: 'Chase', rank: 1, score: 6, total: 8 }])
   }
   if (url.pathname === '/rest/v1/rpc/skip_current_offer') {
     record('skip_current_offer', await req.json())
     if (triviaError) return json(triviaError, 400)
-    return json({ expired: 1, offered: 1 })
+    return json({ offered: 1 })
   }
   if (url.pathname === '/rest/v1/bug_reports') {
     // countNew() issues a HEAD with Prefer: count=exact; count comes from content-range.
@@ -895,12 +877,6 @@ Deno.test(
       eq(denied.status, 401)
       const deniedClose = await post(JSON.stringify({ action: 'close-trivia' }))
       eq(deniedClose.status, 401)
-      const deniedIssue = await post(
-        JSON.stringify({ action: 'issue-captain-offers', teamCount: 4 })
-      )
-      eq(deniedIssue.status, 401)
-      const deniedExpire = await post(JSON.stringify({ action: 'expire-captain-offers' }))
-      eq(deniedExpire.status, 401)
     })
 
     await t.step('start-trivia / close-trivia: host-gated RPCs', async () => {
@@ -920,30 +896,22 @@ Deno.test(
       eq(closed.body.ranked, 12)
     })
 
-    await t.step('issue/expire-captain-offers: teamCount validation and routing', async () => {
-      captured.length = 0
-      const bad = await post(JSON.stringify({ action: 'issue-captain-offers', teamCount: 99 }), {
-        'x-host-code': HOST_CODE,
-        'x-host-instance': 'inst-t',
-      })
-      eq(bad.status, 400)
-      eq(captured.length, 0)
-      const issued = await post(JSON.stringify({ action: 'issue-captain-offers', teamCount: 4 }), {
-        'x-host-code': HOST_CODE,
-        'x-host-instance': 'inst-t',
-      })
-      eq(issued.status, 200)
-      eq(issued.body.offered, 4)
-      eq(captured[0].kind, 'issue_captain_offers')
-      deq(captured[0].body, { p_team_count: 4 })
-      const expired = await post(JSON.stringify({ action: 'expire-captain-offers' }), {
-        'x-host-code': HOST_CODE,
-        'x-host-instance': 'inst-t',
-      })
-      eq(expired.status, 200)
-      eq(expired.body.expired, 1)
-      eq(captured[1].kind, 'expire_captain_offers')
-    })
+    await t.step(
+      'get-trivia-scores requires the host code and returns ranked aggregates',
+      async () => {
+        captured.length = 0
+        const request = JSON.stringify({ action: 'get-trivia-scores' })
+        eq((await post(request)).status, 401)
+        eq(captured.length, 0)
+        const { status, body } = await post(request, {
+          'x-host-code': HOST_CODE,
+          'x-host-instance': 'inst-t',
+        })
+        eq(status, 200)
+        deq(body.scores, [{ personId: UUID, name: 'Chase', rank: 1, score: 6, total: 8 }])
+        deq(captured, [{ kind: 'get_trivia_scores', body: null }])
+      }
+    )
 
     await t.step('P17TC state conflicts map to 409, validation stays 400', async () => {
       triviaError = { message: 'Trivia is closed (phase: offers)', code: 'P17TC' }
