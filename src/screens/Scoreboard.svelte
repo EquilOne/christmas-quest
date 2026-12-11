@@ -218,6 +218,7 @@
 
   function minutesLabel(m: number | null): string {
     if (m == null) return 'full points'
+    if (limits?.testMode) return `${Math.floor(m)} min`
     // M15: a line past the hard limit scores 0 and says so, not "decayed".
     if (limits && m >= limits.hard) return 'past the limit'
     if (limits && m <= limits.soft) return `${Math.floor(m)} min`

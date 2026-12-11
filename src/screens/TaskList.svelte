@@ -74,9 +74,15 @@
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
   const inDecay = $derived(
-    endedAt === null && gameStart !== null && minutes >= limits.soft && minutes < limits.hard
+    !limits.testMode &&
+      endedAt === null &&
+      gameStart !== null &&
+      minutes >= limits.soft &&
+      minutes < limits.hard
   )
-  const hardStopped = $derived(endedAt !== null || (gameStart !== null && minutes >= limits.hard))
+  const hardStopped = $derived(
+    endedAt !== null || (!limits.testMode && gameStart !== null && minutes >= limits.hard)
+  )
   const approvedTasks = $derived(
     new Set(submissions.filter((s) => s.status === 'approved').map((s) => s.task_id))
   )
@@ -156,7 +162,9 @@
   }
 
   function taskPastLimit(task: TaskRow): boolean {
-    return !clockError && approvedTasks.has(task.id) && !eligibleTasks.has(task.id)
+    return (
+      !limits.testMode && !clockError && approvedTasks.has(task.id) && !eligibleTasks.has(task.id)
+    )
   }
 
   function taskApproved(task: TaskRow): boolean {

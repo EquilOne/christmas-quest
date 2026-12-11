@@ -4,7 +4,7 @@ import { fmtCountdown, type GameLimits } from './game'
 // the fail-closed "Clock unavailable") is unit-testable without a DOM.
 //
 // `now` is only read to detect a scheduled future start; `minutes` is the
-// caller's elapsedMinutes(gameStart, now), so the label always agrees with the
+// caller's elapsed play time, so the label always agrees with the
 // rest of the clock code.
 export interface CountdownState {
   /** A game_state read has failed: never invent a countdown (C21). */
@@ -22,6 +22,7 @@ export function countdownLabel(state: CountdownState): string {
   if (endedAt !== null) return 'Game over'
   if (gameStart === null) return "Game hasn't started"
   if (now < gameStart) return 'Starting soon'
+  if (limits.testMode) return `Test mode · ${Math.floor(minutes)} min`
   if (minutes >= limits.hard) return "Time's up"
   const left = `${fmtCountdown(minutes, limits.hard)} left`
   return minutes >= limits.soft ? `${left} · points decaying` : left

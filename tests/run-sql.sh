@@ -437,4 +437,6 @@ psqlq -f tests/engagement.sql
 # alongside.
 psqlq -f tests/vote-gate.sql
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + scoring mechanic + reset wipe + stored-setup reset + feed engagement + vote task gate)"
+psqlq -f tests/test-mode.sql
+
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + scoring mechanic + reset wipe + stored-setup reset + feed engagement + vote task gate + test mode)"

@@ -164,6 +164,7 @@ function resetFixture({ started = true } = {}) {
     soft_limit_minutes: 60,
     hard_limit_minutes: 90,
     max_penalty: 50,
+    test_mode: false,
     start_lat: started ? 32.78 : null,
     start_lng: started ? -96.8 : null,
     start_accuracy: started ? 8 : null,
@@ -172,7 +173,9 @@ function resetFixture({ started = true } = {}) {
 }
 function fixtureSubmissions() {
   if (!gameState.game_start) return []
-  const at = new Date(Date.parse(gameState.game_start) + 70 * 60_000).toISOString()
+  const at = new Date(
+    Date.parse(gameState.game_start) + (gameState.test_mode ? 100 : 70) * 60_000
+  ).toISOString()
   return [
     {
       id: SUBMISSION_ID,
@@ -202,10 +205,19 @@ function hostOp(body, fulfill) {
     case 'ping':
       return fulfill({ ok: true, action: body.action })
     case 'scoring-start':
-      gameState.game_start = new Date().toISOString()
+      gameState.test_mode = body.testMode ?? gameState.test_mode
+      gameState.game_start = new Date(
+        Date.now() - (gameState.test_mode ? 120.5 * 60_000 : 0)
+      ).toISOString()
       gameState.start_lat = body.startLat
       gameState.start_lng = body.startLng
       gameState.start_accuracy = body.startAccuracy <= 50000 ? body.startAccuracy : null
+      return fulfill({ ok: true, action: body.action })
+    case 'set-scoring-settings':
+      gameState.test_mode = body.testMode
+      return fulfill({ ok: true, action: body.action })
+    case 'clock-stop':
+      gameState.ended_at = new Date().toISOString()
       return fulfill({ ok: true, action: body.action })
     default:
       return fulfill({ ok: true, action: body.action })
@@ -623,6 +635,81 @@ async function scenarioClockStart(env, accuracy) {
   }
 }
 
+async function scenarioTestMode(env) {
+  resetFixture({ started: false })
+  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme)
+  const tag = `${env.type}/${env.width}/${env.theme}`
+  page.on('dialog', (d) => void d.accept())
+  const openClock = async () => {
+    await page.getByRole('button', { name: 'Game menu' }).click()
+    await page.getByRole('button', { name: 'Host setup' }).first().click()
+    const code = page.getByLabel('Host code', { exact: true })
+    await page
+      .getByRole('button', { name: /Game clock|Unlock/ })
+      .first()
+      .waitFor()
+    if (await code.isVisible()) {
+      await code.fill(HOST_CODE)
+      await page.getByRole('button', { name: 'Unlock' }).click()
+    }
+    await page.getByRole('button', { name: /Game clock/ }).click()
+  }
+  try {
+    await openClock()
+    const checkbox = page.getByRole('checkbox', { name: 'Test mode', exact: true })
+    check(`${tag}: test mode defaults off`, !(await checkbox.isChecked()))
+    await checkbox.check()
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await page.getByText(/Scoring settings updated/).waitFor()
+    check(
+      `${tag}: saving sends test mode`,
+      capturedOps.find((op) => op.action === 'set-scoring-settings')?.body.testMode === true
+    )
+
+    await page.evaluate(() => {
+      window.__geoMode = 'ok'
+    })
+    await page.getByRole('button', { name: /Start game/ }).click()
+    await page.getByText('120 min elapsed').waitFor()
+    check(
+      `${tag}: starting sends test mode and locks settings`,
+      capturedOps.find((op) => op.action === 'scoring-start')?.body.testMode === true &&
+        (await checkbox.isChecked()) &&
+        (await checkbox.isDisabled()) &&
+        (await page.getByRole('button', { name: 'Save settings' }).isDisabled())
+    )
+    check(`${tag}: test mode settings do not overflow`, await noHorizontalOverflow(page))
+    await page.getByRole('button', { name: /Back to game/ }).click()
+    await page.getByRole('timer').filter({ hasText: 'Test mode · 120 min' }).waitFor()
+    const card = page.locator(`[data-task-id="${TASK_PHOTO}"]`)
+    await card.getByText('10 pts', { exact: true }).waitFor()
+    await card.getByRole('img', { name: 'done' }).waitFor()
+    check(
+      `${tag}: test mode task card keeps full points past hard`,
+      (await card.getByText(/past the limit|now worth|closed/).count()) === 0
+    )
+
+    await card.getByRole('button', { name: /Find a tree/ }).click()
+    await page.getByRole('button', { name: 'Take / pick a photo' }).waitFor()
+    check(
+      `${tag}: test mode keeps submissions open past hard`,
+      (await page.getByText(/decaying|Time's up/).count()) === 0
+    )
+    await page.getByRole('button', { name: /Back to tasks/ }).click()
+    await openClock()
+    await page.getByRole('button', { name: /End game/ }).click()
+    await page.getByText('Ended.', { exact: true }).waitFor()
+    await page.getByRole('button', { name: /Back to game/ }).click()
+    await page.getByRole('timer').filter({ hasText: 'Game over' }).waitFor()
+    check(
+      `${tag}: host ends test mode`,
+      capturedOps.some((op) => op.action === 'clock-stop')
+    )
+  } finally {
+    await context.close()
+  }
+}
+
 const browsers = { chromium, firefox }
 const engines = browserFilter ? [browserFilter] : ['chromium']
 const envs = []
@@ -643,6 +730,7 @@ for (const env of envs) {
     await scenarioClockStart(env, 151)
     await scenarioClockStart(env, null)
     await scenarioResetControl(env)
+    await scenarioTestMode({ ...env, width: env.width === 360 ? 393 : env.width })
   } finally {
     await env.browser.close()
   }

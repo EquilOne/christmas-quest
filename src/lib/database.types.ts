@@ -153,6 +153,7 @@ export type Database = {
           start_accuracy: number | null;
           start_lat: number | null;
           start_lng: number | null;
+          test_mode: boolean;
         };
         ComputedFields: never;
         Insert: {
@@ -167,6 +168,7 @@ export type Database = {
           start_accuracy?: number | null;
           start_lat?: number | null;
           start_lng?: number | null;
+          test_mode?: boolean;
         };
         Update: {
           ended_at?: string | null;
@@ -180,6 +182,7 @@ export type Database = {
           start_accuracy?: number | null;
           start_lat?: number | null;
           start_lng?: number | null;
+          test_mode?: boolean;
         };
         Relationships: [];
       };

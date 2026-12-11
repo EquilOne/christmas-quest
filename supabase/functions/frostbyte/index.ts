@@ -105,6 +105,7 @@ interface GameStateLite {
   soft_limit_minutes: number | null
   hard_limit_minutes: number | null
   max_penalty?: number | null
+  test_mode: boolean
 }
 
 async function computeStandings(
@@ -368,7 +369,9 @@ Deno.serve(async (req) => {
   try {
     const { data: gs, error: gsErr } = await admin
       .from('game_state')
-      .select('game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty')
+      .select(
+        'game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode'
+      )
       .eq('id', 1)
       .maybeSingle()
     if (gsErr) return fail(gsErr.message, 400)
@@ -390,7 +393,9 @@ Deno.serve(async (req) => {
       if (endedAtMs != null) {
         return await runTick(admin, OVER_TICK, gs)
       }
-      const due = TICK_MINUTES.filter((t) => t <= elapsedMin && t < gs.hard_limit_minutes)
+      const due = TICK_MINUTES.filter(
+        (t) => t <= elapsedMin && (gs.test_mode || t < gs.hard_limit_minutes)
+      )
       if (due.length) {
         const { data: posts, error } = await admin
           .from('narrator_posts')

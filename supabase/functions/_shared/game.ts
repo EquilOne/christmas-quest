@@ -18,6 +18,7 @@ export interface GameLimits {
   soft: number
   hard: number
   maxPenalty: number
+  testMode?: boolean
 }
 
 export interface StartMarker {
@@ -40,19 +41,22 @@ export function limitsFromRow(row: {
   soft_limit_minutes?: unknown
   hard_limit_minutes?: unknown
   max_penalty?: unknown
+  test_mode?: unknown
 }): GameLimits {
   const soft = Number(row.soft_limit_minutes)
   const hard = Number(row.hard_limit_minutes)
   const maxPenalty = row.max_penalty == null ? DEFAULT_MAX_PENALTY : Number(row.max_penalty)
-  return Number.isFinite(soft) &&
+  const limits =
+    Number.isFinite(soft) &&
     soft >= 1 &&
     Number.isFinite(hard) &&
     hard >= soft &&
     Number.isFinite(maxPenalty) &&
     maxPenalty >= 0 &&
     maxPenalty <= 1000
-    ? { soft, hard, maxPenalty }
-    : DEFAULT_LIMITS
+      ? { soft, hard, maxPenalty }
+      : DEFAULT_LIMITS
+  return row.test_mode === true ? { ...limits, testMode: true } : limits
 }
 
 export function preciseTimestamp(value: string): number {
@@ -64,6 +68,7 @@ export interface GameState {
   gameStart: number | null
   /** Game end timestamp (host pressed "End game"); ms epoch, null while running. */
   endedAt: number | null
+  testMode: boolean
   limits: GameLimits
   /** Host phone position captured at clock start (the return-task anchor). */
   startMarker: StartMarker | null
@@ -75,7 +80,7 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
     const { data, error } = await supabase
       .from('game_state')
       .select(
-        'game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty, start_lat, start_lng, start_accuracy'
+        'game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode, start_lat, start_lng, start_accuracy'
       )
       .limit(1)
       .maybeSingle()
@@ -83,6 +88,7 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
       return {
         gameStart: null,
         endedAt: null,
+        testMode: false,
         limits: DEFAULT_LIMITS,
         startMarker: null,
         status: 'error',
@@ -95,6 +101,7 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
     return {
       gameStart: Number.isFinite(start) ? start : null,
       endedAt: Number.isFinite(end) ? end : null,
+      testMode: data.test_mode === true,
       limits: limitsFromRow(data),
       startMarker:
         data?.start_lat != null &&
@@ -113,6 +120,7 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
     return {
       gameStart: null,
       endedAt: null,
+      testMode: false,
       limits: DEFAULT_LIMITS,
       startMarker: null,
       status: 'error',
@@ -167,7 +175,7 @@ export function decayedPoints(
   limits: GameLimits = DEFAULT_LIMITS
 ): number {
   const { soft, hard } = limits
-  if (minutes <= soft) return full
+  if (limits.testMode || minutes <= soft) return full
   if (minutes >= hard) return 0
   const span = hard - soft
   return Math.max(0, Math.round((full * (hard - minutes)) / span))
@@ -179,7 +187,7 @@ export function decayedPoints(
 // at its return minute (the caller picks the evaluation minute).
 export function teamLatePenalty(minutes: number, limits: GameLimits = DEFAULT_LIMITS): number {
   const { soft, hard, maxPenalty } = limits
-  if (minutes <= soft || maxPenalty <= 0) return 0
+  if (limits.testMode || minutes <= soft || maxPenalty <= 0) return 0
   if (minutes >= hard) return maxPenalty
   const span = hard - soft
   const fraction = (minutes - soft) / span

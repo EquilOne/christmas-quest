@@ -83,3 +83,10 @@ test("time's up at the hard stop", () => {
     "Time's up"
   )
 })
+
+test('test mode shows whole elapsed minutes and only ends on host stop', () => {
+  const limits = { soft: 1, hard: 2, maxPenalty: 50, testMode: true }
+  const running = state({ now: START + 12.5 * MIN, minutes: 12.5, limits })
+  assert.equal(countdownLabel(running), 'Test mode · 12 min')
+  assert.equal(countdownLabel({ ...running, endedAt: running.now }), 'Game over')
+})

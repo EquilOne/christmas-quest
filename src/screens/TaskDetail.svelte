@@ -118,7 +118,9 @@
   const minutes = $derived(elapsedMinutes(gameStart, now))
   const notStarted = $derived(gameStart == null || gameStart > now)
   const gameEnded = $derived(endedAt !== null)
-  const hardStopped = $derived(gameEnded || (gameStart !== null && minutes >= limits.hard))
+  const hardStopped = $derived(
+    gameEnded || (!limits.testMode && gameStart !== null && minutes >= limits.hard)
+  )
   // C21 fail-closed: a clock failure blocks submission rather than assuming
   // full points.
   const submitBlocked = $derived(!clockLoaded || notStarted || hardStopped || clockError)
@@ -415,7 +417,7 @@
       </p>
     {/if}
     {#if task.description}<p class="desc">{task.description}</p>{/if}
-    {#if gameStart && minutes >= limits.soft && !hardStopped}
+    {#if !limits.testMode && gameStart && minutes >= limits.soft && !hardStopped}
       <p class="decay-note"><ClockIcon /> {currentPoints} pts now · decaying</p>
     {/if}
     {#if clockError}

@@ -173,7 +173,7 @@
       .bindPopup(
         `<div class="map-popup">
           <strong>Start / finish</strong>
-          <span class="map-popup-meta">Return here to stop the late penalty.</span>
+          <span class="map-popup-meta">Return here to complete the return task.</span>
         </div>`
       )
       .addTo(startLayer)

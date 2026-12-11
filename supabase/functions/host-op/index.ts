@@ -596,11 +596,15 @@ Deno.serve(async (req) => {
           )
         }
         const now = new Date().toISOString()
-        const { softLimitMinutes, hardLimitMinutes } = body as {
+        const { softLimitMinutes, hardLimitMinutes, testMode } = body as {
           softLimitMinutes?: unknown
           hardLimitMinutes?: unknown
+          testMode?: unknown
         }
+        if (testMode !== undefined && typeof testMode !== 'boolean')
+          return fail('testMode must be a boolean')
         const patch: Record<string, unknown> = { game_start: now, ended_at: null }
+        if (testMode !== undefined) patch.test_mode = testMode
         if (softLimitMinutes !== undefined || hardLimitMinutes !== undefined) {
           if (!isInt(softLimitMinutes, 1)) return fail('softLimitMinutes must be an integer ≥ 1')
           if (!isInt(hardLimitMinutes, 1)) return fail('hardLimitMinutes must be an integer ≥ 1')
@@ -616,7 +620,7 @@ Deno.serve(async (req) => {
           .update(patch)
           .eq('id', 1)
           .is('game_start', null)
-          .select('id, soft_limit_minutes, hard_limit_minutes')
+          .select('id, soft_limit_minutes, hard_limit_minutes, test_mode')
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Clock state changed — refresh before starting', 409)
         return json({
@@ -626,6 +630,7 @@ Deno.serve(async (req) => {
           restarted: false,
           soft_limit_minutes: data?.[0]?.soft_limit_minutes,
           hard_limit_minutes: data?.[0]?.hard_limit_minutes,
+          test_mode: data?.[0]?.test_mode,
         })
       }
 
@@ -717,10 +722,13 @@ Deno.serve(async (req) => {
       }
 
       case 'set-limits': {
-        const { softLimitMinutes, hardLimitMinutes } = body as {
+        const { softLimitMinutes, hardLimitMinutes, testMode } = body as {
           softLimitMinutes?: unknown
           hardLimitMinutes?: unknown
+          testMode?: unknown
         }
+        if (testMode !== undefined && typeof testMode !== 'boolean')
+          return fail('testMode must be a boolean')
         if (!isInt(softLimitMinutes, 1)) return fail('softLimitMinutes must be an integer ≥ 1')
         if (!isInt(hardLimitMinutes, 1)) return fail('hardLimitMinutes must be an integer ≥ 1')
         if ((hardLimitMinutes as number) > 600) return fail('hardLimitMinutes capped at 600')
@@ -734,10 +742,11 @@ Deno.serve(async (req) => {
           .update({
             soft_limit_minutes: softLimitMinutes as number,
             hard_limit_minutes: hardLimitMinutes as number,
+            ...(testMode !== undefined ? { test_mode: testMode } : {}),
           })
           .eq('id', 1)
           .is('game_start', null)
-          .select('soft_limit_minutes, hard_limit_minutes')
+          .select('soft_limit_minutes, hard_limit_minutes, test_mode')
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Time limits are locked once the game starts', 409)
         return json({
@@ -745,6 +754,7 @@ Deno.serve(async (req) => {
           action: 'set-limits',
           soft_limit_minutes: data?.[0]?.soft_limit_minutes,
           hard_limit_minutes: data?.[0]?.hard_limit_minutes,
+          test_mode: data?.[0]?.test_mode,
         })
       }
 
@@ -1636,6 +1646,7 @@ Deno.serve(async (req) => {
           softLimitMinutes,
           hardLimitMinutes,
           maxPenalty,
+          testMode,
           startLat,
           startLng,
           startAccuracy,
@@ -1643,10 +1654,13 @@ Deno.serve(async (req) => {
           softLimitMinutes?: unknown
           hardLimitMinutes?: unknown
           maxPenalty?: unknown
+          testMode?: unknown
           startLat?: unknown
           startLng?: unknown
           startAccuracy?: unknown
         }
+        if (testMode !== undefined && typeof testMode !== 'boolean')
+          return fail('testMode must be a boolean')
         if (!isNum(startLat, -90, 90)) return fail('startLat must be between -90 and 90')
         if (!isNum(startLng, -180, 180)) return fail('startLng must be between -180 and 180')
         if (startAccuracy != null && !isNum(startAccuracy, 0, Number.MAX_VALUE)) {
@@ -1660,6 +1674,7 @@ Deno.serve(async (req) => {
           start_lng: startLng as number,
           start_accuracy: accuracy,
         }
+        if (testMode !== undefined) patch.test_mode = testMode
         if (softLimitMinutes !== undefined || hardLimitMinutes !== undefined) {
           if (!isInt(softLimitMinutes, 1)) return fail('softLimitMinutes must be an integer ≥ 1')
           if (!isInt(hardLimitMinutes, 1)) return fail('hardLimitMinutes must be an integer ≥ 1')
@@ -1687,6 +1702,7 @@ Deno.serve(async (req) => {
             p_soft: (softLimitMinutes as number | undefined) ?? null,
             p_hard: (hardLimitMinutes as number | undefined) ?? null,
             p_max_penalty: (maxPenalty as number | undefined) ?? null,
+            p_test_mode: testMode ?? false,
           })
           if (error) {
             if (error.code === 'P17IX') {
@@ -1709,7 +1725,7 @@ Deno.serve(async (req) => {
           .eq('id', 1)
           .is('game_start', null)
           .select(
-            'id, soft_limit_minutes, hard_limit_minutes, max_penalty, start_lat, start_lng, start_accuracy'
+            'id, soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode, start_lat, start_lng, start_accuracy'
           )
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Clock state changed — refresh before starting', 409)
@@ -1722,6 +1738,7 @@ Deno.serve(async (req) => {
           soft_limit_minutes: data?.[0]?.soft_limit_minutes,
           hard_limit_minutes: data?.[0]?.hard_limit_minutes,
           max_penalty: data?.[0]?.max_penalty,
+          test_mode: data?.[0]?.test_mode,
           start_lat: data?.[0]?.start_lat,
           start_lng: data?.[0]?.start_lng,
           start_accuracy: data?.[0]?.start_accuracy,
@@ -1729,11 +1746,14 @@ Deno.serve(async (req) => {
       }
 
       case 'set-scoring-settings': {
-        const { softLimitMinutes, hardLimitMinutes, maxPenalty } = body as {
+        const { softLimitMinutes, hardLimitMinutes, maxPenalty, testMode } = body as {
           softLimitMinutes?: unknown
           hardLimitMinutes?: unknown
           maxPenalty?: unknown
+          testMode?: unknown
         }
+        if (testMode !== undefined && typeof testMode !== 'boolean')
+          return fail('testMode must be a boolean')
         if (!isInt(softLimitMinutes, 1)) return fail('softLimitMinutes must be an integer ≥ 1')
         if (!isInt(hardLimitMinutes, 1)) return fail('hardLimitMinutes must be an integer ≥ 1')
         if ((hardLimitMinutes as number) > 600) return fail('hardLimitMinutes capped at 600')
@@ -1748,10 +1768,11 @@ Deno.serve(async (req) => {
             soft_limit_minutes: softLimitMinutes as number,
             hard_limit_minutes: hardLimitMinutes as number,
             max_penalty: maxPenalty as number,
+            ...(testMode !== undefined ? { test_mode: testMode } : {}),
           })
           .eq('id', 1)
           .is('game_start', null)
-          .select('soft_limit_minutes, hard_limit_minutes, max_penalty')
+          .select('soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode')
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Scoring settings are locked once the game starts', 409)
         return json({
@@ -1760,6 +1781,7 @@ Deno.serve(async (req) => {
           soft_limit_minutes: data?.[0]?.soft_limit_minutes,
           hard_limit_minutes: data?.[0]?.hard_limit_minutes,
           max_penalty: data?.[0]?.max_penalty,
+          test_mode: data?.[0]?.test_mode,
         })
       }
 

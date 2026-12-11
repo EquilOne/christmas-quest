@@ -11,7 +11,7 @@
     HostOpError,
   } from '../../lib/host'
   import { captureStartPosition } from '../../lib/media'
-  import { DEFAULT_LIMITS } from '../../lib/game'
+  import { DEFAULT_LIMITS, type GameLimits } from '../../lib/game'
   import { downloadResults } from '../../lib/results'
   import ClockDarkIcon from '../../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../../lib/icons/ClockLightIcon.svelte'
@@ -45,7 +45,7 @@
     gameStart: number | null
     clockError: boolean
     ended: boolean
-    limits: { soft: number; hard: number; maxPenalty: number } | null
+    limits: GameLimits | null
     onChanged: () => void | Promise<void>
     ctx: HostCtx
     wrap: HostOps['wrap']
@@ -81,9 +81,12 @@
   // against it) — it is captured below and blocks the start on failure.
   const doStartClock = wrapOp(async () => {
     if (clockError) return
+    const testMode = limitsTestMode
     if (
       !confirm(
-        `Start the game clock now? This sets fresh ${activeLimits.soft}/${activeLimits.hard}-minute timers and captures this phone's location as the start marker.`
+        testMode
+          ? "Start in test mode? There is no time limit. This captures this phone's location as the start marker."
+          : `Start the game clock now? This sets fresh ${activeLimits.soft}/${activeLimits.hard}-minute timers and captures this phone's location as the start marker.`
       )
     ) {
       return
@@ -99,7 +102,7 @@
       return
     }
     coarseStartLocation = marker.accuracy != null && marker.accuracy > 150
-    await startGameClockWithMarker(supabase, { marker })
+    await startGameClockWithMarker(supabase, { marker, testMode })
     await onChanged()
     done('Game on!')
   })
@@ -108,7 +111,7 @@
     if (clockError) return
     if (!confirm('End the game? This stops the clock for everyone.')) return
     await stopGameClock(supabase)
-    onChanged()
+    await onChanged()
     done('Game ended.')
   })
 
@@ -117,12 +120,14 @@
   let limitsSoft = $state<number | ''>('')
   let limitsHard = $state<number | ''>('')
   let limitsPenalty = $state<number | ''>('')
+  let limitsTestMode = $state(false)
   let limitsDirty = false
   $effect(() => {
     if (!limitsDirty && limits) {
       limitsSoft = limits.soft
       limitsHard = limits.hard
       limitsPenalty = limits.maxPenalty
+      limitsTestMode = limits.testMode === true
     }
   })
 
@@ -134,6 +139,7 @@
     const soft = Number(limitsSoft)
     const hard = Number(limitsHard)
     const maxPenalty = Number(limitsPenalty)
+    const testMode = limitsTestMode
     if (!Number.isInteger(soft) || soft < 1 || !Number.isInteger(hard) || hard < 1) {
       fail('Limits must be whole minutes, at least 1.')
       return
@@ -152,15 +158,17 @@
     }
     if (
       !confirm(
-        `Set scoring settings to soft ${soft} min / hard ${hard} min / max penalty ${maxPenalty}?\nThis locks once the game clock starts.`
+        `Set scoring settings to soft ${soft} min / hard ${hard} min / max penalty ${maxPenalty} / test mode ${testMode ? 'on' : 'off'}?\nThis locks once the game clock starts.`
       )
     ) {
       return
     }
-    await setScoringSettings(supabase, { soft, hard, maxPenalty })
+    await setScoringSettings(supabase, { soft, hard, maxPenalty, testMode })
     limitsDirty = false
     await onChanged()
-    done(`Scoring settings updated: ${soft}/${hard} min, max penalty ${maxPenalty}.`)
+    done(
+      `Scoring settings updated: ${soft}/${hard} min, max penalty ${maxPenalty}, test mode ${testMode ? 'on' : 'off'}.`
+    )
   })
 
   // F4: if the clock starts while unsaved limit edits exist, drop them and
@@ -173,6 +181,7 @@
       limitsSoft = limits.soft
       limitsHard = limits.hard
       limitsPenalty = limits.maxPenalty
+      limitsTestMode = limits.testMode === true
     }
   })
 
@@ -304,7 +313,7 @@
       >
         ▶ Start game
       </button>
-    {:else if minutes >= activeLimits.hard}
+    {:else if !activeLimits.testMode && minutes >= activeLimits.hard}
       <p class="muted"><ClockIcon /> Submissions closed.</p>
       <button
         class="btn btn-sm btn-secondary"
@@ -330,6 +339,16 @@
     {#if limitsLocked}
       <p class="muted tiny"><LockIcon /> Scoring settings locked.</p>
     {/if}
+    <label class="test-mode">
+      <input
+        type="checkbox"
+        bind:checked={limitsTestMode}
+        onchange={() => (limitsDirty = true)}
+        disabled={limitsLocked}
+      />
+      Test mode
+    </label>
+    <p class="muted tiny">No time limit; runs until you end it. Decay and late penalty are off.</p>
     <div class="two-col">
       <label class="limit-field">
         <span class="muted tiny">Soft (deadline)</span>
@@ -455,3 +474,19 @@
     {/if}
   </div>
 </dialog>
+
+<style>
+  .test-mode {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 44px;
+  }
+
+  .test-mode input {
+    width: 1em;
+    height: 1em;
+    min-height: 0;
+    padding: 0;
+  }
+</style>

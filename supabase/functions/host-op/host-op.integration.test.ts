@@ -170,6 +170,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
       soft_limit_minutes: 45,
       hard_limit_minutes: 75,
       max_penalty: 25,
+      test_mode: payload.p_test_mode,
       start_lat: 32.78,
       start_lng: -96.8,
       start_accuracy: payload.p_start_accuracy,
@@ -1801,6 +1802,33 @@ Deno.test(
       eq(exportCalls(), 1)
     })
 
+    await t.step(
+      'a test-mode archive scores a late entry at full points with no penalty',
+      async () => {
+        const good = exportDocument
+        exportDocument = {
+          ...good,
+          game: { ...(good.game as object), test_mode: true },
+          submissions: [
+            { ...(good.submissions as object[])[0], created_at: '2026-12-23T19:35:00Z' },
+          ],
+          tasks: [
+            ...(good.tasks as object[]),
+            { id: UUID, title: 'Return', category: 'challenges', points: 10, is_return: true },
+          ],
+        }
+        try {
+          const { status, body } = await post(exportBody, host)
+          eq(status, 200)
+          eq(body.results.game.test_mode, true)
+          eq(body.results.scoreboard.teams[0].taskLines[0].points, 10)
+          eq(body.results.scoreboard.teams[0].latePenalty, 0)
+        } finally {
+          exportDocument = good
+        }
+      }
+    )
+
     await t.step('an RPC failure is a 400 with no document', async () => {
       exportError = { message: 'permission denied for function export_game_results', code: '42501' }
       try {
@@ -2008,6 +2036,30 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     ok(String(body.error).includes('maxPenalty'))
   })
 
+  await t.step('start and settings actions validate and write the test mode boolean', async () => {
+    for (const [action, fields] of [
+      ['scoring-start', { startLat: 32.78, startLng: -96.8 }],
+      ['set-scoring-settings', { softLimitMinutes: 60, hardLimitMinutes: 90, maxPenalty: 50 }],
+      ['clock-start', {}],
+      ['set-limits', { softLimitMinutes: 60, hardLimitMinutes: 90 }],
+    ] as const) {
+      captured.length = 0
+      const bad = await post(JSON.stringify({ action, ...fields, testMode: 'true' }), host)
+      eq(bad.status, 400)
+      eq(bad.body.error, 'testMode must be a boolean')
+      ok(!captured.some((c) => c.kind === 'game_state.update'))
+
+      for (const testMode of [true, false]) {
+        captured.length = 0
+        const { status, body } = await post(JSON.stringify({ action, ...fields, testMode }), host)
+        eq(status, 200)
+        eq(body.test_mode, testMode)
+        const call = captured.find((c) => c.kind === 'game_state.update')
+        eq((call?.body as { test_mode: boolean }).test_mode, testMode)
+      }
+    }
+  })
+
   await t.step('set-task-flags needs at least one boolean flag', async () => {
     const { status, body } = await post(
       JSON.stringify({ action: 'set-task-flags', taskId: UUID }),
@@ -2140,6 +2192,7 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
       const call = captured.find((c) => c.kind === 'host_game_restart')
       ok(call != null)
       eq((call.body as { p_force: boolean }).p_force, false)
+      eq((call.body as { p_test_mode: boolean }).p_test_mode, false)
     } finally {
       restartError = null
     }
@@ -2201,12 +2254,14 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
         softLimitMinutes: 45,
         hardLimitMinutes: 75,
         maxPenalty: 25,
+        testMode: true,
       }),
       host
     )
     eq(status, 200)
     eq(body.wiped, true)
     eq(body.start_accuracy, null)
+    eq(body.test_mode, true)
     const call = captured.find((c) => c.kind === 'host_game_restart')
     ok(call != null)
     deq(call.body, {
@@ -2217,6 +2272,7 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
       p_soft: 45,
       p_hard: 75,
       p_max_penalty: 25,
+      p_test_mode: true,
     })
   })
 })

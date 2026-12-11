@@ -128,6 +128,6 @@ select p1517_assert(
   not (pg_get_functiondef('public.host_clock_reset(boolean, boolean)'::regprocedure)
       ~ 'delete from public\.(vote_decisions|submission_reactions|submission_comments);')
     and not (pg_get_functiondef(
-        'public.host_game_restart(boolean, numeric, numeric, numeric, integer, integer, integer)'::regprocedure)
+        'public.host_game_restart(boolean, numeric, numeric, numeric, integer, integer, integer, boolean)'::regprocedure)
       ~ 'delete from public\.(vote_decisions|submission_reactions|submission_comments);'),
   'neither reset function holds a bare DELETE on the vote/engagement tables');
