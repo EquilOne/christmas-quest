@@ -100,10 +100,6 @@ test('shell views and standalone host setup have one main and one banner', async
   }
 })
 
-// Page headers stick under the shell bar (Tasks, Feed, Scores) so the
-// screen title never scrolls away on a phone. Scoreboard keeps setup mode in
-// flow (host setup has no shell bar above it), the notch inset is not added
-// twice, and the pinned height feeds focus scrolling.
 test('page headers pin under the shell top bar', async () => {
   const taskList = await readFile(resolve(repoRoot, 'src/screens/TaskList.svelte'), 'utf8')
   const sources = { TaskList: taskList, Feed: feed, Scoreboard: scoreboard }
@@ -155,14 +151,14 @@ test('page headers pin under the shell top bar', async () => {
     const block = blockOf(sources[name], '.header')
     for (const rule of sticky) assert.match(block, rule, `${name} header pins under the top bar`)
   }
-  // Scoreboard pins only outside host setup, and publishes nothing there.
-  assert.match(scoreboard, /<header class="header" class:pinned=\{!setup\}/)
+  // Scoreboard pins only outside admin mode, and publishes nothing there.
+  assert.match(scoreboard, /<header class="header" class:pinned=\{!adminMode\}/)
   const pinned = blockOf(scoreboard, '.header.pinned')
-  for (const rule of sticky) assert.match(pinned, rule, 'setup-mode header stays in flow')
+  for (const rule of sticky) assert.match(pinned, rule, 'scoreboard header pins under the top bar')
   assert.match(
     scoreboard,
-    /if \(!setup\) root\.setProperty\('--screen-header-height'/,
-    'scoreboard setup mode publishes no header height'
+    /if \(!adminMode\) root\.setProperty\('--screen-header-height'/,
+    'admin mode publishes no header height'
   )
 })
 
@@ -187,7 +183,10 @@ test('page headers carry no clock or status line', async () => {
   assert.doesNotMatch(scoreboard, /class="status/)
   // Titles and the task list's team/person line stay.
   assert.match(taskList, /<h1 tabindex="-1">\{personName\}<\/h1>/)
-  assert.match(scoreboard, /<h1 tabindex="-1"><TrophyIcon \/> Scoreboard<\/h1>/)
+  assert.match(
+    scoreboard,
+    /<h1 tabindex="-1">\s*\{#if adminMode\}\s*<GearIcon \/> Admin panel\s*\{:else\}\s*<TrophyIcon \/> Scoreboard\s*\{\/if\}\s*<\/h1>/
+  )
   // Scoring/decay logic is untouched by the header change.
   assert.match(taskList, /decayedPoints\(task\.points, minutes, limits\)/)
   assert.match(taskList, /inDecay/)

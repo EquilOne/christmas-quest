@@ -250,6 +250,9 @@ async function openFixture(
         'access-control-allow-methods': 'GET,POST,OPTIONS',
       }
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: h })
+      if (u.pathname === '/functions/v1/host-op' && req.postDataJSON()?.action === 'ping') {
+        return route.fulfill({ headers: h, json: { ok: true, action: 'ping' } })
+      }
       const list = u.searchParams.has('or')
         ? []
         : (fixtureTables[u.pathname.split('/').pop()] ?? [])
@@ -384,6 +387,53 @@ async function auditShellControls(page, label, standardText) {
   if (standardText) check(`${label}: bottom bar is inline at standard text size`, geometry.oneRow)
 }
 
+async function auditAdminChrome(page, label) {
+  const title = page.getByRole('heading', { name: 'Admin panel', level: 1, exact: true })
+  const geometry = await title.evaluate((heading) => {
+    const header = heading.parentElement
+    const card = header.nextElementSibling
+    const cardStyle = getComputedStyle(card)
+    const junction = () => {
+      const titleBox = header.getBoundingClientRect()
+      const cardBox = card.getBoundingClientRect()
+      return {
+        gap: cardBox.top - titleBox.bottom,
+        left: cardBox.left - titleBox.left,
+        right: cardBox.right - titleBox.right,
+      }
+    }
+    window.scrollTo(0, 0)
+    const atTop = junction()
+    window.scrollTo(0, document.documentElement.scrollHeight)
+    const scrolled = junction()
+    window.scrollTo(0, 0)
+    return {
+      titleSquare: getComputedStyle(header).borderRadius === '0px',
+      controlsSquare: getComputedStyle(card.firstElementChild).borderRadius === '0px',
+      cardTopSquare:
+        cardStyle.borderTopLeftRadius === '0px' && cardStyle.borderTopRightRadius === '0px',
+      cardBottomRounded:
+        parseFloat(cardStyle.borderBottomLeftRadius) > 0 &&
+        parseFloat(cardStyle.borderBottomRightRadius) > 0,
+      atTop,
+      scrolled,
+    }
+  })
+  check(`${label}: square admin title`, geometry.titleSquare && geometry.controlsSquare)
+  check(
+    `${label}: flush controls card with square top and rounded bottom (${JSON.stringify(geometry)})`,
+    geometry.cardTopSquare &&
+      geometry.cardBottomRounded &&
+      [geometry.atTop, geometry.scrolled].every(
+        ({ gap, left, right }) => gap === 0 && left === 0 && right === 0
+      )
+  )
+  check(
+    `${label}: no standings in admin`,
+    (await page.getByRole('region', { name: 'First place' }).count()) === 0
+  )
+}
+
 async function runLandmarks(browserType, browser, w, h, font, theme) {
   const { context, page, cdp } = await openFixture(browserType, browser, w, h, font, theme)
   const label = `${w}x${h} ${font}px ${theme}`
@@ -407,6 +457,14 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
       if (view === 'Map') await page.locator('.map-canvas.leaflet-container').waitFor()
       await audit(view, heading)
     }
+    const champion = page.getByRole('region', { name: 'First place', exact: true })
+    const controls = page.getByRole('button', { name: 'Host & captain controls', exact: true })
+    await champion.waitFor()
+    await controls.click()
+    await auditAdminChrome(page, `Inline admin (${label})`)
+    await controls.click()
+    await champion.waitFor()
+    await page.getByRole('heading', { level: 1, name: 'Scoreboard', exact: true }).waitFor()
     // P-1518 removed the team-code "Switch team" control; leaving the game is
     // the local sign-out path that returns to the Join screen.
     await page.getByRole('button', { name: 'Game menu' }).click()
@@ -414,8 +472,38 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
     await page.getByRole('button', { name: 'Leave game', exact: true }).first().click()
     await audit('Join', 'Christmas Quest', 0)
     await page.getByRole('button', { name: 'Host setup', exact: true }).click()
-    await audit('Host Setup', 'Scoreboard')
-    return `${label} 7 views + open menu; Host Setup main=1 banner=1`
+    await audit('Host Setup', 'Admin panel')
+    await auditAdminChrome(page, `Host Setup (${label})`)
+    await page.getByLabel('Host code', { exact: true }).fill('fixture-host-code')
+    await page.getByRole('button', { name: 'Unlock', exact: true }).click()
+    await page.getByRole('heading', { name: 'Host controls', exact: true }).waitFor()
+    const teamsHeading = page.getByRole('heading', { name: 'Teams', exact: true, level: 3 })
+    check(`${label}: no Teams strip on the admin menu`, (await teamsHeading.count()) === 0)
+    for (const name of [
+      'Game clock',
+      'Flagged for review',
+      'Roster',
+      'Trivia & captains',
+      'Tasks & categories',
+      'Bonuses & awards',
+      'Bug reports',
+      'Teams & captains',
+    ]) {
+      await page.getByRole('button', { name: new RegExp(name) }).click()
+      await page
+        .getByRole('heading', { name: new RegExp(name), level: 2 })
+        .first()
+        .waitFor()
+      if (name === 'Teams & captains') {
+        await teamsHeading.waitFor()
+        await page.getByRole('heading', { name: team.name, exact: true, level: 4 }).waitFor()
+      } else {
+        check(`${label}: no Teams strip in ${name}`, (await teamsHeading.count()) === 0)
+      }
+      check(`${label}: no standings in ${name}`, (await champion.count()) === 0)
+      await page.getByRole('button', { name: '‹ Host menu', exact: true }).click()
+    }
+    return `${label} 7 views + open menu; admin title, card junction and Teams scope`
   } finally {
     await context.close()
   }

@@ -3,6 +3,8 @@
   import type { Component } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { colorName, colorHex, type TeamRow } from '../lib/config'
+  import GearDarkIcon from '../lib/icons/GearDarkIcon.svelte'
+  import GearLightIcon from '../lib/icons/GearLightIcon.svelte'
   import TrophyDarkIcon from '../lib/icons/TrophyDarkIcon.svelte'
   import TrophyLightIcon from '../lib/icons/TrophyLightIcon.svelte'
   import MedalIcon from '../lib/medals/MedalIcon.svelte'
@@ -43,6 +45,7 @@
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const GearIcon = $derived(darkScheme.current ? GearDarkIcon : GearLightIcon)
   const TrophyIcon = $derived(darkScheme.current ? TrophyDarkIcon : TrophyLightIcon)
 
   let teams = $state<TeamRow[]>([])
@@ -64,19 +67,18 @@
   const uid = $props.id()
   const hostPanelId = `${uid}-host-controls`
   let showHost = $state(false)
+  const adminMode = $derived(setup || showHost)
   let loading = $state(true)
   let loadError = $state<string | null>(null)
   let expanded = $state<Set<string>>(new Set())
   let now = $state(Date.now())
   let headerHeight = $state(0)
 
-  // The header sticks under the shell bar; publish its height so
-  // scroll-padding-top (app.css) keeps focused elements clear of it. Host
-  // setup keeps the header in flow (no shell bar above it) and publishes
-  // nothing.
+  // The standings header sticks under the shell bar; publish its height so
+  // scroll-padding-top (app.css) keeps focused elements clear of it.
   $effect(() => {
     const root = document.documentElement.style
-    if (!setup) root.setProperty('--screen-header-height', `${headerHeight}px`)
+    if (!adminMode) root.setProperty('--screen-header-height', `${headerHeight}px`)
     return () => root.removeProperty('--screen-header-height')
   })
 
@@ -320,19 +322,23 @@
   })
 </script>
 
-<header class="header" class:pinned={!setup} bind:offsetHeight={headerHeight}>
-  <h1 tabindex="-1"><TrophyIcon /> Scoreboard</h1>
+<header class="header" class:pinned={!adminMode} bind:offsetHeight={headerHeight}>
+  <h1 tabindex="-1">
+    {#if adminMode}
+      <GearIcon /> Admin panel
+    {:else}
+      <TrophyIcon /> Scoreboard
+    {/if}
+  </h1>
 </header>
 
-{#if setup}
-  <section class="card controls">
+<section class="card controls" class:admin={adminMode}>
+  {#if setup}
     <div class="controls-head">
       <h2 class="controls-title">Host &amp; captain controls</h2>
     </div>
     {@render hostControls()}
-  </section>
-{:else}
-  <section class="card controls">
+  {:else}
     <button
       class="controls-head controls-toggle"
       type="button"
@@ -347,8 +353,8 @@
     <div id={hostPanelId} class="controls-body" hidden={!showHost}>
       {#if showHost}{@render hostControls()}{/if}
     </div>
-  </section>
-{/if}
+  {/if}
+</section>
 
 {#snippet hostControls()}
   {#await import('./HostPanel.svelte')}
@@ -374,7 +380,7 @@
   {/await}
 {/snippet}
 
-<div class="list">
+<div class="list" hidden={adminMode}>
   {#if loading}
     <p class="muted center-note">Loading scores…</p>
   {:else if loadError}
@@ -525,6 +531,7 @@
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
     border-bottom: 1px solid var(--border);
+    border-radius: 0;
     position: relative;
     z-index: 1;
   }
@@ -537,12 +544,15 @@
 
   .list {
     flex: 1;
-    display: flex;
     flex-direction: column;
     gap: 12px;
     padding: 16px;
     /* Clear the floating countdown pill past the last row. */
     padding-bottom: calc(16px + var(--countdown-pill-height, 0px) + 12px);
+  }
+
+  .list:not([hidden]) {
+    display: flex;
   }
 
   /* Host & captain controls: one card whose header row is the disclosure
@@ -552,6 +562,12 @@
     flex: none;
     margin: 16px 16px 0;
     padding: 0;
+  }
+
+  .controls.admin {
+    margin: 0;
+    border-width: 0 0 1px;
+    border-radius: 0 0 var(--radius) var(--radius);
   }
 
   .controls-head {
@@ -577,8 +593,8 @@
     background: var(--card-soft);
   }
 
-  .controls-toggle[aria-expanded='true'] {
-    border-radius: var(--radius) var(--radius) 0 0;
+  .controls.admin .controls-head {
+    border-radius: 0;
   }
 
   .controls-title {
