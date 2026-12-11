@@ -427,4 +427,10 @@ fi
 # P-1514 feed engagement: grants, limits, cascade, wipe, person-delete guard.
 psqlq -f tests/engagement.sql
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + scoring mechanic + reset wipe + feed engagement)"
+# Vote-task gate: ballots wait for every team's approved entry (P17VG) unless
+# the game has ended, and a vote needs two approved entries; the dynamic team
+# set, close/reopen, and the read-only vote_is_open predicate are pinned
+# alongside.
+psqlq -f tests/vote-gate.sql
+
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + scoring mechanic + reset wipe + feed engagement + vote task gate)"

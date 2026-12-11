@@ -444,7 +444,10 @@ Deno.serve(async (req) => {
         const { error } = await admin.rpc('cast_bonus_vote', {
           p_bonus: bonusId, p_submission: submissionId, p_person: personId,
         })
-        if (error) return fail(error.message, 409)
+        // P17VG (vote gate: not every team has entered yet / no second entry
+        // yet) rides along as `code` so the card can say "voting opens soon"
+        // instead of showing it as a bad ballot.
+        if (error) return json({ ok: false, error: error.message, code: error.code ?? null }, 409)
         return json({ ok: true, action: 'cast-vote', bonusId, submissionId, personId })
       }
 

@@ -69,6 +69,8 @@ let shrinkArtifact: 'submissions' | 'bonus_awards' | null = null
 // switchable failure for comment deletion and a switchable rate-limit denial.
 const reactions = new Set<string>()
 let commentDeleteError: { message: string; code: string } | null = null
+// Switchable ballot failure (P17VG vote gate -> code passthrough).
+let voteError: { message: string; code: string } | null = null
 let deniedLimitKey: string | null = null
 let personArtifact: 'reactions' | 'comments' | null = null
 const COMMENT_ID = '44444444-4444-4444-4444-444444444444'
@@ -125,6 +127,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   }
   if (url.pathname === '/rest/v1/rpc/cast_bonus_vote') {
     record('cast_bonus_vote', req.body ? await req.json() : null)
+    if (voteError) return json(voteError, 400)
     return new Response(null, { status: 204 })
   }
   if (url.pathname === '/rest/v1/rpc/rename_person') {
@@ -495,6 +498,24 @@ Deno.test('host-op identity actions bind to person ids and shared normalization 
     eq(captured.length, 1)
     eq(captured[0].kind, 'cast_bonus_vote')
     deq(captured[0].body, { p_bonus: UUID, p_submission: UUID, p_person: UUID })
+  })
+
+  await t.step('cast-vote: the P17VG vote gate rides along as code', async () => {
+    voteError = {
+      message: 'Voting opens when every team has entered — or when the game ends',
+      code: 'P17VG',
+    }
+    try {
+      const { status, body } = await post(JSON.stringify({
+        action: 'cast-vote', bonusId: UUID, submissionId: UUID, personId: UUID,
+      }))
+      eq(status, 409)
+      eq(body.ok, false)
+      eq(body.code, 'P17VG')
+      ok(String(body.error).includes('every team'))
+    } finally {
+      voteError = null
+    }
   })
 
   await t.step('rename-person: host-gated, pre-game only, name+key in one call', async () => {

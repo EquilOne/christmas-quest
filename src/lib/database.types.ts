@@ -1057,6 +1057,10 @@ export type Database = {
         Args: { p_bonus: string; p_submission: string; p_person: string };
         Returns: undefined;
       };
+      vote_is_open: {
+        Args: { p_bonus: string };
+        Returns: boolean;
+      };
       rename_person: {
         Args: { p_id: string; p_name: string; p_name_key: string };
         Returns: undefined;

@@ -273,7 +273,11 @@ insert into public.submissions (id, task_id, team_id, person_id, person_name) va
   ('44444444-2222-2222-2222-222222222222', '33333333-1111-1111-1111-111111111111',
    '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-1111-1111-1111-111111111111', 'Alice TeamA'),
   ('44444444-3333-3333-3333-333333333333', '33333333-2222-2222-2222-222222222222',
-   '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-1111-1111-1111-111111111111', 'Alice TeamA');
+   '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-1111-1111-1111-111111111111', 'Alice TeamA'),
+  -- P17VG vote gate: team B needs an approved entry on the vote task too, or
+  -- every ballot below is refused as premature.
+  ('44444444-4444-4444-4444-444444444444', '33333333-1111-1111-1111-111111111111',
+   '22222222-2222-2222-2222-222222222222', 'bbbbbbbb-2222-2222-2222-222222222222', 'Bob TeamB');
 insert into public.bonuses (id, name, points, rule_type, config) values
   ('55555555-1111-1111-1111-111111111111', 'Best of the task', 10, 'vote',
    jsonb_build_object('task_id', '33333333-1111-1111-1111-111111111111'));

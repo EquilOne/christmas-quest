@@ -199,7 +199,7 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   Normalizes through `_shared/person-name.ts` (NFKC, whitespace collapse,
   1–40 code points, allowlist — rejected shapes never reach the DB), then
   `join_person(p_name, p_name_key)` returns `{ personId, name, teamId,
-  created }` — `teamId` is the person's current team (null for a fresh
+created }` — `teamId` is the person's current team (null for a fresh
   join: pool players wait for the host draft; P-1518 removed the
   claim-player seating bridge).
 - `cast-vote { bonusId, submissionId, personId }` (C2): the only write path
@@ -208,7 +208,14 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   submission exists and is approved, and the voter's team differs from the
   submission's team. Upsert on `(bonus_id, person_id)` — changing your vote
   replaces it, recorded at server `now()`; `voter_name` is a display
-  snapshot of `people.name`, never read back for identity.
+  snapshot of `people.name`, never read back for identity. Ballots also wait
+  for the vote gate (`P17VG`): every team needs one approved submission on the
+  bonus's task (an ended game lifts that), and the task needs at least two
+  approved entries. The failure body carries `code` so the client can tell the
+  gate apart from a bad ballot; `rpc/vote_is_open(p_bonus)` is the same
+  predicate for read-only use, and `close_vote` with fewer than two approved
+  entries answers `{"awarded": false, "reason": "no contest"}` without awarding,
+  recording a decision, or closing the bonus.
 - Seating (P-1518 cutover): `claim-player` is gone. `people.team_id` is set
   by the host's seating/draft surface under the service role; the join flow
   never writes it.
@@ -315,7 +322,7 @@ auto-pick to handle stalls. Revisit a timeout after the event.
 ### Scoring mechanic (P-1527)
 
 - `scoring-start { force?, bypassExportGuard?, softLimitMinutes?,
-  hardLimitMinutes?, maxPenalty?, startLat, startLng, startAccuracy? }` — the
+hardLimitMinutes?, maxPenalty?, startLat, startLng, startAccuracy? }` — the
   clock start **with the start marker**: `startLat`/`startLng` are required
   (the host phone's position, captured client-side before the call; a failed
   capture blocks the start in the host UI, so the server never invents a
