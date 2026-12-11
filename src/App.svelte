@@ -1272,6 +1272,10 @@
   /* The map route owns the viewport: the page never scrolls the map away;
      only the check-in list scrolls internally. */
   .map-screen {
+    /* Definite height between the bars: without it the flex item grows with
+       its content and the document itself scrolls the map away. */
+    block-size: calc(100dvh - var(--top-bar-height, 0px) - var(--bottom-nav-height, 0px));
+    min-block-size: 0;
     overflow: hidden;
   }
 
