@@ -1,1 +1,0 @@
-import{aM as e,l as f,aN as t}from"./index-DcXobI0N.js";function c(n){throw new Error("https://svelte.dev/e/lifecycle_outside_component")}function u(n){e===null&&c(),f(()=>{const o=t(n);if(typeof o=="function")return o})}function r(n){e===null&&c(),u(()=>()=>t(n))}export{u as a,r as o};
