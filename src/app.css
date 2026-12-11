@@ -370,7 +370,8 @@ html:has(dialog[open]) {
   box-shadow: var(--shadow-nav);
   padding: 6px calc(8px + env(safe-area-inset-right, 0px))
     calc(6px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px));
-  z-index: 20;
+  /* Above Leaflet panes (400-700), controls (800) and the map bubble (1100). */
+  z-index: 1300;
 }
 
 .nav-links {
@@ -426,7 +427,9 @@ html:has(dialog[open]) {
 }
 
 .top-bar {
-  z-index: 30;
+  /* Above Leaflet panes/controls and the map bubble so the hamburger menu
+     stays clickable in the map view. */
+  z-index: 1300;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
