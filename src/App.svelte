@@ -922,7 +922,7 @@
     aria-haspopup="dialog"
     onclick={(event) => reportBug(reportScreen, event.currentTarget)}
   >
-    Report a bug
+    {#if inline}Report<br />a bug{:else}Report a bug{/if}
   </button>
 {/snippet}
 
