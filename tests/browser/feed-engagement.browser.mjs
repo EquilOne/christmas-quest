@@ -2,15 +2,34 @@
 // patterns (tests/browser/welcome-pool.browser.mjs, read-only): fixture build
 // + mocked Supabase REST/functions/realtime. Checks what the static suite
 // cannot:
-//   - per-submission Vote vs Like eligibility (open non-judged vote bonus on
-//     the task + approved rival submission + seated viewer votes, else Like);
+//   - the pinned page header: the title row and the standings accordion stay
+//     stuck under the app top bar while only the threads scroll, expand in
+//     place without moving the pinned edge, and expose the top three + a
+//     centred "View all";
+//   - the redesigned card: Like/Comments/Flag on one line in that order, the
+//     review-state badge inline with the poster name and pushed to the card
+//     edge, and 44px targets throughout;
+//   - vote cards: gold border only when the task has an open non-judged vote
+//     bonus and the thread holds an approved rival-team submission (own team,
+//     pending, judged, inactive and bonus-less rows stay normal cards);
+//   - the vote carousel: scroll-snap track, dots/arrows only for multiple
+//     candidates, keyboard scrolling, the overlay Vote button balloting for
+//     the DISPLAYED slide, the voted slide/target following the selection
+//     across slides, a single candidate with no chrome, and a media-less vote
+//     card falling back to a card-level ballot;
 //   - like toggle + live count, optimistic busy state, server reconcile, and
 //     the 429 revert + retry hint;
 //   - comment add/list/delete, oldest-first, author-only delete, 429/error
 //     messages in the aria-live region, empty state, IME-safe native submit;
-//   - realtime postgres_changes updates the like count and comment list;
-//   - 44px targets, aria-expanded/pressed, focus on expand/delete, and
-//     320/360 @32px light/dark with no horizontal overflow.
+//   - realtime postgres_changes updates the like count and comment list, and
+//     closing/reopening a vote flips the card without a reload;
+//   - aria-expanded/pressed, accessible names containing the visible labels,
+//     focus on expand/delete/vote, and 320/360 @32px light/dark with no
+//     horizontal overflow.
+//
+// FEED_SCREENSHOT_DIR=<dir> writes the 390px dark design shots (normal card,
+// vote card with the overlay ballot, carousel on slide 2) and skips the
+// 320/360 matrix.
 //
 // Fixture build (env intercepted by the harness; Vite base is './'):
 //   VITE_SUPABASE_URL=http://127.0.0.1:46150 \
@@ -21,7 +40,7 @@
 //   node tests/browser/feed-engagement.browser.mjs --browser chromium|firefox
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { extname, join, resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import os from 'node:os'
@@ -41,6 +60,9 @@ if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) 
   console.error('--browser requires chromium or firefox')
   process.exit(1)
 }
+
+const screenshotDir = process.env.FEED_SCREENSHOT_DIR
+if (screenshotDir) mkdirSync(screenshotDir, { recursive: true })
 
 const distDir = join(repoRoot, 'dist')
 if (!existsSync(join(distDir, 'index.html'))) {
@@ -104,14 +126,17 @@ function check(name, value) {
 }
 
 // ---------------------------------------------------------------------------
-// Fixture data. Viewer (Ada, red) can open the Feed. The submission matrix
-// holds one row per eligibility branch for the vote-vs-like rule:
-//   sub-voteable   approved, rival team, open non-judged vote bonus → Vote
-//   sub-judged     approved, rival team, judged-only vote bonus → Like
-//   sub-inactive   approved, rival team, inactive vote bonus → Like
-//   sub-own        approved, own team → Like (own-team rejection)
-//   sub-pending    pending, rival team, open bonus → Like (not approved)
-//   sub-other      approved, rival team, no bonus on the task → Like
+// Fixture data. Viewer (Ada, red) can open the Feed. One row per eligibility
+// branch, and the media shapes the redesign has to render:
+//   sub-voteable   approved, rival, open vote bonus, 2 photos → carousel
+//   sub-vote2      approved, rival, same task, 1 photo → second candidate
+//   sub-pending    pending, rival, open bonus → Like (not approved)
+//   sub-judged     approved, rival, judged vote bonus → normal card
+//   sub-inactive   approved, rival, inactive vote bonus → normal card
+//   sub-own        approved, OWN team → normal card (own-team rejection)
+//   sub-other      approved, rival, no bonus, 1 photo → normal card
+//   sub-single     approved, rival, open bonus, 1 photo → single-candidate card
+//   sub-bare       approved, rival, open bonus, no media → card-level ballot
 // ---------------------------------------------------------------------------
 const RED = '11111111-4321-4321-4321-432143214321'
 const SNOW = '22222222-4321-4321-4321-432143214321'
@@ -121,12 +146,22 @@ const TASK_VOTE = '55555555-4321-4321-4321-432143214321'
 const TASK_JUDGED = '66666666-4321-4321-4321-432143214321'
 const TASK_INACTIVE = '77777777-4321-4321-4321-432143214321'
 const TASK_PLAIN = '88888888-4321-4321-4321-432143214321'
+const TASK_SINGLE = '99999999-4321-4321-4321-432143214321'
+const TASK_BARE = '99888888-4321-4321-4321-432143214321'
+const PAT = '77777777-1111-4111-8111-111111111111'
 const SUB_VOTEABLE = 'a0000000-0000-4000-8000-000000000001'
 const SUB_JUDGED = 'a0000000-0000-4000-8000-000000000002'
 const SUB_INACTIVE = 'a0000000-0000-4000-8000-000000000003'
 const SUB_OWN = 'a0000000-0000-4000-8000-000000000004'
 const SUB_PENDING = 'a0000000-0000-4000-8000-000000000005'
 const SUB_OTHER = 'a0000000-0000-4000-8000-000000000006'
+const SUB_VOTE2 = 'a0000000-0000-4000-8000-000000000007'
+const SUB_SINGLE = 'a0000000-0000-4000-8000-000000000008'
+const SUB_BARE = 'a0000000-0000-4000-8000-000000000009'
+const VOTE_THREAD = `${SNOW}:${TASK_VOTE}`
+const SINGLE_THREAD = `${SNOW}:${TASK_SINGLE}`
+const BARE_THREAD = `${SNOW}:${TASK_BARE}`
+const PLAIN_THREAD = `${SNOW}:${TASK_PLAIN}`
 
 function fixture() {
   return {
@@ -139,6 +174,8 @@ function fixture() {
       { id: TASK_JUDGED, title: 'Judged Task', category: 'sightings', description: '', difficulty: 'easy', points: 10, lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' },
       { id: TASK_INACTIVE, title: 'Inactive Task', category: 'sightings', description: '', difficulty: 'easy', points: 10, lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' },
       { id: TASK_PLAIN, title: 'Plain Task', category: 'sightings', description: '', difficulty: 'easy', points: 10, lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' },
+      { id: TASK_SINGLE, title: 'Single Vote Task', category: 'sightings', description: '', difficulty: 'easy', points: 10, lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' },
+      { id: TASK_BARE, title: 'Medialess Vote Task', category: 'sightings', description: '', difficulty: 'easy', points: 10, lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' },
     ],
     submissions: [
       { id: SUB_VOTEABLE, team_id: SNOW, task_id: TASK_VOTE, person_id: MATT, person_name: 'Matt', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:00:00Z', revision: 1 },
@@ -147,12 +184,23 @@ function fixture() {
       { id: SUB_OWN, team_id: RED, task_id: TASK_PLAIN, person_id: ME, person_name: 'Ada', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:03:00Z', revision: 1 },
       { id: SUB_PENDING, team_id: SNOW, task_id: TASK_VOTE, person_id: MATT, person_name: 'Matt', status: 'pending', lat: null, lng: null, created_at: '2026-12-23T12:04:00Z', revision: 1 },
       { id: SUB_OTHER, team_id: SNOW, task_id: TASK_PLAIN, person_id: MATT, person_name: 'Matt', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:05:00Z', revision: 1 },
+      { id: SUB_VOTE2, team_id: SNOW, task_id: TASK_VOTE, person_id: PAT, person_name: 'Pat', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:06:00Z', revision: 1 },
+      { id: SUB_SINGLE, team_id: SNOW, task_id: TASK_SINGLE, person_id: PAT, person_name: 'Pat', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:07:00Z', revision: 1 },
+      { id: SUB_BARE, team_id: SNOW, task_id: TASK_BARE, person_id: MATT, person_name: 'Matt', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:08:00Z', revision: 1 },
     ],
-    media: [],
+    media: [
+      { id: 'm-a1', submission_id: SUB_VOTEABLE, type: 'photo', storage_path: 'vote-a1.webp', created_at: '2026-12-23T12:00:10Z' },
+      { id: 'm-a2', submission_id: SUB_VOTEABLE, type: 'photo', storage_path: 'vote-a2.webp', created_at: '2026-12-23T12:00:11Z' },
+      { id: 'm-b1', submission_id: SUB_VOTE2, type: 'photo', storage_path: 'vote-b1.webp', created_at: '2026-12-23T12:06:10Z' },
+      { id: 'm-p1', submission_id: SUB_OTHER, type: 'photo', storage_path: 'plain-1.webp', created_at: '2026-12-23T12:05:10Z' },
+      { id: 'm-s1', submission_id: SUB_SINGLE, type: 'photo', storage_path: 'single-1.webp', created_at: '2026-12-23T12:07:10Z' },
+    ],
     bonuses: [
       { id: 'b-open', name: 'Best evidence', description: '', points: 20, rule_type: 'vote', active: true, config: { task_id: TASK_VOTE }, vote_round: 1 },
       { id: 'b-judged', name: 'Judged prize', description: '', points: 20, rule_type: 'vote', active: true, config: { task_id: TASK_JUDGED, judged: true }, vote_round: 1 },
       { id: 'b-inactive', name: 'Old vote', description: '', points: 20, rule_type: 'vote', active: false, config: { task_id: TASK_INACTIVE }, vote_round: 1 },
+      { id: 'b-single', name: 'Single candidate', description: '', points: 20, rule_type: 'vote', active: true, config: { task_id: TASK_SINGLE }, vote_round: 1 },
+      { id: 'b-bare', name: 'No media vote', description: '', points: 20, rule_type: 'vote', active: true, config: { task_id: TASK_BARE }, vote_round: 1 },
     ],
     bonus_awards: [],
     bonus_votes: [],
@@ -165,6 +213,7 @@ function fixture() {
     people: [
       { id: ME, name: 'Ada', name_key: 'ada', team_id: RED, created_at: '2026-12-01T00:00:00Z' },
       { id: MATT, name: 'Matt', name_key: 'matt', team_id: SNOW, created_at: '2026-12-01T00:00:00Z' },
+      { id: PAT, name: 'Pat', name_key: 'pat', team_id: SNOW, created_at: '2026-12-01T00:00:00Z' },
     ],
     game_state: { id: 1, game_start: '2026-12-23T11:00:00Z', ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null },
   }
@@ -384,6 +433,14 @@ async function mockRest(route) {
     }
     return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: false, error: `Unknown action: ${body.action}` }) })
   }
+  if (u.pathname.startsWith('/storage/v1/object/public/')) {
+    // Candidate/evidence imagery: a plain SVG so the carousel and the viewer
+    // have real pixels to lay out and shoot.
+    const slug = u.pathname.split('/').pop() ?? 'photo'
+    const hue = [...slug].reduce((n, ch) => n + ch.charCodeAt(0), 0) % 360
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000"><rect width="800" height="1000" fill="hsl(${hue} 45% 45%)"/><circle cx="400" cy="420" r="150" fill="hsl(${hue} 60% 72%)"/></svg>`
+    return route.fulfill({ status: 200, headers: CORS, contentType: 'image/svg+xml', body: svg })
+  }
   const m = /^\/rest\/v1\/([a-z_]+)$/.exec(u.pathname)
   if (!m) return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: '[]' })
   const table = m[1]
@@ -501,6 +558,16 @@ const targetOk = (page, sel) =>
     return r.height >= 44 && r.width >= 44
   })
 
+// CSS hex token (--gold) → the rgb() string getComputedStyle reports.
+function rgbOf(hex) {
+  const h = hex.replace('#', '')
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16))
+  return `rgb(${r}, ${g}, ${b})`
+}
+
+const goldToken = (page) =>
+  page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--gold').trim())
+
 async function layoutChecks(page, tag, rootFont) {
   const m = await page.evaluate(() => ({
     scroll: document.documentElement.scrollWidth,
@@ -513,7 +580,10 @@ async function layoutChecks(page, tag, rootFont) {
   for (const [sel, name] of [
     ['.like-btn', 'like button'],
     ['.vote-btn', 'vote button'],
+    ['.flag-btn', 'flag button'],
     ['.act-btn[aria-controls^="thread-"]', 'comments toggle'],
+    ['.car-dot', 'carousel dot'],
+    ['.car-arrow', 'carousel arrow'],
   ]) {
     if (await page.locator(sel).count()) {
       check(`${tag}: 44px target — ${name}`, await targetOk(page, sel))
@@ -521,64 +591,453 @@ async function layoutChecks(page, tag, rootFont) {
   }
 }
 
-async function eligibilityChecks(page, tag) {
-  // sub-voteable → Vote; the other five submissions → Like (or Voted after).
-  const voteRow = page.locator('li.row', { has: page.locator('.vote-btn') }).first()
-  check(`${tag}: open non-judged bonus + approved rival → Vote (only that card)`, (await page.locator('.vote-btn').count()) === 1)
-  check(`${tag}: 5 like buttons (own/pending/judged/inactive/plain)`, (await page.locator('.like-btn').count()) === 5)
-  check(`${tag}: vote button aria-pressed starts false`, (await page.locator('.vote-btn').getAttribute('aria-pressed')) === 'false')
-  const voteLabel = await page.locator('.vote-btn').getAttribute('aria-label')
-  check(`${tag}: vote accessible name contains visible "Vote"`, (voteLabel ?? '').includes('Vote'))
-  // Keyboard: Enter on the Vote button casts it.
-  await page.locator('.vote-btn').press('Enter')
+// The action row is one line: Like, Comments, Flag, in that order. 200% text
+// on a 320px phone cannot fit three 44px buttons, so the row may wrap there —
+// but never on a normal-size phone.
+async function actionRowChecks(page, tag, oneLine) {
+  const row = await page.evaluate(() => {
+    const rowEl = document.querySelector('li.row .action-row')
+    const buttons = [...rowEl.querySelectorAll('button')]
+    return {
+      order: buttons.map((b) => (b.classList.contains('like-btn') ? 'like'
+        : b.classList.contains('flag-btn') ? 'flag'
+        : b.classList.contains('vote-btn') ? 'vote' : 'comments')),
+      centers: buttons.map((b) => {
+        const r = b.getBoundingClientRect()
+        return Math.round(r.top + r.height / 2)
+      }),
+      wrap: getComputedStyle(rowEl).flexWrap,
+    }
+  })
+  check(`${tag}: action order is Like, Comments, Flag (${row.order.join(',')})`,
+    row.order.join(',') === 'like,comments,flag')
+  check(`${tag}: action row can wrap instead of overflowing`, row.wrap === 'wrap')
+  if (oneLine) {
+    check(`${tag}: Like/Comments/Flag share one line (${row.centers.join(',')})`,
+      new Set(row.centers).size === 1)
+  }
+}
+
+// The review-state badge rides the poster line, pushed to the card edge.
+// At 200% text on a 320px phone the head wraps instead of overflowing.
+async function badgeChecks(page, tag, inline) {
+  const b = await page.evaluate(() => {
+    const row = document.querySelector(`li.row[data-submission-id="a0000000-0000-4000-8000-000000000001"]`)
+    const head = row.querySelector('.row-head')
+    const person = head.querySelector('.person').getBoundingClientRect()
+    const badge = head.querySelector('.badge').getBoundingClientRect()
+    const headBox = head.getBoundingClientRect()
+    return {
+      label: head.querySelector('.badge').textContent.trim(),
+      personLeft: person.left,
+      badgeLeft: badge.left,
+      badgeRight: badge.right,
+      headRight: headBox.right,
+      dTop: Math.abs(person.top - badge.top),
+      dBottom: Math.abs(person.bottom - badge.bottom),
+    }
+  })
+  check(`${tag}: badge still names the review state (${b.label})`, b.label.includes('approved'))
+  if (inline) check(`${tag}: badge is on the poster line`, b.dTop <= 8 && b.dBottom <= 8)
+  check(`${tag}: poster sits left of the badge`, b.personLeft < b.badgeLeft)
+  check(`${tag}: badge is pushed to the card edge (${b.badgeRight} vs ${b.headRight})`,
+    b.badgeRight >= b.headRight - 2)
+}
+
+// Gold border + overlay ballot only where a ballot is possible: an open
+// non-judged vote bonus on the task and an approved rival-team submission.
+async function voteCardChecks(page, tag) {
+  const gold = rgbOf(await goldToken(page))
+  const borders = await page.evaluate(() =>
+    [...document.querySelectorAll('.thread[data-thread-key]')].map((card) => ({
+      key: card.dataset.threadKey,
+      vote: card.classList.contains('vote-card'),
+      color: getComputedStyle(card).borderTopColor,
+    })),
+  )
+  const byKey = Object.fromEntries(borders.map((b) => [b.key, b]))
+  check(`${tag}: the open-vote card is gold`, byKey[VOTE_THREAD].vote && byKey[VOTE_THREAD].color === gold)
+  for (const key of [PLAIN_THREAD, `${SNOW}:${TASK_JUDGED}`, `${SNOW}:${TASK_INACTIVE}`, `${RED}:${TASK_PLAIN}`]) {
+    check(`${tag}: ${key} is a normal card (no gold, no vote)`,
+      !byKey[key].vote && byKey[key].color !== gold)
+  }
+  // 9 submissions: 6 on normal cards, 3 ballotable ones keep their Like too.
+  check(`${tag}: every row keeps a Like button`, (await page.locator('.like-btn').count()) === 9)
+  // Ballots: the carousel overlay, the single-candidate overlay, the media-less card.
+  check(`${tag}: three vote buttons (carousel, single, media-less)`, (await page.locator('.vote-btn').count()) === 3)
+  const overlay = page.locator(`.thread[data-thread-key="${VOTE_THREAD}"] .vote-overlay .vote-btn`)
+  check(`${tag}: the ballot sits over the candidate image`, (await overlay.count()) === 1)
+  const overlayBox = await page.evaluate((key) => {
+    const card = document.querySelector(`.thread[data-thread-key="${key}"]`)
+    const img = card.querySelector('.carousel-track .photo').getBoundingClientRect()
+    const btn = card.querySelector('.vote-overlay .vote-btn').getBoundingClientRect()
+    return { imgBottom: img.bottom, imgRight: img.right, btnBottom: btn.bottom, btnRight: btn.right, btnTop: btn.top, imgTop: img.top }
+  }, VOTE_THREAD)
+  check(`${tag}: overlay button is bottom-right of the image`,
+    overlayBox.btnBottom <= overlayBox.imgBottom && overlayBox.btnRight <= overlayBox.imgRight + 1 &&
+    overlayBox.btnBottom > overlayBox.imgBottom - 90 && overlayBox.btnTop >= overlayBox.imgTop)
+  check(`${tag}: vote aria-pressed starts false`, (await overlay.getAttribute('aria-pressed')) === 'false')
+  check(`${tag}: accessible name contains the visible "Vote"`,
+    ((await overlay.getAttribute('aria-label')) ?? '').includes('Vote'))
+  // The scrim only intercepts the button: the photo underneath still opens
+  // the viewer.
+  await page.locator(`.thread[data-thread-key="${VOTE_THREAD}"] .carousel-track .photo-btn`).first().click()
+  await page.locator('dialog.viewer[open]').waitFor({ timeout: 5000 })
+  await page.locator('.viewer-close').click()
+  await page.locator('dialog.viewer[open]').waitFor({ state: 'detached', timeout: 5000 })
+  check(`${tag}: tapping the candidate image still opens the viewer`, true)
+}
+
+// The page header pins under the app top bar and carries the standings
+// accordion (P-1529: one header surface, one standings surface). Collapsed it
+// names the leader; expanded it lists the top three inside a capped box plus a
+// centred "View all". Only the threads scroll past it.
+async function stickyChecks(page, tag) {
+  const info = await page.evaluate(() => {
+    const header = document.querySelector('header.header')
+    const bar = document.querySelector('.top-bar')
+    const cs = getComputedStyle(header)
+    return {
+      sticky: cs.position,
+      top: parseFloat(cs.top),
+      z: Number(cs.zIndex),
+      bg: cs.backgroundColor,
+      barHeight: bar?.offsetHeight ?? 0,
+      barZ: Number(bar ? getComputedStyle(bar).zIndex : 0),
+      barPinnedVar: document.documentElement.style.getPropertyValue('--top-bar-height'),
+      publishedVar: document.documentElement.style.getPropertyValue('--screen-header-height'),
+      headerHeight: header.offsetHeight,
+      hasTitle: Boolean(header.querySelector('h1')),
+      hasStandings: Boolean(header.querySelector('.accordion .leader')),
+      threadsInside: Boolean(header.querySelector('.thread')),
+      threadsOutside: Boolean(document.querySelector('.feed .thread')),
+      fitsViewport:
+        header.getBoundingClientRect().height <=
+        window.innerHeight - (bar?.getBoundingClientRect().bottom ?? 0),
+      scrollHeight: document.documentElement.scrollHeight - window.innerHeight,
+    }
+  })
+  const pinnedTop = info.barPinnedVar ? parseFloat(info.barPinnedVar) : 0
+  check(
+    `${tag}: the page header is the sticky block`,
+    info.sticky === 'sticky' && info.hasTitle && info.hasStandings
+  )
+  check(
+    `${tag}: threads live outside the pinned header`,
+    info.threadsOutside && !info.threadsInside
+  )
+  check(
+    `${tag}: pins exactly under the top bar (${info.top} vs ${pinnedTop})`,
+    Math.abs(info.top - pinnedTop) <= 1
+  )
+  check(`${tag}: the header is opaque`, !['transparent', 'rgba(0, 0, 0, 0)'].includes(info.bg))
+  check(
+    `${tag}: pins below the top bar, above the content (z ${info.z} < ${info.barZ})`,
+    info.z > 0 && info.z < info.barZ
+  )
+  check(
+    `${tag}: publishes --screen-header-height (${info.publishedVar} vs ${info.headerHeight})`,
+    info.publishedVar !== '' && Math.abs(parseFloat(info.publishedVar) - info.headerHeight) <= 1
+  )
+  check(
+    `${tag}: the header never grows past the space under the bar (${info.headerHeight}px header, ${info.barHeight}px bar)`,
+    info.fitsViewport
+  )
+  check(`${tag}: the feed scrolls with the document`, info.scrollHeight > 300)
+
+  // Collapsed by default: first place only.
+  const trigger = page.locator('header.header .accordion .leader')
+  const panelId = await trigger.getAttribute('aria-controls')
+  check(
+    `${tag}: standings start collapsed`,
+    (await trigger.getAttribute('aria-expanded')) === 'false'
+  )
+  check(
+    `${tag}: collapsed standings name the leader`,
+    /\d+ pts/.test((await trigger.textContent()) ?? '')
+  )
+  check(
+    `${tag}: collapsed standings keep a 44px target`,
+    await targetOk(page, 'header.header .accordion .leader')
+  )
+
+  // Scroll: the pin holds its place while a thread passes under it.
+  await page.evaluate(() => window.scrollTo(0, 320))
+  await page.waitForTimeout(150)
+  const probe = await page.evaluate(() => {
+    const bar = document.querySelector('.top-bar').getBoundingClientRect()
+    const header = document.querySelector('header.header').getBoundingClientRect()
+    const card = document.querySelector('.feed .thread').getBoundingClientRect()
+    return {
+      y: window.scrollY,
+      barBottom: bar.bottom,
+      headerTop: header.top,
+      headerBottom: header.bottom,
+      cardTop: card.top,
+    }
+  })
+  check(
+    `${tag}: scrolled ${Math.round(probe.y)}px — the header stays put (${probe.headerTop} vs ${probe.barBottom})`,
+    Math.abs(probe.headerTop - probe.barBottom) <= 1
+  )
+  check(`${tag}: a thread scrolls under the pinned header`, probe.cardTop < probe.headerBottom)
+
+  // Expand in place: the header grows, the pinned edge does not move.
+  await trigger.click()
   await page.waitForFunction(
-    () => document.querySelector('.vote-btn')?.getAttribute('aria-pressed') === 'true',
-    null,
+    (id) => {
+      const panel = document.getElementById(id)
+      return Boolean(panel && !panel.hidden && panel.querySelector('.ranked'))
+    },
+    panelId,
+    { timeout: 5000 }
+  )
+  const expanded = await page.evaluate(() => {
+    const header = document.querySelector('header.header').getBoundingClientRect()
+    const bar = document.querySelector('.top-bar').getBoundingClientRect()
+    return { headerTop: header.top, headerBottom: header.bottom, barBottom: bar.bottom }
+  })
+  check(
+    `${tag}: expanding keeps the pinned edge (${expanded.headerTop} vs ${expanded.barBottom})`,
+    Math.abs(expanded.headerTop - expanded.barBottom) <= 1
+  )
+  check(
+    `${tag}: expanding pushes the content down instead of clipping`,
+    expanded.headerBottom > probe.headerBottom
+  )
+  // The published height follows the resized header (resize observer → effect).
+  await page
+    .waitForFunction(
+      () => {
+        const header = document.querySelector('header.header')
+        const published = parseFloat(
+          getComputedStyle(document.documentElement).getPropertyValue('--screen-header-height')
+        )
+        return Math.abs(published - header.getBoundingClientRect().height) <= 1
+      },
+      null,
+      { timeout: 5000 }
+    )
+    .catch(() => {})
+  check(
+    `${tag}: the expanded header republishes its height`,
+    await page.evaluate(() => {
+      const header = document.querySelector('header.header')
+      return (
+        Math.abs(
+          parseFloat(
+            getComputedStyle(document.documentElement).getPropertyValue('--screen-header-height')
+          ) - header.getBoundingClientRect().height
+        ) <= 1
+      )
+    })
+  )
+  check(`${tag}: aria-expanded true`, (await trigger.getAttribute('aria-expanded')) === 'true')
+  // The fixture fields two teams, so the top three is those two.
+  check(
+    `${tag}: panel lists the ranked teams`,
+    (await page.locator(`#${panelId} .ranked li`).count()) === 2
+  )
+  check(
+    `${tag}: ranked rows name their place`,
+    ((await page.locator(`#${panelId} .ranked li`).first().textContent()) ?? '').includes('pts')
+  )
+  const viewAll = page.locator(`#${panelId} .text-link-button`)
+  const centered = await page.evaluate((id) => {
+    const panel = document.getElementById(id)
+    const btn = panel.querySelector('.text-link-button').getBoundingClientRect()
+    const box = panel.getBoundingClientRect()
+    return Math.abs((btn.left + btn.right) / 2 - (box.left + box.right) / 2)
+  }, panelId)
+  check(`${tag}: "View all" is centred (${centered.toFixed(1)}px off)`, centered <= 2)
+  check(
+    `${tag}: "View all" keeps a 44px target`,
+    await viewAll.evaluate((el) => el.getBoundingClientRect().height >= 44)
+  )
+
+  // The flat accordion reads as part of the header, not a card inside a card.
+  const chrome = await page.evaluate(() => {
+    const accordion = document.querySelector('header.header .accordion')
+    const cs = getComputedStyle(accordion)
+    return {
+      bg: cs.backgroundColor,
+      radius: parseFloat(cs.borderTopLeftRadius),
+      shadow: cs.boxShadow,
+      sideBorder: parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth),
+    }
+  })
+  check(
+    `${tag}: the standings accordion is flat inside the header (${chrome.bg}, r${chrome.radius})`,
+    ['transparent', 'rgba(0, 0, 0, 0)'].includes(chrome.bg) &&
+      chrome.radius === 0 &&
+      chrome.shadow === 'none' &&
+      chrome.sideBorder === 0
+  )
+
+  // Keyboard: Space on the trigger collapses it again.
+  await trigger.focus()
+  await page.keyboard.press(' ')
+  await page.waitForFunction((id) => document.getElementById(id)?.hidden === true, panelId, {
+    timeout: 5000,
+  })
+  check(
+    `${tag}: keyboard collapses the standings`,
+    (await trigger.getAttribute('aria-expanded')) === 'false'
+  )
+  check(
+    `${tag}: focus stays on the standings trigger`,
+    await page.evaluate(() => document.activeElement?.classList.contains('leader') ?? false)
+  )
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.waitForTimeout(100)
+}
+
+async function carouselChecks(page, tag) {
+  const card = page.locator(`.thread[data-thread-key="${VOTE_THREAD}"]`)
+  const track = card.locator('.carousel-track')
+  await track.scrollIntoViewIfNeeded()
+  const snap = await track.evaluate((el) => getComputedStyle(el).scrollSnapType)
+  check(`${tag}: track snaps horizontally (${snap})`, snap.startsWith('x') && snap.includes('mandatory'))
+  check(`${tag}: one slide per candidate photo`, (await card.locator('.slide').count()) === 3)
+  check(`${tag}: a dot per slide`, (await card.locator('.car-dot').count()) === 3)
+  check(`${tag}: prev/next arrows for multiple candidates`, (await card.locator('.car-arrow').count()) === 2)
+  check(`${tag}: slide 1 is announced as 1 of 3`,
+    ((await card.locator('.slide').first().getAttribute('aria-label')) ?? '').includes('1 of 3'))
+  check(`${tag}: track is keyboard reachable`, (await track.getAttribute('tabindex')) === '0')
+  check(`${tag}: carousel role + roledescription`,
+    (await track.getAttribute('aria-roledescription')) === 'carousel' &&
+    (await track.getAttribute('role')) === 'group')
+
+  const overlay = card.locator('.vote-overlay .vote-btn')
+  check(`${tag}: ballot starts on the first candidate`,
+    ((await overlay.getAttribute('aria-label')) ?? '').includes("Matt's"))
+
+  // Keyboard scrolling moves the displayed slide and the ballot with it.
+  await track.focus()
+  await page.keyboard.press('ArrowRight')
+  await page.waitForFunction(
+    (key) => document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`)
+      === document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[1],
+    VOTE_THREAD,
     { timeout: 5000 },
   )
-  check(`${tag}: vote casts via keyboard and marks Voted`, true)
-  // M1: the button is disabled during the request; focus must come back.
-  check(`${tag}: focus returns to the vote button`, await page.evaluate(
+  check(`${tag}: ArrowRight advances to slide 2`, true)
+  check(`${tag}: dot 2 is current`,
+    (await card.locator('.car-dot').nth(1).getAttribute('aria-current')) === 'true')
+  check(`${tag}: slide 2 still ballots Matt (same submission, second photo)`,
+    ((await overlay.getAttribute('aria-label')) ?? '').includes("Matt's"))
+
+  // A swipe (here: a horizontal scroll that lands on slide 3) re-targets the
+  // ballot to that slide's submission.
+  await track.evaluate((el) => el.scrollTo({ left: el.clientWidth * 2, behavior: 'auto' }))
+  await page.waitForFunction(
+    (key) => {
+      const card = document.querySelector(`.thread[data-thread-key="${key}"]`)
+      const dots = card.querySelectorAll('.car-dot')
+      return dots[2]?.getAttribute('aria-current') === 'true'
+    },
+    VOTE_THREAD,
+    { timeout: 5000 },
+  )
+  const slide3Label = (await overlay.getAttribute('aria-label')) ?? ''
+  check(`${tag}: swipe to slide 3 re-targets the ballot (${slide3Label})`,
+    slide3Label.includes("Pat's") && slide3Label.includes('Vote'))
+
+  // Vote for the DISPLAYED slide.
+  await overlay.click()
+  await page.waitForFunction(
+    (key) => document.querySelector(`.thread[data-thread-key="${key}"] .vote-overlay .vote-btn`)
+      ?.getAttribute('aria-pressed') === 'true',
+    VOTE_THREAD,
+    { timeout: 5000 },
+  )
+  check(`${tag}: ballot records the displayed submission`,
+    db.bonus_votes.some((v) => v.bonus_id === 'b-open' && v.submission_id === SUB_VOTE2 && v.person_id === ME))
+  const votedLabel = (await overlay.getAttribute('aria-label')) ?? ''
+  check(`${tag}: voted accessible name contains visible "Voted"`, votedLabel.includes('Voted'))
+  check(`${tag}: focus returns to the ballot`, await page.evaluate(
     () => document.activeElement?.classList.contains('vote-btn') ?? false,
   ))
-  // M2: the "Voted" visible label is part of the accessible name.
-  const votedLabel = await page.locator('.vote-btn').getAttribute('aria-label')
-  check(`${tag}: voted accessible name contains visible "Voted"`, (votedLabel ?? '').includes('Voted'))
-  const notice = await voteRow.locator('.row-msg').first().textContent()
+  check(`${tag}: the chosen slide carries the voted edge`,
+    await card.locator('.slide').nth(2).evaluate((el) => el.classList.contains('voted')))
+  check(`${tag}: unchosen slides are unmarked`,
+    !(await card.locator('.slide').nth(0).evaluate((el) => el.classList.contains('voted'))))
+
+  // Changing the vote re-targets both the ballot row and the edge marker.
+  await track.focus()
+  await page.keyboard.press('Home')
+  await page.waitForFunction(
+    (key) => document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`)
+      === document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[0],
+    VOTE_THREAD,
+    { timeout: 5000 },
+  )
+  check(`${tag}: Home returns to slide 1`, true)
+  check(`${tag}: an unvoted slide shows Vote, not Voted`,
+    !((await overlay.getAttribute('aria-label')) ?? '').includes('Voted'))
+  await overlay.click()
+  await page.waitForFunction(
+    (key) => {
+      const card = document.querySelector(`.thread[data-thread-key="${key}"]`)
+      return card.querySelector('.slide')?.classList.contains('voted')
+    },
+    VOTE_THREAD,
+    { timeout: 5000 },
+  )
+  check(`${tag}: re-voting moves the ballot to the new slide`,
+    db.bonus_votes.filter((v) => v.bonus_id === 'b-open' && v.person_id === ME).length === 1 &&
+    db.bonus_votes.some((v) => v.bonus_id === 'b-open' && v.submission_id === SUB_VOTEABLE))
+  const notice = await page.locator(`li.row[data-submission-id="${SUB_VOTEABLE}"] .row-msg`).first().textContent()
   check(`${tag}: vote notice explains changeability`, notice?.trim() === 'Vote saved; change it before voting closes.')
+
+  // Single candidate: gold card + overlay ballot, no carousel chrome.
+  const single = page.locator(`.thread[data-thread-key="${SINGLE_THREAD}"]`)
+  await single.scrollIntoViewIfNeeded()
+  check(`${tag}: single candidate keeps the ballot`,
+    (await single.locator('.vote-overlay .vote-btn').count()) === 1)
+  check(`${tag}: single candidate hides dots and arrows`,
+    (await single.locator('.car-dot').count()) === 0 && (await single.locator('.car-arrow').count()) === 0)
+  check(`${tag}: single candidate renders one slide`, (await single.locator('.slide').count()) === 1)
+
+  // No candidate media: the ballot falls back under the rows.
+  const bare = page.locator(`.thread[data-thread-key="${BARE_THREAD}"]`)
+  await bare.scrollIntoViewIfNeeded()
+  check(`${tag}: media-less vote card keeps a ballot`,
+    (await bare.locator('.card-vote .vote-btn').count()) === 1)
+  check(`${tag}: media-less vote card renders no carousel`,
+    (await bare.locator('.carousel-track').count()) === 0)
 }
 
 async function likeChecks(page, tag) {
-  const likeBtns = page.locator('.like-btn')
-  const target = likeBtns.last() // plain-task rival submission (no bonus)
+  const target = page.locator(`li.row[data-submission-id="${SUB_OTHER}"] .like-btn`)
   const before = (await target.textContent()).trim()
   const countBefore = Number(/·\s*(\d+)/.exec(before)?.[1] ?? -1)
   check(`${tag}: like count renders (${before})`, countBefore >= 0)
   check(`${tag}: like aria-pressed starts false`, (await target.getAttribute('aria-pressed')) === 'false')
   await target.click()
   await page.waitForFunction(
-    () => document.querySelectorAll('.like-btn')[document.querySelectorAll('.like-btn').length - 1]?.getAttribute('aria-pressed') === 'true',
-    null,
+    (id) => document.querySelector(`li.row[data-submission-id="${id}"] .like-btn`)?.getAttribute('aria-pressed') === 'true',
+    SUB_OTHER,
     { timeout: 5000 },
   )
   const after = (await target.textContent()).trim()
   check(`${tag}: like toggles on and bumps count`, after.includes('Liked') && Number(/·\s*(\d+)/.exec(after)?.[1]) === countBefore + 1)
   // M1: focus survives the disabled-while-busy state.
-  check(`${tag}: focus returns to the like button`, await page.evaluate(() => {
-    const els = document.querySelectorAll('.like-btn')
-    return document.activeElement === els[els.length - 1]
-  }))
+  check(`${tag}: focus returns to the like button`, await page.evaluate(
+    (id) => document.activeElement === document.querySelector(`li.row[data-submission-id="${id}"] .like-btn`),
+    SUB_OTHER,
+  ))
   // M2: "Liked · N" is contained in the accessible name.
   const likedLabel = await target.getAttribute('aria-label')
   check(`${tag}: liked accessible name contains visible label and count`,
     (likedLabel ?? '').includes(`Liked · ${countBefore + 1}`) && (likedLabel ?? '').includes('unlike'))
   await target.click()
   await page.waitForFunction(
-    () => {
-      const el = document.querySelectorAll('.like-btn')[document.querySelectorAll('.like-btn').length - 1]
+    (id) => {
+      const el = document.querySelector(`li.row[data-submission-id="${id}"] .like-btn`)
       return el?.getAttribute('aria-pressed') === 'false' && /·\s*\d/.test(el.textContent ?? '')
     },
-    null,
+    SUB_OTHER,
     { timeout: 5000 },
   )
   const after2 = (await target.textContent()).trim()
@@ -586,17 +1045,15 @@ async function likeChecks(page, tag) {
 }
 
 async function like429Checks(page, tag) {
-  const likeBtns = page.locator('.like-btn')
-  const target = likeBtns.last()
+  const target = page.locator(`li.row[data-submission-id="${SUB_OTHER}"] .like-btn`)
   like429 = true
   await target.click()
   await page.waitForFunction(
-    () => {
-      const el = document.querySelectorAll('.like-btn')[document.querySelectorAll('.like-btn').length - 1]
-      const row = el?.closest('li.row')
+    (id) => {
+      const row = document.querySelector(`li.row[data-submission-id="${id}"]`)
       return row?.querySelector('[role="status"]')?.textContent?.includes('try again') ?? false
     },
-    null,
+    SUB_OTHER,
     { timeout: 5000 },
   )
   like429 = false
@@ -664,8 +1121,8 @@ async function commentChecks(page, tag) {
   check(`${tag}: confirm-accepted delete removes the comment`, true)
   check(`${tag}: count back after delete`, ((await toggle.textContent()) ?? '').includes('2'))
 
-  // Empty-thread empty state on a fresh row (vote-task row resumes its count).
-  const voteRow = page.locator('li.row', { has: page.locator('.vote-btn') }).first()
+  // Empty-thread empty state on a fresh row (the first candidate's row).
+  const voteRow = page.locator(`li.row[data-submission-id="${SUB_VOTEABLE}"]`)
   const voteToggle = voteRow.locator('button[aria-controls^="thread-"]')
   await voteToggle.scrollIntoViewIfNeeded()
   await voteToggle.click()
@@ -684,7 +1141,7 @@ async function commentChecks(page, tag) {
 }
 
 async function comment429Checks(page, tag) {
-  const voteRow = page.locator('li.row', { has: page.locator('.vote-btn') }).first()
+  const voteRow = page.locator(`li.row[data-submission-id="${SUB_VOTEABLE}"]`)
   comment429 = true
   await voteRow.locator('.composer-input').fill('Too many!')
   await voteRow.locator('.composer-post').click()
@@ -694,36 +1151,48 @@ async function comment429Checks(page, tag) {
 }
 
 // C1: bonus closes and reopens arrive on the feed channel and must flip the
-// action without a page reload.
+// card without a page reload — and only that card.
 async function bonusChecks(page, tag) {
-  const row = page.locator(`li.row[data-submission-id="${SUB_VOTEABLE}"]`)
-  check(`${tag}: open vote bonus offers Vote`, (await row.locator('.vote-btn').count()) === 1)
+  const card = page.locator(`.thread[data-thread-key="${VOTE_THREAD}"]`)
+  const single = page.locator(`.thread[data-thread-key="${SINGLE_THREAD}"]`)
+  const gold = rgbOf(await goldToken(page))
+  check(`${tag}: open vote bonus offers a ballot`, (await card.locator('.vote-btn').count()) === 1)
+  check(`${tag}: single-candidate card is gold too`,
+    (await single.evaluate((el) => getComputedStyle(el).borderTopColor)) === gold)
+
   // Host closes the vote with no winner: active=false and NO award row, so
   // only a bonuses subscription can report it.
-  db.bonuses[0].active = false
-  deliverActivity('bonuses', 'UPDATE', db.bonuses[0])
+  const open = db.bonuses.find((b) => b.id === 'b-open')
+  open.active = false
+  deliverActivity('bonuses', 'UPDATE', open)
   await page.waitForFunction(
-    (id) => {
-      const r = document.querySelector(`li.row[data-submission-id="${id}"]`)
-      return Boolean(r && r.querySelector('.like-btn') && !r.querySelector('.vote-btn'))
+    (key) => {
+      const el = document.querySelector(`.thread[data-thread-key="${key}"]`)
+      return Boolean(el && !el.classList.contains('vote-card') && !el.querySelector('.vote-btn'))
     },
-    SUB_VOTEABLE,
+    VOTE_THREAD,
     { timeout: 5000 },
   )
-  check(`${tag}: closed vote flips Vote to Like without a reload`, true)
-  check(`${tag}: no Vote buttons remain after the close`, (await page.locator('.vote-btn').count()) === 0)
-  // Reopen: the same row becomes votable again.
-  db.bonuses[0].active = true
-  deliverActivity('bonuses', 'UPDATE', db.bonuses[0])
+  check(`${tag}: a closed vote drops the gold border and the ballot`, true)
+  check(`${tag}: the closed card keeps its rows and media`,
+    (await card.locator('li.row').count()) === 3 && (await card.locator('.media-cluster .photo').count()) === 3)
+  check(`${tag}: other vote cards are untouched`,
+    (await single.locator('.vote-overlay .vote-btn').count()) === 1)
+
+  // Reopen: the same card becomes votable again, still showing the ballot.
+  open.active = true
+  deliverActivity('bonuses', 'UPDATE', open)
   await page.waitForFunction(
-    (id) => {
-      const r = document.querySelector(`li.row[data-submission-id="${id}"]`)
-      return Boolean(r && r.querySelector('.vote-btn'))
+    (key) => {
+      const el = document.querySelector(`.thread[data-thread-key="${key}"]`)
+      return Boolean(el && el.classList.contains('vote-card') && el.querySelector('.vote-btn'))
     },
-    SUB_VOTEABLE,
+    VOTE_THREAD,
     { timeout: 5000 },
   )
-  check(`${tag}: reopened vote restores Vote`, true)
+  check(`${tag}: reopened vote restores the gold card and ballot`, true)
+  check(`${tag}: the reopened card still shows the recorded vote`,
+    (await card.locator('.vote-btn').getAttribute('aria-pressed')) === 'true')
 }
 
 // C2: re-opening a thread always re-reads, and an older response can never
@@ -803,21 +1272,88 @@ async function realtimeChecks(page, tag) {
   check(`${tag}: realtime delete removes the comment`, true)
 }
 
+// 390px dark design shots: a normal card, the vote card with its overlay
+// ballot, and the same carousel after moving to slide 2. Run before any vote
+// is cast so the ballot reads "Vote"; card element shots, so the media must be
+// decoded and the card in view.
+async function screenshotShots(page, dir) {
+  const shoot = async (card, name) => {
+    await card.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    // Lazy images only start loading once in view; settle rather than hang.
+    await page
+      .waitForFunction(
+        () => [...document.querySelectorAll('.carousel-track img, .media-cluster img')].every((img) => img.complete),
+        null,
+        { timeout: 4000 },
+      )
+      .catch(() => {})
+    await page.waitForTimeout(250)
+    await card.screenshot({ path: join(dir, `${name}-390-dark.png`) })
+  }
+  // Pinned header (title + standings): at the top, and scrolled with a thread
+  // under it.
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.waitForTimeout(150)
+  await page.screenshot({ path: join(dir, 'feed-sticky-top-390-dark.png') })
+  const header = page.locator('header.header')
+  await header.screenshot({ path: join(dir, 'feed-strip-collapsed-390-dark.png') })
+  await page.locator('header.header .accordion .leader').click()
+  await page
+    .locator('header.header .accordion .accordion-preview .ranked')
+    .waitFor({ timeout: 5000 })
+  await page.waitForTimeout(150)
+  await header.screenshot({ path: join(dir, 'feed-strip-expanded-390-dark.png') })
+  await page.locator('header.header .accordion .leader').click()
+  await page.evaluate(() => window.scrollTo(0, 340))
+  await page.waitForTimeout(200)
+  await page.screenshot({ path: join(dir, 'feed-sticky-scrolled-390-dark.png') })
+  await page.evaluate(() => window.scrollTo(0, 0))
+await shoot(page.locator(`.thread[data-thread-key="${PLAIN_THREAD}"]`), 'feed-normal-card')
+  const vote = page.locator(`.thread[data-thread-key="${VOTE_THREAD}"]`)
+  await shoot(vote, 'feed-vote-card')
+  const track = vote.locator('.carousel-track')
+  await track.focus()
+  await page.keyboard.press('ArrowRight')
+  await page.waitForFunction(
+    (key) => document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`)
+      === document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[1],
+    VOTE_THREAD,
+    { timeout: 5000 },
+  )
+  await page.waitForTimeout(150)
+  await vote.screenshot({ path: join(dir, 'feed-carousel-slide-2-390-dark.png') })
+  // Back to the first slide so the checks below start from slide 1.
+  await track.evaluate((el) => el.scrollTo({ left: 0, behavior: 'auto' }))
+  await page.waitForFunction(
+    (key) => document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`)
+      === document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[0],
+    VOTE_THREAD,
+    { timeout: 5000 },
+  )
+}
+
 async function runAll(browserType, browser) {
-  const widths = [
-    { width: 320, rootFont: 32 },
-    { width: 360, rootFont: 32 },
-    { width: 393, rootFont: 16 },
-  ]
+  const widths = screenshotDir
+    ? [{ width: 390, rootFont: 16 }]
+    : [
+        { width: 320, rootFont: 32 },
+        { width: 360, rootFont: 32 },
+        { width: 393, rootFont: 16 },
+      ]
   for (const { width, rootFont } of widths) {
-    for (const colorScheme of ['light', 'dark']) {
+    for (const colorScheme of screenshotDir ? ['dark'] : ['light', 'dark']) {
       const tag = `${browserType} ${width}px@${rootFont}px ${colorScheme}`
       console.log(`· ${tag}`)
       reset()
       const { context, page } = await openFeed(browserType, browser, width, rootFont, colorScheme)
       try {
         await layoutChecks(page, `${tag} layout`, rootFont)
-        await eligibilityChecks(page, `${tag} eligibility`)
+        await stickyChecks(page, `${tag} sticky`)
+        await actionRowChecks(page, `${tag} actions`, rootFont <= 16 && width >= 390)
+        await badgeChecks(page, `${tag} badge`, rootFont <= 16 && width >= 390)
+        await voteCardChecks(page, `${tag} vote-card`)
+        if (screenshotDir) await screenshotShots(page, screenshotDir)
+        await carouselChecks(page, `${tag} carousel`)
         await likeChecks(page, `${tag} like`)
         await like429Checks(page, `${tag} like-429`)
         await commentChecks(page, `${tag} comments`)
