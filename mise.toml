@@ -1,5 +1,7 @@
 [tools]
-node = "24"
+node = "24.22.3"
+deno = "2.9.8"
+postgres = "15.18"
 
 [tasks.dev]
 description = "Dev server"
@@ -12,3 +14,11 @@ run = "pnpm build"
 [tasks.deploy]
 description = "Build and deploy to GitHub Pages"
 run = "pnpm run deploy"
+
+[tasks.verify]
+description = "Run all local verification lanes"
+run = "node scripts/verify.mjs"
+
+[tasks."verify:fast"]
+description = "Verify without PostgreSQL or browser tests"
+run = "node scripts/verify.mjs --fast"

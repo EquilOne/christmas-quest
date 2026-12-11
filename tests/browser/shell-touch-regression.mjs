@@ -54,7 +54,7 @@ const { chromium, firefox } = await loadPlaywright()
 
 const dist = resolve(
   await realpath(repoRoot),
-  negativeFixture ? 'tests/browser/fixtures/no-map-no-css' : 'dist'
+  negativeFixture ? 'tests/browser/fixtures/no-map-no-css' : (process.env.QUEST_TEST_DIST ?? 'dist')
 )
 if (!existsSync(join(dist, 'index.html'))) {
   console.error('dist/index.html missing — build first (README: fixture-env pnpm build)')
@@ -634,7 +634,7 @@ async function runViewport(browserType, browser, w) {
 
 let exitCode = 0
 const launchers = [
-  ['chromium', chromium, '/usr/bin/chromium'],
+  ['chromium', chromium, process.env.CHROME_BIN],
   ['firefox', firefox, null],
 ].filter(([type]) => !browserFilter || browserFilter === type)
 

@@ -1,0 +1,76 @@
+import { globSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { gzipSync } from 'node:zlib'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const dist = resolve(root, process.argv[2] ?? 'dist')
+const { entry, chunks } = JSON.parse(readFileSync(join(dist, '.vite/chunks.json'), 'utf8'))
+const rawLimit = 400_000
+const gzipLimit = 120_000
+const svgLimit = 32_000
+const deferred = [
+  /\/node_modules\/leaflet\//,
+  ...[
+    'Map',
+    'Feed',
+    'Scoreboard',
+    'HostPanel',
+    'TeamCard',
+    'Draft',
+    'CaptainOffer',
+    'TaskDetail',
+    'VideoCapture',
+  ].map((name) => new RegExp(`^src/screens/${name}\\.svelte(?:\\?|$)`)),
+]
+
+const errors = []
+const initial = new Set()
+function visit(file) {
+  if (initial.has(file)) return
+  if (!chunks[file]) throw new Error(`Missing emitted chunk metadata: ${file}`)
+  initial.add(file)
+  for (const dependency of chunks[file].imports) visit(dependency)
+}
+if (entry.length === 0) throw new Error('No JS entry chunk in build output')
+for (const file of entry) visit(file)
+
+for (const pattern of deferred) {
+  const owners = Object.entries(chunks).filter(([, chunk]) =>
+    chunk.modules.some((id) => pattern.test(id))
+  )
+  if (!owners.length) errors.push(`Missing deferred module: ${pattern}`)
+  for (const [file] of owners) {
+    if (initial.has(file)) errors.push(`${file}: initial JS includes ${pattern}`)
+  }
+}
+
+let raw = 0
+let gzip = 0
+for (const file of globSync('**/*.{js,mjs}', { cwd: dist }).sort()) {
+  const code = readFileSync(join(dist, file), 'utf8')
+  const hasAuthSdk = chunks[file]?.modules.some((id) =>
+    id.includes('/node_modules/@supabase/auth-js/')
+  )
+  const checked = hasAuthSdk
+    ? code.replace(/data:image\/svg\+xml;utf-8,\$\{[\w$]+\.totp\.qr_code\}/, '')
+    : code
+  if (/data:image\//i.test(checked)) errors.push(`${file}: inline image data URI`)
+  if (initial.has(file)) {
+    raw += Buffer.byteLength(code)
+    gzip += gzipSync(code).length
+  }
+}
+if (raw > rawLimit || gzip > gzipLimit) {
+  errors.push(`Initial JS exceeds ${rawLimit} raw / ${gzipLimit} gzip bytes`)
+}
+
+const publicDir = join(root, 'public')
+for (const file of globSync('**/*.[sS][vV][gG]', { cwd: publicDir }).sort()) {
+  const { size } = statSync(join(publicDir, file))
+  if (size > svgLimit) errors.push(`public/${file}: ${size} bytes exceeds ${svgLimit}`)
+}
+
+console.log(`check-bundle: ${raw}/${rawLimit} raw, ${gzip}/${gzipLimit} gzip bytes of initial JS`)
+for (const error of errors) console.error(error)
+if (errors.length) process.exitCode = 1

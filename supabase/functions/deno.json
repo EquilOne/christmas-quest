@@ -1,0 +1,8 @@
+{
+  "lint": {
+    "exclude": ["**/*.test.ts"],
+    "rules": {
+      "exclude": ["no-import-prefix"]
+    }
+  }
+}

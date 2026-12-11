@@ -1,0 +1,14 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/main.ts",
+    "scripts/*.mjs",
+    "tests/*.ts",
+    "tests/browser/*.mjs",
+    "supabase/functions/{host-op,frostbyte}/{index.ts,*.test.ts}"
+  ],
+  "ignoreDependencies": ["npm", "supabase", "tslib"],
+  "ignoreIssues": {
+    "**/database.types.ts": ["exports", "types"]
+  }
+}

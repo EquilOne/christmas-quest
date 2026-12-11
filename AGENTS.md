@@ -21,13 +21,29 @@ Static web app (GitHub Pages + Supabase) for Christmas Quest on **Dec 23, 2026**
 
 ## Commands
 
+**Step 1 for review and implementation agents:** run `mise run verify` before
+reviewing or editing. First-time setup: `mise install`, `pnpm install --frozen-lockfile`,
+then `pnpm exec playwright install chromium firefox`. The full run uses a
+disposable PostgreSQL cluster and the Playwright shell/touch regression. Use
+`mise run verify:fast` for iteration without SQL or browsers. Append `--json`
+for a machine-readable summary. Both tasks exit nonzero on any failed lane.
+
+Vendored parity covers `bonuses.ts`, `game.ts`, `paged.ts`, and `scoring.ts`
+(match after import-path and comment normalization); do not add new drift.
+`results.ts` is an intentional split (P-1526 archive recompute vs client
+download helper) and `supabase.ts` is type-only by design — neither is a
+vendored copy. Knip snapshots existing unused files and exports in `.knip-suppressions.json`;
+inspect them with `pnpm exec knip --no-suppressions`; after fixing dead code,
+prune the file with `pnpm exec knip --prune-suppressions`. Deno lint targets function
+implementation files; the Deno test lane type-checks and runs the test files.
+
 - `mise run dev` — dev server (pnpm via mise)
 - `mise run build` — build
 - `mise run deploy` — build + deploy to GitHub Pages
 - `pnpm check` — svelte-check typecheck (run alongside `pnpm build` after changes to `src/`; both must pass)
 - `pnpm build` — verify the app builds
 - `pnpm test` — identity-invariant grep (`scripts/check-identity.mjs`) + Node tests (`scripts/run-tests.mjs`)
-- `PATH="$HOME/.local/share/mise/installs/postgres/15/bin:$PATH" bash tests/run-sql.sh` — SQL identity suite on a disposable PG cluster (never a hosted DB)
+- `mise exec -- bash tests/run-sql.sh` — SQL suite on a disposable PG cluster, including live Realtime publication parity
 - `deno test -A supabase/functions/host-op/host-op.integration.test.ts` — edge function routing tests
 
 ## Identity (P-1517)

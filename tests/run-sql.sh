@@ -53,6 +53,11 @@ for m in supabase/migrations/*.sql; do
   fi
   psqlq -f "$m" >/dev/null
 done
+psqlq -c "select schemaname || '.' || tablename from pg_publication_tables where pubname = 'supabase_realtime'" |
+  node scripts/check-contracts.mjs --publication
+if [[ ${1:-} == --realtime-only ]]; then
+  exit 0
+fi
 psqlq -f tests/identity.sql
 psqlq -f tests/trivia.sql
 

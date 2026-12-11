@@ -25,11 +25,13 @@ export interface OrderCol {
   ascending?: boolean
 }
 
-// Canonical stable order per table. Tables without created_at (people, tasks,
-// bonuses — 42703 on order-by-created_at) order by their stable natural key:
-// people.name and tasks.title are UNIQUE; bonuses.name is always present and
-// host-set. teams orders by the unique join_code (seeded teams share one
-// created_at, so created_at,id is not deterministic for them).
+// Canonical stable order per table. Tables without created_at (bonuses)
+// order by their stable natural key: tasks.title is UNIQUE and bonuses.name
+// is always present and host-set. people.name is NOT unique (P-1517 — it is
+// a display label; people.name_key is the identity), so people keeps the
+// (name, id) pair — name for readable order, id making the order total.
+// teams orders by the unique join_code (seeded teams share one created_at,
+// so created_at,id is not deterministic for them).
 export const TABLE_ORDER: Record<string, OrderCol[]> = {
   teams: [{ column: 'join_code' }, { column: 'id' }],
   people: [{ column: 'name' }, { column: 'id' }],
@@ -39,7 +41,6 @@ export const TABLE_ORDER: Record<string, OrderCol[]> = {
   bonuses: [{ column: 'name' }, { column: 'id' }],
   bonus_awards: [{ column: 'awarded_at' }, { column: 'id' }],
   bonus_votes: [{ column: 'created_at' }, { column: 'id' }],
-  player_pairs: [{ column: 'created_at' }, { column: 'id' }],
   narrator_posts: [{ column: 'created_at' }, { column: 'id' }],
 }
 

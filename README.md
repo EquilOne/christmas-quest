@@ -59,7 +59,7 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 
 - Players can file bug reports from any screen (screen + task/team context captured automatically), stored in a `bug_reports` table
 - Reports are delivered as GitHub issues through the `host-op` Edge Function (opaque to players; delivery status is tracked per report)
-- Hosts triage reports as new / resolved / dismissed; tests in `tests/bugReports.test.ts` run via `scripts/run-bug-report-tests.mjs`
+- Hosts triage reports as new / resolved / dismissed; run their tests with `node scripts/run-tests.mjs tests/bugReports.test.ts`
 
 ### Narrator bot (frostbyte)
 
@@ -115,7 +115,7 @@ Deploy: `mise run deploy` (build + gh-pages to GitHub Pages). Typecheck with `pn
 - `src/` — screens and lib (Svelte components, client logic); `src/screens/host/` holds the host panel sections
 - `supabase/` — migrations, seed data, and Edge Functions (`host-op`, `frostbyte`)
 - `config/` — event data file (`game.json`) — roster, pairs, teams, categories, optionally tasks
-- `scripts/`: `seed-game.mjs` seeds game data; `run-tests.mjs` runs all suites via `pnpm test`; `run-bug-report-tests.mjs` runs only the bug-report suite
+- `scripts/`: `seed-game.mjs` seeds game data; `run-tests.mjs` runs unit suites via `pnpm test`; `verify.mjs` runs verification via `mise run verify`
 - `tests/`: `bugReports.test.ts` covers bug reporting; `capture.test.ts` covers video capture and trimming rules
 - `docs/` — `DEPLOYMENT.md` (deployment details, including Edge Function secrets)
 

@@ -90,6 +90,7 @@ export async function readHostBody(
 }
 
 function normalizedText(value: unknown, max: number): string | null {
+  // deno-lint-ignore no-control-regex
   if (typeof value !== 'string' || /[\u0000\uD800-\uDFFF]/u.test(value)) return null
   const text = value.replace(/\r\n?/g, '\n').trim()
   return text && Array.from(text).length <= max ? text : null

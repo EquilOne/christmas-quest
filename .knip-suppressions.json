@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "suppressions": {
+    "src/lib/bonuses.ts": {
+      "exports": {
+        "CATEGORY_LABELS": {}
+      },
+      "types": {
+        "SweepTeamLine": {}
+      }
+    },
+    "src/lib/capture.ts": {
+      "exports": {
+        "CAPTURE_MIME_CANDIDATES": {},
+        "CAPTURE_VIDEO_BITS_PER_SECOND": {},
+        "CaptureUnsupportedError": {},
+        "REENCODE_MAX_EDGE": {},
+        "REENCODE_VIDEO_BITS_PER_SECOND": {}
+      },
+      "types": {
+        "StopReason": {}
+      }
+    },
+    "src/lib/config.ts": {
+      "exports": {
+        "TEAMS": {},
+        "categoryMeta": {}
+      }
+    },
+    "src/lib/engagement.ts": {
+      "exports": {
+        "voteBonusForTask": {}
+      }
+    },
+    "src/lib/feed.ts": {
+      "exports": {
+        "fetchEndedAt": {}
+      },
+      "types": {
+        "BonusAwardRow": {}
+      }
+    },
+    "src/lib/game.ts": {
+      "exports": {
+        "DECAY_START_MIN": {},
+        "DEFAULT_MAX_PENALTY": {},
+        "HARD_STOP_MIN": {},
+        "getGameLimits": {},
+        "getGameStart": {}
+      },
+      "types": {
+        "StartMarker": {}
+      }
+    },
+    "src/lib/host.ts": {
+      "exports": {
+        "hostInstanceId": {},
+        "setLimits": {},
+        "updateBonus": {},
+        "updateTeam": {}
+      },
+      "types": {
+        "GameLimits": {}
+      }
+    },
+    "src/lib/icons/FetchQuestIcon.svelte": {
+      "files": {
+        "src/lib/icons/FetchQuestIcon.svelte": {}
+      }
+    },
+    "src/lib/map.ts": {
+      "exports": {
+        "asCoord": {}
+      },
+      "types": {
+        "StartMarker": {}
+      }
+    },
+    "src/lib/media.ts": {
+      "exports": {
+        "MAX_IMAGE_BYTES": {},
+        "getPosition": {}
+      },
+      "types": {
+        "GeoPosition": {}
+      }
+    },
+    "src/lib/paged.ts": {
+      "exports": {
+        "PAGE_SIZE": {},
+        "TABLE_ORDER": {}
+      },
+      "types": {
+        "PagedPage": {}
+      }
+    },
+    "src/lib/results.ts": {
+      "types": {
+        "ResultsScoreboard": {}
+      }
+    },
+    "src/lib/routes.ts": {
+      "types": {
+        "RouteName": {}
+      }
+    },
+    "src/lib/scoring.ts": {
+      "types": {
+        "BonusScoreLine": {},
+        "TaskScoreLine": {}
+      }
+    },
+    "src/lib/teamStanding.ts": {
+      "exports": {
+        "fetchTeamStanding": {},
+        "teamStandingFor": {}
+      },
+      "types": {
+        "TeamStanding": {}
+      }
+    },
+    "src/lib/trivia.ts": {
+      "exports": {
+        "toOnboardingState": {}
+      },
+      "types": {
+        "OnboardingPhase": {}
+      }
+    },
+    "src/lib/video-drafts.ts": {
+      "exports": {
+        "DRAFT_BACKEND_URL": {}
+      }
+    },
+    "supabase/functions/_shared/bonuses.ts": {
+      "exports": {
+        "CATEGORY_LABELS": {},
+        "categoryLabel": {},
+        "sweepBasePoints": {}
+      },
+      "types": {
+        "SweepTeamLine": {}
+      }
+    },
+    "supabase/functions/_shared/game.ts": {
+      "exports": {
+        "DECAY_START_MIN": {},
+        "DEFAULT_MAX_PENALTY": {},
+        "HARD_STOP_MIN": {},
+        "elapsedMinutes": {},
+        "fmtCountdown": {},
+        "getGameLimits": {},
+        "getGameStart": {},
+        "getGameState": {},
+        "subscribeGameState": {}
+      },
+      "types": {
+        "GameState": {},
+        "StartMarker": {}
+      }
+    },
+    "supabase/functions/_shared/paged.ts": {
+      "exports": {
+        "PAGE_SIZE": {},
+        "TABLE_ORDER": {},
+        "pagedTable": {}
+      },
+      "types": {
+        "PagedPage": {}
+      }
+    },
+    "supabase/functions/_shared/scoring.ts": {
+      "exports": {
+        "firstMoverPoints": {}
+      },
+      "types": {
+        "BonusScoreLine": {},
+        "TaskScoreLine": {}
+      }
+    },
+    "tests/__mocks__/session.svelte.ts": {
+      "exports": {
+        "clearSession": {},
+        "setSession": {}
+      }
+    }
+  }
+}

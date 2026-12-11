@@ -2,20 +2,11 @@
 // post-redaction 2000-character boundary (regression: previously truncated),
 // and submit payload shaping.
 //
-// The repo has no JS test runner installed, so this runs via esbuild (already
-// in node_modules as a vite dependency) + node's built-in test runner.
-// From the repo root:
+// Run via the shared runner (esbuild bundles to a temp dir, swapping the
+// Svelte-runes session module for the shared stub and defining Vite's
+// import.meta.env values):
 //
-//   ESBUILD=$(ls -d node_modules/.pnpm/esbuild@*/node_modules/esbuild/bin/esbuild | head -1)
-//   "$ESBUILD" tests/bugReports.test.ts --bundle --platform=node --format=esm \
-//     --alias:./session.svelte="$PWD/tests/__mocks__/session.svelte.ts" \
-//     --define:import.meta.env.VITE_BUILD_ID='"test-build"' \
-//     --define:import.meta.env.PROD=false \
-//     --outfile=node_modules/.cache/bugReports.test.mjs
-//   node node_modules/.cache/bugReports.test.mjs
-//
-// (--alias swaps the Svelte-runes session module for the shared stub; the
-// --define flags stand in for Vite's import.meta.env injection.)
+//   node scripts/run-tests.mjs tests/bugReports.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { clearHostCode, setHostCode, HostOpError } from '../src/lib/host'
