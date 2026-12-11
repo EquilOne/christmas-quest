@@ -374,6 +374,11 @@ html:has(dialog[open]) {
   z-index: 1300;
 }
 
+.nav-spacer {
+  flex: 0 0 auto;
+  block-size: var(--bottom-nav-height, 0px);
+}
+
 .nav-links {
   display: flex;
   flex-wrap: wrap;
@@ -447,8 +452,14 @@ html:has(dialog[open]) {
 }
 
 .bottom-nav.pinned {
-  position: sticky;
+  /* Fixed, not sticky: sticky released at the document end and let the bar
+     drift off the bottom edge on long Feed/Scores pages. */
+  position: fixed;
+  inset-inline: 0;
   bottom: 0;
+  margin-inline: auto;
+  inline-size: 100%;
+  max-inline-size: 36rem;
 }
 
 .brand {

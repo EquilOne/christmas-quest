@@ -1205,6 +1205,7 @@
 {/if}
 
 {#if showShell && !hostSetup}
+  {#if pinNav}<div class="nav-spacer" aria-hidden="true"></div>{/if}
   <footer class="bottom-nav" class:pinned={pinNav} bind:offsetHeight={bottomNavHeight}>
     <nav class="nav-links" aria-label="Main">
       <button class="nav-item" aria-current={screen === 'list' ? 'page' : undefined} type="button" onclick={toTasks}>
