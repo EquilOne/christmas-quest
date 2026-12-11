@@ -354,7 +354,7 @@ async function scenarioBadgesAndPenalty(env) {
     check(`${tag}: task list does not overflow horizontally`, await noHorizontalOverflow(page))
 
     // The scoreboard shows the live accruing penalty (champion line + total).
-    await page.getByRole('button', { name: 'Scoreboard' }).click()
+    await page.getByRole('button', { name: 'Scores', exact: true }).click()
     await page.getByText(/late return/).first().waitFor()
     const penaltyText = await page.getByText(/late return/).first().textContent()
     check(`${tag}: scoreboard shows the accruing penalty`, /^−\d+ late return$/.test((penaltyText ?? '').trim()),
