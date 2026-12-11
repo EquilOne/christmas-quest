@@ -37,8 +37,7 @@
   import BallotLightIcon from '../lib/icons/BallotLightIcon.svelte'
   import {
     buildLikeState,
-    voteBonusForSubmission,
-    isVoteEligible,
+    voteBonusForTask,
     fetchReactionRows,
     fetchCommentCounts,
     fetchComments,
@@ -53,6 +52,12 @@
     toCommentViews,
     type CommentView,
   } from '../lib/engagement'
+  import {
+    voteCandidates,
+    buildVoteSlides,
+    clampSlideIndex,
+    slideIndexFromScroll,
+  } from '../lib/feedVotes'
 
   let { supabase, onstandings }: { supabase: Supabase; onstandings: () => void } = $props()
 
@@ -158,6 +163,11 @@
   let voteBusy = $state<Record<string, boolean>>({})
   let voteError = $state<Record<string, string | null>>({})
   let voteNotice = $state<Record<string, string | null>>({})
+  // Vote-card carousel: one scroll-snap track per vote-eligible thread. The
+  // index is the slide actually on screen — the overlay Vote button ballots
+  // for that slide's submission.
+  let carouselIndex = $state<Record<string, number>>({})
+  let carouselEls = $state<Record<string, HTMLElement | undefined>>({})
   let commentCounts = $state<Record<string, number>>({})
   let engagementLoaded = $state(false)
   let openThread = $state<Record<string, boolean>>({})
@@ -301,6 +311,33 @@
       likeBusy = { ...likeBusy, [subId]: false }
       await restoreFocus(btn)
     }
+  }
+
+  // Every slide is exactly one track width wide, so index N sits N widths in.
+  // Jumps are instant: a smooth glide would leave the index and the visible
+  // slide disagreeing mid-animation, and the ballot must always target the
+  // slide under it (reduced motion is respected by not animating at all).
+  function goToSlide(key: string, index: number, count: number): void {
+    const next = clampSlideIndex(index, count)
+    carouselIndex = { ...carouselIndex, [key]: next }
+    const el = carouselEls[key]
+    if (el) el.scrollTo({ left: next * el.clientWidth })
+  }
+
+  function onCarouselScroll(key: string, count: number, ev: Event): void {
+    const el = ev.currentTarget as HTMLElement
+    const next = slideIndexFromScroll(el.scrollLeft, el.clientWidth, count)
+    if ((carouselIndex[key] ?? 0) !== next) carouselIndex = { ...carouselIndex, [key]: next }
+  }
+
+  function onCarouselKey(key: string, count: number, ev: KeyboardEvent): void {
+    const at = carouselIndex[key] ?? 0
+    if (ev.key === 'ArrowRight') goToSlide(key, at + 1, count)
+    else if (ev.key === 'ArrowLeft') goToSlide(key, at - 1, count)
+    else if (ev.key === 'Home') goToSlide(key, 0, count)
+    else if (ev.key === 'End') goToSlide(key, count - 1, count)
+    else return
+    ev.preventDefault()
   }
 
   async function castVoteFor(sub: SubmissionRow, bonusId: string, btn?: HTMLButtonElement): Promise<void> {
@@ -633,9 +670,20 @@
         {@const v = teamView(item.thread.team)}
         {@const flagged = isNew(item.thread.key)}
         {@const seenStamp = `${item.thread.key}@${bumpAt[item.thread.key] ?? 0}`}
+        <!--
+          Vote eligibility is decided once per card: an open, non-judged vote
+          bonus on the task plus at least one approved rival-team submission.
+          Everything else (own team, unapproved, closed or judged vote) falls
+          back to the normal card.
+        -->
+        {@const vBonus = voteBonusForTask(snap?.bonuses ?? [], item.thread.task.id)}
+        {@const candidates = voteCandidates(item.thread.submissions, vBonus, session.teamId)}
+        {@const slides = buildVoteSlides(candidates)}
+        {@const voteCard = candidates.length > 0}
         <section
           class="card thread"
           class:is-new={flagged}
+          class:vote-card={voteCard}
           data-thread-key={item.thread.key}
           use:markViewed={seenStamp}
         >
@@ -649,7 +697,122 @@
             <span class="thread-time">{fmtFeedTime(item.thread.lastActivityAt, now)}</span>
           </div>
 
-          {#each threadedSubmissions(item.thread.submissions) as sub (sub.id)}
+          {#if voteCard && vBonus && slides.length > 0}
+            {@const count = slides.length}
+            {@const idx = clampSlideIndex(carouselIndex[item.thread.key] ?? 0, count)}
+            {@const slide = slides[idx]}
+            {@const shown = item.thread.submissions.find((s) => s.id === slide.submissionId)}
+            {@const mine = myVotes[vBonus.id] === slide.submissionId}
+            <div class="vote-carousel">
+              <!--
+                role=group + aria-roledescription announces the carousel; the
+                track is focusable so arrow keys scroll it like any horizontal
+                scroller, and each slide names its position. Chrome (arrows,
+                dots) is hidden for a single candidate.
+              -->
+              <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+              <div class="carousel" class:over-video={slide.media.type === 'video'}>
+                <div
+                  class="carousel-track"
+                  role="group"
+                  aria-roledescription="carousel"
+                  aria-label="Vote candidates for {item.thread.task.title}"
+                  tabindex="0"
+                  bind:this={carouselEls[item.thread.key]}
+                  onscroll={(e) => onCarouselScroll(item.thread.key, count, e)}
+                  onkeydown={(e) => onCarouselKey(item.thread.key, count, e)}
+                >
+                  {#each slides as s, i (s.media.id)}
+                    {@const who = item.thread.submissions.find((x) => x.id === s.submissionId)}
+                    <div
+                      class="slide"
+                      class:voted={myVotes[vBonus.id] === s.submissionId}
+                      role="group"
+                      aria-roledescription="slide"
+                      aria-label="{i + 1} of {count}: {who?.person_name ?? 'A player'}"
+                    >
+                      {#if s.media.type === 'video'}
+                        <!-- svelte-ignore a11y_media_has_caption -->
+                        <video
+                          class="video carousel-video"
+                          controls
+                          playsinline
+                          preload="metadata"
+                          src={mediaPublicUrl(supabase, s.media)}
+                        ></video>
+                      {:else}
+                        <button
+                          class="photo-btn"
+                          type="button"
+                          onclick={() =>
+                            openViewer(
+                              mediaPublicUrl(supabase, s.media),
+                              `Evidence from ${who?.person_name ?? 'a player'}`,
+                            )}
+                        >
+                          <img
+                            class="photo"
+                            loading="lazy"
+                            alt="Evidence from {who?.person_name ?? 'a player'}"
+                            src={mediaPublicUrl(supabase, s.media)}
+                          />
+                        </button>
+                      {/if}
+                    </div>
+                  {/each}
+                </div>
+                {#if count > 1}
+                  <button
+                    class="car-arrow prev"
+                    type="button"
+                    aria-label="Previous candidate"
+                    onclick={() => goToSlide(item.thread.key, idx - 1, count)}
+                  >‹</button>
+                  <button
+                    class="car-arrow next"
+                    type="button"
+                    aria-label="Next candidate"
+                    onclick={() => goToSlide(item.thread.key, idx + 1, count)}
+                  >›</button>
+                {/if}
+                <!--
+                  Scrim-backed overlay: only the 44px button takes pointer
+                  events, so a tap elsewhere on the photo still opens the
+                  fullscreen viewer.
+                -->
+                <div class="vote-overlay">
+                  <button
+                    class="act-btn vote-btn"
+                    type="button"
+                    disabled={voteBusy[slide.submissionId] ?? false}
+                    aria-pressed={mine}
+                    aria-label={mine
+                      ? `Voted for ${shown?.person_name ?? 'this'}'s submission — change vote`
+                      : `Vote for ${shown?.person_name ?? 'this'}'s submission`}
+                    onclick={(e) => shown && castVoteFor(shown, vBonus.id, e.currentTarget)}
+                  ><BallotIcon /> {mine ? 'Voted' : 'Vote'}</button>
+                </div>
+              </div>
+              {#if count > 1}
+                <div class="car-dots">
+                  {#each slides as s, i (s.media.id)}
+                    <button
+                      class="car-dot"
+                      class:active={i === idx}
+                      type="button"
+                      aria-current={i === idx ? 'true' : undefined}
+                      aria-label="Show candidate {i + 1} of {count}"
+                      onclick={() => goToSlide(item.thread.key, i, count)}
+                    ><span></span></button>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/if}
+
+          <!-- Candidate media already lives in the carousel above; rejected
+               proof still shows under a tag instead of disappearing. -->
+          {#each threadedSubmissions(item.thread.submissions).filter((s) => !(voteCard && candidates.includes(s))) as sub (sub.id)}
             {@const mediaTag = mediaTagFor(sub.status)}
             <div class="media-cluster-wrap">
               {#if mediaTag}
@@ -688,17 +851,41 @@
           <ul class="rows">
             {#each item.thread.submissions as sub (sub.id)}
               <li class="row" data-submission-id={sub.id}>
-                <div class="row-main">
+                <!-- Poster left, review state right on the same line. -->
+                <div class="row-head">
                   <span class="person">{sub.person_name}</span>
                   <span class="time">{fmtFeedTime(sub.created_at, now)}</span>
-                </div>
-                <div class="row-side">
                   {#if sub.status === 'flagged'}
                     <span class="badge badge-medium"><FlaggedIcon /> flagged</span>
                   {:else if sub.status === 'rejected'}
                     <span class="badge badge-hard">rejected</span>
                   {:else if sub.status === 'approved'}
                     <span class="badge badge-easy"><ApprovedIcon /> approved</span>
+                  {/if}
+                </div>
+
+                <!-- Like, Comments, Flag share one line, in that order. -->
+                <div class="action-row">
+                  {#if session.personId}
+                    <button
+                      class="act-btn like-btn"
+                      class:liked={myLiked.has(sub.id)}
+                      type="button"
+                      disabled={likeBusy[sub.id] ?? false}
+                      aria-pressed={myLiked.has(sub.id)}
+                      aria-label={myLiked.has(sub.id)
+                        ? `Liked · ${likeCounts[sub.id] ?? 0} likes — unlike ${sub.person_name}'s submission`
+                        : `Like ${sub.person_name}'s submission`}
+                      onclick={(e) => toggleLikeFor(sub.id, e.currentTarget)}
+                    >♥ {myLiked.has(sub.id) ? 'Liked' : 'Like'} · {likeCounts[sub.id] ?? 0}</button>
+                    <button
+                      class="act-btn"
+                      type="button"
+                      aria-expanded={openThread[sub.id] ?? false}
+                      aria-controls="thread-{sub.id}"
+                      onclick={() => toggleThread(sub.id)}
+                      bind:this={toggleEls[sub.id]}
+                    >{engagementLoaded ? `Comments · ${commentCounts[sub.id] ?? 0}` : 'Comments'}</button>
                   {/if}
                   {#if flagState[sub.id] === 'sending'}
                     <span class="flag-note">sending…</span>
@@ -716,56 +903,9 @@
 
                 {#if session.personId}
                   <!--
-                    L6: likes are allowed on flagged/rejected rows — engagement
-                    is social, never scoring, so a hidden/flagged picture can
-                    still collect reactions.
-                    L7: when several open vote bonuses target the same task the
-                    FIRST one wins here; the server accepts a vote for any of
-                    them (it validates the chosen bonus itself).
+                    L6: likes stay available on flagged/rejected rows —
+                    engagement is social, never scoring.
                   -->
-                  {@const vBonus = voteBonusForSubmission(snap?.bonuses ?? [], sub)}
-                  {@const canVote = isVoteEligible(vBonus, sub, session.teamId)}
-                  {@const voted = vBonus ? myVotes[vBonus.id] === sub.id : false}
-                  <!--
-                    M2: the accessible name must contain the visible label.
-                    Visible "Vote"/"Voted" appears verbatim in each branch, as
-                    does "Like"/"Liked · N".
-                  -->
-                  <div class="action-row">
-                    {#if canVote && vBonus}
-                      <button
-                        class="act-btn vote-btn"
-                        type="button"
-                        disabled={voteBusy[sub.id] ?? false}
-                        aria-pressed={voted}
-                        aria-label={voted
-                          ? `Voted for ${sub.person_name}'s submission — change vote`
-                          : `Vote for ${sub.person_name}'s submission`}
-                        onclick={(e) => castVoteFor(sub, vBonus.id, e.currentTarget)}
-                      ><BallotIcon /> {voted ? 'Voted' : 'Vote'}</button>
-                    {:else}
-                      <button
-                        class="act-btn like-btn"
-                        class:liked={myLiked.has(sub.id)}
-                        type="button"
-                        disabled={likeBusy[sub.id] ?? false}
-                        aria-pressed={myLiked.has(sub.id)}
-                        aria-label={myLiked.has(sub.id)
-                          ? `Liked · ${likeCounts[sub.id] ?? 0} likes — unlike ${sub.person_name}'s submission`
-                          : `Like ${sub.person_name}'s submission`}
-                        onclick={(e) => toggleLikeFor(sub.id, e.currentTarget)}
-                      >♥ {myLiked.has(sub.id) ? 'Liked' : 'Like'} · {likeCounts[sub.id] ?? 0}</button>
-                    {/if}
-                    <button
-                      class="act-btn"
-                      type="button"
-                      aria-expanded={openThread[sub.id] ?? false}
-                      aria-controls="thread-{sub.id}"
-                      onclick={() => toggleThread(sub.id)}
-                      bind:this={toggleEls[sub.id]}
-                    >{engagementLoaded ? `Comments · ${commentCounts[sub.id] ?? 0}` : 'Comments'}</button>
-                  </div>
-
                   <p class="row-msg" class:note={!likeError[sub.id] && !voteError[sub.id] && Boolean(voteNotice[sub.id])} role="status">
                     {likeError[sub.id] ?? voteError[sub.id] ?? voteNotice[sub.id] ?? ''}
                   </p>
@@ -866,6 +1006,26 @@
               </li>
             {/each}
           </ul>
+
+          <!--
+            A vote card whose candidates carry no media keeps its ballot: the
+            overlay lives over an image, so without one it sits under the rows.
+          -->
+          {#if voteCard && vBonus && slides.length === 0 && candidates[0]}
+            {@const target = candidates[0]}
+            <div class="card-vote">
+              <button
+                class="act-btn vote-btn"
+                type="button"
+                disabled={voteBusy[target.id] ?? false}
+                aria-pressed={myVotes[vBonus.id] === target.id}
+                aria-label={myVotes[vBonus.id] === target.id
+                  ? `Voted for ${target.person_name}'s submission — change vote`
+                  : `Vote for ${target.person_name}'s submission`}
+                onclick={(e) => castVoteFor(target, vBonus.id, e.currentTarget)}
+              ><BallotIcon /> {myVotes[vBonus.id] === target.id ? 'Voted' : 'Vote'}</button>
+            </div>
+          {/if}
         </section>
       {/if}
     {/each}
@@ -917,8 +1077,13 @@
     overscroll-behavior: contain;
   }
 
+  /* App.svelte wraps this row for the feed screen via a direct-child
+     selector on the screen shell; the pinned wrapper puts the header one
+     level deeper, so the wrap is declared here too (reconnecting pill at
+     200% text). */
   .title-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
@@ -987,6 +1152,19 @@
   .thread.is-new {
     border-color: var(--gold);
     box-shadow: 0 0 0 2px light-dark(rgb(146 96 10 / 0.25), rgb(245 158 11 / 0.35));
+  }
+
+  /* Vote card: the task has an open vote and this team's submission is on
+     the ballot, so the card reads gold like the Vote button over it. */
+  .thread.vote-card {
+    border-color: var(--gold);
+    box-shadow: 0 0 0 2px light-dark(rgb(146 96 10 / 0.2), rgb(245 158 11 / 0.3));
+  }
+
+  @media (forced-colors: active) {
+    .thread.vote-card {
+      border-color: Highlight;
+    }
   }
 
   .thread-head {
@@ -1146,12 +1324,10 @@
 
   .row {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
+    flex-direction: column;
+    gap: 6px;
     padding: 10px 0;
     border-bottom: 1px solid var(--border);
-    flex-wrap: wrap;
   }
 
   .row:last-child {
@@ -1159,11 +1335,17 @@
     padding-bottom: 2px;
   }
 
-  .row-main {
+  .row-head {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
     min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  /* The review-state badge sits at the card edge, opposite the poster. */
+  .row-head .badge {
+    margin-left: auto;
   }
 
   .person {
@@ -1175,14 +1357,6 @@
     color: var(--muted);
     font-size: 0.82rem;
     white-space: nowrap;
-  }
-
-  .row-side {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    justify-content: flex-end;
   }
 
   .flag-btn {
@@ -1208,15 +1382,15 @@
     text-wrap: pretty;
   }
 
-  /* Per-submission engagement row (P-1515): Vote xor Like, then Comments.
-     Full-width lines inside the wrapping row flex; 44px targets; wraps at
-     200% text without spilling past the card. */
+  /* Per-submission engagement row (P-1515, one line since the redesign):
+     Like, Comments, Flag in that order. 44px targets; wraps only when 200%
+     text cannot fit a line, never spilling past the card. */
   .action-row {
     display: flex;
-    gap: 8px;
+    align-items: center;
+    gap: 6px;
     flex-wrap: wrap;
     width: 100%;
-    padding-top: 2px;
   }
 
   .act-btn {
@@ -1225,13 +1399,15 @@
     color: var(--text);
     font-weight: 700;
     border-radius: 999px;
-    padding: 8px 16px;
+    padding: 8px 12px;
     min-height: var(--target-size);
     min-width: var(--target-size);
     font-size: 0.9rem;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
     cursor: pointer;
   }
 
@@ -1250,9 +1426,167 @@
     color: var(--text);
   }
 
+  /* Gold ballot, scrim-backed over the candidate image. */
+  .vote-btn {
+    background: var(--gold);
+    border-color: var(--gold);
+    color: light-dark(#ffffff, #1c0a00);
+    box-shadow: 0 1px 8px rgb(0 0 0 / 0.4);
+  }
+
+  .vote-btn:hover {
+    background: var(--gold);
+  }
+
   .vote-btn[aria-pressed='true'] {
     background: var(--gold-soft);
     border-color: var(--gold);
+    color: var(--text);
+  }
+
+  .card-vote {
+    display: flex;
+    justify-content: flex-end;
+    padding: 0 14px 10px;
+  }
+
+  /* Vote carousel: full-bleed scroll-snap track, one candidate per slide. */
+  .vote-carousel {
+    display: block;
+  }
+
+  .carousel {
+    position: relative;
+    background: var(--card-soft);
+  }
+
+  .carousel-track {
+    display: flex;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+
+  .carousel-track::-webkit-scrollbar {
+    display: none;
+  }
+
+  .carousel-track:focus-visible {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: -3px;
+  }
+
+  .slide {
+    position: relative;
+    flex: 0 0 100%;
+    min-width: 0;
+    scroll-snap-align: start;
+  }
+
+  /* The candidate the viewer already picked keeps a gold edge. */
+  .slide.voted::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    box-shadow: inset 0 0 0 3px var(--gold);
+    pointer-events: none;
+  }
+
+  .carousel-video {
+    grid-column: auto;
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+  }
+
+  .car-arrow {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    min-width: var(--target-size);
+    min-height: var(--target-size);
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    border: 1px solid rgb(255 255 255 / 0.6);
+    background: rgb(0 0 0 / 0.62);
+    color: #ffffff;
+    font-size: 1.4rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .car-arrow.prev {
+    left: 8px;
+  }
+
+  .car-arrow.next {
+    right: 8px;
+  }
+
+  /* Only the button is hit-testable; the rest of the scrim passes taps
+     through to the photo underneath. */
+  .vote-overlay {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    padding: 8px;
+    pointer-events: none;
+    background: radial-gradient(120% 120% at 100% 100%, rgb(0 0 0 / 0.5), transparent 70%);
+  }
+
+  /* Native video controls live at the bottom edge, so the ballot moves up. */
+  .carousel.over-video .vote-overlay {
+    bottom: auto;
+    top: 8px;
+  }
+
+  .vote-overlay .vote-btn {
+    pointer-events: auto;
+  }
+
+  .car-dots {
+    display: flex;
+    justify-content: center;
+  }
+
+  .car-dot {
+    min-width: var(--target-size);
+    min-height: var(--target-size);
+    padding: 0;
+    border: 0;
+    background: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .car-dot > span {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--border-strong);
+    opacity: 0.55;
+  }
+
+  .car-dot.active > span {
+    background: var(--gold);
+    opacity: 1;
+  }
+
+  @media (forced-colors: active) {
+    .slide.voted::after {
+      box-shadow: inset 0 0 0 3px Highlight;
+    }
+
+    .car-arrow,
+    .car-dot > span {
+      border: 1px solid CanvasText;
+    }
   }
 
   .row-msg {
@@ -1274,6 +1608,10 @@
     border-top: 1px solid var(--border);
     padding-top: 8px;
     outline: none;
+    /* Focusing an expanded thread must not park it under the sticky header:
+       html's scroll-padding covers the bar plus the published header height,
+       this only adds breathing room. */
+    scroll-margin-top: 8px;
   }
 
   .comments {

@@ -53,18 +53,26 @@ function judged(bonus: VoteBonusLike): boolean {
   return j === true || j === 'true'
 }
 
+/**
+ * An open player vote: rule_type vote, still active, not judged. With a taskId
+ * the bonus must also target that task.
+ */
+export function isOpenVoteBonus(bonus: VoteBonusLike, taskId?: string): boolean {
+  if (bonus.rule_type !== 'vote' || !bonus.active || judged(bonus)) return false
+  return taskId === undefined || configOf(bonus)?.task_id === taskId
+}
+
+/** The open, non-judged vote bonus targeting a task, if any. */
+export function voteBonusForTask(bonuses: VoteBonusLike[], taskId: string): VoteBonusLike | null {
+  return bonuses.find((b) => isOpenVoteBonus(b, taskId)) ?? null
+}
+
 /** The open, non-judged vote bonus targeting this submission's task, if any. */
 export function voteBonusForSubmission(
   bonuses: VoteBonusLike[],
   submission: SubmissionLike,
 ): VoteBonusLike | null {
-  return bonuses.find(
-    (b) =>
-      b.rule_type === 'vote' &&
-      b.active &&
-      !judged(b) &&
-      configOf(b)?.task_id === submission.task_id,
-  ) ?? null
+  return voteBonusForTask(bonuses, submission.task_id)
 }
 
 /**
