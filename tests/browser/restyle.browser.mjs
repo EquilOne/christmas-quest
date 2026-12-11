@@ -440,13 +440,9 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
 }
 
 async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) {
-  // Keyboard operability: focus the host action (native button — one Tab for
-  // a real user) and activate it with Enter. Firefox's sequential focus
-  // navigation won't advance from a body-focus reset in a scripted context,
-  // so sequential reachability is not asserted per-keypress.
-  await page.locator('.host-action').focus()
-  check(`${label}: host action focusable`, await page.evaluate(() => document.activeElement?.classList.contains('host-action')))
-  await page.keyboard.press('Enter')
+  const menu = page.getByRole('button', { name: 'Game menu' })
+  await menu.press('Enter')
+  await page.getByRole('button', { name: 'Host setup' }).press('Enter')
   await page.getByRole('heading', { name: 'Host panel' }).waitFor()
   const tag = `${label} host ${width}px ${rootFont}px ${theme}`
 
@@ -493,11 +489,9 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
   check(`${tag}: one main`, (await page.getByRole('main').count()) === 1)
   await page.getByRole('button', { name: '← Back to game' }).press('Enter')
   await page.locator('.top-bar').waitFor()
-  const back = await page.waitForFunction(() => {
-    const el = document.querySelector('.host-action')
-    return el && document.activeElement === el ? document.activeElement.getAttribute('aria-label') : null
-  })
-  check(`${label}: focus returns to the host action`, (await back.jsonValue()) === 'Host setup')
+  await page.waitForFunction(() =>
+    document.activeElement?.matches('.menu-toggle[aria-expanded="false"]')
+  )
   // Returning re-mounts the bars: scroll-padding must track each bar when it
   // pins and stay at the floor when it legitimately doesn't (200% text —
   // pinned bars would eat 45% of the viewport, so they stay unpinned).

@@ -392,6 +392,7 @@ async function scenarioRestartCopy(env) {
   page.on('pageerror', (e) => console.log('PAGEERROR:', e.message))
   page.on('console', (m) => { if (m.type() === 'error') console.log('CONSOLE:', m.text()) })
   try {
+    await page.getByRole('button', { name: 'Game menu' }).click()
     await page.getByRole('button', { name: 'Host setup' }).first().click()
     await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
     await page.getByRole('button', { name: 'Unlock' }).click()
@@ -413,6 +414,7 @@ async function scenarioClockStart(env, accuracy) {
   page.on('pageerror', (e) => console.log('PAGEERROR:', e.message))
   page.on('console', (m) => { if (m.type() === 'error') console.log('CONSOLE:', m.text()) })
   try {
+    await page.getByRole('button', { name: 'Game menu' }).click()
     await page.getByRole('button', { name: 'Host setup' }).first().click()
     // The host code lives in memory only: unlock through the gate so the
     // clock section renders (host-op 'ping' is mocked).
