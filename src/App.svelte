@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { supabase, ENV_MISSING } from './lib/supabase'
   import { draftScreen, seatReady, watchDraft, type DraftStore } from './lib/draft.svelte'
@@ -43,6 +43,10 @@
   // bottom nav, so it ships with the shell instead of being lazily imported
   // (a deferred import mounted the bottom band late, after the nav was up).
   import CountdownPill from './lib/CountdownPill.svelte'
+  import ToastStack from './lib/ToastStack.svelte'
+  import { watchNotifications, type NotificationStore } from './lib/notifications.svelte'
+  import { getHostCode } from './lib/host'
+  import type { NotificationEvent } from '../supabase/functions/_shared/notifications'
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const TasksIcon = $derived(darkScheme.current ? TasksDarkIcon : TasksLightIcon)
@@ -117,6 +121,121 @@
   )
   const draftSeatReady = $derived(seatReady(draft?.view, session.personId, session.teamId))
   const showShell = $derived(joined && team !== null && screen !== 'detail' && !draftMode)
+  let alerts = $state.raw<NotificationStore>()
+  let settingsTrigger = $state<HTMLElement>()
+  let settingsOpen = $state(false)
+  let alertsVisible = $state(true)
+  let signalEnabled = $state(false)
+  let audio: AudioContext | undefined
+  let lastSignal = ''
+  const recipient = $derived({
+    personId: session.personId ?? '',
+    teamId: session.teamId,
+    isHost: false,
+  })
+  const feedUnread = $derived(!!alerts?.unread(recipient, 'feed'))
+  const scoresUnread = $derived(!!alerts?.unread(recipient, 'scoreboard'))
+
+  $effect(() => {
+    const personId = session.personId
+    if (!personId || !supabase) {
+      alerts = undefined
+      settingsOpen = false
+      return
+    }
+    const watcher = watchNotifications(supabase, personId)
+    alerts = watcher
+    return watcher.stop
+  })
+
+  $effect(() => {
+    const onVisible = () => (alertsVisible = !document.hidden)
+    onVisible()
+    document.addEventListener('visibilitychange', onVisible)
+    try {
+      signalEnabled = localStorage.getItem('cq:alert-signal') === 'on'
+    } catch {
+      signalEnabled = false
+    }
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  })
+
+  $effect(() => {
+    if (alertsVisible)
+      alerts?.sync(
+        { ...recipient, isHost: Boolean(getHostCode()) },
+        showShell && !hostSetup ? screen : null
+      )
+  })
+
+  function unlockSignal() {
+    if (!signalEnabled || !('AudioContext' in window)) return
+    try {
+      audio ??= new AudioContext()
+      if (audio.state === 'suspended') void audio.resume().catch(() => {})
+    } catch {
+      return
+    }
+  }
+
+  function setSignal(enabled: boolean) {
+    signalEnabled = enabled
+    unlockSignal()
+    try {
+      localStorage.setItem('cq:alert-signal', enabled ? 'on' : 'off')
+    } catch {
+      return
+    }
+  }
+
+  $effect(() => {
+    if (!alertsVisible || !signalEnabled || !alerts || alerts.level === 'muted') return
+    const offer = onboarding?.offer
+    const next = alerts.toasts.filter((event) => event.sticky || event.kind === 'game-clock').at(-1)
+    const key = offer?.status === 'pending' ? offer.offeredAt : next?.id.toString()
+    if (!key || key === lastSignal) return
+    lastSignal = key
+    navigator.vibrate?.(100)
+    if (!audio || audio.state !== 'running') return
+    const tone = audio.createOscillator()
+    const gain = audio.createGain()
+    const now = audio.currentTime
+    tone.frequency.value = 660
+    gain.gain.setValueAtTime(0.12, now)
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22)
+    tone.connect(gain).connect(audio.destination)
+    tone.start()
+    tone.stop(now + 0.22)
+  })
+
+  function openNotificationSettings(trigger: HTMLElement) {
+    settingsTrigger = trigger
+    settingsOpen = true
+  }
+
+  async function closeNotificationSettings() {
+    settingsOpen = false
+    await tick()
+    settingsTrigger?.focus()
+  }
+
+  function openAlert(event: NotificationEvent) {
+    if (event.audience === 'host') void openHostSetup()
+    else {
+      const route = parseHash(`#/${event.route}`)
+      if (route) pushRoute(route)
+    }
+    alerts?.dismiss(event.id)
+  }
+
+  function stopBackgroundAlerts() {
+    const personId = session.personId
+    if (!personId || !supabase || !('serviceWorker' in navigator)) return
+    void import('./lib/web-push')
+      .then(({ removePush }) => removePush(supabase!, personId))
+      .catch(() => {})
+  }
+
   const pinNav = $derived(bottomNavHeight > 0 && bottomNavHeight <= viewportHeight * 0.4)
   const pinHeader = $derived(
     topBarHeight > 0 && topBarHeight + bottomNavHeight <= viewportHeight * 0.45
@@ -260,6 +379,7 @@
   const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
   function signOutWithNotice(message: string) {
+    stopBackgroundAlerts()
     bumpSessionEpoch()
     clearSession()
     team = null
@@ -549,6 +669,7 @@
     ) {
       return
     }
+    stopBackgroundAlerts()
     bumpSessionEpoch()
     clearSession()
     team = null
@@ -774,6 +895,10 @@
       navWasPop = true
     }
     const onHash = () => {
+      if (location.hash === '#/scoreboard?host=1') {
+        void openHostSetup()
+        return
+      }
       if (!shellReady) {
         navWasPop = false
         return
@@ -786,9 +911,19 @@
     }
     window.addEventListener('popstate', onPop)
     window.addEventListener('hashchange', onHash)
+    const onPushClick = (event: MessageEvent) => {
+      const hash = event.data?.hash
+      if (event.data?.type !== 'quest-notification' || typeof hash !== 'string' || !parseHash(hash))
+        return
+      if (location.hash !== hash) location.hash = hash
+      else onHash()
+    }
+    navigator.serviceWorker?.addEventListener('message', onPushClick)
+    if (location.hash === '#/scoreboard?host=1') untrack(onHash)
     return () => {
       window.removeEventListener('popstate', onPop)
       window.removeEventListener('hashchange', onHash)
+      navigator.serviceWorker?.removeEventListener('message', onPushClick)
     }
   })
 
@@ -953,7 +1088,18 @@
   bind:innerHeight={viewportHeight}
   onkeydown={dismissMenuOnEscape}
   onclick={dismissMenuOutside}
+  onpointerdown={unlockSignal}
 />
+
+{#snippet notificationButton()}
+  <button
+    class="text-link-button"
+    type="button"
+    onclick={(event) => openNotificationSettings(event.currentTarget)}
+  >
+    Notifications
+  </button>
+{/snippet}
 
 {#snippet reportButton(reportScreen: BugReportScreen, inline = false)}
   <button
@@ -1013,6 +1159,15 @@
           My team
         </button>
         <button type="button" onclick={() => runMenuAction(openHostSetup)}>Host setup</button>
+        <button
+          type="button"
+          onclick={() => {
+            runMenuAction()
+            if (menuButton) openNotificationSettings(menuButton)
+          }}
+        >
+          Notifications
+        </button>
         <button type="button" onclick={() => runMenuAction(leaveGame)}>Leave game</button>
         <button
           type="button"
@@ -1027,6 +1182,10 @@
       </div>
     </div>
   </header>
+{/if}
+
+{#if alerts}
+  <ToastStack events={alerts.toasts} onopen={openAlert} ondismiss={alerts.dismiss} />
 {/if}
 
 {#if ENV_MISSING}
@@ -1097,6 +1256,7 @@
         onhostsetup={openHostSetup}
       >
         {#snippet report()}{@render reportButton('join')}{/snippet}
+        {#snippet notifications()}{@render notificationButton()}{/snippet}
       </DraftScreen>
     {/key}
   {:catch}
@@ -1137,6 +1297,7 @@
     </main>
   {/if}
   <div class="report-footer">
+    {@render notificationButton()}
     <button
       class="text-link-button"
       type="button"
@@ -1290,10 +1451,12 @@
       <button
         class="nav-item"
         aria-current={screen === 'feed' ? 'page' : undefined}
+        aria-label={feedUnread ? 'Feed, unread activity' : undefined}
         type="button"
         onclick={toFeed}
       >
         <FeedIcon class="nav-icon" /><span>Feed</span>
+        {#if feedUnread}<span class="unread-dot" aria-hidden="true"></span>{/if}
       </button>
       <button
         class="nav-item"
@@ -1306,10 +1469,12 @@
       <button
         class="nav-item"
         aria-current={screen === 'scoreboard' ? 'page' : undefined}
+        aria-label={scoresUnread ? 'Scores, unread activity' : undefined}
         type="button"
         onclick={toScoreboard}
       >
         <TrophyIcon class="nav-icon" /><span>Scores</span>
+        {#if scoresUnread}<span class="unread-dot" aria-hidden="true"></span>{/if}
       </button>
       <div class="nav-report">
         <span aria-hidden="true">|</span>
@@ -1323,7 +1488,40 @@
   <BugReportDialog {supabase} bind:this={reportDialog} />
 {/if}
 
+{#if settingsOpen && alerts && session.personId && supabase}
+  {#await import('./lib/NotificationSettings.svelte') then { default: NotificationSettings }}
+    <NotificationSettings
+      {supabase}
+      personId={session.personId}
+      level={alerts.level}
+      signal={signalEnabled}
+      onlevel={alerts.setLevel}
+      onsignal={setSignal}
+      onclose={closeNotificationSettings}
+    />
+  {:catch}
+    <p class="error-box" role="alert">Couldn't open notifications. Close and try again.</p>
+    <button class="btn btn-secondary" type="button" onclick={closeNotificationSettings}>
+      Close
+    </button>
+  {/await}
+{/if}
+
 <style>
+  .nav-item {
+    position: relative;
+  }
+
+  .unread-dot {
+    position: absolute;
+    inset-block-start: 5px;
+    inset-inline-end: 5px;
+    inline-size: 8px;
+    block-size: 8px;
+    border-radius: 50%;
+    background: var(--green-text);
+  }
+
   .screen {
     flex: 1;
     display: flex;

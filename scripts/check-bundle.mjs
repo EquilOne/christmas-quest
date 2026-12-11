@@ -11,6 +11,7 @@ const gzipLimit = 120_000
 const svgLimit = 32_000
 const deferred = [
   /\/node_modules\/leaflet\//,
+  /^src\/lib\/(?:NotificationSettings\.svelte|web-push\.ts)$/,
   ...[
     'Map',
     'Feed',

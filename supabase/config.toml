@@ -29,3 +29,6 @@ site_url = "http://localhost:5173"
 [storage]
 enabled = true
 file_size_limit = "50MiB"
+
+[functions.push-notify]
+verify_jwt = false

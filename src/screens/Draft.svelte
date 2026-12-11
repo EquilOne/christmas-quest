@@ -25,6 +25,7 @@
     oncontinue,
     onleave,
     onhostsetup,
+    notifications,
     report,
   }: {
     supabase: Supabase
@@ -38,6 +39,7 @@
     oncontinue: () => void
     onleave: () => void
     onhostsetup: () => void
+    notifications: Snippet
     report: Snippet
   } = $props()
 
@@ -374,6 +376,7 @@
 
   <div class="actions">
     <button class="text-link-button" type="button" onclick={onhostsetup}>Host setup</button>
+    {@render notifications()}
     <button class="btn btn-secondary btn-sm" type="button" onclick={onleave}>Leave game</button>
     {#if mode === 'captains'}{@render report()}{/if}
   </div>

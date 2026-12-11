@@ -1,0 +1,113 @@
+\set ON_ERROR_STOP on
+
+begin;
+select public.reset_game('{}', true);
+
+select p1517_assert(has_table_privilege('anon', 'public.notification_events', 'select')
+  and not has_table_privilege('anon', 'public.notification_events', 'insert')
+  and not has_table_privilege('anon', 'public.push_subscriptions', 'select')
+  and not has_function_privilege('anon', 'public.claim_push_notifications()', 'execute'),
+  'notification feed is read-only and the push endpoints and drain are private');
+
+insert into public.teams (id, join_code, color) values
+  ('b1531000-0000-0000-0000-000000000001', 'NT01', '#aa0000'),
+  ('b1531000-0000-0000-0000-000000000002', 'NT02', '#00aa00');
+insert into public.people (id, name, name_key) values
+  ('a1531000-0000-0000-0000-000000000001', 'Notification One', 'notification one'),
+  ('a1531000-0000-0000-0000-000000000002', 'Notification Two', 'notification two');
+insert into public.draft_state (cycle, team_count) values (1, 2);
+select p1517_assert((select count(*) = 1 from public.notification_events
+  where kind = 'phase-change' and audience = 'pool'), 'opening trivia alerts the pool');
+update public.draft_state set phase = 'offers';
+insert into public.captain_offers (cycle, person_id, rank, offered_at)
+values (1, 'a1531000-0000-0000-0000-000000000001', 1, now() - interval '1 day');
+select p1517_assert((select count(*) = 1 from public.notification_events
+  where kind = 'captain-offer' and expires_at = 'infinity'
+    and person_id = 'a1531000-0000-0000-0000-000000000001'),
+  'the active captain alert targets only its recipient and preserves untimed offers');
+update public.captain_offers set status = 'passed';
+select p1517_assert((select count(*) = 0 from public.notification_events
+  where kind = 'captain-offer' and expires_at > clock_timestamp()), 'passed offer is retired');
+truncate public.draft_state, public.captain_offers;
+
+update public.people set team_id = 'b1531000-0000-0000-0000-000000000001'
+where name_key = 'notification one';
+update public.people set team_id = 'b1531000-0000-0000-0000-000000000002'
+where name_key = 'notification two';
+update public.teams t set captain_person_id = p.id from public.people p where p.team_id = t.id;
+insert into public.draft_state (cycle, phase, team_count, started_at, current_team_id)
+values (1, 'draft', 2, now(), 'b1531000-0000-0000-0000-000000000001');
+update public.draft_state set turn_seq = turn_seq + 1,
+  current_team_id = 'b1531000-0000-0000-0000-000000000002';
+select p1517_assert((select array_agg(person_id::text) = array['a1531000-0000-0000-0000-000000000002']
+  from public.notification_events where kind = 'draft-turn' and expires_at > clock_timestamp()),
+  'a new turn invalidates the previous captain’s alert');
+
+insert into public.categories (name) values ('notification');
+insert into public.tasks (id, title, category, difficulty, points, votable, is_return) values
+  ('c1531000-0000-0000-0000-000000000001', 'Photo', 'notification', 'easy', 10, true, false),
+  ('c1531000-0000-0000-0000-000000000002', 'Return', 'notification', 'easy', 10, false, true);
+update public.game_state set game_start = clock_timestamp() - interval '1 minute',
+  soft_limit_minutes = 5, hard_limit_minutes = 10 where id = 1;
+select public.refresh_game_notifications();
+select public.refresh_game_notifications();
+select p1517_assert((select count(*) = 2 from public.notification_events
+  where kind = 'clock-warning' and sticky), 'clock warnings are recorded once for each team');
+
+insert into public.submissions (id, task_id, team_id, person_id, person_name) values
+  ('e1531000-0000-0000-0000-000000000001', 'c1531000-0000-0000-0000-000000000001',
+    'b1531000-0000-0000-0000-000000000001', 'a1531000-0000-0000-0000-000000000001', 'Notification One');
+select p1517_assert(not exists (select 1 from public.notification_events
+  where kind in ('feed-post','vote-open')), 'no feed notification before evidence is ready');
+insert into public.media (submission_id, type, storage_path) values
+  ('e1531000-0000-0000-0000-000000000001', 'image', 'photo-one'),
+  ('e1531000-0000-0000-0000-000000000001', 'image', 'photo-two');
+select p1517_assert((select count(*) = 1 from public.notification_events where kind = 'feed-post'
+  and exclude_person_id = 'a1531000-0000-0000-0000-000000000001' and not important),
+  'additional media does not spam and a poster is excluded');
+insert into public.submissions (id, task_id, team_id, person_id, person_name) values
+  ('e1531000-0000-0000-0000-000000000002', 'c1531000-0000-0000-0000-000000000001',
+    'b1531000-0000-0000-0000-000000000002', 'a1531000-0000-0000-0000-000000000002', 'Notification Two'),
+  ('e1531000-0000-0000-0000-000000000003', 'c1531000-0000-0000-0000-000000000002',
+    'b1531000-0000-0000-0000-000000000002', 'a1531000-0000-0000-0000-000000000002', 'Notification Two');
+insert into public.media (submission_id, type, storage_path)
+values ('e1531000-0000-0000-0000-000000000002', 'video', 'video');
+insert into public.submission_comments (submission_id, person_id, body)
+values ('e1531000-0000-0000-0000-000000000001', 'a1531000-0000-0000-0000-000000000002', 'Nice!');
+select public.refresh_game_notifications();
+select p1517_assert((select count(*) = 1 from public.notification_events
+  where kind = 'vote-open' and audience = 'seated'), 'vote gate opening is recorded once');
+select p1517_assert((select count(*) = 1 from public.notification_events
+  where kind like 'comment-%' and team_id = 'b1531000-0000-0000-0000-000000000001'
+    and exclude_person_id = 'a1531000-0000-0000-0000-000000000002'), 'comment alerts target the team');
+select p1517_assert((select count(*) = 1 from public.notification_events
+  where kind = 'clock-warning' and expires_at > clock_timestamp()),
+  'an approved return retires the returning team’s warning');
+
+insert into public.narrator_posts (tick, body) values (15, 'Frozen news.');
+insert into public.bonuses (id, name, points, rule_type)
+values ('d1531000-0000-0000-0000-000000000001', 'Extra credit', 5, 'manual');
+insert into public.bonus_awards (bonus_id, team_id)
+values ('d1531000-0000-0000-0000-000000000001', 'b1531000-0000-0000-0000-000000000002');
+update public.game_state set ended_at = clock_timestamp() where id = 1;
+select p1517_assert(
+  exists (select 1 from public.notification_events where kind = 'frostbyte' and route = 'feed')
+  and exists (select 1 from public.notification_events where kind = 'bonus-award' and route = 'scoreboard')
+  and exists (select 1 from public.notification_events where kind = 'game-clock' and route = 'scoreboard')
+  and not exists (select 1 from public.notification_events where kind = 'clock-warning' and expires_at > clock_timestamp()),
+  'narration reaches Feed, bonuses and game end reach Scores, and warnings retire at end');
+
+set local role service_role;
+select p1517_assert((select count(*) > 0 from public.claim_push_notifications()),
+  'sender claims current events');
+select p1517_assert((select count(*) = 0 from public.claim_push_notifications()),
+  'claims do not send a second time');
+reset role;
+
+insert into public.push_subscriptions (endpoint, person_id, auth, p256dh)
+values ('example-endpoint', 'a1531000-0000-0000-0000-000000000001', 'auth', 'key');
+select public.reset_game('{}', true);
+select p1517_assert(not exists (select 1 from public.push_subscriptions)
+  and not exists (select 1 from public.notification_events),
+  'full game reset clears subscriptions and queued alerts');
+rollback;

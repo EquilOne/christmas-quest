@@ -12,6 +12,7 @@ import {
   validateTeamIdentity,
 } from '../_shared/team-identity.ts'
 import { withScoreboard, type ResultsDocument } from '../_shared/results.ts'
+import { parsePushSubscription, pushEndpoint } from '../_shared/push-subscription.ts'
 
 // Service-role key lives ONLY here (function env), never in the static bundle.
 const HOST_CODE = Deno.env.get('HOST_CODE') ?? ''
@@ -361,6 +362,8 @@ Deno.serve(async (req) => {
       body.action === 'toggle-like' ||
       body.action === 'add-comment' ||
       body.action === 'delete-comment' ||
+      (body.action === 'save-push-subscription' && (body as { host?: unknown }).host !== true) ||
+      body.action === 'remove-push-subscription' ||
       (captainOrHost && presentedCode === '')
     const requiresHostCode = !isPlayerAction
     if (requiresHostCode) {
@@ -396,6 +399,36 @@ Deno.serve(async (req) => {
     }
 
     switch (body.action) {
+      case 'save-push-subscription': {
+        const { personId, subscription, level, host } = body as {
+          personId?: unknown
+          subscription?: unknown
+          level?: unknown
+          host?: unknown
+        }
+        const values = parsePushSubscription(subscription)
+        if (!isUuid(personId) || !values || (level !== 'all' && level !== 'important'))
+          return fail('Invalid push subscription')
+        const { error } = await admin
+          .from('push_subscriptions')
+          .upsert(
+            { ...values, person_id: personId, level, is_host: host === true },
+            { onConflict: 'endpoint' }
+          )
+        if (error) return fail('Could not save the push subscription', 400)
+        return json({ ok: true })
+      }
+      case 'remove-push-subscription': {
+        const { personId, endpoint } = body as { personId?: unknown; endpoint?: unknown }
+        if (!isUuid(personId) || !pushEndpoint(endpoint)) return fail('Invalid push subscription')
+        const { error } = await admin
+          .from('push_subscriptions')
+          .delete()
+          .eq('endpoint', endpoint)
+          .eq('person_id', personId)
+        if (error) return fail('Could not remove the push subscription', 400)
+        return json({ ok: true })
+      }
       case 'submit-bug-report':
       case 'list-bug-reports':
       case 'resolve-bug-report':

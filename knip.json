@@ -1,11 +1,12 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
+    "public/sw.js",
     "src/main.ts",
     "scripts/*.mjs",
     "tests/*.ts",
     "tests/browser/*.mjs",
-    "supabase/functions/{host-op,frostbyte}/{index.ts,*.test.ts}"
+    "supabase/functions/{host-op,frostbyte,push-notify}/{index.ts,*.test.ts}"
   ],
   "ignoreDependencies": ["npm", "supabase", "tslib"],
   "ignoreIssues": {

@@ -92,6 +92,13 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   const url = new URL(req.url)
   const prefer = req.headers.get('prefer') ?? ''
   const record = (kind: string, body: unknown) => captured.push({ kind, body })
+  if (url.pathname === '/rest/v1/push_subscriptions') {
+    record(
+      `push_${req.method}`,
+      req.method === 'POST' ? await req.json() : Object.fromEntries(url.searchParams)
+    )
+    return new Response(null, { status: 204 })
+  }
   if (url.pathname === '/rest/v1/rpc/consume_rate_limit') {
     const key = req.body ? (await req.json())?.p_key : null
     return json(key !== deniedLimitKey)
@@ -464,6 +471,53 @@ Deno.test(
   'host-op edge routing: pre-auth size limit and host-only bug report actions',
   async (t) => {
     await waitForEdge()
+
+    await t.step('push subscriptions validate endpoint and gate host opt-in', async () => {
+      const endpoint = 'https://fcm.googleapis.com/fcm/send/fixture'
+      const push = {
+        action: 'save-push-subscription',
+        personId: UUID,
+        subscription: { endpoint, keys: { p256dh: `B${'A'.repeat(86)}`, auth: 'A'.repeat(22) } },
+        level: 'important',
+      }
+      captured.length = 0
+      eq((await post(JSON.stringify({ ...push, host: true }))).status, 401)
+      eq(
+        (
+          await post(
+            JSON.stringify({
+              ...push,
+              subscription: { ...push.subscription, endpoint: 'https://example.org/bad' },
+            })
+          )
+        ).status,
+        400
+      )
+      eq(captured.length, 0)
+      eq((await post(JSON.stringify(push))).status, 200)
+      eq((captured[0].body as { is_host: boolean }).is_host, false)
+      eq(
+        (await post(JSON.stringify({ ...push, host: true }), { 'x-host-code': HOST_CODE })).status,
+        200
+      )
+      eq((captured[1].body as { is_host: boolean }).is_host, true)
+      eq(
+        (
+          await post(
+            JSON.stringify({
+              action: 'remove-push-subscription',
+              personId: UUID,
+              endpoint,
+            })
+          )
+        ).status,
+        200
+      )
+      deq(captured[2], {
+        kind: 'push_DELETE',
+        body: { endpoint: `eq.${endpoint}`, person_id: `eq.${UUID}` },
+      })
+    })
 
     await t.step('OPTIONS preflight → 200', async () => {
       const res = await fetch(`http://localhost:${EDGE_PORT}/`, { method: 'OPTIONS' })

@@ -240,6 +240,7 @@ async function openFixture(
   })
   const fixtureTables = {
     ...tables,
+    notification_events: [],
     tasks: tables.tasks.map((task) => ({ ...task })),
     ...(failTiles ? { submissions: [checkIn] } : {}),
   }
@@ -273,9 +274,11 @@ async function openFixture(
           return route.fulfill({ headers: h, json: { ok: true, action: 'update-task' } })
         }
       }
-      const list = u.searchParams.has('or')
-        ? []
-        : (fixtureTables[u.pathname.split('/').pop()] ?? [])
+      const table = u.pathname.split('/').pop()
+      const list =
+        u.searchParams.has('or') && table !== 'notification_events'
+          ? []
+          : (fixtureTables[table] ?? [])
       const single = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
       return route.fulfill({
         status: 200,
@@ -290,20 +293,43 @@ async function openFixture(
     }
     return route.abort()
   })
+  let emitNotification
   await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
     ws.onMessage((raw) => {
       const m = JSON.parse(raw)
       if (Array.isArray(m)) {
-        const [j, r, t] = m
-        ws.send(
-          JSON.stringify([
-            j,
-            r,
-            t,
-            'phx_reply',
-            { status: 'ok', response: { postgres_changes: [] } },
-          ])
-        )
+        const [j, r, t, event, payload] = m
+        const subscription = event === 'phx_join' && t.startsWith('realtime:notifications:')
+        const response = subscription
+          ? {
+              postgres_changes: payload.config.postgres_changes.map((filter) => ({
+                ...filter,
+                id: 1,
+              })),
+            }
+          : { postgres_changes: [] }
+        ws.send(JSON.stringify([j, r, t, 'phx_reply', { status: 'ok', response }]))
+        if (subscription) {
+          emitNotification = (row) =>
+            ws.send(
+              JSON.stringify([
+                j,
+                null,
+                t,
+                'postgres_changes',
+                {
+                  ids: [1],
+                  data: {
+                    type: 'INSERT',
+                    schema: 'public',
+                    table: 'notification_events',
+                    record: row,
+                    columns: [],
+                  },
+                },
+              ])
+            )
+        }
       } else if (m.event) {
         ws.send(
           JSON.stringify({
@@ -339,7 +365,120 @@ async function openFixture(
   await page.goto(origin)
   await page.locator('.task-open').last().waitFor()
   const cdp = browserType === 'chromium' ? await context.newCDPSession(page) : null
-  return { context, page, cdp }
+  return {
+    context,
+    page,
+    cdp,
+    notify(row) {
+      fixtureTables.notification_events.unshift(row)
+      check('notification channel joined', emitNotification)
+      emitNotification(row)
+    },
+  }
+}
+
+async function runNotifications(browserType, browser) {
+  const { context, page, notify } = await openFixture(browserType, browser, 320, 720, 32, 'light')
+  try {
+    const refresh = () =>
+      page.waitForResponse((r) => r.url().includes('/rest/v1/notification_events'))
+    const clock = {
+      id: 1,
+      kind: 'clock-warning',
+      title: 'Return deadline approaching',
+      body: 'Head back to the start.',
+      route: 'tasks',
+      audience: 'all',
+      person_id: null,
+      team_id: team.id,
+      exclude_person_id: null,
+      important: true,
+      sticky: true,
+      created_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+    }
+    const first = refresh()
+    notify(clock)
+    await first
+    const toast = page.getByRole('alert').filter({ hasText: clock.title })
+    await toast.waitFor().catch(async (error) => {
+      throw new Error(`Urgent alert missing: ${await page.locator('body').innerText()}`, {
+        cause: error,
+      })
+    })
+    const stack = await page.getByRole('region', { name: 'Game alerts' }).boundingBox()
+    const top = await page.locator('.top-bar').boundingBox()
+    const bottom = await page.locator('.bottom-nav').boundingBox()
+    check(
+      'toasts fit between the bars at 320px and 200%',
+      stack.y >= top.y + top.height && stack.y + stack.height <= bottom.y
+    )
+    const dismiss = page.getByRole('button', { name: `Dismiss ${clock.title}` })
+    const target = await dismiss.boundingBox()
+    check('toast dismiss target is at least 44px', target.width >= 44 && target.height >= 44)
+    await dismiss.click()
+    await toast.waitFor({ state: 'hidden' })
+
+    const feed = {
+      ...clock,
+      id: 2,
+      title: 'A new entry',
+      kind: 'feed-post',
+      route: 'feed',
+      team_id: null,
+      important: false,
+      sticky: false,
+      created_at: new Date().toISOString(),
+    }
+    const own = refresh()
+    notify({ ...feed, exclude_person_id: tables.people[0].id })
+    await own
+    check(
+      'own post leaves no unread badge',
+      await page.getByRole('button', { name: 'Feed', exact: true }).isVisible()
+    )
+    notify({ ...feed, id: 3, created_at: new Date().toISOString() })
+    const badge = page.getByRole('button', { name: 'Feed, unread activity' })
+    await badge.waitFor()
+    check(
+      'important default suppresses ambient feed toast',
+      (await page.getByText(feed.title).count()) === 0
+    )
+    await page.reload()
+    await badge.waitFor()
+    await badge.click()
+    await page.getByRole('button', { name: 'Feed', exact: true }).waitFor()
+    check('feed badge clears by visiting Feed', (await badge.count()) === 0)
+
+    await page.getByRole('button', { name: 'Game menu' }).click()
+    await page.getByRole('button', { name: 'Notifications' }).click()
+    const settings = page.getByRole('dialog', { name: 'Notifications' })
+    const level = settings.getByLabel('Alert level')
+    check('important default', (await level.inputValue()) === 'important')
+    await level.selectOption('muted')
+    await settings.getByRole('button', { name: 'Done' }).click()
+    await page.getByRole('button', { name: 'Tasks', exact: true }).click()
+    const muted = refresh()
+    notify({ ...clock, id: 4, title: 'Muted warning' })
+    await muted
+    check(
+      'muted setting suppresses urgent toast',
+      (await page.getByText('Muted warning').count()) === 0
+    )
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, 'userAgent', { value: 'iPhone Safari' })
+    )
+    await page.reload()
+    await page.getByRole('button', { name: 'Game menu' }).click()
+    await page.getByRole('button', { name: 'Notifications' }).click()
+    await page.getByText('In Safari, tap Share → Add to Home Screen.').waitFor()
+    check(
+      'iOS regular tab has no dead push prompt',
+      (await page.getByRole('button', { name: 'Enable background alerts' }).count()) === 0
+    )
+  } finally {
+    await context.close()
+  }
 }
 
 async function auditMain(page, label) {
@@ -779,6 +918,10 @@ try {
       } else {
         for (const w of widths) {
           console.log(`PASS ${type} ${await runViewport(type, browser, w)}`)
+        }
+        if (!mutate) {
+          await runNotifications(type, browser)
+          console.log(`PASS ${type} notification tray, unread persistence, and mute`)
         }
       }
       if (mutate) {

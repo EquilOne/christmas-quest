@@ -48,7 +48,12 @@ const build = lane('build', ['pnpm', 'build', '--outDir', dist], {
     VITE_SUPABASE_PUBLISHABLE_KEY: 'verify-fixture',
   },
 })
-const edge = ['supabase/functions/host-op', 'supabase/functions/frostbyte']
+const edge = [
+  'supabase/functions/host-op',
+  'supabase/functions/frostbyte',
+  'supabase/functions/push-notify',
+]
+const denoConfig = ['--config', 'supabase/functions/deno.json']
 
 try {
   const lanes = await Promise.all([
@@ -60,9 +65,15 @@ try {
     lane('knip', ['pnpm', 'exec', 'knip', '--check-suppressions']),
     lane('prettier', ['pnpm', 'exec', 'prettier', '--check', '.']),
     lane('unit', ['node', 'scripts/run-tests.mjs']),
-    lane('deno-check', ['deno', 'check', '--no-lock', ...edge.map((dir) => `${dir}/index.ts`)]),
+    lane('deno-check', [
+      'deno',
+      'check',
+      ...denoConfig,
+      '--no-lock',
+      ...edge.map((dir) => `${dir}/index.ts`),
+    ]),
     lane('deno-lint', ['deno', 'lint', ...edge]),
-    lane('deno-tests', ['deno', 'test', '-A', '--no-lock', ...edge]),
+    lane('deno-tests', ['deno', 'test', '-A', ...denoConfig, '--no-lock', ...edge]),
     lane('sql', ['bash', 'tests/run-sql.sh'], { full: true }),
     lane('browser', ['node', 'tests/browser/shell-touch-regression.mjs'], {
       after: build,

@@ -528,6 +528,26 @@ export type Database = {
         Update: { body?: string };
         Relationships: [];
       };
+      notification_events: {
+        Row: {
+          id: number;
+          kind: string;
+          title: string;
+          body: string;
+          route: string;
+          audience: string;
+          person_id: string | null;
+          team_id: string | null;
+          exclude_person_id: string | null;
+          important: boolean;
+          sticky: boolean;
+          created_at: string;
+          expires_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       tasks: {
         Row: {
           category: string;
@@ -1040,6 +1060,10 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      refresh_game_notifications: {
+        Args: Record<PropertyKey, never>;
+        Returns: undefined;
+      };
       prepare_evidence: {
         Args: { p_id: string; p_task: string; p_person: string; p_lat: number | null; p_lng: number | null };
         Returns: string;

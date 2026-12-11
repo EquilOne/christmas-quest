@@ -84,9 +84,13 @@
       <CaptainBadgeIcon />
       {terminal?.[0] ?? (rank ? `You scored #${rank}: be a captain?` : 'Be a captain?')}
     </h3>
-    <p class="muted" role="status">
-      {terminal?.[1] ?? 'Accept to pick teammates in stage 2.'}
-    </p>
+    {#if terminal}
+      <p class="muted" role="status">{terminal[1]}</p>
+    {:else}
+      <p class="muted" role="alert">
+        You have a captain offer. Accept to pick teammates in stage 2.
+      </p>
+    {/if}
     {#if !terminal}
       {#if current === 'sending'}
         <p class="muted tiny">Sending your answer…</p>
