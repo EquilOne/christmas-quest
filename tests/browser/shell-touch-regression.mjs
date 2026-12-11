@@ -322,17 +322,18 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
   const label = `${w}x${h} ${font}px ${theme}`
   try {
     const audit = (view, heading, banners) => auditLandmarks(page, cdp, `${view} (${label})`, heading, banners)
-    await audit('Tasks', 'Fixture Team')
+    await audit('Tasks', 'Fixture Player')
     await auditShellControls(page, label, font === 16)
-    await audit('Tasks with game menu open', 'Fixture Team')
+    await audit('Tasks with game menu open', 'Fixture Player')
     await page.keyboard.press('Escape')
     await page.locator('.task-open').first().click()
     await audit('Task Detail', 'Task 01')
     await page.getByRole('button', { name: '← Back to tasks' }).click()
-    for (const view of ['Feed', 'Map', 'Scoreboard']) {
+    // The bottom-nav entry is 'Scores'; the page heading stays 'Scoreboard'.
+    for (const [view, heading] of [['Feed', 'Feed'], ['Map', null], ['Scores', 'Scoreboard']]) {
       await page.getByRole('button', { name: view, exact: true }).click()
       if (view === 'Map') await page.locator('.map-canvas.leaflet-container').waitFor()
-      await audit(view, view === 'Map' ? null : view)
+      await audit(view, heading)
     }
     // P-1518 removed the team-code "Switch team" control; leaving the game is
     // the local sign-out path that returns to the Join screen.
@@ -363,7 +364,7 @@ async function checkTileFailureOverflow(browserType, browser, w) {
 
 async function runViewport(browserType, browser, w) {
   const { context, page, cdp } = await openFixture(browserType, browser, w, viewportHeight, 32, 'light')
-  await auditLandmarks(page, cdp, `Tasks (${w})`, 'Fixture Team')
+  await auditLandmarks(page, cdp, `Tasks (${w})`, 'Fixture Player')
   await page.getByRole('button', { name: 'Map', exact: true }).click()
   await page.locator('.map-canvas.leaflet-container').waitFor({ state: 'attached' })
   await auditMain(page, `Map (${w})`)

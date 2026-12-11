@@ -378,7 +378,7 @@ async function feedCheck(page, width, theme, label, rootFont = 16) {
 }
 
 async function championCheck(page, width, theme, label, expectedPoints, rootFont = 16) {
-  await page.getByRole('button', { name: 'Scoreboard', exact: true }).click()
+  await page.getByRole('button', { name: 'Scores', exact: true }).click()
   const region = page.getByRole('region', { name: 'First place' })
   await region.waitFor()
   await page.locator('.champ-avatar svg image').first().waitFor()
@@ -595,7 +595,7 @@ try {
         const block = { mascots: false }
         const { context, page } = await openRestyle(type, browser, 393, 16, 'light', false, 20, block)
         try {
-          await page.getByRole('button', { name: 'Scoreboard', exact: true }).click()
+          await page.getByRole('button', { name: 'Scores', exact: true }).click()
           await page.locator('.champ-avatar svg image').first().waitFor()
           const avatarHasIcon = () => page.evaluate(() => document.querySelectorAll('.champ-avatar svg image').length)
           // 1. Block the chunks and flip the theme: the fresh import for the
