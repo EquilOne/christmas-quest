@@ -1178,7 +1178,7 @@
     {/await}
   </main>
 {:else if screen === 'map'}
-  <main class="screen-body">
+  <main class="screen-body map-screen">
     {#await import('./screens/Map.svelte')}
       <p class="muted" role="status">Loading map…</p>
     {:then { default: MapScreen }}
@@ -1266,6 +1266,12 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
+  }
+
+  /* The map route owns the viewport: the page never scrolls the map away;
+     only the check-in list scrolls internally. */
+  .map-screen {
+    overflow: hidden;
   }
 
   .feed-screen > :global(header .title-row) {

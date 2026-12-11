@@ -820,6 +820,9 @@
     flex-direction: column;
     gap: 8px;
     padding: 8px 12px 16px;
+    /* Shrink inside the fixed map screen; the list keeps its own scroll. */
+    flex: 0 1 auto;
+    min-height: 0;
   }
 
   .check-ins h2 {
