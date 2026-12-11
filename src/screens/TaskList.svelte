@@ -4,14 +4,12 @@
   import { categoryLabel, earliestApproved } from '../lib/bonuses'
   import { firstMoverPoints } from '../lib/scoring'
   import { categoryIcon } from '../lib/category-icons'
-  import { flagSubmission, type FlagResult } from '../lib/feed'
-  import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
+    import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
   import ClockDarkIcon from '../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../lib/icons/ClockLightIcon.svelte'
   import FinishFlagDarkIcon from '../lib/icons/FinishFlagDarkIcon.svelte'
   import FinishFlagLightIcon from '../lib/icons/FinishFlagLightIcon.svelte'
-  import FlaggedIcon from '../lib/icons/FlaggedIcon.svelte'
-  import WarningDarkIcon from '../lib/icons/WarningDarkIcon.svelte'
+    import WarningDarkIcon from '../lib/icons/WarningDarkIcon.svelte'
   import WarningLightIcon from '../lib/icons/WarningLightIcon.svelte'
   import {
     getGameState,
@@ -68,8 +66,6 @@
   let clockError = $state(false)
   let now = $state(Date.now())
   let listEl = $state<HTMLElement | null>(null)
-  // Dispute (flag for review) state, keyed by submission id — mirrors Feed.
-  let flagState = $state<Record<string, 'sending' | FlagResult>>({})
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
   const notStarted = $derived(gameStart !== null && now < gameStart)
@@ -162,32 +158,6 @@
     return !clockError && approvedTasks.has(task.id)
   }
 
-  // The team's earliest approved submission claiming this task — the claim
-  // a dispute flags for review. Null when there's nothing to dispute.
-  function claimSubmission(taskId: string): SubmissionRow | null {
-    const candidates = submissions
-      .filter((s) => s.task_id === taskId && s.status === 'approved')
-      .sort((a, b) => a.created_at.localeCompare(b.created_at))
-    return candidates[0] ?? null
-  }
-
-  async function dispute(taskId: string): Promise<void> {
-    const claim = claimSubmission(taskId)
-    if (!claim || flagState[claim.id]) return
-    flagState = { ...flagState, [claim.id]: 'sending' }
-    const result = await flagSubmission(supabase, claim.id)
-    if (result === 'flagged') {
-      submissions = submissions.map((s) =>
-        s.id === claim.id ? { ...s, status: 'flagged' } : s,
-      )
-      const next = { ...flagState }
-      delete next[claim.id]
-      flagState = next
-    } else {
-      flagState = { ...flagState, [claim.id]: result }
-    }
-  }
-
   load()
 
   const grouped = $derived.by(() => {
@@ -254,7 +224,6 @@
       {@const Icon = categoryIcon(group.category, darkScheme.current)}
       <h2 class="cat-label"><Icon /> {group.label}</h2>
       {#each group.tasks as task (task.id)}
-        {@const claim = claimSubmission(task.id)}
         <article class="card task" data-task-id={task.id}>
           <button class="task-open" type="button" onclick={() => onopen(task)}>
             <span class="task-top">
@@ -284,21 +253,6 @@
               {/if}
             </span>
           </button>
-          {#if claim}
-            {@const flagging = flagState[claim.id]}
-            {#if flagging === 'sending'}
-              <span class="flag-note">sending…</span>
-            {:else if flagging === 'host-side'}
-              <span class="flag-note">Flagging is host-side for now — tell the host!</span>
-            {:else}
-              <button
-                class="dispute-btn"
-                type="button"
-                onclick={() => dispute(task.id)}
-                aria-label="Flag this task's completion for review"
-              ><FlaggedIcon /> Dispute</button>
-            {/if}
-          {/if}
         </article>
       {/each}
     {/each}
@@ -464,30 +418,8 @@
     flex-wrap: wrap;
   }
 
-  .dispute-btn {
-    align-self: flex-start;
-    background: none;
-    border: 1px solid var(--border);
-    color: var(--muted);
-    font-weight: 700;
-    font-size: 0.8rem;
-    border-radius: 999px;
-    padding: 6px 14px;
-    min-height: var(--target-size);
-    transition: border-color 0.15s ease, color 0.15s ease;
-  }
 
-  .dispute-btn:hover {
-    border-color: var(--gold);
-    color: var(--gold);
-  }
 
-  .flag-note {
-    color: var(--muted);
-    font-size: 0.82rem;
-    font-weight: 600;
-    text-wrap: pretty;
-  }
 
   .decay-note {
     color: var(--danger-text);
