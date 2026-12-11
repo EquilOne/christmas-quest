@@ -440,7 +440,7 @@ async function scenarioClockStart(env, accuracy) {
     await page.evaluate(() => { window.__geoMode = 'ok' })
     const startBtn = page.locator('button', { hasText: 'Start game' })
     await startBtn.first().click()
-    await page.getByText(/Running —/).waitFor()
+    await page.getByText(/min elapsed/).waitFor()
     const warning = page.getByText('Location is coarse — the start marker may be off', { exact: true })
     check(`${tag}: accuracy ${accuracy} m warns only above 150 m`, await warning.isVisible() === (accuracy > 150))
     const start = capturedOps.find((o) => o.action === 'scoring-start')

@@ -61,6 +61,10 @@
   // ticking clock so the return penalty visibly accrues every second
   // (P-1527) while a failed reload keeps the last verified numbers.
   let boardInputs = $state.raw<ScoreInput | null>(null)
+  // The controls card wraps the lazily imported host panel: one card whose
+  // header row is the disclosure toggle, so nothing floats above the page.
+  const uid = $props.id()
+  const hostPanelId = `${uid}-host-controls`
   let showHost = $state(false)
   let loading = $state(true)
   let loadError = $state<string | null>(null)
@@ -296,12 +300,33 @@
   {/if}
 </header>
 
-{#if !setup}
-  <button class="btn btn-secondary" type="button" aria-expanded={showHost} onclick={() => (showHost = !showHost)}>
-    {showHost ? 'Hide' : 'Show'} host & captain controls
-  </button>
+{#if setup}
+  <section class="card controls">
+    <div class="controls-head">
+      <h2 class="controls-title">Host &amp; captain controls</h2>
+    </div>
+    {@render hostControls()}
+  </section>
+{:else}
+  <section class="card controls">
+    <button
+      class="controls-head controls-toggle"
+      type="button"
+      aria-expanded={showHost}
+      aria-controls={hostPanelId}
+      onclick={() => (showHost = !showHost)}
+    >
+      <span class="controls-title">Host &amp; captain controls</span>
+      <span class="controls-hint" aria-hidden="true">{showHost ? 'Hide' : 'Show'}</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </button>
+    <div id={hostPanelId} class="controls-body" hidden={!showHost}>
+      {#if showHost}{@render hostControls()}{/if}
+    </div>
+  </section>
 {/if}
-{#if setup || showHost}
+
+{#snippet hostControls()}
   {#await import('./HostPanel.svelte')}
     <p class="muted center-note">Loading controls…</p>
   {:then { default: HostPanel }}
@@ -322,7 +347,7 @@
   {:catch}
     <p class="error-box">Couldn't load host controls. Reload and try again.</p>
   {/await}
-{/if}
+{/snippet}
 
 <div class="list">
   {#if loading}
@@ -484,6 +509,75 @@
     flex-direction: column;
     gap: 12px;
     padding: 16px;
+  }
+
+  /* Host & captain controls: one card whose header row is the disclosure
+     toggle, with the lazily imported panel inside it. Collapsed is a header
+     card, never a button floating above the page. */
+  .controls {
+    flex: none;
+    margin: 16px 16px 0;
+    padding: 0;
+  }
+
+  .controls-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: var(--target-size);
+    margin: 0;
+    padding: 10px 16px;
+    background: none;
+    border: 0;
+    border-radius: var(--radius);
+    color: inherit;
+    text-align: left;
+  }
+
+  .controls-toggle {
+    cursor: pointer;
+  }
+
+  .controls-toggle:hover {
+    background: var(--card-soft);
+  }
+
+  .controls-toggle[aria-expanded='true'] {
+    border-radius: var(--radius) var(--radius) 0 0;
+  }
+
+  .controls-title {
+    flex: 1;
+    min-inline-size: 0;
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 800;
+    overflow-wrap: anywhere;
+  }
+
+  .controls-hint {
+    flex-shrink: 0;
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-weight: 700;
+  }
+
+  .chevron {
+    flex-shrink: 0;
+    width: 0.4rem;
+    height: 0.4rem;
+    border: solid var(--muted);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+
+  .controls-toggle[aria-expanded='true'] .chevron {
+    transform: translateY(2px) rotate(225deg);
+  }
+
+  .controls-body {
+    border-top: 1px solid var(--border);
   }
 
   .center-note {
