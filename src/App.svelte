@@ -1200,7 +1200,6 @@
       savedTaskId={savedListTaskId}
       onrestored={restoreDone}
       onopen={openTask}
-      onsignout={leaveGame}
     />
   </main>
 {/if}

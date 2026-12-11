@@ -34,7 +34,6 @@
     savedTaskId,
     onrestored,
     onopen,
-    onsignout,
   }: {
     supabase: Supabase
     team: TeamInfo
@@ -43,7 +42,6 @@
     savedTaskId?: string | null
     onrestored?: () => void
     onopen: (task: TaskRow) => void
-    onsignout: () => void
   } = $props()
 
   type Category = string
@@ -224,9 +222,8 @@
 <header class="header">
   <div class="team-line">
     <span class="dot" style="background: {colorHex(team)}"></span>
-    <h1 tabindex="-1">{colorName(team)}</h1>
+    <h1 tabindex="-1">{personName}</h1>
   </div>
-  <p class="muted">Hi {personName} · <button class="link" type="button" onclick={onsignout}>leave</button></p>
   {#if clockError}
     <div class="clock stopped"><WarningIcon /> Clock unavailable — submissions paused</div>
   {:else if gameStart}
@@ -337,11 +334,6 @@
     flex-shrink: 0;
   }
 
-  .header .muted {
-    color: var(--muted);
-    margin: 4px 0 0;
-    font-size: 0.9rem;
-  }
 
   .link {
     background: none;
