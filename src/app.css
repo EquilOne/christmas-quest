@@ -380,7 +380,7 @@ html:has(dialog[open]) {
 }
 
 .nav-item {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-inline-size: min(100%, var(--target-size));
   max-inline-size: 100%;
   min-block-size: 56px;
@@ -421,7 +421,7 @@ html:has(dialog[open]) {
 }
 
 .nav-icon {
-  font-size: 1.35rem;
+  font-size: 1.6rem;
   line-height: 1;
 }
 

@@ -1217,7 +1217,7 @@
         <MapIcon class="nav-icon" /><span>Map</span>
       </button>
       <button class="nav-item" aria-current={screen === 'scoreboard' ? 'page' : undefined} type="button" onclick={toScoreboard}>
-        <TrophyIcon class="nav-icon" /><span>Scoreboard</span>
+        <TrophyIcon class="nav-icon" /><span>Scores</span>
       </button>
       <div class="nav-report">
         <span aria-hidden="true">|</span>
@@ -1359,7 +1359,7 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
-    flex: 1 1 4rem;
+    flex: 1 1 0;
     min-inline-size: 0;
     color: var(--muted);
     font-size: 0.72rem;
