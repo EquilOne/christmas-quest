@@ -52,12 +52,7 @@ export async function fetchTeamStandingInputs(sb: Supabase): Promise<TeamStandin
   }
 }
 
-/** Ranked standing for one team at `now` (the penalty accrues live). */
-export function teamStandingFor(
-  inputs: TeamStandingInputs,
-  teamId: string,
-  now: number = Date.now(),
-): TeamStanding | null {
+function rankedScoresFor(inputs: TeamStandingInputs, now: number) {
   const board = computeScoreboard({
     teams: inputs.teams,
     tasks: inputs.tasks,
@@ -69,7 +64,26 @@ export function teamStandingFor(
     limits: inputs.limits,
     now,
   })
-  const ranked = rankScores(board.scores)
+  return rankScores(board.scores)
+}
+
+export function teamStandingsFor(
+  inputs: TeamStandingInputs,
+  teamId: string | null,
+  now: number = Date.now(),
+) {
+  const ranked = rankedScoresFor(inputs, now)
+  const index = ranked.findIndex((s) => s.teamId === teamId)
+  return { ranked, topThree: ranked.slice(0, 3), viewerRank: index === -1 ? null : index + 1 }
+}
+
+/** Ranked standing for one team at `now` (the penalty accrues live). */
+export function teamStandingFor(
+  inputs: TeamStandingInputs,
+  teamId: string,
+  now: number = Date.now(),
+): TeamStanding | null {
+  const ranked = rankedScoresFor(inputs, now)
   const index = ranked.findIndex((s) => s.teamId === teamId)
   if (index === -1) return null
   return {

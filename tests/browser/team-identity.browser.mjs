@@ -10,6 +10,7 @@
 //   pnpm build
 // Run:
 //   node tests/browser/team-identity.browser.mjs
+//   TEAM_SCENARIO='top three standings' TEAM_STANDINGS_SCREENSHOT_DIR=/path/to/evidence node tests/browser/team-identity.browser.mjs
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { existsSync, globSync } from 'node:fs'
@@ -80,6 +81,7 @@ const origin = `http://127.0.0.1:${server.address().port}`
 const appUrl = `${origin}${APP_PATH}`
 const SUPABASE_ORIGIN = 'http://127.0.0.1:46150'
 const HOST_CODE = 'fixture-host-code-123'
+const standingsScreenshotDir = process.env.TEAM_STANDINGS_SCREENSHOT_DIR
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 function check(name, value) {
@@ -110,6 +112,8 @@ function resetState() {
       { id: FREE_ONE, name: 'Dee Late', team_id: null, small_team: false, created_at: '2026-12-23T10:00:00Z' },
       { id: FREE_TWO, name: 'Eli Late', team_id: null, small_team: false, created_at: '2026-12-23T10:00:01Z' },
     ],
+    tasks: [],
+    submissions: [],
   }
 }
 resetState()
@@ -176,7 +180,7 @@ function singleOr(req, rows, row) {
   return (req.headers().accept ?? '').includes('vnd.pgrst.object') ? row : rows
 }
 
-async function openFixture(browser, width, colorScheme) {
+async function openFixture(browser, width, colorScheme, rootFont) {
   const context = await browser.newContext({
     viewport: { width, height: 900 },
     isMobile: true,
@@ -236,6 +240,9 @@ async function openFixture(browser, width, colorScheme) {
       }
       return fulfill(state.people)
     }
+    if (u.pathname === '/rest/v1/tasks') return fulfill(u.searchParams.has('or') ? [] : state.tasks)
+    if (u.pathname === '/rest/v1/submissions')
+      return fulfill(u.searchParams.has('or') ? [] : state.submissions)
     if (u.pathname === '/rest/v1/game_state') {
       const row = { id: 1, game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
       return fulfill(singleOr(req, [row], row))
@@ -261,16 +268,16 @@ async function openFixture(browser, width, colorScheme) {
     })
   })
   const page = await context.newPage()
-  await page.addInitScript(() => {
+  await page.addInitScript((font) => {
     document.addEventListener('DOMContentLoaded', () => {
-      document.documentElement.style.fontSize = '32px'
+      document.documentElement.style.fontSize = `${font}px`
     })
-  })
+  }, rootFont)
   return { context, page }
 }
 
-async function openAs(browser, width, theme, personId, teamId, personName) {
-  const opened = await openFixture(browser, width, theme)
+async function openAs(browser, width, theme, personId, teamId, personName, rootFont = 32) {
+  const opened = await openFixture(browser, width, theme, rootFont)
   await opened.page.addInitScript(({ personId, teamId, personName }) => {
     localStorage.setItem('csh-session', JSON.stringify({ teamCode: null, teamId, personId, personName }))
   }, { personId, teamId, personName })
@@ -327,9 +334,165 @@ const SCENARIOS = {
     check('identity call carries the captain session, not a host code', call && call.body.personId === CAPTAIN && !call.headers['x-host-code'])
     check('identity call sends the normalized payload', call.body.name === 'Rudolph Crew' && call.body.mascotKey === 'Reindeer' && call.body.color === COLORS.Pine)
     await page.locator('#team-card-heading').filter({ hasText: 'Rudolph Crew' }).waitFor()
-    await page.getByRole('button', { name: 'Full scoreboard' }).click()
+    await page.getByRole('button', { name: 'View all', exact: true }).click()
     await page.getByText('Rudolph Crew', { exact: false }).first().waitFor()
     await noOverflow(page, `${env.tag} scoreboard`)
+  },
+
+  async 'my team and feed preview the top three standings and open the scoreboard'(env) {
+    const green = {
+      id: '11111111-2323-2323-2323-232323232325',
+      join_code: 'IJKL',
+      color: COLORS.Pine,
+      name: 'Green Team',
+      captain_person_id: null,
+      mascot_key: 'Elf',
+      created_at: '2026-12-01T00:00:02Z',
+    }
+    state.teams.push(green, {
+      ...green,
+      id: '11111111-2323-2323-2323-232323232326',
+      join_code: 'MNOP',
+      color: COLORS.Gold,
+      name: 'Gold Team',
+      mascot_key: 'Gingerbread',
+    })
+    for (const [teamId, points] of [
+      [TEAM_A, 40],
+      [TEAM_B, 25],
+      [green.id, 60],
+    ]) {
+      state.tasks.push({
+        id: teamId,
+        title: 'Holiday challenge',
+        category: 'challenges',
+        difficulty: 'easy',
+        points,
+        first_team: false,
+        is_return: false,
+        created_at: green.created_at,
+      })
+      state.submissions.push({
+        id: teamId,
+        team_id: teamId,
+        task_id: teamId,
+        person_id: teamId === TEAM_A ? MEMBER : RIVAL_CAPTAIN,
+        person_name: teamId === TEAM_A ? 'Bo Member' : 'Cy Rival',
+        revision: 0,
+        status: 'approved',
+        created_at: green.created_at,
+      })
+    }
+    const { context, page } = await openAs(
+      env.browser,
+      env.width,
+      env.theme,
+      MEMBER,
+      TEAM_A,
+      'Bo Member',
+      env.screenshotDir ? 16 : 32
+    )
+    const screenshot = async (name) => {
+      if (env.screenshotDir)
+        await page.screenshot({ path: join(env.screenshotDir, `${name}-390-dark.png`) })
+    }
+    const verifyScoreboard = async (viewAll) => {
+      await viewAll.click()
+      await page.getByRole('heading', { name: 'Scoreboard', exact: true, level: 1 }).waitFor()
+      await page.getByText('Gold Team', { exact: true }).waitFor()
+      check('View all uses the scoreboard route', new URL(page.url()).hash === '#/scoreboard')
+    }
+    let releaseScores
+    const scoresReady = new Promise((resolve) => (releaseScores = resolve))
+    try {
+      await openMyTeam(page)
+      const card = page.getByRole('region', { name: 'Standings', exact: true })
+      const rows = card.getByRole('listitem')
+      await rows.nth(2).waitFor()
+      check('only three teams are shown', (await rows.count()) === 3)
+      const order = ['Green Team 60 pts', 'Blue Team 40 pts', 'Red Team 25 pts']
+      for (const [i, label] of order.entries()) {
+        check(
+          `place ${i + 1} shows ${label}`,
+          (await rows.nth(i).innerText()).replace(/\s+/g, ' ').trim() === label
+        )
+      }
+      const medals = card.locator('img')
+      const sources = await medals.evaluateAll((images) =>
+        images.map((image) => image.getAttribute('src'))
+      )
+      check(
+        'places 1–3 show the correct themed medals',
+        sources.length === 3 &&
+          sources.every((src, index) => src.includes(`medal-${index + 1}-${env.theme}`))
+      )
+      await rows.nth(1).getByRole('img', { name: 'Your team' }).waitFor()
+
+      const viewAll = card.getByRole('button', { name: 'View all', exact: true })
+      const cardBox = await card.boundingBox()
+      const linkBox = await viewAll.boundingBox()
+      check(
+        'View all is horizontally centered',
+        Math.abs(cardBox.x + cardBox.width / 2 - linkBox.x - linkBox.width / 2) <= 1
+      )
+      await noOverflow(page, `${env.tag} standings`)
+      await screenshot('my-team')
+      await verifyScoreboard(viewAll)
+
+      await context.route('**/rest/v1/bonus_awards*', async (route) => {
+        await scoresReady
+        return route.fallback()
+      })
+      await page.goto(`${appUrl}#/feed`)
+      const feedCard = page.locator('.feed > .card').first()
+      const toggle = feedCard.getByRole('button', { name: /^Standings:/ })
+      await toggle.getByText('Loading standings…', { exact: true }).waitFor()
+      const placeholderBox = await toggle.boundingBox()
+      check(
+        'Feed starts collapsed and its toggle is at least 44px tall',
+        (await toggle.getAttribute('aria-expanded')) === 'false' && placeholderBox.height >= 44
+      )
+      await toggle.press('Enter')
+      check(
+        'Feed toggle works before scoring loads',
+        (await toggle.getAttribute('aria-expanded')) === 'true'
+      )
+      await toggle.press('Space')
+      check(
+        'Space collapses the Feed accordion',
+        (await toggle.getAttribute('aria-expanded')) === 'false'
+      )
+
+      releaseScores()
+      await feedCard.getByRole('button', { name: /1st place Green Team 60 pts/ }).waitFor()
+      const loadedBox = await toggle.boundingBox()
+      check(
+        'the leading team replaces the placeholder without resizing the row',
+        placeholderBox.height === loadedBox.height
+      )
+      const panel = feedCard.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`)
+      const feedViewAll = panel.getByRole('button', { name: 'View all', exact: true })
+      await panel.waitFor({ state: 'hidden' })
+      await toggle.getByRole('img', { name: '1st place' }).evaluate((img) => img.decode())
+      await page.locator('.feed .thread').first().waitFor()
+      await screenshot('feed-collapsed')
+      await toggle.tap()
+      check(
+        'tapping the Feed toggle expands the accordion',
+        (await toggle.getAttribute('aria-expanded')) === 'true'
+      )
+      await feedViewAll.waitFor()
+      check(
+        'the Feed accordion reveals exactly three rows',
+        (await panel.getByRole('listitem').count()) === 3
+      )
+      await noOverflow(page, `${env.tag} expanded feed`)
+      await screenshot('feed-expanded')
+      await verifyScoreboard(feedViewAll)
+    } finally {
+      releaseScores()
+      await context.close()
+    }
   },
 
   async 'captain adds a free agent and the roster follows live'(env) {
@@ -447,13 +610,14 @@ const browser = await chromium.launch({ executablePath: '/usr/bin/chromium' })
 try {
   for (const [name, fn] of Object.entries(SCENARIOS)) {
     if (process.env.TEAM_SCENARIO && !name.includes(process.env.TEAM_SCENARIO)) continue
-    for (const width of [320, 360, 393]) {
-      for (const theme of ['light', 'dark']) {
+    const screenshotDir = name.includes('top three standings') ? standingsScreenshotDir : undefined
+    for (const width of screenshotDir ? [390] : [320, 360, 393]) {
+      for (const theme of screenshotDir ? ['dark'] : ['light', 'dark']) {
         const tag = `chromium ${width}px ${theme} ${name}`
         resetState()
         hostCalls.length = 0
         try {
-          await fn({ browser, width, theme, tag })
+          await fn({ browser, width, theme, tag, screenshotDir })
           console.log(`ok ${tag}`)
         } catch (e) {
           failed++

@@ -6,11 +6,7 @@
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
   import { getOnboardingState } from '../lib/trivia'
-  import {
-    fetchTeamStandingInputs,
-    teamStandingFor,
-    type TeamStandingInputs,
-  } from '../lib/teamStanding'
+  import StandingsMini from '../lib/StandingsMini.svelte'
   import { addFreeAgentAsCaptain, describeTeamError } from '../lib/teamIdentity'
   import { isTeamMascot } from '../../supabase/functions/_shared/team-identity.ts'
   import CaptainBadgeDarkIcon from '../lib/icons/CaptainBadgeDarkIcon.svelte'
@@ -38,13 +34,6 @@
   let team = $state<TeamRow | null>(null)
   let people = $state<PersonRow[]>([])
   let phase = $state<string | null>(null)
-  // Raw inputs + a ticking clock: the return penalty accrues every second,
-  // exactly like the scoreboard (P-1527 M1).
-  let standingInputs = $state.raw<TeamStandingInputs | null>(null)
-  let now = $state(Date.now())
-  const standing = $derived(
-    standingInputs ? teamStandingFor(standingInputs, teamId, now) : null,
-  )
   let loaded = $state(false)
   let loadError = $state<string | null>(null)
   let notice = $state<string | null>(null)
@@ -67,11 +56,10 @@
   const draftComplete = $derived(phase === 'complete')
 
   const load = serializeRefresh(async () => {
-    const [teamRes, peopleRes, state, board] = await Promise.all([
+    const [teamRes, peopleRes, state] = await Promise.all([
       supabase.from('teams').select('*').eq('id', teamId).maybeSingle(),
       pagedAll<PersonRow>(() => supabase.from('people').select('id, name, team_id, small_team'), tableOrder('people')),
       getOnboardingState(supabase),
-      fetchTeamStandingInputs(supabase),
     ])
     loaded = true
     if (teamRes.error || peopleRes.error) {
@@ -86,7 +74,6 @@
     team = teamRes.data
     people = peopleRes.data
     phase = state?.phase ?? null
-    standingInputs = board
   })
 
   let refreshTimer: ReturnType<typeof setTimeout> | null = null
@@ -104,19 +91,11 @@
   })
 
   $effect(() => {
-    const t = setInterval(() => (now = Date.now()), 1000)
-    return () => clearInterval(t)
-  })
-
-  $effect(() => {
     void load()
     const channel = supabase
       .channel(`team-card:${teamId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'teams' }, scheduleLoad)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'people' }, scheduleLoad)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, scheduleLoad)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bonus_awards' }, scheduleLoad)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bonuses' }, scheduleLoad)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, scheduleLoad)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'draft_state' }, scheduleLoad)
       .subscribe((status) => {
@@ -190,23 +169,10 @@
       <p class="error-box" role="alert">{actionError}</p>
     {/if}
 
-    <div class="card standing">
-      <div>
-        <h2>Standings</h2>
-        {#if standing}
-          <p class="standing-line">
-            <strong>#{standing.rank}</strong> of {standing.teamCount} · <strong>{standing.total}</strong> pts ·
-            {standing.approved} approved {standing.approved === 1 ? 'submission' : 'submissions'}
-          </p>
-          {#if standing.latePenalty > 0}
-            <p class="late-line">−{standing.latePenalty} late penalty · Head back!</p>
-          {/if}
-        {:else}
-          <p class="muted">No standings yet.</p>
-        {/if}
-      </div>
-      <button class="btn btn-secondary" type="button" onclick={onstandings}>Full scoreboard</button>
-    </div>
+    <section class="card" aria-labelledby="standing-heading">
+      <h2 id="standing-heading">Standings</h2>
+      <StandingsMini {supabase} {teamId} {onstandings} collapsible={false} />
+    </section>
 
     {#if isCaptain}
       <section class="card" aria-labelledby="identity-heading">
@@ -320,33 +286,6 @@
     height: 14px;
     border-radius: 50%;
     flex-shrink: 0;
-  }
-
-  .standing {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-  }
-
-  .standing h2 {
-    margin-bottom: 0.25rem;
-  }
-
-  .standing-line {
-    margin: 0;
-  }
-
-  .late-line {
-    margin: 0.25rem 0 0;
-    color: var(--danger-text);
-    font-size: 0.9rem;
-    font-weight: 700;
-  }
-
-  .standing .btn {
-    width: auto;
   }
 
   .card h2 {

@@ -3,6 +3,7 @@
   import { MediaQuery, SvelteSet } from 'svelte/reactivity'
   import type { Supabase } from '../lib/supabase'
   import type { SubmissionRow } from '../lib/config'
+  import StandingsMini from '../lib/StandingsMini.svelte'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
   import CloseDarkIcon from '../lib/icons/CloseDarkIcon.svelte'
   import CloseLightIcon from '../lib/icons/CloseLightIcon.svelte'
@@ -51,7 +52,7 @@
     type CommentView,
   } from '../lib/engagement'
 
-  let { supabase }: { supabase: Supabase } = $props()
+  let { supabase, onstandings }: { supabase: Supabase; onstandings: () => void } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
   const FeedIcon = $derived(darkScheme.current ? FeedDarkIcon : FeedLightIcon)
@@ -582,6 +583,7 @@
 </header>
 
 <div class="feed">
+  <StandingsMini {supabase} teamId={session.teamId} {onstandings} collapsible />
   {#if loading}
     <p class="muted center-note">Loading feed…</p>
   {:else if loadError}

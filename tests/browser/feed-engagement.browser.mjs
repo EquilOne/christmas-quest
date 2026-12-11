@@ -430,10 +430,7 @@ async function openFeed(browserType, browser, width, rootFont, colorScheme) {
   })
   await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
     const joined = new Map()
-    // Server-assigned binding id per table, captured from the join reply's
-    // order (the client dispatches postgres_changes by these ids — sending
-    // [1] to every event would only ever fire the first binding).
-    const bindingIds = new Map()
+    const feedBindingIds = new Map()
     let nextRef = 1
     ws.onMessage((raw) => {
       const m = JSON.parse(raw)
@@ -441,7 +438,9 @@ async function openFeed(browserType, browser, width, rootFont, colorScheme) {
       if (event === 'phx_join') {
         joined.set(tpc, jref)
         const bindings = (payload?.config?.postgres_changes ?? []).map((f, i) => ({ id: i + 1, ...f }))
-        for (const b of bindings) if (b.table && !bindingIds.has(b.table)) bindingIds.set(b.table, b.id)
+        if (tpc === 'realtime:feed') {
+          for (const b of bindings) if (b.table) feedBindingIds.set(b.table, b.id)
+        }
         const reply = { status: 'ok', response: { status: 'ok', postgres_changes: bindings } }
         ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, tpc, 'phx_reply', reply] : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
         return
@@ -456,7 +455,7 @@ async function openFeed(browserType, browser, width, rootFont, colorScheme) {
       const topic = 'realtime:feed'
       const joinRef = joined.get(topic)
       if (!joinRef) throw new Error('feed realtime channel not joined')
-      const bindingId = bindingIds.get(table)
+      const bindingId = feedBindingIds.get(table)
       if (!bindingId) throw new Error(`feed channel has no ${table} binding`)
       const columns = Object.keys(record).map((name) => ({ name, type: 'text' }))
       const data = type === 'DELETE'
