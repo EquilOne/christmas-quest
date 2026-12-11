@@ -46,7 +46,7 @@ export async function compressImage(file: Blob, longEdge = 2048): Promise<Blob> 
   let last: Blob | null = null
   for (const quality of [0.8, 0.6, 0.4, 0.3]) {
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, 'image/jpeg', quality),
+      canvas.toBlob(resolve, 'image/jpeg', quality)
     )
     if (!blob) break
     last = blob
@@ -102,7 +102,7 @@ export function videoDurationSeconds(file: Blob, timeoutMs = 10000): Promise<num
     // give up cleanly instead of leaving a stuck busy state.
     const timer = setTimeout(
       () => fail(new Error('Could not read that video — try a different file')),
-      timeoutMs,
+      timeoutMs
     )
     // Streamed WebM can omit Duration. Seeking to the end can miss the last
     // packet's duration (2s in the 0.5fps lab case), so never probe by seeking.
@@ -165,7 +165,7 @@ export function getPosition(deadlineMs = 12000): Promise<GeoPosition | null> {
     navigator.geolocation.getCurrentPosition(
       (pos) => done({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
       () => done(null),
-      { enableHighAccuracy: true, timeout: deadlineMs, maximumAge: 30000 },
+      { enableHighAccuracy: true, timeout: deadlineMs, maximumAge: 30000 }
     )
   })
 }
@@ -194,8 +194,9 @@ export function captureStartPosition(deadlineMs = 15000): Promise<StartPosition>
       else resolve(value)
     }
     const deadline = setTimeout(
-      () => done(new Error("Location timed out — move somewhere with a signal and tap Start again.")),
-      deadlineMs,
+      () =>
+        done(new Error('Location timed out — move somewhere with a signal and tap Start again.')),
+      deadlineMs
     )
     navigator.geolocation.getCurrentPosition(
       (pos) =>
@@ -209,10 +210,10 @@ export function captureStartPosition(deadlineMs = 15000): Promise<StartPosition>
           new Error(
             err.code === err.PERMISSION_DENIED
               ? 'Location is off for this site — allow location for the start marker, then tap Start again.'
-              : "This phone couldn't get a location fix — try again somewhere with better signal.",
-          ),
+              : "This phone couldn't get a location fix — try again somewhere with better signal."
+          )
         ),
-      { enableHighAccuracy: true, timeout: deadlineMs, maximumAge: 30000 },
+      { enableHighAccuracy: true, timeout: deadlineMs, maximumAge: 30000 }
     )
   })
 }
@@ -231,12 +232,22 @@ function videoScope(personId: string, taskId?: string): string {
   return JSON.stringify([import.meta.env.VITE_SUPABASE_URL, personId, taskId ?? null])
 }
 
-function evidenceKey(scope: string, taskId: string, personId: string, kind: Evidence['kind']): string {
+function evidenceKey(
+  scope: string,
+  taskId: string,
+  personId: string,
+  kind: Evidence['kind']
+): string {
   return JSON.stringify([scope, taskId, personId, kind])
 }
 
 async function evidenceCommitted(sb: Supabase, id: string, path: string): Promise<boolean> {
-  const { data } = await sb.from('media').select('id').eq('submission_id', id).eq('storage_path', path).maybeSingle()
+  const { data } = await sb
+    .from('media')
+    .select('id')
+    .eq('submission_id', id)
+    .eq('storage_path', path)
+    .maybeSingle()
   return !!data
 }
 
@@ -249,9 +260,16 @@ export async function restorePendingVideo(sb: Supabase, personId: string, taskId
     return { committed: true as const }
   }
   attempts.set(draft.file, {
-    id: draft.id, key: evidenceKey(scope, draft.taskId, draft.personId, 'video'), draft,
+    id: draft.id,
+    key: evidenceKey(scope, draft.taskId, draft.personId, 'video'),
+    draft,
   })
-  return { committed: false as const, file: draft.file, taskId: draft.taskId, personId: draft.personId }
+  return {
+    committed: false as const,
+    file: draft.file,
+    taskId: draft.taskId,
+    personId: draft.personId,
+  }
 }
 
 // Proxy restore (captain panel): a failed proxy upload saved its draft under
@@ -265,9 +283,16 @@ export async function restorePendingVideoForPeople(sb: Supabase, personIds: stri
       continue
     }
     attempts.set(draft.file, {
-      id: draft.id, key: evidenceKey(draft.scope, draft.taskId, draft.personId, 'video'), draft,
+      id: draft.id,
+      key: evidenceKey(draft.scope, draft.taskId, draft.personId, 'video'),
+      draft,
     })
-    return { committed: false as const, file: draft.file, taskId: draft.taskId, personId: draft.personId }
+    return {
+      committed: false as const,
+      file: draft.file,
+      taskId: draft.taskId,
+      personId: draft.personId,
+    }
   }
   return undefined
 }
@@ -288,8 +313,15 @@ async function uploadVideo(bucket: string, path: string, draft: VideoDraft): Pro
   await new Promise<void>((resolve, reject) => {
     const upload = new Upload(draft.file, {
       endpoint: endpoint.href,
-      headers: { apikey: key, ...(key.startsWith('eyJ') ? { authorization: `Bearer ${key}` } : {}) },
-      metadata: { bucketName: bucket, objectName: path, contentType: draft.file.type || 'video/mp4' },
+      headers: {
+        apikey: key,
+        ...(key.startsWith('eyJ') ? { authorization: `Bearer ${key}` } : {}),
+      },
+      metadata: {
+        bucketName: bucket,
+        objectName: path,
+        contentType: draft.file.type || 'video/mp4',
+      },
       fingerprint: async () => `christmas-quest:${endpoint.href}:${path}`,
       urlStorage: videoUrlStorage(draft),
       chunkSize: 6 * 1024 * 1024,
@@ -298,17 +330,22 @@ async function uploadVideo(bucket: string, path: string, draft: VideoDraft): Pro
       onSuccess: () => resolve(),
       onError: reject,
     })
-    void upload.findPreviousUploads().catch(() => []).then(([previous]) => {
-      if (previous) upload.resumeFromPreviousUpload(previous)
-      upload.start()
-    }).catch(reject)
+    void upload
+      .findPreviousUploads()
+      .catch(() => [])
+      .then(([previous]) => {
+        if (previous) upload.resumeFromPreviousUpload(previous)
+        upload.start()
+      })
+      .catch(reject)
   })
 }
 
 export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<void> {
   const { personId, taskId, kind, file } = evidence
   const run = inflightUpload.then(async () => {
-    if (kind === 'video' && file.size > MAX_VIDEO_BYTES) throw new Error('That video is over 50 MB.')
+    if (kind === 'video' && file.size > MAX_VIDEO_BYTES)
+      throw new Error('That video is over 50 MB.')
     // Task-scoped: restorePendingVideo reads the exact same scope, and a
     // draft never resumes onto the wrong task. personId is the proxy
     // RECIPIENT (captain panel submits for a teammate) — the draft follows
@@ -318,17 +355,18 @@ export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<
     let attempt = attempts.get(file)
     if (!attempt || attempt.key !== key) {
       const id = crypto.randomUUID()
-      const draft = kind === 'video'
-        ? {
-            scope,
-            id,
-            taskId,
-            personId,
-            file,
-            expiresAt: Date.now() + 86_400_000,
-            backendUrl: import.meta.env.VITE_SUPABASE_URL,
-          }
-        : undefined
+      const draft =
+        kind === 'video'
+          ? {
+              scope,
+              id,
+              taskId,
+              personId,
+              file,
+              expiresAt: Date.now() + 86_400_000,
+              backendUrl: import.meta.env.VITE_SUPABASE_URL,
+            }
+          : undefined
       attempt = { key, id, draft }
       attempts.set(file, attempt)
       if (draft) await saveVideoDraft(draft).catch(() => undefined)
@@ -346,8 +384,11 @@ export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<
     // commits for them); a landed race (upload committed elsewhere) reads as
     // 'already_submitted'.
     const { data: status, error: prepareError } = await sb.rpc('prepare_evidence', {
-      p_id: id, p_task: taskId, p_person: personId,
-      p_lat: pos?.lat ?? null, p_lng: pos?.lng ?? null,
+      p_id: id,
+      p_task: taskId,
+      p_person: personId,
+      p_lat: pos?.lat ?? null,
+      p_lng: pos?.lng ?? null,
     })
     if (prepareError) throw new Error(prepareError.message)
     if (status === 'already_submitted') {
@@ -358,14 +399,18 @@ export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<
       throw new Error('That submission already exists — refresh the task and try again.')
     }
     if (status === 'no_team') throw new Error('Join a team before submitting.')
-    if (status === 'invalid_task') throw new Error('That task is no longer available — refresh the task list.')
-    if (status === 'slot_used') throw new Error('That upload slot is already used — start a new submission.')
+    if (status === 'invalid_task')
+      throw new Error('That task is no longer available — refresh the task list.')
+    if (status === 'slot_used')
+      throw new Error('That upload slot is already used — start a new submission.')
     if (status === 'rate_limited') throw new Error('Too many uploads — try again in a minute.')
     if (status !== 'ok') throw new Error('Could not start the upload — try again.')
     try {
       if (draft) await uploadVideo(bucket, path, draft)
       else {
-        const { error } = await sb.storage.from(bucket).upload(path, file, { contentType: file.type })
+        const { error } = await sb.storage
+          .from(bucket)
+          .upload(path, file, { contentType: file.type })
         if (error) throw error
       }
     } catch (e) {

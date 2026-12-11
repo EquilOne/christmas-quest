@@ -230,10 +230,7 @@ export interface FeedRealtimeHandlers {
 }
 
 export async function fetchBonuses(sb: Supabase): Promise<BonusRow[] | null> {
-  const rows = await pagedAll<BonusRow>(
-    () => sb.from('bonuses').select('*'),
-    tableOrder('bonuses'),
-  )
+  const rows = await pagedAll<BonusRow>(() => sb.from('bonuses').select('*'), tableOrder('bonuses'))
   return rows.error ? null : rows.data
 }
 
@@ -249,36 +246,24 @@ export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void
     .channel('feed')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, h.onResync)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'teams' }, h.onResync)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'submissions' },
-      (payload) => {
-        const row = payload.new as unknown as SubmissionRow
-        if (!row?.id) return
-        if (payload.eventType === 'INSERT') h.onSubmissionInsert(row)
-        else if (payload.eventType === 'UPDATE') h.onSubmissionUpdate(row)
-      },
-    )
-    .on(
-      'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'media' },
-      (payload) => {
-        const row = payload.new as unknown as MediaRow
-        if (row?.id) h.onMediaInsert(row)
-      },
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'bonus_awards' },
-      h.onResync,
-    )
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, (payload) => {
+      const row = payload.new as unknown as SubmissionRow
+      if (!row?.id) return
+      if (payload.eventType === 'INSERT') h.onSubmissionInsert(row)
+      else if (payload.eventType === 'UPDATE') h.onSubmissionUpdate(row)
+    })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'media' }, (payload) => {
+      const row = payload.new as unknown as MediaRow
+      if (row?.id) h.onMediaInsert(row)
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'bonus_awards' }, h.onResync)
     .on(
       'postgres_changes',
       { event: 'INSERT', schema: 'public', table: 'narrator_posts' },
       (payload) => {
         const row = payload.new as unknown as NarratorPostRow
         if (row?.id) h.onNarratorInsert(row)
-      },
+      }
     )
     // The frostbyte function claims a tick with an empty body, then fills it
     // in after generation — the post's content arrives on UPDATE.
@@ -288,22 +273,16 @@ export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void
       (payload) => {
         const row = payload.new as unknown as NarratorPostRow
         if (row?.id) h.onNarratorUpdate(row)
-      },
+      }
     )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'submission_reactions' },
-      () => h.onReactionChange?.(),
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'submission_reactions' }, () =>
+      h.onReactionChange?.()
     )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'submission_comments' },
-      () => h.onCommentChange?.(),
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'submission_comments' }, () =>
+      h.onCommentChange?.()
     )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'bonuses' },
-      () => h.onBonusesChange?.(),
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'bonuses' }, () =>
+      h.onBonusesChange?.()
     )
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {

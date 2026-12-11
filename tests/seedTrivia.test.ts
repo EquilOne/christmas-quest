@@ -25,7 +25,10 @@ const definition = {
 const calls = []
 const transportOf = (status, body) => async (path, _headers, payload) => {
   calls.push({ path, payload })
-  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
 }
 
 test('seed posts the WHOLE definition to reset_trivia (answers included — scoring happens in SQL)', async () => {

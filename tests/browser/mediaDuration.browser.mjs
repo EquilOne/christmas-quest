@@ -21,9 +21,12 @@ const ffmpegBin = process.env.FFMPEG_BIN ?? 'ffmpeg'
 const unverified = "Video duration can't be verified — please re-record or pick a different clip"
 const unreadable = 'Could not read that video — try a different file'
 const exec = promisify(execFile)
-const ffmpeg = (...args) => exec(ffmpegBin, ['-v', 'error', ...args], {
-  encoding: 'buffer', maxBuffer: 8 * 1024 * 1024, timeout: 30_000,
-})
+const ffmpeg = (...args) =>
+  exec(ffmpegBin, ['-v', 'error', ...args], {
+    encoding: 'buffer',
+    maxBuffer: 8 * 1024 * 1024,
+    timeout: 30_000,
+  })
 const dir = await mkdtemp(join(tmpdir(), 'p1504-browser-'))
 const routes = new Map()
 const expected = new Map()
@@ -39,8 +42,18 @@ async function generateFixtures() {
   fixture('streamed-30p2-5fps.webm', streamed.stdout, unverified)
 
   const mp4 = join(dir, 'finite-30s.mp4')
-  await ffmpeg(...source(5), '-frames:v', '150', '-c:v', 'libvpx-vp9',
-    '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mp4)
+  await ffmpeg(
+    ...source(5),
+    '-frames:v',
+    '150',
+    '-c:v',
+    'libvpx-vp9',
+    '-pix_fmt',
+    'yuv420p',
+    '-movflags',
+    '+faststart',
+    mp4
+  )
   fixture('finite-30s.mp4', await readFile(mp4), 30)
 
   const webm = join(dir, 'actual32.webm')
@@ -55,7 +68,10 @@ async function generateFixtures() {
 }
 
 async function addLabFixtures(root) {
-  assert.ok((await lstat(root)).isDirectory(), `${root}: expected a fixture directory, not a symlink`)
+  assert.ok(
+    (await lstat(root)).isDirectory(),
+    `${root}: expected a fixture directory, not a symlink`
+  )
   for (const [name, result] of Object.entries({
     'lowfps-30p2-5fps.webm': unverified,
     'lowfps-32s-0p5fps.webm': unverified,
@@ -73,7 +89,10 @@ async function addLabFixtures(root) {
     'garbage.mp4': unreadable,
   })) {
     const path = join(root, name)
-    assert.ok((await lstat(path)).isFile(), `${name}: expected a regular fixture file, not a symlink`)
+    assert.ok(
+      (await lstat(path)).isFile(),
+      `${name}: expected a regular fixture file, not a symlink`
+    )
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       assert.ok((await file.stat()).isFile(), `${name}: fixture is no longer a regular file`)
@@ -85,11 +104,19 @@ async function addLabFixtures(root) {
 }
 
 function openBrowser() {
-  const chrome = spawn(chromeBin, [
-    '--headless=new', '--disable-dev-shm-usage', '--mute-audio',
-    ...(process.env.CHROME_NO_SANDBOX === '1' ? ['--no-sandbox'] : []),
-    `--user-data-dir=${join(dir, 'profile')}`, '--remote-debugging-pipe', 'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'] })
+  const chrome = spawn(
+    chromeBin,
+    [
+      '--headless=new',
+      '--disable-dev-shm-usage',
+      '--mute-audio',
+      ...(process.env.CHROME_NO_SANDBOX === '1' ? ['--no-sandbox'] : []),
+      `--user-data-dir=${join(dir, 'profile')}`,
+      '--remote-debugging-pipe',
+      'about:blank',
+    ],
+    { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'] }
+  )
   const closed = new Promise((resolve) => chrome.once('close', () => resolve(true)))
   const waitForClose = () => Promise.race([closed, delay(5000, false, { ref: false })])
   const pending = new Map()
@@ -151,40 +178,54 @@ const server = http.createServer((req, res) => {
 try {
   await generateFixtures()
   if (process.env.MEDIA_LAB_DIR) await addLabFixtures(process.env.MEDIA_LAB_DIR)
-  const [path] = globSync(join(repo, 'node_modules/.pnpm/esbuild@*/node_modules/esbuild/lib/main.js'))
+  const [path] = globSync(
+    join(repo, 'node_modules/.pnpm/esbuild@*/node_modules/esbuild/lib/main.js')
+  )
   assert.ok(path, 'Install repository dependencies first')
   const esbuild = await import(pathToFileURL(path).href)
   const bundle = await esbuild.build({
-    entryPoints: [join(repo, 'src/lib/media.ts')], bundle: true, format: 'esm',
-    platform: 'browser', write: false,
+    entryPoints: [join(repo, 'src/lib/media.ts')],
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    write: false,
   })
   routes.set('/helper.mjs', [bundle.outputFiles[0].contents, 'text/javascript'])
   const captureBundle = await esbuild.build({
     entryPoints: [join(repo, 'tests/browser/capture.browser.mjs')],
-    bundle: true, format: 'esm', platform: 'browser', write: false,
-    plugins: [{
-      name: 'capture-component-fixtures',
-      setup(build) {
-        build.onLoad({ filter: /\.svelte$/ }, async ({ path }) => ({
-          contents: compile(await readFile(path, 'utf8'), { filename: path, generate: 'client' }).js.code,
-        }))
-        build.onResolve({ filter: /^\.\.\/lib\/(?:capture|media)$/ }, ({ path, importer }) => {
-          if (importer === join(repo, 'src/screens/VideoCapture.svelte')) {
-            return { path: path.split('/').at(-1), namespace: 'capture-fixture' }
-          }
-        })
-        build.onLoad({ filter: /.*/, namespace: 'capture-fixture' }, ({ path }) => ({
-          contents: `export * from './src/lib/${path}'
-            export { ${path === 'capture'
-              ? 'captureSupported, openCameraPreview, startCameraRecorder, trimVideo'
-              : 'videoDurationSeconds'} } from './tests/browser/capture.browser.mjs'`,
-          resolveDir: repo,
-        }))
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    write: false,
+    plugins: [
+      {
+        name: 'capture-component-fixtures',
+        setup(build) {
+          build.onLoad({ filter: /\.svelte$/ }, async ({ path }) => ({
+            contents: compile(await readFile(path, 'utf8'), { filename: path, generate: 'client' })
+              .js.code,
+          }))
+          build.onResolve({ filter: /^\.\.\/lib\/(?:capture|media)$/ }, ({ path, importer }) => {
+            if (importer === join(repo, 'src/screens/VideoCapture.svelte')) {
+              return { path: path.split('/').at(-1), namespace: 'capture-fixture' }
+            }
+          })
+          build.onLoad({ filter: /.*/, namespace: 'capture-fixture' }, ({ path }) => ({
+            contents: `export * from './src/lib/${path}'
+            export { ${
+              path === 'capture'
+                ? 'captureSupported, openCameraPreview, startCameraRecorder, trimVideo'
+                : 'videoDurationSeconds'
+            } } from './tests/browser/capture.browser.mjs'`,
+            resolveDir: repo,
+          }))
+        },
       },
-    }],
+    ],
   })
   routes.set('/capture.mjs', [captureBundle.outputFiles[0].contents, 'text/javascript'])
-  routes.set('/', [`<!doctype html><meta charset="utf-8"><script type="module">
+  routes.set('/', [
+    `<!doctype html><meta charset="utf-8"><script type="module">
     import { MAX_VIDEO_SECONDS, VideoDurationUnverifiedError, videoDurationSeconds } from '/helper.mjs'
     import { probeCapture } from '/capture.mjs'
     window.probeCapture = probeCapture
@@ -200,15 +241,19 @@ try {
         return { error: e.message, unverified: e instanceof VideoDurationUnverifiedError, ms: Math.round(performance.now() - start) }
       }
     }
-  </script>`, 'text/html'])
+  </script>`,
+    'text/html',
+  ])
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const { port } = server.address()
   const status = await new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port, path: '/fixtures/%2e%2e%2fhelper.mjs' }, (res) => {
-      res.resume()
-      resolve(res.statusCode)
-    }).on('error', reject)
+    http
+      .get({ host: '127.0.0.1', port, path: '/fixtures/%2e%2e%2fhelper.mjs' }, (res) => {
+        res.resume()
+        resolve(res.statusCode)
+      })
+      .on('error', reject)
   })
   assert.equal(status, 404)
   console.log(`TRAVERSAL_PROBE ${status}`)
@@ -219,9 +264,15 @@ try {
     const { sessionId } = await chrome.send('Target.attachToTarget', { targetId, flatten: true })
     await chrome.send('Page.navigate', { url: `http://127.0.0.1:${port}/` }, sessionId)
     const evaluate = async (expression) => {
-      const { result, exceptionDetails } = await chrome.send('Runtime.evaluate', {
-        expression, awaitPromise: true, returnByValue: true,
-      }, sessionId)
+      const { result, exceptionDetails } = await chrome.send(
+        'Runtime.evaluate',
+        {
+          expression,
+          awaitPromise: true,
+          returnByValue: true,
+        },
+        sessionId
+      )
       if (exceptionDetails) throw new Error(result.description ?? exceptionDetails.text)
       return result.value
     }
@@ -235,8 +286,10 @@ try {
       const result = await evaluate(`window.probe(${JSON.stringify(name)})`)
       if (typeof wanted === 'number') {
         const tolerance = name === 'finite-30s.mp4' ? 0.1 : 0.001
-        assert.ok(Number.isFinite(result.duration) && Math.abs(result.duration - wanted) <= tolerance,
-          `${name}: expected ${wanted} ± ${tolerance}, received ${JSON.stringify(result)}`)
+        assert.ok(
+          Number.isFinite(result.duration) && Math.abs(result.duration - wanted) <= tolerance,
+          `${name}: expected ${wanted} ± ${tolerance}, received ${JSON.stringify(result)}`
+        )
       } else {
         assert.equal(result.error, wanted, name)
         assert.equal(result.unverified, wanted === unverified, name)
@@ -244,7 +297,9 @@ try {
       const residual = name === 'header29-actual32.webm'
       const passesGate = residual || name === 'finite-30s.mp4' || name === 'exact-30s.mp4'
       if (passesGate) assert.equal(result.passesPickedGate, true, name)
-      console.log(`${name}: ${result.error ? `REJECT ${result.error}` : `RESOLVE ${result.duration}`} (${result.ms}ms)${passesGate ? ' [passesPickedGate=true]' : ''}${residual ? ' [documented 29s header / 32s packets residual]' : ''}`)
+      console.log(
+        `${name}: ${result.error ? `REJECT ${result.error}` : `RESOLVE ${result.duration}`} (${result.ms}ms)${passesGate ? ' [passesPickedGate=true]' : ''}${residual ? ' [documented 29s header / 32s packets residual]' : ''}`
+      )
     }
     for (const [elapsed, metadata, want, trimRange] of [
       [32, 29, 'trimmed', [0, 30]],
@@ -254,7 +309,9 @@ try {
       const label = `capture elapsed=${elapsed}s metadata=${metadata ?? 'unverified'}`
       const result = await evaluate(`window.probeCapture(${elapsed}, ${metadata})`)
       assert.deepEqual(result, { delivered: [want], trimRange, error: null }, label)
-      console.log(`${label}: ondone delivered ${want}${trimRange ? ` (${trimRange.join('–')}s)` : ''}`)
+      console.log(
+        `${label}: ondone delivered ${want}${trimRange ? ` (${trimRange.join('–')}s)` : ''}`
+      )
     }
   } finally {
     await chrome.close()

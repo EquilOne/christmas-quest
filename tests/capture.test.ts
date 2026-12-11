@@ -18,7 +18,10 @@ import {
 
 const allSupported: IsTypeSupported = () => true
 const noneSupported: IsTypeSupported = () => false
-const byList = (...ok: string[]): IsTypeSupported => (t) => ok.includes(t)
+const byList =
+  (...ok: string[]): IsTypeSupported =>
+  (t) =>
+    ok.includes(t)
 
 test('mime selection prefers mp4 with codec hints', () => {
   assert.equal(pickRecorderMime(allSupported), 'video/mp4;codecs=avc1.42E01E,mp4a.40.2')
@@ -112,7 +115,9 @@ test('raw captures require elapsed time and verified metadata at or below the ou
 
 function fakeCamera(t: TestContext, failure?: 'constructor' | 'start', startupMs = 0) {
   const calls: string[] = []
-  const tracks = ['camera', 'microphone'].map((name) => ({ stop: () => calls.push(`close:${name}`) }))
+  const tracks = ['camera', 'microphone'].map((name) => ({
+    stop: () => calls.push(`close:${name}`),
+  }))
   const stream = { getTracks: () => tracks }
   const page = new EventTarget()
   const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
@@ -248,7 +253,10 @@ test('a backward wall-clock jump cannot make a 31.54s take eligible for raw deli
   flush()
   assert.equal(await (await take.done)?.text(), 'video')
   assert.equal(take.elapsedSeconds, 31.54)
-  assert.deepEqual(captureReviewBounds(take.elapsedSeconds, 29), { duration: 31.54, mustTrim: true })
+  assert.deepEqual(captureReviewBounds(take.elapsedSeconds, 29), {
+    duration: 31.54,
+    mustTrim: true,
+  })
 })
 
 test('spontaneous recorder stop freezes elapsed time on the monotonic epoch', async (t) => {

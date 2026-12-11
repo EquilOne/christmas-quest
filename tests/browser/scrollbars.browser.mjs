@@ -181,7 +181,9 @@ async function scenarioScrollbars(env) {
     const scrolled = await page.evaluate(() => window.scrollY)
     check(`${tag}: the document still scrolls (scrollY ${scrolled})`, scrolled > 0)
 
-    const computed = await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarWidth)
+    const computed = await page.evaluate(
+      () => getComputedStyle(document.documentElement).scrollbarWidth
+    )
     check(`${tag}: the document computes scrollbar-width: none (${computed})`, computed === 'none')
     if (env.type === 'chromium') {
       const rule = await page.evaluate(() =>
@@ -193,7 +195,10 @@ async function scenarioScrollbars(env) {
               return []
             }
           })
-          .some((r) => r.selectorText?.includes('::-webkit-scrollbar') && /display:\s*none/.test(r.cssText)),
+          .some(
+            (r) =>
+              r.selectorText?.includes('::-webkit-scrollbar') && /display:\s*none/.test(r.cssText)
+          )
       )
       check(`${tag}: the loaded CSS hides ::-webkit-scrollbar`, rule)
     }

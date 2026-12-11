@@ -75,13 +75,15 @@ test('Greek final sigma folds: ΣΟΦΟΣ, σοφος, ΣΟΦΙΑ, σοφια, �
   // Lowercase-first matters: toLowerCase applies the Final_Sigma rule
   // ('ΣΟΦΟΣ' → word-final ς), so the ς/σ fold must run AFTER lowercasing —
   // otherwise ΣΟΦΟΣ (which lowercases to word-final ς) and σοφος split.
-  const sigma = ['ΣΟΦΟΣ', 'σοφος', 'σοφος'.replace(/σ/g, 'ς'), 'ΣΟΦΟϹ'.replace('Ϲ', 'Σ')]
-    .map((n) => personNameKey(n))
+  const sigma = ['ΣΟΦΟΣ', 'σοφος', 'σοφος'.replace(/σ/g, 'ς'), 'ΣΟΦΟϹ'.replace('Ϲ', 'Σ')].map((n) =>
+    personNameKey(n)
+  )
   assert.equal(new Set(sigma).size, 1)
   // The key holds only plain σ (U+03C3), never word-final ς (U+03C2).
   assert.ok(!personNameKey('ΣΟΦΟΣ').includes('ς'))
-  const sophia = ['ΣΟΦΙΑ', 'σοφια', 'Σοφία', 'ΣοϕΙΑ'.replace('ϕ', 'φ'), 'σοφι\u0301α']
-    .map((n) => personNameKey(n))
+  const sophia = ['ΣΟΦΙΑ', 'σοφια', 'Σοφία', 'ΣοϕΙΑ'.replace('ϕ', 'φ'), 'σοφι\u0301α'].map((n) =>
+    personNameKey(n)
+  )
   assert.equal(new Set(sophia).size, 1)
   assert.equal(personNameKey('ΣΟΦΙΑ'), 'σοφια')
 })
@@ -116,10 +118,11 @@ test('check-identity.mjs exits nonzero on a planted violation (mutation fixture)
     // categories chain must NOT trip (names are keys there by design).
     const eqSingle = ["supabase.from('people').select('*')", ".eq('na", "me', personName)"].join('')
     const eqDouble = 'sb.from("people").select("*").eq("na' + 'me", personName)'
-    const inArray = 'sb.from(\'people\').select(\'id\').in(\'na' + 'me\', names)'
-    const filter = 'sb.from(\'people\').select(\'id\').filter(\'na' + 'me\', \'eq\', personName)'
-    const orFilter = 'sb.from(\'people\').select(\'id\').or(\'na' + 'me.eq.Foo\')'
-    const orMidList = 'sb.from(\'people\').select(\'id\').or(\'team_id.eq.111,na' + 'me.ilike.*bob*,team_id.eq.222\')'
+    const inArray = "sb.from('people').select('id').in('na" + "me', names)"
+    const filter = "sb.from('people').select('id').filter('na" + "me', 'eq', personName)"
+    const orFilter = "sb.from('people').select('id').or('na" + "me.eq.Foo')"
+    const orMidList =
+      "sb.from('people').select('id').or('team_id.eq.111,na" + "me.ilike.*bob*,team_id.eq.222')"
     const sqlCategories = 'db.raw(`select id from public.categories where na' + 'me = ${cat}`)'
     const sqlPeople = 'db.raw(`update people set team_id = 1 where na' + 'me = ${nm}`)'
     const longChain = [
@@ -132,7 +135,7 @@ test('check-identity.mjs exits nonzero on a planted violation (mutation fixture)
       "  .eq('na" + "me', longChainName)",
     ].join('\n')
     const cleanCategories = [
-      "const cats = await admin",
+      'const cats = await admin',
       "  .from('categories')",
       "  .select('id, name')",
       "  .eq('name', category)",
@@ -140,7 +143,7 @@ test('check-identity.mjs exits nonzero on a planted violation (mutation fixture)
     writeFileSync(
       join(root, 'src', 'regression.ts'),
       `export const q = ${eqSingle}\n${eqDouble}\n${inArray}\n${filter}\n${orFilter}\n${orMidList}\n` +
-        `export const raw1 = ${sqlCategories}\nexport const raw2 = ${sqlPeople}\n${longChain}\n${cleanCategories}\n`,
+        `export const raw1 = ${sqlCategories}\nexport const raw2 = ${sqlPeople}\n${longChain}\n${cleanCategories}\n`
     )
     let exitCode = 0
     let out = ''
@@ -148,7 +151,7 @@ test('check-identity.mjs exits nonzero on a planted violation (mutation fixture)
       out = execFileSync(
         process.execPath,
         [join(import.meta.env.TEST_REPO_ROOT, 'scripts', 'check-identity.mjs'), root],
-        { stdio: ['ignore', 'pipe', 'pipe'] },
+        { stdio: ['ignore', 'pipe', 'pipe'] }
       ).toString()
     } catch (e) {
       exitCode = e.status
@@ -161,11 +164,23 @@ test('check-identity.mjs exits nonzero on a planted violation (mutation fixture)
     assert.match(out, /\.in\('name'/)
     assert.match(out, /\.filter\('name'/)
     assert.match(out, /\.or\('name\./)
-    assert.match(out, /\.or\( name condition \)/, 'a mid-list or= name condition on people is caught')
+    assert.match(
+      out,
+      /\.or\( name condition \)/,
+      'a mid-list or= name condition on people is caught'
+    )
     assert.match(out, /where\s+name\s*=/, 'raw people SQL name filter is caught')
-    assert.match(out, /\.eq\('name', longChainName\)/, 'long people chains are caught past the old 6-line window')
+    assert.match(
+      out,
+      /\.eq\('name', longChainName\)/,
+      'long people chains are caught past the old 6-line window'
+    )
     assert.doesNotMatch(out, /raw1/, 'category SQL name filters are exempt (names are keys there)')
-    assert.doesNotMatch(out, /regression\.ts.*categories/, 'categories-by-name is not an identity surface')
+    assert.doesNotMatch(
+      out,
+      /regression\.ts.*categories/,
+      'categories-by-name is not an identity surface'
+    )
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -177,12 +192,12 @@ test('check-identity.mjs passes on a clean fixture (categories-by-name is not id
     mkdirSync(join(root, 'src'))
     writeFileSync(
       join(root, 'src', 'fine.ts'),
-      "export const cat = supabase.from('categories').select('id').eq('name', category)\n",
+      "export const cat = supabase.from('categories').select('id').eq('name', category)\n"
     )
     const out = execFileSync(
       process.execPath,
       [join(import.meta.env.TEST_REPO_ROOT, 'scripts', 'check-identity.mjs'), root],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
+      { stdio: ['ignore', 'pipe', 'pipe'] }
     ).toString()
     assert.match(out, /no string-identity surfaces/)
   } finally {

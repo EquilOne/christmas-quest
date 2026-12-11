@@ -151,7 +151,9 @@
   border-radius: 12px;
   background: var(--card);
   color: var(--text);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .host-panel textarea {
@@ -195,7 +197,9 @@
   border-radius: 12px;
   background: var(--card);
   color: var(--text);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .host-panel .gate input:focus {

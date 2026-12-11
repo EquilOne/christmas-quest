@@ -56,7 +56,9 @@
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
-  const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
+  const CaptainBadgeIcon = $derived(
+    darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon
+  )
   const MovieCameraIcon = $derived(darkScheme.current ? MovieCameraDarkIcon : MovieCameraLightIcon)
 
   function wrapOp(fn: () => Promise<void>): () => void {
@@ -88,7 +90,7 @@
   })
 
   const teamMembers = $derived(
-    captainTeam ? people.filter((p) => p.team_id === captainTeam.id) : [],
+    captainTeam ? people.filter((p) => p.team_id === captainTeam.id) : []
   )
 
   // Proxy submit media for a non-app teammate (same pipeline as TaskDetail).
@@ -118,7 +120,16 @@
     if (memberIds.length === 0) return
     let current = true
     void restorePendingVideoForPeople(supabase, memberIds).then((restored) => {
-      if (!current || !restored || restored.committed || subFile || subStage || subTeammateId || subTaskId) return
+      if (
+        !current ||
+        !restored ||
+        restored.committed ||
+        subFile ||
+        subStage ||
+        subTeammateId ||
+        subTaskId
+      )
+        return
       subTeammateId = restored.personId
       subTaskId = restored.taskId
       subFile = restored.file
@@ -126,7 +137,9 @@
       subKind = 'video'
       restoredProxy = true
     })
-    return () => { current = false }
+    return () => {
+      current = false
+    }
   })
 
   function resetProxyFile() {
@@ -185,7 +198,9 @@
       return
     }
     if (clockError || gameStart == null) {
-      subError = clockError ? 'Clock unavailable — submissions are paused.' : 'The game has not started yet.'
+      subError = clockError
+        ? 'Clock unavailable — submissions are paused.'
+        : 'The game has not started yet.'
       return
     }
     if (ended || ctx.minutes >= ctx.activeLimits.hard) {
@@ -197,10 +212,14 @@
     subStage = subKind === 'video' ? 'Uploading video…' : 'Uploading photo…'
     try {
       await submitEvidence(supabase, {
-        personId: subTeammateId, taskId: subTaskId, kind: subKind, file: subFile,
+        personId: subTeammateId,
+        taskId: subTaskId,
+        kind: subKind,
+        file: subFile,
       })
     } catch (e) {
-      subError = e instanceof HostOpError || e instanceof Error ? e.message : "Couldn't submit evidence."
+      subError =
+        e instanceof HostOpError || e instanceof Error ? e.message : "Couldn't submit evidence."
       return
     } finally {
       subStage = ''
@@ -222,7 +241,10 @@
          the host-gated section — locked captains saw a silent no-op. The
          shared toast area above renders them regardless of the gate. -->
     <h3 class="sub">Team name</h3>
-    <p class="muted tiny">Renaming goes through the host-op function — it needs the host code unlocked from the host panel.</p>
+    <p class="muted tiny">
+      Renaming goes through the host-op function — it needs the host code unlocked from the host
+      panel.
+    </p>
     <div class="gate-row">
       <input
         type="text"
@@ -230,7 +252,12 @@
         bind:value={renameInput}
         onkeydown={(e) => e.key === 'Enter' && doRename()}
       />
-      <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy || !renameInput.trim()} onclick={doRename}>
+      <button
+        class="btn btn-sm btn-secondary"
+        type="button"
+        disabled={ctx.busy || !renameInput.trim()}
+        onclick={doRename}
+      >
         Rename
       </button>
     </div>
@@ -268,10 +295,20 @@
     {#if subStage}<p class="muted tiny center">{subStage}</p>{/if}
     {#if !subFile}
       <div class="two-col">
-        <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={() => photoInput!.click()}>
+        <button
+          class="btn btn-sm btn-secondary"
+          type="button"
+          disabled={ctx.busy}
+          onclick={() => photoInput!.click()}
+        >
           <SightingsIcon /> Photo
         </button>
-        <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={() => videoInput!.click()}>
+        <button
+          class="btn btn-sm btn-secondary"
+          type="button"
+          disabled={ctx.busy}
+          onclick={() => videoInput!.click()}
+        >
           <MovieCameraIcon /> Video ≤{MAX_VIDEO_SECONDS}s
         </button>
       </div>
@@ -280,7 +317,11 @@
         <button
           class="btn btn-sm btn-primary"
           type="button"
-          disabled={ctx.busy || clockError || !gameStart || ended || ctx.minutes >= ctx.activeLimits.hard}
+          disabled={ctx.busy ||
+            clockError ||
+            !gameStart ||
+            ended ||
+            ctx.minutes >= ctx.activeLimits.hard}
           onclick={doProxySubmit}
         >
           {#if ctx.busy}
@@ -291,7 +332,12 @@
             Submit <ApprovedIcon />
           {/if}
         </button>
-        <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={resetProxyFile}>
+        <button
+          class="btn btn-sm btn-danger"
+          type="button"
+          disabled={ctx.busy}
+          onclick={resetProxyFile}
+        >
           Different file
         </button>
       </div>

@@ -17,8 +17,12 @@ export function effectiveBonusAwards(awards: BonusAwardRow[]): BonusAwardRow[] {
       continue
     }
     const prior = currentVotes.get(award.bonus_id)
-    if (!prior || preciseTimestamp(award.awarded_at) > preciseTimestamp(prior.awarded_at) ||
-      (award.awarded_at === prior.awarded_at && award.id > prior.id)) currentVotes.set(award.bonus_id, award)
+    if (
+      !prior ||
+      preciseTimestamp(award.awarded_at) > preciseTimestamp(prior.awarded_at) ||
+      (award.awarded_at === prior.awarded_at && award.id > prior.id)
+    )
+      currentVotes.set(award.bonus_id, award)
   }
   return [...other, ...currentVotes.values()]
 }
@@ -55,7 +59,7 @@ function rawAfter(a: string, b: string): boolean {
 function earnsBonus(
   createdAt: string,
   gameStart: number | null | undefined,
-  limits?: GameLimits | null,
+  limits?: GameLimits | null
 ): boolean {
   if (!gameStart) return true
   const at = preciseTimestamp(createdAt)
@@ -79,7 +83,7 @@ export function earliestApproved(
   subs: SubmissionRow[],
   gameStart?: number | null,
   limits?: GameLimits | null,
-  endedAt?: number | null,
+  endedAt?: number | null
 ): EarliestSub[] {
   const best = new Map<string, EarliestSub>()
   for (const s of subs) {
@@ -140,7 +144,7 @@ export function evaluateSweeps(
   bonuses: BonusRow[],
   gameStart?: number | null,
   limits?: GameLimits | null,
-  endedAt?: number | null,
+  endedAt?: number | null
 ): SweepResult[] {
   const totalTasks = tasks.length
   if (totalTasks === 0) return []
@@ -201,7 +205,7 @@ export function evaluateSweeps(
           ? -1
           : rawBefore(b.coveringRaw, a.coveringRaw)
             ? 1
-            : 0) || a.teamId.localeCompare(b.teamId),
+            : 0) || a.teamId.localeCompare(b.teamId)
     )
 
     const base = sweepBasePoints(catTasks.length, totalTasks)
@@ -209,7 +213,7 @@ export function evaluateSweeps(
       (b) =>
         b.active &&
         b.rule_type === 'sweep_category' &&
-        (b.config as { category?: unknown } | null)?.category === category,
+        (b.config as { category?: unknown } | null)?.category === category
     )
 
     if (!bonusRow) continue
@@ -264,7 +268,7 @@ export function awardLines(
   bonuses: BonusRow[],
   awards: BonusAwardRow[],
   teamId: string,
-  revalidate?: AwardRevalidation,
+  revalidate?: AwardRevalidation
 ): AwardLine[] {
   const byId = new Map(bonuses.map((b) => [b.id, b]))
   const subById = revalidate?.submissions
@@ -282,10 +286,13 @@ export function awardLines(
     const sub = subById && a.submission_id ? (subById.get(a.submission_id) ?? null) : null
     if (a.submission_id && subById && !sub) voided = true
     if (sub) {
-      if (sub.status !== 'approved' || sub.team_id !== teamId ||
-        (revalidate?.endedAt != null && preciseTimestamp(sub.created_at) > revalidate.endedAt)) voided = true
-      else if (!earnsBonus(sub.created_at, revalidate?.gameStart, revalidate?.limits))
+      if (
+        sub.status !== 'approved' ||
+        sub.team_id !== teamId ||
+        (revalidate?.endedAt != null && preciseTimestamp(sub.created_at) > revalidate.endedAt)
+      )
         voided = true
+      else if (!earnsBonus(sub.created_at, revalidate?.gameStart, revalidate?.limits)) voided = true
     }
 
     // Sweep awards render through the live sweep computation (formula amounts),

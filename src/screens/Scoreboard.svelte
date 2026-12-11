@@ -20,7 +20,11 @@
   import { serializeRefresh } from '../lib/refresh'
   import type { Supabase } from '../lib/supabase'
   import { mascotLoader } from '../lib/mascots'
-  import { TEAM_MASCOTS, isTeamMascot, type TeamMascot } from '../../supabase/functions/_shared/team-identity.ts'
+  import {
+    TEAM_MASCOTS,
+    isTeamMascot,
+    type TeamMascot,
+  } from '../../supabase/functions/_shared/team-identity.ts'
 
   // Props contract for integration (App.svelte routing is owned by another lane):
   //   <Scoreboard supabase={supabase} />
@@ -111,11 +115,23 @@
   $effect(() => {
     const channel = supabase
       .channel('scoreboard-live')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, scheduleRefresh)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bonus_awards' }, scheduleRefresh)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'submissions' },
+        scheduleRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'bonus_awards' },
+        scheduleRefresh
+      )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bonuses' }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'people' }, scheduleRefresh)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, scheduleRefresh)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'game_state' },
+        scheduleRefresh
+      )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'teams' }, scheduleRefresh)
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') scheduleRefresh()
@@ -132,17 +148,23 @@
     const [teamsRes, tasksRes, subsRes, bonusesRes, awardsRes, peopleRes, gs] = await Promise.all([
       pagedAll<TeamRow>(() => supabase.from('teams').select('*'), tableOrder('teams')),
       pagedAll<TaskRow>(() => supabase.from('tasks').select('*'), tableOrder('tasks')),
-      pagedAll<SubmissionRow>(() => supabase.from('submissions').select('*'), tableOrder('submissions')),
+      pagedAll<SubmissionRow>(
+        () => supabase.from('submissions').select('*'),
+        tableOrder('submissions')
+      ),
       pagedAll<BonusRow>(() => supabase.from('bonuses').select('*'), tableOrder('bonuses')),
-      pagedAll<BonusAwardRow>(() => supabase.from('bonus_awards').select('*'), tableOrder('bonus_awards')),
-      pagedAll<{ id: string; name: string; team_id: string | null }>(() =>
-        supabase.from('people').select('id, name, team_id'),
-        tableOrder('people'),
+      pagedAll<BonusAwardRow>(
+        () => supabase.from('bonus_awards').select('*'),
+        tableOrder('bonus_awards')
+      ),
+      pagedAll<{ id: string; name: string; team_id: string | null }>(
+        () => supabase.from('people').select('id, name, team_id'),
+        tableOrder('people')
       ),
       getGameState(supabase),
     ])
     const failed = [teamsRes, tasksRes, subsRes, bonusesRes, awardsRes, peopleRes].find(
-      (r) => r.error,
+      (r) => r.error
     )
     if (failed) {
       loadError = "Couldn't load the scoreboard. Check your connection and try again."
@@ -163,7 +185,16 @@
       endedAt = gs.endedAt
       limits = gs.limits
       if (!failed) {
-        boardInputs = { teams, tasks, submissions, bonuses, bonusAwards, gameStart, endedAt, limits }
+        boardInputs = {
+          teams,
+          tasks,
+          submissions,
+          bonuses,
+          bonusAwards,
+          gameStart,
+          endedAt,
+          limits,
+        }
       }
     }
     loading = false
@@ -191,7 +222,9 @@
   const MASCOT_KEYS = TEAM_MASCOTS
 
   const mascotByTeam = $derived(
-    new Map(teams.flatMap((t) => (isTeamMascot(t.mascot_key) ? [[t.id, t.mascot_key] as const] : []))),
+    new Map(
+      teams.flatMap((t) => (isTeamMascot(t.mascot_key) ? [[t.id, t.mascot_key] as const] : []))
+    )
   )
 
   function mascotKey(teamId: string): TeamMascot {
@@ -264,7 +297,7 @@
         if (mascotFailures <= MASCOT_MAX_TIMER_RETRIES) {
           timer = setTimeout(() => mascotRetryToken++, MASCOT_RETRY_MS)
         }
-      },
+      }
     )
     const retry = () => {
       mascotFailures = 0

@@ -47,14 +47,23 @@ test('voteBonusForSubmission: open non-judged vote bonus on the task wins', () =
 })
 
 test('voteBonusForSubmission: judged / inactive / wrong-task / wrong-rule bonuses are skipped', () => {
-  assert.equal(voteBonusForSubmission([bonus({ config: { task_id: TASK_A, judged: true } })], sub()), null)
-  assert.equal(voteBonusForSubmission([bonus({ config: { task_id: TASK_A, judged: 'true' } })], sub()), null)
+  assert.equal(
+    voteBonusForSubmission([bonus({ config: { task_id: TASK_A, judged: true } })], sub()),
+    null
+  )
+  assert.equal(
+    voteBonusForSubmission([bonus({ config: { task_id: TASK_A, judged: 'true' } })], sub()),
+    null
+  )
   assert.equal(voteBonusForSubmission([bonus({ active: false })], sub()), null)
   assert.equal(voteBonusForSubmission([bonus({ config: { task_id: TASK_B } })], sub()), null)
   assert.equal(voteBonusForSubmission([bonus({ rule_type: 'manual' })], sub()), null)
   assert.equal(voteBonusForSubmission([bonus({ config: null })], sub()), null)
   // judged: false is open, like the server's `->>'judged' = 'true'` check.
-  assert.equal(voteBonusForSubmission([bonus({ config: { task_id: TASK_A, judged: false } })], sub())?.id, 'bonus-1')
+  assert.equal(
+    voteBonusForSubmission([bonus({ config: { task_id: TASK_A, judged: false } })], sub())?.id,
+    'bonus-1'
+  )
 })
 
 test('isVoteEligible: approved + rival team qualifies; everything else falls back to Like', () => {
@@ -74,10 +83,16 @@ test('voteBonusForSubmission: the first matching open bonus wins (server accepts
   assert.equal(voteBonusForSubmission([first, second], sub())?.id, 'first')
   // A closed/judged first entry is skipped in favour of the next open one.
   assert.equal(
-    voteBonusForSubmission([bonus({ id: 'judged', config: { task_id: TASK_A, judged: true } }), second], sub())?.id,
-    'second',
+    voteBonusForSubmission(
+      [bonus({ id: 'judged', config: { task_id: TASK_A, judged: true } }), second],
+      sub()
+    )?.id,
+    'second'
   )
-  assert.equal(voteBonusForSubmission([bonus({ id: 'off', active: false }), second], sub())?.id, 'second')
+  assert.equal(
+    voteBonusForSubmission([bonus({ id: 'off', active: false }), second], sub())?.id,
+    'second'
+  )
 })
 
 const reaction = (submission_id: string, person_id: string): ReactionRow => ({
@@ -87,11 +102,11 @@ const reaction = (submission_id: string, person_id: string): ReactionRow => ({
   created_at: '2026-12-23T12:00:00Z',
 })
 
-test('buildLikeState: counts every reaction and marks only the viewer\'s likes', () => {
+test("buildLikeState: counts every reaction and marks only the viewer's likes", () => {
   const me = 'person-me'
   const { counts, liked } = buildLikeState(
     [reaction('s1', me), reaction('s1', 'person-other'), reaction('s2', 'person-other')],
-    me,
+    me
   )
   assert.equal(counts.get('s1'), 2)
   assert.equal(counts.get('s2'), 1)
@@ -110,7 +125,10 @@ const comment = (id: string, created_at: string, person_id = 'person-me'): Comme
 test('sortCommentsOldestFirst: thread order without mutating the input', () => {
   const input = [comment('c2', '2026-12-23T12:02:00Z'), comment('c1', '2026-12-23T12:01:00Z')]
   const sorted = sortCommentsOldestFirst(input)
-  assert.deepEqual(sorted.map((c) => c.id), ['c1', 'c2'])
+  assert.deepEqual(
+    sorted.map((c) => c.id),
+    ['c1', 'c2']
+  )
   assert.equal(input[0].id, 'c2')
 })
 
@@ -128,8 +146,11 @@ test('isValidCommentBody: 1–500 code points after trimming', () => {
 
 test('toCommentViews: author names resolve, unknown authors get the fallback label', () => {
   const views = toCommentViews(
-    [comment('c1', '2026-12-23T12:01:00Z', 'person-a'), comment('c2', '2026-12-23T12:02:00Z', 'person-b')],
-    new Map([['person-a', 'Ada']]),
+    [
+      comment('c1', '2026-12-23T12:01:00Z', 'person-a'),
+      comment('c2', '2026-12-23T12:02:00Z', 'person-b'),
+    ],
+    new Map([['person-a', 'Ada']])
   )
   assert.equal(views[0].authorName, 'Ada')
   assert.equal(views[1].authorName, 'A player')
@@ -137,12 +158,15 @@ test('toCommentViews: author names resolve, unknown authors get the fallback lab
 
 test('friendlyEngagementError: 429 keeps the server retry hint, others fall back', () => {
   assert.equal(
-    friendlyEngagementError(new HostOpError('Too many likes — try again in a minute.', 429), 'Fallback'),
-    'Too many likes — try again in a minute.',
+    friendlyEngagementError(
+      new HostOpError('Too many likes — try again in a minute.', 429),
+      'Fallback'
+    ),
+    'Too many likes — try again in a minute.'
   )
   assert.equal(
     friendlyEngagementError(new HostOpError('Submission not found', 404), 'Fallback'),
-    'Submission not found',
+    'Submission not found'
   )
   assert.equal(friendlyEngagementError(new Error('boom'), 'Fallback'), 'Fallback')
   assert.equal(friendlyEngagementError(null, 'Fallback'), 'Fallback')

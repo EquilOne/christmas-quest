@@ -65,27 +65,33 @@ export function toScoreboardView(board: ScoreboardData): ScoreboardView {
 
 export function scoreboardFor(doc: ResultsDocument): ScoreboardView {
   const { game } = doc
-  return toScoreboardView(computeScoreboard({
-    teams: doc.teams,
-    tasks: doc.tasks,
-    submissions: doc.submissions,
-    bonuses: doc.bonuses,
-    bonusAwards: doc.bonus_awards,
-    gameStart: game.game_start ? preciseTimestamp(game.game_start) : null,
-    endedAt: game.ended_at ? preciseTimestamp(game.ended_at) : null,
-    limits: {
-      soft: game.soft_limit_minutes,
-      hard: game.hard_limit_minutes,
-      // Pre-P-1527 archives have no penalty cap; 50 is the seeded default.
-      maxPenalty: game.max_penalty ?? 50,
-    },
-  }))
+  return toScoreboardView(
+    computeScoreboard({
+      teams: doc.teams,
+      tasks: doc.tasks,
+      submissions: doc.submissions,
+      bonuses: doc.bonuses,
+      bonusAwards: doc.bonus_awards,
+      gameStart: game.game_start ? preciseTimestamp(game.game_start) : null,
+      endedAt: game.ended_at ? preciseTimestamp(game.ended_at) : null,
+      limits: {
+        soft: game.soft_limit_minutes,
+        hard: game.hard_limit_minutes,
+        // Pre-P-1527 archives have no penalty cap; 50 is the seeded default.
+        maxPenalty: game.max_penalty ?? 50,
+      },
+    })
+  )
 }
 
 export function withScoreboard(doc: ResultsDocument): ResultsExport {
   try {
     return { ...doc, scoreboard: scoreboardFor(doc) }
   } catch (e) {
-    return { ...doc, scoreboard: null, scoreboard_error: e instanceof Error ? e.message : String(e) }
+    return {
+      ...doc,
+      scoreboard: null,
+      scoreboard_error: e instanceof Error ? e.message : String(e),
+    }
   }
 }

@@ -31,8 +31,9 @@ export async function trimVideo(blob, start, end) {
 
 async function click(target, prefix) {
   for (let i = 0; i < 40; i++) {
-    const button = [...target.querySelectorAll('button')]
-      .find((button) => button.textContent.trim().startsWith(prefix))
+    const button = [...target.querySelectorAll('button')].find((button) =>
+      button.textContent.trim().startsWith(prefix)
+    )
     if (button && !button.disabled) {
       button.click()
       return
@@ -53,7 +54,8 @@ export async function probeCapture(elapsed, metadata) {
   const component = mount(VideoCapture, {
     target,
     props: {
-      ondone: (blob) => delivered.push(blob === trimmed ? 'trimmed' : blob === raw ? 'raw' : 'unexpected'),
+      ondone: (blob) =>
+        delivered.push(blob === trimmed ? 'trimmed' : blob === raw ? 'raw' : 'unexpected'),
       onclose: () => {},
     },
   })
@@ -62,7 +64,11 @@ export async function probeCapture(elapsed, metadata) {
     await click(target, 'Stop')
     await click(target, 'Use ')
     await tick()
-    return { delivered, trimRange: fixture.trimRange, error: target.querySelector('.error-box')?.textContent ?? null }
+    return {
+      delivered,
+      trimRange: fixture.trimRange,
+      error: target.querySelector('.error-box')?.textContent ?? null,
+    }
   } finally {
     await unmount(component)
     target.remove()

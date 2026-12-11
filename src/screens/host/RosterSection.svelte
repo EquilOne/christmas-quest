@@ -2,11 +2,7 @@
   import { untrack } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
-  import {
-    joinPerson,
-    renamePerson,
-    deletePerson,
-  } from '../../lib/host'
+  import { joinPerson, renamePerson, deletePerson } from '../../lib/host'
   import CloseDarkIcon from '../../lib/icons/CloseDarkIcon.svelte'
   import CloseLightIcon from '../../lib/icons/CloseLightIcon.svelte'
   import RosterDarkIcon from '../../lib/icons/RosterDarkIcon.svelte'
@@ -68,7 +64,11 @@
     const joined = await joinPerson(supabase, name)
     newPersonName = ''
     onChanged()
-    done(joined.created ? `${joined.name} added to the roster.` : `${joined.name} already exists — resumed.`)
+    done(
+      joined.created
+        ? `${joined.name} added to the roster.`
+        : `${joined.name} already exists — resumed.`
+    )
   })
 
   const doSavePerson = (personId: string) =>
@@ -86,7 +86,7 @@
       const person = people.find((p) => p.id === personId)
       if (
         !confirm(
-          `Remove ${person?.name ?? 'them'} from the roster? People with submissions can't be removed.`,
+          `Remove ${person?.name ?? 'them'} from the roster? People with submissions can't be removed.`
         )
       ) {
         return
@@ -108,12 +108,32 @@
       <div class="setup-row">
         <input type="text" maxlength="40" bind:value={personEdits[p.id]} aria-label="Person name" />
         <span class="muted tiny">{p.team_id ? ctx.teamLabel(p.team_id) : 'unassigned'}</span>
-        <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doSavePerson(p.id)}>Save</button>
-        <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} aria-label={`Delete ${p.name}`} onclick={doDeletePerson(p.id)}><CloseIcon /></button>
+        <button
+          class="btn btn-sm btn-secondary"
+          type="button"
+          disabled={ctx.busy}
+          onclick={doSavePerson(p.id)}
+        >
+          Save
+        </button>
+        <button
+          class="btn btn-sm btn-danger"
+          type="button"
+          disabled={ctx.busy}
+          aria-label={`Delete ${p.name}`}
+          onclick={doDeletePerson(p.id)}
+        >
+          <CloseIcon />
+        </button>
       </div>
     {/each}
     <div class="setup-row">
-      <input type="text" placeholder="New person's name" maxlength="40" bind:value={newPersonName} />
+      <input
+        type="text"
+        placeholder="New person's name"
+        maxlength="40"
+        bind:value={newPersonName}
+      />
       <button
         class="btn btn-sm btn-secondary"
         type="button"

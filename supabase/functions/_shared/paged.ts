@@ -54,10 +54,7 @@ export type PagedPage<T> = { data: T[] | null; error: { message: string } | null
 // .range itself — callers only supply select + static filters.
 export interface PagedQuery<T> {
   or(condition: string, options?: { referencedTable?: string }): PagedQuery<T>
-  order(
-    column: string,
-    options?: { ascending?: boolean; nullsFirst?: boolean },
-  ): PagedQuery<T>
+  order(column: string, options?: { ascending?: boolean; nullsFirst?: boolean }): PagedQuery<T>
   range(from: number, to: number): PromiseLike<PagedPage<T>>
 }
 
@@ -104,7 +101,7 @@ function applyQuery<T>(q: PagedQuery<T>, order: OrderCol[], cursor: string | nul
 // filters already applied (no .order — the order spec below is authoritative).
 export async function pagedAll<T>(
   makeQuery: () => PagedQuery<T>,
-  order: OrderCol[],
+  order: OrderCol[]
 ): Promise<PagedResult<T>> {
   const out: T[] = []
   let cursor: string | null = null
@@ -120,7 +117,8 @@ export async function pagedAll<T>(
     if (next === null) {
       return {
         data: out,
-        error: 'pagedAll: order columns missing from the select list — include them for keyset paging',
+        error:
+          'pagedAll: order columns missing from the select list — include them for keyset paging',
       }
     }
     if (next === cursor) return { data: out, error: null } // no progress; don't spin
@@ -131,13 +129,9 @@ export async function pagedAll<T>(
 // Convenience for the common unfiltered full-table read with the canonical
 // stable order. Table/columns arrive as plain strings; the row type is
 // supplied by the caller.
-export function pagedTable<T>(
-  sb: Supabase,
-  table: string,
-  columns = '*',
-): Promise<PagedResult<T>> {
+export function pagedTable<T>(sb: Supabase, table: string, columns = '*'): Promise<PagedResult<T>> {
   return pagedAll<T>(
     () => sb.from(table as never).select(columns) as unknown as PagedQuery<T>,
-    tableOrder(table),
+    tableOrder(table)
   )
 }

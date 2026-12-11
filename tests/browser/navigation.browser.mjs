@@ -60,11 +60,14 @@ if (!existsSync(join(distDir, 'index.html'))) {
 }
 
 async function loadPlaywright() {
-  if (process.env.PLAYWRIGHT_PATH) return import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href)
+  if (process.env.PLAYWRIGHT_PATH)
+    return import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href)
   try {
     return await import('playwright')
   } catch {}
-  for (const p of (await import('node:fs')).globSync(join(os.homedir(), '.npm/_npx/*/node_modules/playwright/index.mjs'))) {
+  for (const p of (await import('node:fs')).globSync(
+    join(os.homedir(), '.npm/_npx/*/node_modules/playwright/index.mjs')
+  )) {
     try {
       return await import(pathToFileURL(p).href)
     } catch {}
@@ -77,7 +80,13 @@ const { chromium, firefox } = await loadPlaywright()
 // The app is served under a nested path so hash construction must stay
 // relative to the document URL, not the origin.
 const APP_PATH = '/quest/'
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.svg': 'image/svg+xml' }
+const MIME = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+}
 const server = createServer(async (req, res) => {
   const path = req.url?.split('?')[0] ?? '/'
   if (path === '/') {
@@ -130,8 +139,28 @@ const PAT_ID = '99999999-4321-4321-4321-432143214322'
 const T1 = 'aaaaaaaa-1111-4111-8111-111111111111'
 const T2 = 'bbbbbbbb-2222-4222-8222-222222222222'
 const TASKS = [
-  { id: T1, title: 'Find the Santa', category: 'challenges', difficulty: 'easy', points: 10, description: '', lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' },
-  { id: T2, title: 'Sing a carol', category: 'challenges', difficulty: 'easy', points: 10, description: '', lat: null, lng: null, created_at: '2026-12-01T00:00:01Z' },
+  {
+    id: T1,
+    title: 'Find the Santa',
+    category: 'challenges',
+    difficulty: 'easy',
+    points: 10,
+    description: '',
+    lat: null,
+    lng: null,
+    created_at: '2026-12-01T00:00:00Z',
+  },
+  {
+    id: T2,
+    title: 'Sing a carol',
+    category: 'challenges',
+    difficulty: 'easy',
+    points: 10,
+    description: '',
+    lat: null,
+    lng: null,
+    created_at: '2026-12-01T00:00:01Z',
+  },
 ]
 
 let peopleRows = new Map()
@@ -146,7 +175,14 @@ let gameState = {
 
 function resetMockState() {
   peopleRows = new Map()
-  peopleRows.set(PAT_ID, { id: PAT_ID, name: 'Pat', name_key: 'pat', team_id: TEAM.id, small_team: false, created_at: '2026-12-09T00:00:00Z' })
+  peopleRows.set(PAT_ID, {
+    id: PAT_ID,
+    name: 'Pat',
+    name_key: 'pat',
+    team_id: TEAM.id,
+    small_team: false,
+    created_at: '2026-12-09T00:00:00Z',
+  })
   gameState = {
     id: 1,
     game_start: new Date(Date.now() - 600_000).toISOString(), // started 10 min ago, well inside hard limit
@@ -167,7 +203,10 @@ let blockedChunk = null
 let slowRpcMs = 0
 let tasksDelayMs = 0
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64'
+)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function openFixture(browserType, browser, width, rootFont, colorScheme) {
@@ -184,7 +223,11 @@ async function openFixture(browserType, browser, width, rootFont, colorScheme) {
     const u = new URL(req.url())
     if (u.origin === origin) {
       if (blockedChunk && (u.pathname.includes(blockedChunk) || req.url().includes(blockedChunk))) {
-        return route.fulfill({ status: 500, headers: { 'content-type': 'text/html' }, body: 'chunk blocked by navigation test' })
+        return route.fulfill({
+          status: 500,
+          headers: { 'content-type': 'text/html' },
+          body: 'chunk blocked by navigation test',
+        })
       }
       return route.continue()
     }
@@ -196,33 +239,60 @@ async function openFixture(browserType, browser, width, rootFont, colorScheme) {
     }
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: h })
     const table = u.pathname.split('/').pop()?.split('?')[0]
-    const respond = (body, status = 200) => route.fulfill({ status, headers: h, contentType: 'application/json', body: JSON.stringify(body) })
+    const respond = (body, status = 200) =>
+      route.fulfill({
+        status,
+        headers: h,
+        contentType: 'application/json',
+        body: JSON.stringify(body),
+      })
     // Keyset paging (pagedAll) issues an or= cursor filter for later pages;
     // serve it empty, exactly like the other fixture harnesses.
     if (u.searchParams.has('or')) return respond([])
     // A slow evidence prepare keeps TaskDetail busy for the guard probes.
-    if (table === 'prepare_evidence') { await sleep(slowRpcMs); return respond('ok') }
+    if (table === 'prepare_evidence') {
+      await sleep(slowRpcMs)
+      return respond('ok')
+    }
     // maybeSingle() lookups (id=eq.X) return the single object shape.
     const single = (rows) => {
-      const eq = u.searchParams.get('id')?.startsWith('eq.') ? u.searchParams.get('id').slice(3) : null
+      const eq = u.searchParams.get('id')?.startsWith('eq.')
+        ? u.searchParams.get('id').slice(3)
+        : null
       if (eq) return respond(rows.find((r) => r.id === eq) ?? null)
       return respond(rows)
     }
     if (table === 'people') {
-      const eq = u.searchParams.get('id')?.startsWith('eq.') ? u.searchParams.get('id').slice(3) : null
+      const eq = u.searchParams.get('id')?.startsWith('eq.')
+        ? u.searchParams.get('id').slice(3)
+        : null
       if (eq) return respond(peopleRows.get(eq) ?? null)
       return respond([...peopleRows.values()])
     }
     if (table === 'teams') return single([TEAM])
     if (table === 'tasks') {
       if (tasksDelayMs) await sleep(tasksDelayMs)
-      const eq = u.searchParams.get('id')?.startsWith('eq.') ? u.searchParams.get('id').slice(3) : null
+      const eq = u.searchParams.get('id')?.startsWith('eq.')
+        ? u.searchParams.get('id').slice(3)
+        : null
       // PostgREST rejects a malformed uuid with 22P02 before it can say
       // "no rows"; the app should never surface this as a connectivity error.
-      if (eq && !UUID_RE.test(eq)) return respond({ code: '22P02', message: 'invalid input syntax for type uuid', details: null, hint: null }, 400)
+      if (eq && !UUID_RE.test(eq))
+        return respond(
+          {
+            code: '22P02',
+            message: 'invalid input syntax for type uuid',
+            details: null,
+            hint: null,
+          },
+          400
+        )
       return single(TASKS)
     }
-    if (table === 'categories') return respond([{ id: 'c1', name: 'challenges', display_order: 1, created_at: '2026-12-01T00:00:00Z' }])
+    if (table === 'categories')
+      return respond([
+        { id: 'c1', name: 'challenges', display_order: 1, created_at: '2026-12-01T00:00:00Z' },
+      ])
     if (table === 'game_state') return respond([gameState])
     // submissions, bonuses, bonus_awards, draft tables, captain_offers, etc.
     return respond([])
@@ -230,16 +300,33 @@ async function openFixture(browserType, browser, width, rootFont, colorScheme) {
   await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
     ws.onMessage((raw) => {
       const m = JSON.parse(raw)
-      const [jref, ref, tpc, event, payload] = Array.isArray(m) ? m : [m.join_ref, m.ref, m.topic, m.event, m.payload]
+      const [jref, ref, tpc, event, payload] = Array.isArray(m)
+        ? m
+        : [m.join_ref, m.ref, m.topic, m.event, m.payload]
       if (event === 'phx_join') {
-        const bindings = (payload?.config?.postgres_changes ?? []).map((f, i) => ({ id: i + 1, ...f }))
+        const bindings = (payload?.config?.postgres_changes ?? []).map((f, i) => ({
+          id: i + 1,
+          ...f,
+        }))
         const reply = { status: 'ok', response: { status: 'ok', postgres_changes: bindings } }
-        ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, tpc, 'phx_reply', reply] : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
+        ws.send(
+          JSON.stringify(
+            Array.isArray(m)
+              ? [jref, ref, tpc, 'phx_reply', reply]
+              : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }
+          )
+        )
         return
       }
       if (Array.isArray(m) || m.event) {
         const reply = { status: 'ok', response: {} }
-        ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, tpc, 'phx_reply', reply] : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
+        ws.send(
+          JSON.stringify(
+            Array.isArray(m)
+              ? [jref, ref, tpc, 'phx_reply', reply]
+              : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }
+          )
+        )
       }
     })
   })
@@ -251,32 +338,54 @@ async function openFixture(browserType, browser, width, rootFont, colorScheme) {
     if (page.dialogMode === 'accept') await d.accept()
     else await d.dismiss()
   })
-  await page.addInitScript(({ team, personId, font }) => {
-    try {
-      localStorage.setItem('csh-session', JSON.stringify({
-        teamCode: team.join_code, teamId: team.id, personId, personName: 'Pat',
-      }))
-    } catch {}
-    document.addEventListener('DOMContentLoaded', () => {
-      document.documentElement.style.fontSize = `${font}px`
-    })
-  }, { team: TEAM, personId: PAT_ID, font: rootFont })
+  await page.addInitScript(
+    ({ team, personId, font }) => {
+      try {
+        localStorage.setItem(
+          'csh-session',
+          JSON.stringify({
+            teamCode: team.join_code,
+            teamId: team.id,
+            personId,
+            personName: 'Pat',
+          })
+        )
+      } catch {}
+      document.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.style.fontSize = `${font}px`
+      })
+    },
+    { team: TEAM, personId: PAT_ID, font: rootFont }
+  )
   return { context, page, dialogs }
 }
 
-const urlOf = (page) => page.evaluate(() => ({ href: location.href, pathname: location.pathname, hash: location.hash, title: document.title }))
-const overflow = (page) => page.evaluate(() => ({
-  scroll: document.documentElement.scrollWidth, inner: window.innerWidth,
-}))
-const focusIsHeading = (page, text) => page.waitForFunction(
-  (t) => document.activeElement?.tagName === 'H1' && (t === undefined || document.activeElement?.textContent?.includes(t)),
-  text, { timeout: 10_000 },
-)
+const urlOf = (page) =>
+  page.evaluate(() => ({
+    href: location.href,
+    pathname: location.pathname,
+    hash: location.hash,
+    title: document.title,
+  }))
+const overflow = (page) =>
+  page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    inner: window.innerWidth,
+  }))
+const focusIsHeading = (page, text) =>
+  page.waitForFunction(
+    (t) =>
+      document.activeElement?.tagName === 'H1' &&
+      (t === undefined || document.activeElement?.textContent?.includes(t)),
+    text,
+    { timeout: 10_000 }
+  )
 
 async function expectBaseSafe(page, tag, expectedHash) {
   const m = await urlOf(page)
   check(`${tag}: nested base preserved (${m.pathname})`, m.pathname === APP_PATH)
-  if (expectedHash !== undefined) check(`${tag}: hash is ${expectedHash} (${m.hash})`, m.hash === expectedHash)
+  if (expectedHash !== undefined)
+    check(`${tag}: hash is ${expectedHash} (${m.hash})`, m.hash === expectedHash)
 }
 
 async function expectNoOverflow(page, tag) {
@@ -339,7 +448,8 @@ async function navigationFlow(page, tag) {
       const a = document.activeElement
       return !!a && !!a.closest?.('[data-task-id]')
     },
-    undefined, { timeout: 5_000 },
+    undefined,
+    { timeout: 5_000 }
   )
   check(`${tag}: back restores the tapped card focus`, true)
   await expectNoOverflow(page, `${tag} restored list`)
@@ -427,7 +537,12 @@ async function navigationFlow(page, tag) {
   check(`${tag}: map title`, (await page.title()) === 'Map — Christmas Quest')
   await expectNoOverflow(page, `${tag} map`)
   await page.reload()
-  await page.waitForFunction(() => !!document.querySelector('.map-canvas') || document.body.textContent.includes('No check-ins'), undefined, { timeout: 10_000 })
+  await page.waitForFunction(
+    () =>
+      !!document.querySelector('.map-canvas') || document.body.textContent.includes('No check-ins'),
+    undefined,
+    { timeout: 10_000 }
+  )
   await expectBaseSafe(page, tag, '#/map')
 }
 
@@ -437,16 +552,24 @@ async function invalidFlow(page, tag) {
   await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
   await page.waitForFunction(() => location.hash === '#/tasks', undefined, { timeout: 10_000 })
   await expectBaseSafe(page, tag, '#/tasks')
-  const notice = await page.locator('[role="status"]', { hasText: 'no longer available' }).textContent()
+  const notice = await page
+    .locator('[role="status"]', { hasText: 'no longer available' })
+    .textContent()
   check(`${tag}: deleted-task notice announced (${notice})`, !!notice)
-  check(`${tag}: deleted-task title falls back to tasks`, (await page.title()) === 'Tasks — Christmas Quest')
+  check(
+    `${tag}: deleted-task title falls back to tasks`,
+    (await page.title()) === 'Tasks — Christmas Quest'
+  )
 
   // Invalid hash falls back to the default view without crashing.
   await page.goto(`${appUrl}#/bogus`)
   await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
   await page.waitForFunction(() => location.hash === '#/tasks', undefined, { timeout: 10_000 })
   await expectBaseSafe(page, tag, '#/tasks')
-  check(`${tag}: invalid-hash title falls back to tasks`, (await page.title()) === 'Tasks — Christmas Quest')
+  check(
+    `${tag}: invalid-hash title falls back to tasks`,
+    (await page.title()) === 'Tasks — Christmas Quest'
+  )
 
   // A malformed task id is "not found" (list + notice), never a connectivity
   // error with an unwinnable Retry (PostgREST 22P02).
@@ -454,13 +577,22 @@ async function invalidFlow(page, tag) {
   await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
   await page.waitForFunction(() => location.hash === '#/tasks', undefined, { timeout: 10_000 })
   const malformed = await page.locator('[role="status"]', { hasText: 'not found' }).count()
-  check(`${tag}: malformed task id shows a not-found notice on the list (${malformed})`, malformed === 1)
-  check(`${tag}: malformed task id has no connectivity Retry`, (await page.getByRole('button', { name: 'Retry', exact: true }).count()) === 0)
+  check(
+    `${tag}: malformed task id shows a not-found notice on the list (${malformed})`,
+    malformed === 1
+  )
+  check(
+    `${tag}: malformed task id has no connectivity Retry`,
+    (await page.getByRole('button', { name: 'Retry', exact: true }).count()) === 0
+  )
 
   // #/draft with no live draft is phase-gated: shell view wins, no crash.
   await page.goto(`${appUrl}#/draft`)
   await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
-  check(`${tag}: draft hash gated to shell view`, (await page.title()) === 'Tasks — Christmas Quest')
+  check(
+    `${tag}: draft hash gated to shell view`,
+    (await page.title()) === 'Tasks — Christmas Quest'
+  )
 }
 
 async function lazyFailureFlow(page, tag, chunk, name, loadingText) {
@@ -468,13 +600,22 @@ async function lazyFailureFlow(page, tag, chunk, name, loadingText) {
   await page.goto(`${appUrl}#/${name === 'team' ? 'team' : 'map'}`)
   await page.getByRole('alert').waitFor()
   const text = await page.getByRole('alert').textContent()
-  check(`${tag}: lazy ${name} failure announced (${text})`, text.includes(`Couldn't load the ${name} screen`))
-  check(`${tag}: lazy ${name} retry action present`, (await page.getByRole('button', { name: 'Retry', exact: true }).count()) === 1)
+  check(
+    `${tag}: lazy ${name} failure announced (${text})`,
+    text.includes(`Couldn't load the ${name} screen`)
+  )
+  check(
+    `${tag}: lazy ${name} retry action present`,
+    (await page.getByRole('button', { name: 'Retry', exact: true }).count()) === 1
+  )
   // Retry reloads the page; unblocking the chunk then recovers.
   blockedChunk = null
   await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await page.waitForTimeout(300)
-  check(`${tag}: retry stays on the route`, (await urlOf(page)).hash === `#/${name === 'team' ? 'team' : 'map'}`)
+  check(
+    `${tag}: retry stays on the route`,
+    (await urlOf(page)).hash === `#/${name === 'team' ? 'team' : 'map'}`
+  )
 }
 
 const DETAIL = 'Find the Santa'
@@ -498,7 +639,9 @@ async function openDetail(page, title) {
 
 // Put TaskDetail into its busy (uploading) state via a slow prepare_evidence.
 async function startPhotoUpload(page) {
-  await page.locator('input[type="file"][accept="image/*"]').setInputFiles({ name: 'x.png', mimeType: 'image/png', buffer: PNG })
+  await page
+    .locator('input[type="file"][accept="image/*"]')
+    .setInputFiles({ name: 'x.png', mimeType: 'image/png', buffer: PNG })
   await page.getByRole('button', { name: /^Submit/ }).click()
   await page.getByRole('button', { name: /Uploading photo/ }).waitFor({ timeout: 5000 })
 }
@@ -514,9 +657,14 @@ async function backAfterCloseFlow(page, tag) {
   await expectList(page)
   await browserBack(page)
   await page.getByRole('heading', { name: 'Feed', exact: true }).waitFor()
-  check(`${tag}: Back after in-app close does not reopen the closed task`,
-    (await page.getByRole('heading', { name: DETAIL, exact: true }).count()) === 0)
-  check(`${tag}: Back after in-app close returns to the previous view`, (await urlOf(page)).hash === '#/feed')
+  check(
+    `${tag}: Back after in-app close does not reopen the closed task`,
+    (await page.getByRole('heading', { name: DETAIL, exact: true }).count()) === 0
+  )
+  check(
+    `${tag}: Back after in-app close returns to the previous view`,
+    (await urlOf(page)).hash === '#/feed'
+  )
 }
 
 // (M2) A declined browser Back must not consume the list entry: a second
@@ -531,20 +679,29 @@ async function declineReentryFlow(page, tag, dialogs) {
   const n0 = dialogs.length
   await page.getByRole('button', { name: '← Back to tasks' }).click()
   await sleep(300)
-  check(`${tag}: in-app Back during upload prompts and keeps detail`,
-    dialogs.length === n0 + 1 && (await page.getByRole('heading', { name: DETAIL, exact: true }).count()) === 1,
-    `dialogs=${dialogs.length - n0}`)
+  check(
+    `${tag}: in-app Back during upload prompts and keeps detail`,
+    dialogs.length === n0 + 1 &&
+      (await page.getByRole('heading', { name: DETAIL, exact: true }).count()) === 1,
+    `dialogs=${dialogs.length - n0}`
+  )
   await browserBack(page)
   await sleep(900)
   const s = await urlOf(page)
-  check(`${tag}: declined browser Back keeps detail and restores the detail URL`,
-    s.hash === `#/tasks/${T1}` && (await page.getByRole('heading', { name: DETAIL, exact: true }).count()) === 1,
-    `hash=${s.hash} dialogs=${dialogs.length - n0}`)
+  check(
+    `${tag}: declined browser Back keeps detail and restores the detail URL`,
+    s.hash === `#/tasks/${T1}` &&
+      (await page.getByRole('heading', { name: DETAIL, exact: true }).count()) === 1,
+    `hash=${s.hash} dialogs=${dialogs.length - n0}`
+  )
   const beforeSecond = dialogs.length
   await browserBack(page)
   await sleep(900)
-  check(`${tag}: second Back after a declined prompt prompts again (does not leave unprompted)`,
-    dialogs.length > beforeSecond, `prompts=${dialogs.length - n0} url=${page.url().slice(0, 50)}`)
+  check(
+    `${tag}: second Back after a declined prompt prompts again (does not leave unprompted)`,
+    dialogs.length > beforeSecond,
+    `prompts=${dialogs.length - n0} url=${page.url().slice(0, 50)}`
+  )
   slowRpcMs = 0
 }
 
@@ -557,14 +714,23 @@ async function detailToDetailFlow(page, tag, dialogs) {
   await startPhotoUpload(page)
   page.dialogMode = 'dismiss'
   const n0 = dialogs.length
-  await page.evaluate((h) => { location.hash = h }, `#/tasks/${T2}`)
+  await page.evaluate((h) => {
+    location.hash = h
+  }, `#/tasks/${T2}`)
   await sleep(600)
   const stillFirst = (await page.getByRole('heading', { name: DETAIL, exact: true }).count()) === 1
   const secondShown = (await page.getByRole('heading', { name: OTHER, exact: true }).count()) === 1
   const hash = (await urlOf(page)).hash
-  check(`${tag}: detail-to-detail hash change during upload prompts`, dialogs.length === n0 + 1, `dialogs=${dialogs.length - n0}`)
-  check(`${tag}: declined detail-to-detail keeps the original task and reverts the hash`,
-    stillFirst && !secondShown && hash === `#/tasks/${T1}`, `hash=${hash}`)
+  check(
+    `${tag}: detail-to-detail hash change during upload prompts`,
+    dialogs.length === n0 + 1,
+    `dialogs=${dialogs.length - n0}`
+  )
+  check(
+    `${tag}: declined detail-to-detail keeps the original task and reverts the hash`,
+    stillFirst && !secondShown && hash === `#/tasks/${T1}`,
+    `hash=${hash}`
+  )
   slowRpcMs = 0
 }
 
@@ -580,10 +746,16 @@ async function beforeUnloadFlow(page, tag, dialogs) {
   page.dialogMode = 'dismiss'
   await browserBack(page)
   await sleep(1200)
-  check(`${tag}: cross-document Back during upload raises a beforeunload prompt`,
-    dialogs.length > n0, `prompts=${dialogs.length - n0}`)
-  check(`${tag}: dismissed beforeunload keeps the player in the app`,
-    page.url().includes('/quest/'), `url=${page.url().slice(0, 60)}`)
+  check(
+    `${tag}: cross-document Back during upload raises a beforeunload prompt`,
+    dialogs.length > n0,
+    `prompts=${dialogs.length - n0}`
+  )
+  check(
+    `${tag}: dismissed beforeunload keeps the player in the app`,
+    page.url().includes('/quest/'),
+    `url=${page.url().slice(0, 60)}`
+  )
   slowRpcMs = 0
 }
 
@@ -603,12 +775,17 @@ async function staleBusyFlow(page, tag, dialogs) {
   await sleep(7000) // the background upload has finished: nothing in flight
   page.dialogMode = 'dismiss'
   const n0 = dialogs.length
-  await page.evaluate((h) => { location.hash = h }, `#/tasks/${T2}`)
+  await page.evaluate((h) => {
+    location.hash = h
+  }, `#/tasks/${T2}`)
   await sleep(400)
   await browserBack(page)
   await sleep(600)
-  check(`${tag}: no stale upload prompt after a confirmed leave`,
-    dialogs.length === n0, `prompts=${JSON.stringify(dialogs.slice(n0))}`)
+  check(
+    `${tag}: no stale upload prompt after a confirmed leave`,
+    dialogs.length === n0,
+    `prompts=${JSON.stringify(dialogs.slice(n0))}`
+  )
   tasksDelayMs = 0
 }
 
@@ -628,12 +805,13 @@ for (const [type, impl, executablePath] of launchers) {
     continue
   }
   try {
-    const matrix = type === 'chromium'
-      ? [
-          { w: 320, font: 32, theme: 'light' },
-          { w: 360, font: 32, theme: 'dark' },
-        ]
-      : [{ w: 320, font: 32, theme: 'light' }]
+    const matrix =
+      type === 'chromium'
+        ? [
+            { w: 320, font: 32, theme: 'light' },
+            { w: 360, font: 32, theme: 'dark' },
+          ]
+        : [{ w: 320, font: 32, theme: 'light' }]
     for (const { w, font, theme } of matrix) {
       const tag = `${type} ${w}px ${font}px ${theme}`
       let dbgPage = null
@@ -661,27 +839,32 @@ for (const [type, impl, executablePath] of launchers) {
 
         // P-1509 review probes: history and in-flight guard regressions.
         // Each runs in a fresh context; mock delays reset before every cell.
-        slowRpcMs = 0; tasksDelayMs = 0
+        slowRpcMs = 0
+        tasksDelayMs = 0
         const f4 = await openFixture(type, browser, w, font, theme)
         await backAfterCloseFlow(f4.page, `${tag} back-close`)
         await f4.context.close()
 
-        slowRpcMs = 0; tasksDelayMs = 0
+        slowRpcMs = 0
+        tasksDelayMs = 0
         const f5 = await openFixture(type, browser, w, font, theme)
         await declineReentryFlow(f5.page, `${tag} decline`, f5.dialogs)
         await f5.context.close()
 
-        slowRpcMs = 0; tasksDelayMs = 0
+        slowRpcMs = 0
+        tasksDelayMs = 0
         const f6 = await openFixture(type, browser, w, font, theme)
         await detailToDetailFlow(f6.page, `${tag} detail-detail`, f6.dialogs)
         await f6.context.close()
 
-        slowRpcMs = 0; tasksDelayMs = 0
+        slowRpcMs = 0
+        tasksDelayMs = 0
         const f7 = await openFixture(type, browser, w, font, theme)
         await beforeUnloadFlow(f7.page, `${tag} beforeunload`, f7.dialogs)
         await f7.context.close()
 
-        slowRpcMs = 0; tasksDelayMs = 0
+        slowRpcMs = 0
+        tasksDelayMs = 0
         const f8 = await openFixture(type, browser, w, font, theme)
         await staleBusyFlow(f8.page, `${tag} stale-busy`, f8.dialogs)
         await f8.context.close()
@@ -694,7 +877,10 @@ for (const [type, impl, executablePath] of launchers) {
         try {
           if (dbgPage) {
             console.error('  url:', await urlOf(dbgPage))
-            console.error('  body:', (await dbgPage.evaluate(() => document.body.textContent || '')).slice(0, 400))
+            console.error(
+              '  body:',
+              (await dbgPage.evaluate(() => document.body.textContent || '')).slice(0, 400)
+            )
           }
         } catch {}
       }

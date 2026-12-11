@@ -3,13 +3,7 @@
   import type { Supabase } from '../../lib/supabase'
   import { colorName, type TeamRow, type TaskRow } from '../../lib/config'
   import type { BonusRow, SubmissionRow } from '../../lib/scoring'
-  import {
-    awardBonus,
-    castVote,
-    insertBonus,
-    closeVote,
-    reopenVote,
-  } from '../../lib/host'
+  import { awardBonus, castVote, insertBonus, closeVote, reopenVote } from '../../lib/host'
   import StarDarkIcon from '../../lib/icons/StarDarkIcon.svelte'
   import StarLightIcon from '../../lib/icons/StarLightIcon.svelte'
   import WarningDarkIcon from '../../lib/icons/WarningDarkIcon.svelte'
@@ -80,7 +74,7 @@
   const sweepConfigWarnings = $derived(
     bonuses
       .map((b) => ({ bonus: b, missing: sweepMissingCategory(b) }))
-      .filter((w) => w.missing !== null),
+      .filter((w) => w.missing !== null)
   )
 
   // -------------------------------------------------------------------------
@@ -126,21 +120,31 @@
   })
 
   const voteBonuses = $derived(bonuses.filter((b) => b.rule_type === 'vote'))
-  const awardableBonuses = $derived(bonuses.filter((b) => b.active && (b.rule_type === 'manual' || (b.rule_type === 'vote' && isJudged(b)))))
+  const awardableBonuses = $derived(
+    bonuses.filter(
+      (b) => b.active && (b.rule_type === 'manual' || (b.rule_type === 'vote' && isJudged(b)))
+    )
+  )
 
   const doToggleVoting = (b: BonusRow) =>
     wrap(async () => {
       if (b.active) {
-        if (!confirm(`Close voting on “${b.name}”? The official result replaces any previous award.`)) return
+        if (
+          !confirm(`Close voting on “${b.name}”? The official result replaces any previous award.`)
+        )
+          return
         const result = await closeVote(supabase, b.id, b.vote_round)
         onChanged()
         done(
           result.awarded
             ? `Voting closed — ${ctx.teamLabel(result.teamId!)} wins “${b.name}” (${result.votes} vote${result.votes === 1 ? '' : 's'}).`
-            : result.reason === 'already closed' ? 'Voting was already closed.' : 'Voting closed — no eligible votes, no award.',
+            : result.reason === 'already closed'
+              ? 'Voting was already closed.'
+              : 'Voting closed — no eligible votes, no award.'
         )
       } else {
-        if (!confirm(`Open voting on “${b.name}”? The previous award stays until voting closes.`)) return
+        if (!confirm(`Open voting on “${b.name}”? The previous award stays until voting closes.`))
+          return
         await reopenVote(supabase, b.id, b.vote_round)
         onChanged()
         done(`Voting open for “${b.name}”.`)
@@ -152,10 +156,23 @@
   let awardTeamId = $state('')
   let awardSubmissionId = $state('')
   const selectedBonus = $derived(awardableBonuses.find((b) => b.id === awardBonusId))
-  const awardCandidates = $derived(submissions.filter((s) => s.status === 'approved' && s.team_id === awardTeamId &&
-    (!selectedBonus || selectedBonus.rule_type === 'manual' || s.task_id === voteTaskId(selectedBonus))))
-  const awardReady = $derived(!!selectedBonus && !!awardTeamId &&
-    (awardSubmissionId ? awardCandidates.some((s) => s.id === awardSubmissionId) : selectedBonus.rule_type === 'manual'))
+  const awardCandidates = $derived(
+    submissions.filter(
+      (s) =>
+        s.status === 'approved' &&
+        s.team_id === awardTeamId &&
+        (!selectedBonus ||
+          selectedBonus.rule_type === 'manual' ||
+          s.task_id === voteTaskId(selectedBonus))
+    )
+  )
+  const awardReady = $derived(
+    !!selectedBonus &&
+      !!awardTeamId &&
+      (awardSubmissionId
+        ? awardCandidates.some((s) => s.id === awardSubmissionId)
+        : selectedBonus.rule_type === 'manual')
+  )
 
   const doAward = wrapOp(async () => {
     const bonus = selectedBonus
@@ -167,7 +184,7 @@
       !confirm(
         `Award “${bonus.name}” (${bonus.points} pts) to ${ctx.teamLabel(awardTeamId)}${
           awardSubmissionId ? ' for their submission' : ''
-        }?`,
+        }?`
       )
     ) {
       return
@@ -234,8 +251,8 @@
       <!-- m9: category renames can orphan sweep configs -->
       {#each sweepConfigWarnings as w (w.bonus.id)}
         <p class="error-box">
-          <WarningIcon /> Sweep “{w.bonus.name}” references category “{w.missing}”, which no task uses
-          (renamed or removed?) — it will never complete.
+          <WarningIcon /> Sweep “{w.bonus.name}” references category “{w.missing}”, which no task
+          uses (renamed or removed?) — it will never complete.
         </p>
       {/each}
     </div>
@@ -256,8 +273,17 @@
       </label>
     </div>
     <input type="text" placeholder="Description (optional)" bind:value={newBonusDesc} />
-    <input type="text" placeholder={'Config JSON (optional, e.g. {"category":"fetch"})'} bind:value={newBonusConfig} />
-    <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy || !newBonusName.trim()} onclick={doInsertBonus}>
+    <input
+      type="text"
+      placeholder={'Config JSON (optional, e.g. {"category":"fetch"})'}
+      bind:value={newBonusConfig}
+    />
+    <button
+      class="btn btn-sm btn-secondary"
+      type="button"
+      disabled={ctx.busy || !newBonusName.trim()}
+      onclick={doInsertBonus}
+    >
       Add bonus
     </button>
   </div>
@@ -278,7 +304,12 @@
             </span>
           </div>
           {#if !isJudged(b)}
-            <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doToggleVoting(b)}>
+            <button
+              class="btn btn-sm btn-secondary"
+              type="button"
+              disabled={ctx.busy}
+              onclick={doToggleVoting(b)}
+            >
               {b.active ? 'Close & award' : 'Open voting'}
             </button>
           {/if}
@@ -308,13 +339,22 @@
     <label class="select-field">
       <span>Award submission</span>
       <select bind:value={awardSubmissionId}>
-        <option value="">{selectedBonus?.rule_type === 'vote' ? 'Pick submission…' : 'No specific submission'}</option>
+        <option value="">
+          {selectedBonus?.rule_type === 'vote' ? 'Pick submission…' : 'No specific submission'}
+        </option>
         {#each awardCandidates as s (s.id)}
-          <option value={s.id}>{ctx.teamLabel(s.team_id)} — {taskById.get(s.task_id)?.title ?? 'task'}</option>
+          <option value={s.id}>
+            {ctx.teamLabel(s.team_id)} — {taskById.get(s.task_id)?.title ?? 'task'}
+          </option>
         {/each}
       </select>
     </label>
-    <button class="btn btn-sm btn-primary form-action" type="button" disabled={ctx.busy || !awardReady} onclick={doAward}>
+    <button
+      class="btn btn-sm btn-primary form-action"
+      type="button"
+      disabled={ctx.busy || !awardReady}
+      onclick={doAward}
+    >
       Award
     </button>
   </div>
@@ -337,7 +377,9 @@
         <select bind:value={proxySubmissionId}>
           <option value="">Submission…</option>
           {#each proxyCandidates as c (c.id)}
-            <option value={c.id}>{ctx.teamLabel(c.team_id)} — {taskById.get(c.task_id)?.title}</option>
+            <option value={c.id}>
+              {ctx.teamLabel(c.team_id)} — {taskById.get(c.task_id)?.title}
+            </option>
           {/each}
         </select>
       </label>
@@ -360,5 +402,4 @@
       </button>
     {/if}
   </div>
-
 </SectionShell>

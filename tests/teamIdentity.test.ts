@@ -32,9 +32,18 @@ test('valid identity is trimmed, catalog-checked, and lowercased', () => {
 
 test('identity refuses names outside 1–40 code points and unknown catalog values', () => {
   assert.match(validateTeamIdentity({ ...valid, name: '   ' }).error ?? '', /name must be 1–40/)
-  assert.equal(validateTeamIdentity({ ...valid, name: 'x'.repeat(TEAM_NAME_MAX + 1) }).value, undefined)
-  assert.equal(validateTeamIdentity({ ...valid, name: '😀'.repeat(TEAM_NAME_MAX) }).value?.name.length, TEAM_NAME_MAX * 2)
-  assert.equal(validateTeamIdentity({ ...valid, name: '😀'.repeat(TEAM_NAME_MAX + 1) }).value, undefined)
+  assert.equal(
+    validateTeamIdentity({ ...valid, name: 'x'.repeat(TEAM_NAME_MAX + 1) }).value,
+    undefined
+  )
+  assert.equal(
+    validateTeamIdentity({ ...valid, name: '😀'.repeat(TEAM_NAME_MAX) }).value?.name.length,
+    TEAM_NAME_MAX * 2
+  )
+  assert.equal(
+    validateTeamIdentity({ ...valid, name: '😀'.repeat(TEAM_NAME_MAX + 1) }).value,
+    undefined
+  )
   assert.equal(normalizeTeamName(undefined), null)
   assert.equal(validateTeamIdentity({ ...valid, mascotKey: 'Dragon' }).value, undefined)
   assert.equal(validateTeamIdentity({ ...valid, color: '#000000' }).value, undefined)
@@ -64,7 +73,9 @@ test('client icon glob lists exactly the catalog mascots', () => {
 
 test('SQL catalogs match the shared mascot and palette lists', () => {
   const sql = read('supabase/migrations/20261231000001_team_identity.sql')
-  const lists = [...sql.matchAll(/\(\s*('[^)]+)\)/g)].map((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]))
+  const lists = [...sql.matchAll(/\(\s*('[^)]+)\)/g)].map((m) =>
+    [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1])
+  )
   const mascotLists = lists.filter((l) => l.includes('Santa'))
   assert.ok(mascotLists.length >= 2, 'mascot list in the column check and in update_team_identity')
   for (const list of mascotLists) assert.deepEqual([...list].sort(), [...TEAM_MASCOTS].sort())

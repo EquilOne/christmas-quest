@@ -78,7 +78,9 @@ async function loadPlaywright() {
     return await import('playwright')
   } catch {}
   const candidates = (await import('node:fs')).globSync
-    ? (await import('node:fs')).globSync(join(os.homedir(), '.npm/_npx/*/node_modules/playwright/index.mjs'))
+    ? (await import('node:fs')).globSync(
+        join(os.homedir(), '.npm/_npx/*/node_modules/playwright/index.mjs')
+      )
     : []
   for (const p of candidates) {
     try {
@@ -91,7 +93,13 @@ async function loadPlaywright() {
 const { chromium, firefox } = await loadPlaywright()
 
 const APP_PATH = '/quest/'
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.svg': 'image/svg+xml' }
+const MIME = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+}
 const server = createServer(async (req, res) => {
   const path = req.url?.split('?')[0] ?? '/'
   if (path === '/') {
@@ -166,56 +174,336 @@ const PLAIN_THREAD = `${SNOW}:${TASK_PLAIN}`
 function fixture() {
   return {
     teams: [
-      { id: RED, join_code: 'RED1', color: '#a61b1b', name: 'Red Team', captain_person_id: null, created_at: '2026-12-01T00:00:00Z' },
-      { id: SNOW, join_code: 'SNW1', color: '#1d3a63', name: 'Snow Owls', captain_person_id: null, created_at: '2026-12-01T00:00:00Z' },
+      {
+        id: RED,
+        join_code: 'RED1',
+        color: '#a61b1b',
+        name: 'Red Team',
+        captain_person_id: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: SNOW,
+        join_code: 'SNW1',
+        color: '#1d3a63',
+        name: 'Snow Owls',
+        captain_person_id: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
     ],
     tasks: [
-      { id: TASK_VOTE, title: 'Vote Task', category: 'sightings', description: '', difficulty: 'easy', points: 10, lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' },
-      { id: TASK_JUDGED, title: 'Judged Task', category: 'sightings', description: '', difficulty: 'easy', points: 10, lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' },
-      { id: TASK_INACTIVE, title: 'Inactive Task', category: 'sightings', description: '', difficulty: 'easy', points: 10, lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' },
-      { id: TASK_PLAIN, title: 'Plain Task', category: 'sightings', description: '', difficulty: 'easy', points: 10, lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' },
-      { id: TASK_SINGLE, title: 'Single Vote Task', category: 'sightings', description: '', difficulty: 'easy', points: 10, lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' },
-      { id: TASK_BARE, title: 'Medialess Vote Task', category: 'sightings', description: '', difficulty: 'easy', points: 10, lat: null, lng: null, created_at: '2026-12-01T00:00:00Z' },
+      {
+        id: TASK_VOTE,
+        title: 'Vote Task',
+        category: 'sightings',
+        description: '',
+        difficulty: 'easy',
+        points: 10,
+        lat: null,
+        lng: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: TASK_JUDGED,
+        title: 'Judged Task',
+        category: 'sightings',
+        description: '',
+        difficulty: 'easy',
+        points: 10,
+        lat: null,
+        lng: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: TASK_INACTIVE,
+        title: 'Inactive Task',
+        category: 'sightings',
+        description: '',
+        difficulty: 'easy',
+        points: 10,
+        lat: null,
+        lng: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: TASK_PLAIN,
+        title: 'Plain Task',
+        category: 'sightings',
+        description: '',
+        difficulty: 'easy',
+        points: 10,
+        lat: null,
+        lng: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: TASK_SINGLE,
+        title: 'Single Vote Task',
+        category: 'sightings',
+        description: '',
+        difficulty: 'easy',
+        points: 10,
+        lat: null,
+        lng: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: TASK_BARE,
+        title: 'Medialess Vote Task',
+        category: 'sightings',
+        description: '',
+        difficulty: 'easy',
+        points: 10,
+        lat: null,
+        lng: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
     ],
     submissions: [
-      { id: SUB_VOTEABLE, team_id: SNOW, task_id: TASK_VOTE, person_id: MATT, person_name: 'Matt', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:00:00Z', revision: 1 },
-      { id: SUB_JUDGED, team_id: SNOW, task_id: TASK_JUDGED, person_id: MATT, person_name: 'Matt', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:01:00Z', revision: 1 },
-      { id: SUB_INACTIVE, team_id: SNOW, task_id: TASK_INACTIVE, person_id: MATT, person_name: 'Matt', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:02:00Z', revision: 1 },
-      { id: SUB_OWN, team_id: RED, task_id: TASK_PLAIN, person_id: ME, person_name: 'Ada', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:03:00Z', revision: 1 },
-      { id: SUB_PENDING, team_id: SNOW, task_id: TASK_VOTE, person_id: MATT, person_name: 'Matt', status: 'pending', lat: null, lng: null, created_at: '2026-12-23T12:04:00Z', revision: 1 },
-      { id: SUB_OTHER, team_id: SNOW, task_id: TASK_PLAIN, person_id: MATT, person_name: 'Matt', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:05:00Z', revision: 1 },
-      { id: SUB_VOTE2, team_id: SNOW, task_id: TASK_VOTE, person_id: PAT, person_name: 'Pat', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:06:00Z', revision: 1 },
-      { id: SUB_SINGLE, team_id: SNOW, task_id: TASK_SINGLE, person_id: PAT, person_name: 'Pat', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:07:00Z', revision: 1 },
-      { id: SUB_BARE, team_id: SNOW, task_id: TASK_BARE, person_id: MATT, person_name: 'Matt', status: 'approved', lat: null, lng: null, created_at: '2026-12-23T12:08:00Z', revision: 1 },
+      {
+        id: SUB_VOTEABLE,
+        team_id: SNOW,
+        task_id: TASK_VOTE,
+        person_id: MATT,
+        person_name: 'Matt',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T12:00:00Z',
+        revision: 1,
+      },
+      {
+        id: SUB_JUDGED,
+        team_id: SNOW,
+        task_id: TASK_JUDGED,
+        person_id: MATT,
+        person_name: 'Matt',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T12:01:00Z',
+        revision: 1,
+      },
+      {
+        id: SUB_INACTIVE,
+        team_id: SNOW,
+        task_id: TASK_INACTIVE,
+        person_id: MATT,
+        person_name: 'Matt',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T12:02:00Z',
+        revision: 1,
+      },
+      {
+        id: SUB_OWN,
+        team_id: RED,
+        task_id: TASK_PLAIN,
+        person_id: ME,
+        person_name: 'Ada',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T12:03:00Z',
+        revision: 1,
+      },
+      {
+        id: SUB_PENDING,
+        team_id: SNOW,
+        task_id: TASK_VOTE,
+        person_id: MATT,
+        person_name: 'Matt',
+        status: 'pending',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T12:04:00Z',
+        revision: 1,
+      },
+      {
+        id: SUB_OTHER,
+        team_id: SNOW,
+        task_id: TASK_PLAIN,
+        person_id: MATT,
+        person_name: 'Matt',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T12:05:00Z',
+        revision: 1,
+      },
+      {
+        id: SUB_VOTE2,
+        team_id: SNOW,
+        task_id: TASK_VOTE,
+        person_id: PAT,
+        person_name: 'Pat',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T12:06:00Z',
+        revision: 1,
+      },
+      {
+        id: SUB_SINGLE,
+        team_id: SNOW,
+        task_id: TASK_SINGLE,
+        person_id: PAT,
+        person_name: 'Pat',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T12:07:00Z',
+        revision: 1,
+      },
+      {
+        id: SUB_BARE,
+        team_id: SNOW,
+        task_id: TASK_BARE,
+        person_id: MATT,
+        person_name: 'Matt',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T12:08:00Z',
+        revision: 1,
+      },
     ],
     media: [
-      { id: 'm-a1', submission_id: SUB_VOTEABLE, type: 'photo', storage_path: 'vote-a1.webp', created_at: '2026-12-23T12:00:10Z' },
-      { id: 'm-a2', submission_id: SUB_VOTEABLE, type: 'photo', storage_path: 'vote-a2.webp', created_at: '2026-12-23T12:00:11Z' },
-      { id: 'm-b1', submission_id: SUB_VOTE2, type: 'photo', storage_path: 'vote-b1.webp', created_at: '2026-12-23T12:06:10Z' },
-      { id: 'm-p1', submission_id: SUB_OTHER, type: 'photo', storage_path: 'plain-1.webp', created_at: '2026-12-23T12:05:10Z' },
-      { id: 'm-s1', submission_id: SUB_SINGLE, type: 'photo', storage_path: 'single-1.webp', created_at: '2026-12-23T12:07:10Z' },
+      {
+        id: 'm-a1',
+        submission_id: SUB_VOTEABLE,
+        type: 'photo',
+        storage_path: 'vote-a1.webp',
+        created_at: '2026-12-23T12:00:10Z',
+      },
+      {
+        id: 'm-a2',
+        submission_id: SUB_VOTEABLE,
+        type: 'photo',
+        storage_path: 'vote-a2.webp',
+        created_at: '2026-12-23T12:00:11Z',
+      },
+      {
+        id: 'm-b1',
+        submission_id: SUB_VOTE2,
+        type: 'photo',
+        storage_path: 'vote-b1.webp',
+        created_at: '2026-12-23T12:06:10Z',
+      },
+      {
+        id: 'm-p1',
+        submission_id: SUB_OTHER,
+        type: 'photo',
+        storage_path: 'plain-1.webp',
+        created_at: '2026-12-23T12:05:10Z',
+      },
+      {
+        id: 'm-s1',
+        submission_id: SUB_SINGLE,
+        type: 'photo',
+        storage_path: 'single-1.webp',
+        created_at: '2026-12-23T12:07:10Z',
+      },
     ],
     bonuses: [
-      { id: 'b-open', name: 'Best evidence', description: '', points: 20, rule_type: 'vote', active: true, config: { task_id: TASK_VOTE }, vote_round: 1 },
-      { id: 'b-judged', name: 'Judged prize', description: '', points: 20, rule_type: 'vote', active: true, config: { task_id: TASK_JUDGED, judged: true }, vote_round: 1 },
-      { id: 'b-inactive', name: 'Old vote', description: '', points: 20, rule_type: 'vote', active: false, config: { task_id: TASK_INACTIVE }, vote_round: 1 },
-      { id: 'b-single', name: 'Single candidate', description: '', points: 20, rule_type: 'vote', active: true, config: { task_id: TASK_SINGLE }, vote_round: 1 },
-      { id: 'b-bare', name: 'No media vote', description: '', points: 20, rule_type: 'vote', active: true, config: { task_id: TASK_BARE }, vote_round: 1 },
+      {
+        id: 'b-open',
+        name: 'Best evidence',
+        description: '',
+        points: 20,
+        rule_type: 'vote',
+        active: true,
+        config: { task_id: TASK_VOTE },
+        vote_round: 1,
+      },
+      {
+        id: 'b-judged',
+        name: 'Judged prize',
+        description: '',
+        points: 20,
+        rule_type: 'vote',
+        active: true,
+        config: { task_id: TASK_JUDGED, judged: true },
+        vote_round: 1,
+      },
+      {
+        id: 'b-inactive',
+        name: 'Old vote',
+        description: '',
+        points: 20,
+        rule_type: 'vote',
+        active: false,
+        config: { task_id: TASK_INACTIVE },
+        vote_round: 1,
+      },
+      {
+        id: 'b-single',
+        name: 'Single candidate',
+        description: '',
+        points: 20,
+        rule_type: 'vote',
+        active: true,
+        config: { task_id: TASK_SINGLE },
+        vote_round: 1,
+      },
+      {
+        id: 'b-bare',
+        name: 'No media vote',
+        description: '',
+        points: 20,
+        rule_type: 'vote',
+        active: true,
+        config: { task_id: TASK_BARE },
+        vote_round: 1,
+      },
     ],
     bonus_awards: [],
     bonus_votes: [],
     narrator_posts: [],
-    reactions: [{ id: 'r-other-1', submission_id: SUB_OTHER, person_id: MATT, created_at: '2026-12-23T12:10:00Z' }],
+    reactions: [
+      {
+        id: 'r-other-1',
+        submission_id: SUB_OTHER,
+        person_id: MATT,
+        created_at: '2026-12-23T12:10:00Z',
+      },
+    ],
     comments: [
-      { id: 'c-other-1', submission_id: SUB_OTHER, person_id: MATT, body: 'First!', created_at: '2026-12-23T12:11:00Z' },
-      { id: 'c-other-2', submission_id: SUB_OTHER, person_id: MATT, body: 'Second!', created_at: '2026-12-23T12:12:00Z' },
+      {
+        id: 'c-other-1',
+        submission_id: SUB_OTHER,
+        person_id: MATT,
+        body: 'First!',
+        created_at: '2026-12-23T12:11:00Z',
+      },
+      {
+        id: 'c-other-2',
+        submission_id: SUB_OTHER,
+        person_id: MATT,
+        body: 'Second!',
+        created_at: '2026-12-23T12:12:00Z',
+      },
     ],
     people: [
       { id: ME, name: 'Ada', name_key: 'ada', team_id: RED, created_at: '2026-12-01T00:00:00Z' },
-      { id: MATT, name: 'Matt', name_key: 'matt', team_id: SNOW, created_at: '2026-12-01T00:00:00Z' },
+      {
+        id: MATT,
+        name: 'Matt',
+        name_key: 'matt',
+        team_id: SNOW,
+        created_at: '2026-12-01T00:00:00Z',
+      },
       { id: PAT, name: 'Pat', name_key: 'pat', team_id: SNOW, created_at: '2026-12-01T00:00:00Z' },
     ],
-    game_state: { id: 1, game_start: '2026-12-23T11:00:00Z', ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null },
+    game_state: {
+      id: 1,
+      game_start: '2026-12-23T11:00:00Z',
+      ended_at: null,
+      soft_limit_minutes: 60,
+      hard_limit_minutes: 90,
+      results_exported_at: null,
+    },
   }
 }
 
@@ -268,7 +556,10 @@ function applyFilters(rows, u) {
     const op = dot > 0 ? value.slice(0, dot) : 'eq'
     const rest = dot > 0 ? value.slice(dot + 1) : value
     if (op === 'in') {
-      const vals = rest.replace(/^\(|\)$/g, '').split(',').map((v) => v.trim().replace(/^"|"$/g, ''))
+      const vals = rest
+        .replace(/^\(|\)$/g, '')
+        .split(',')
+        .map((v) => v.trim().replace(/^"|"$/g, ''))
       out = out.filter((row) => vals.includes(String(row[key])))
     } else if (op === 'eq') {
       out = out.filter((row) => String(row[key]) === rest)
@@ -297,7 +588,10 @@ function evalOr(row, expr) {
   for (const ch of expr) {
     if (ch === '(') depth++
     if (ch === ')') depth--
-    if (ch === ',' && depth === 0) { parts.push(cur); cur = '' } else cur += ch
+    if (ch === ',' && depth === 0) {
+      parts.push(cur)
+      cur = ''
+    } else cur += ch
   }
   if (cur) parts.push(cur)
   return parts.some((p) => evalAnd(row, p.trim()))
@@ -312,7 +606,10 @@ function evalAnd(row, expr) {
     for (const ch of inner) {
       if (ch === '(') depth++
       if (ch === ')') depth--
-      if (ch === ',' && depth === 0) { parts.push(cur); cur = '' } else cur += ch
+      if (ch === ',' && depth === 0) {
+        parts.push(cur)
+        cur = ''
+      } else cur += ch
     }
     if (cur) parts.push(cur)
     return parts.every((p) => evalAtom(row, p.trim()))
@@ -376,62 +673,180 @@ async function mockRest(route) {
     const body = req.postDataJSON() ?? {}
     if (body.action === 'toggle-like') {
       if (like429) {
-        return route.fulfill({ status: 429, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Too many likes — try again in a minute.' }) })
+        return route.fulfill({
+          status: 429,
+          headers: CORS,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: false, error: 'Too many likes — try again in a minute.' }),
+        })
       }
-      const i = db.reactions.findIndex((r) => r.submission_id === body.submissionId && r.person_id === body.personId)
+      const i = db.reactions.findIndex(
+        (r) => r.submission_id === body.submissionId && r.person_id === body.personId
+      )
       let liked
-      if (i >= 0) { db.reactions.splice(i, 1); liked = false } else {
-        db.reactions.push({ id: `r-${Math.random().toString(36).slice(2)}`, submission_id: body.submissionId, person_id: body.personId, created_at: new Date().toISOString() })
+      if (i >= 0) {
+        db.reactions.splice(i, 1)
+        liked = false
+      } else {
+        db.reactions.push({
+          id: `r-${Math.random().toString(36).slice(2)}`,
+          submission_id: body.submissionId,
+          person_id: body.personId,
+          created_at: new Date().toISOString(),
+        })
         liked = true
       }
       const count = db.reactions.filter((r) => r.submission_id === body.submissionId).length
-      return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: true, action: 'toggle-like', submissionId: body.submissionId, liked, count }) })
+      return route.fulfill({
+        status: 200,
+        headers: CORS,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          action: 'toggle-like',
+          submissionId: body.submissionId,
+          liked,
+          count,
+        }),
+      })
     }
     if (body.action === 'add-comment') {
       if (comment429) {
-        return route.fulfill({ status: 429, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Too many comments — try again in a minute.' }) })
+        return route.fulfill({
+          status: 429,
+          headers: CORS,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: false, error: 'Too many comments — try again in a minute.' }),
+        })
       }
       const text = String(body.body ?? '').trim()
       if (!text || [...text].length > 500) {
-        return route.fulfill({ status: 400, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Comment must be 1–500 characters' }) })
+        return route.fulfill({
+          status: 400,
+          headers: CORS,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: false, error: 'Comment must be 1–500 characters' }),
+        })
       }
-      const comment = { id: `c-${Math.random().toString(36).slice(2)}`, submission_id: body.submissionId, person_id: body.personId, body: text, created_at: new Date().toISOString() }
+      const comment = {
+        id: `c-${Math.random().toString(36).slice(2)}`,
+        submission_id: body.submissionId,
+        person_id: body.personId,
+        body: text,
+        created_at: new Date().toISOString(),
+      }
       db.comments.push(comment)
-      return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: true, action: 'add-comment', comment }) })
+      return route.fulfill({
+        status: 200,
+        headers: CORS,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, action: 'add-comment', comment }),
+      })
     }
     if (body.action === 'delete-comment') {
       const i = db.comments.findIndex((c) => c.id === body.commentId)
       if (i < 0) {
-        return route.fulfill({ status: 404, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Comment not found' }) })
+        return route.fulfill({
+          status: 404,
+          headers: CORS,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: false, error: 'Comment not found' }),
+        })
       }
       if (db.comments[i].person_id !== body.personId) {
-        return route.fulfill({ status: 403, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'You can only delete your own comments' }) })
+        return route.fulfill({
+          status: 403,
+          headers: CORS,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: false, error: 'You can only delete your own comments' }),
+        })
       }
       db.comments.splice(i, 1)
-      return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: true, action: 'delete-comment', commentId: body.commentId }) })
+      return route.fulfill({
+        status: 200,
+        headers: CORS,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, action: 'delete-comment', commentId: body.commentId }),
+      })
     }
     if (body.action === 'cast-vote') {
       if (vote429) {
-        return route.fulfill({ status: 429, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Too many votes — try again in a minute.' }) })
+        return route.fulfill({
+          status: 429,
+          headers: CORS,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: false, error: 'Too many votes — try again in a minute.' }),
+        })
       }
       const bonus = db.bonuses.find((b) => b.id === body.bonusId)
       const submission = db.submissions.find((s) => s.id === body.submissionId)
       if (!bonus || bonus.rule_type !== 'vote' || !bonus.active || bonus.config?.judged === true) {
-        return route.fulfill({ status: 409, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'This bonus is not open for player votes' }) })
+        return route.fulfill({
+          status: 409,
+          headers: CORS,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: false, error: 'This bonus is not open for player votes' }),
+        })
       }
-      if (!submission || submission.status !== 'approved' || submission.task_id !== bonus.config?.task_id) {
-        return route.fulfill({ status: 409, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Choose an approved submission on the voting task' }) })
+      if (
+        !submission ||
+        submission.status !== 'approved' ||
+        submission.task_id !== bonus.config?.task_id
+      ) {
+        return route.fulfill({
+          status: 409,
+          headers: CORS,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: false,
+            error: 'Choose an approved submission on the voting task',
+          }),
+        })
       }
       const person = db.people.find((p) => p.id === body.personId)
       if (!person || !person.team_id || person.team_id === submission.team_id) {
-        return route.fulfill({ status: 409, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Voters must be on a different team from the submission' }) })
+        return route.fulfill({
+          status: 409,
+          headers: CORS,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: false,
+            error: 'Voters must be on a different team from the submission',
+          }),
+        })
       }
-      const existing = db.bonus_votes.find((v) => v.bonus_id === body.bonusId && v.person_id === body.personId)
-      if (existing) { existing.submission_id = body.submissionId }
-      else db.bonus_votes.push({ id: `v-${Math.random().toString(36).slice(2)}`, bonus_id: body.bonusId, submission_id: body.submissionId, person_id: body.personId, created_at: new Date().toISOString() })
-      return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: true, action: 'cast-vote', bonusId: body.bonusId, submissionId: body.submissionId, personId: body.personId }) })
+      const existing = db.bonus_votes.find(
+        (v) => v.bonus_id === body.bonusId && v.person_id === body.personId
+      )
+      if (existing) {
+        existing.submission_id = body.submissionId
+      } else
+        db.bonus_votes.push({
+          id: `v-${Math.random().toString(36).slice(2)}`,
+          bonus_id: body.bonusId,
+          submission_id: body.submissionId,
+          person_id: body.personId,
+          created_at: new Date().toISOString(),
+        })
+      return route.fulfill({
+        status: 200,
+        headers: CORS,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          action: 'cast-vote',
+          bonusId: body.bonusId,
+          submissionId: body.submissionId,
+          personId: body.personId,
+        }),
+      })
     }
-    return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: false, error: `Unknown action: ${body.action}` }) })
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: false, error: `Unknown action: ${body.action}` }),
+    })
   }
   if (u.pathname.startsWith('/storage/v1/object/public/')) {
     // Candidate/evidence imagery: a plain SVG so the carousel and the viewer
@@ -442,18 +857,36 @@ async function mockRest(route) {
     return route.fulfill({ status: 200, headers: CORS, contentType: 'image/svg+xml', body: svg })
   }
   const m = /^\/rest\/v1\/([a-z_]+)$/.exec(u.pathname)
-  if (!m) return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: '[]' })
+  if (!m)
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: '[]',
+    })
   const table = m[1]
-  if (req.method() === 'POST') return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: '[]' })
+  if (req.method() === 'POST')
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: '[]',
+    })
   if (table === 'game_state') {
-    return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify([db.game_state]) })
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: JSON.stringify([db.game_state]),
+    })
   }
   // Membership is captured BEFORE any simulated latency: a request that was
   // already in flight must not see rows inserted after it started.
   const matched = applyFilters(rowsFor(table), u)
   // Only full-row thread reads are slowed, so a realtime comment event can
   // start a second thread load while the first is still in flight.
-  const threadRead = table === 'submission_comments' && (u.searchParams.get('select') ?? '*') === '*'
+  const threadRead =
+    table === 'submission_comments' && (u.searchParams.get('select') ?? '*') === '*'
   if (commentDelayMs > 0 && threadRead) {
     await new Promise((r) => setTimeout(r, commentDelayMs))
   }
@@ -463,11 +896,26 @@ async function mockRest(route) {
   const accept = req.headers()['accept'] ?? ''
   if (accept.includes('vnd.pgrst.object+json')) {
     if (filtered.length === 1) {
-      return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(filtered[0]) })
+      return route.fulfill({
+        status: 200,
+        headers: CORS,
+        contentType: 'application/json',
+        body: JSON.stringify(filtered[0]),
+      })
     }
-    return route.fulfill({ status: 406, headers: CORS, contentType: 'application/json', body: JSON.stringify({ code: 'PGRST116', message: 'Results contain 0 rows, but expected 1' }) })
+    return route.fulfill({
+      status: 406,
+      headers: CORS,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 'PGRST116', message: 'Results contain 0 rows, but expected 1' }),
+    })
   }
-  return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(filtered) })
+  return route.fulfill({
+    status: 200,
+    headers: CORS,
+    contentType: 'application/json',
+    body: JSON.stringify(filtered),
+  })
 }
 
 async function openFeed(browserType, browser, width, rootFont, colorScheme) {
@@ -491,21 +939,38 @@ async function openFeed(browserType, browser, width, rootFont, colorScheme) {
     let nextRef = 1
     ws.onMessage((raw) => {
       const m = JSON.parse(raw)
-      const [jref, ref, tpc, event, payload] = Array.isArray(m) ? m : [m.join_ref, m.ref, m.topic, m.event, m.payload]
+      const [jref, ref, tpc, event, payload] = Array.isArray(m)
+        ? m
+        : [m.join_ref, m.ref, m.topic, m.event, m.payload]
       if (event === 'phx_join') {
         joined.set(tpc, jref)
-        const bindings = (payload?.config?.postgres_changes ?? []).map((f, i) => ({ id: i + 1, ...f }))
+        const bindings = (payload?.config?.postgres_changes ?? []).map((f, i) => ({
+          id: i + 1,
+          ...f,
+        }))
         if (tpc === 'realtime:feed') {
           for (const b of bindings) if (b.table) feedBindingIds.set(b.table, b.id)
         }
         const reply = { status: 'ok', response: { status: 'ok', postgres_changes: bindings } }
-        ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, tpc, 'phx_reply', reply] : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
+        ws.send(
+          JSON.stringify(
+            Array.isArray(m)
+              ? [jref, ref, tpc, 'phx_reply', reply]
+              : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }
+          )
+        )
         return
       }
       if (event === 'phx_leave') return
       if (Array.isArray(m) || m.event) {
         const reply = { status: 'ok', response: {} }
-        ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, tpc, 'phx_reply', reply] : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
+        ws.send(
+          JSON.stringify(
+            Array.isArray(m)
+              ? [jref, ref, tpc, 'phx_reply', reply]
+              : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }
+          )
+        )
       }
     })
     deliverActivity = (table, type, record) => {
@@ -515,26 +980,60 @@ async function openFeed(browserType, browser, width, rootFont, colorScheme) {
       const bindingId = feedBindingIds.get(table)
       if (!bindingId) throw new Error(`feed channel has no ${table} binding`)
       const columns = Object.keys(record).map((name) => ({ name, type: 'text' }))
-      const data = type === 'DELETE'
-        ? { type, schema: 'public', table, commit_timestamp: new Date().toISOString(), columns, old_record: record, errors: null }
-        : { type, schema: 'public', table, commit_timestamp: new Date().toISOString(), columns, record, errors: null }
-      ws.send(JSON.stringify([joinRef, String(nextRef++), topic, 'postgres_changes', { ids: [bindingId], data, errors: null }]))
+      const data =
+        type === 'DELETE'
+          ? {
+              type,
+              schema: 'public',
+              table,
+              commit_timestamp: new Date().toISOString(),
+              columns,
+              old_record: record,
+              errors: null,
+            }
+          : {
+              type,
+              schema: 'public',
+              table,
+              commit_timestamp: new Date().toISOString(),
+              columns,
+              record,
+              errors: null,
+            }
+      ws.send(
+        JSON.stringify([
+          joinRef,
+          String(nextRef++),
+          topic,
+          'postgres_changes',
+          { ids: [bindingId], data, errors: null },
+        ])
+      )
     }
   })
-  await context.addInitScript(({ teamId, personId }) => {
-    localStorage.setItem('csh-session', JSON.stringify({
-      teamCode: null,
-      teamId,
-      personId,
-      personName: 'Ada',
-    }))
-  }, { teamId: RED, personId: ME })
+  await context.addInitScript(
+    ({ teamId, personId }) => {
+      localStorage.setItem(
+        'csh-session',
+        JSON.stringify({
+          teamCode: null,
+          teamId,
+          personId,
+          personName: 'Ada',
+        })
+      )
+    },
+    { teamId: RED, personId: ME }
+  )
   const page = await context.newPage()
-  await page.addInitScript(({ font }) => {
-    document.addEventListener('DOMContentLoaded', () => {
-      document.documentElement.style.fontSize = `${font}px`
-    })
-  }, { font: rootFont ?? 16 })
+  await page.addInitScript(
+    ({ font }) => {
+      document.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.style.fontSize = `${font}px`
+      })
+    },
+    { font: rootFont ?? 16 }
+  )
   await page.goto(appUrl)
   // App boots on the task list; the Feed is one nav tap away.
   try {
@@ -574,9 +1073,13 @@ async function layoutChecks(page, tag, rootFont) {
     inner: window.innerWidth,
   }))
   check(`${tag}: no horizontal overflow (${m.scroll} > ${m.inner})`, m.scroll <= m.inner)
-  check(`${tag}: root font is ${rootFont}px`, Math.abs(
-    await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)) - rootFont,
-  ) < 0.5)
+  check(
+    `${tag}: root font is ${rootFont}px`,
+    Math.abs(
+      (await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))) -
+        rootFont
+    ) < 0.5
+  )
   for (const [sel, name] of [
     ['.like-btn', 'like button'],
     ['.vote-btn', 'vote button'],
@@ -599,9 +1102,15 @@ async function actionRowChecks(page, tag, oneLine) {
     const rowEl = document.querySelector('li.row .action-row')
     const buttons = [...rowEl.querySelectorAll('button')]
     return {
-      order: buttons.map((b) => (b.classList.contains('like-btn') ? 'like'
-        : b.classList.contains('flag-btn') ? 'flag'
-        : b.classList.contains('vote-btn') ? 'vote' : 'comments')),
+      order: buttons.map((b) =>
+        b.classList.contains('like-btn')
+          ? 'like'
+          : b.classList.contains('flag-btn')
+            ? 'flag'
+            : b.classList.contains('vote-btn')
+              ? 'vote'
+              : 'comments'
+      ),
       centers: buttons.map((b) => {
         const r = b.getBoundingClientRect()
         return Math.round(r.top + r.height / 2)
@@ -609,12 +1118,16 @@ async function actionRowChecks(page, tag, oneLine) {
       wrap: getComputedStyle(rowEl).flexWrap,
     }
   })
-  check(`${tag}: action order is Like, Comments, Flag (${row.order.join(',')})`,
-    row.order.join(',') === 'like,comments,flag')
+  check(
+    `${tag}: action order is Like, Comments, Flag (${row.order.join(',')})`,
+    row.order.join(',') === 'like,comments,flag'
+  )
   check(`${tag}: action row can wrap instead of overflowing`, row.wrap === 'wrap')
   if (oneLine) {
-    check(`${tag}: Like/Comments/Flag share one line (${row.centers.join(',')})`,
-      new Set(row.centers).size === 1)
+    check(
+      `${tag}: Like/Comments/Flag share one line (${row.centers.join(',')})`,
+      new Set(row.centers).size === 1
+    )
   }
 }
 
@@ -622,7 +1135,9 @@ async function actionRowChecks(page, tag, oneLine) {
 // At 200% text on a 320px phone the head wraps instead of overflowing.
 async function badgeChecks(page, tag, inline) {
   const b = await page.evaluate(() => {
-    const row = document.querySelector(`li.row[data-submission-id="a0000000-0000-4000-8000-000000000001"]`)
+    const row = document.querySelector(
+      `li.row[data-submission-id="a0000000-0000-4000-8000-000000000001"]`
+    )
     const head = row.querySelector('.row-head')
     const person = head.querySelector('.person').getBoundingClientRect()
     const badge = head.querySelector('.badge').getBoundingClientRect()
@@ -640,8 +1155,10 @@ async function badgeChecks(page, tag, inline) {
   check(`${tag}: badge still names the review state (${b.label})`, b.label.includes('approved'))
   if (inline) check(`${tag}: badge is on the poster line`, b.dTop <= 8 && b.dBottom <= 8)
   check(`${tag}: poster sits left of the badge`, b.personLeft < b.badgeLeft)
-  check(`${tag}: badge is pushed to the card edge (${b.badgeRight} vs ${b.headRight})`,
-    b.badgeRight >= b.headRight - 2)
+  check(
+    `${tag}: badge is pushed to the card edge (${b.badgeRight} vs ${b.headRight})`,
+    b.badgeRight >= b.headRight - 2
+  )
 }
 
 // Gold border + overlay ballot only where a ballot is possible: an open
@@ -653,35 +1170,67 @@ async function voteCardChecks(page, tag) {
       key: card.dataset.threadKey,
       vote: card.classList.contains('vote-card'),
       color: getComputedStyle(card).borderTopColor,
-    })),
+    }))
   )
   const byKey = Object.fromEntries(borders.map((b) => [b.key, b]))
-  check(`${tag}: the open-vote card is gold`, byKey[VOTE_THREAD].vote && byKey[VOTE_THREAD].color === gold)
-  for (const key of [PLAIN_THREAD, `${SNOW}:${TASK_JUDGED}`, `${SNOW}:${TASK_INACTIVE}`, `${RED}:${TASK_PLAIN}`]) {
-    check(`${tag}: ${key} is a normal card (no gold, no vote)`,
-      !byKey[key].vote && byKey[key].color !== gold)
+  check(
+    `${tag}: the open-vote card is gold`,
+    byKey[VOTE_THREAD].vote && byKey[VOTE_THREAD].color === gold
+  )
+  for (const key of [
+    PLAIN_THREAD,
+    `${SNOW}:${TASK_JUDGED}`,
+    `${SNOW}:${TASK_INACTIVE}`,
+    `${RED}:${TASK_PLAIN}`,
+  ]) {
+    check(
+      `${tag}: ${key} is a normal card (no gold, no vote)`,
+      !byKey[key].vote && byKey[key].color !== gold
+    )
   }
   // 9 submissions: 6 on normal cards, 3 ballotable ones keep their Like too.
   check(`${tag}: every row keeps a Like button`, (await page.locator('.like-btn').count()) === 9)
   // Ballots: the carousel overlay, the single-candidate overlay, the media-less card.
-  check(`${tag}: three vote buttons (carousel, single, media-less)`, (await page.locator('.vote-btn').count()) === 3)
+  check(
+    `${tag}: three vote buttons (carousel, single, media-less)`,
+    (await page.locator('.vote-btn').count()) === 3
+  )
   const overlay = page.locator(`.thread[data-thread-key="${VOTE_THREAD}"] .vote-overlay .vote-btn`)
   check(`${tag}: the ballot sits over the candidate image`, (await overlay.count()) === 1)
   const overlayBox = await page.evaluate((key) => {
     const card = document.querySelector(`.thread[data-thread-key="${key}"]`)
     const img = card.querySelector('.carousel-track .photo').getBoundingClientRect()
     const btn = card.querySelector('.vote-overlay .vote-btn').getBoundingClientRect()
-    return { imgBottom: img.bottom, imgRight: img.right, btnBottom: btn.bottom, btnRight: btn.right, btnTop: btn.top, imgTop: img.top }
+    return {
+      imgBottom: img.bottom,
+      imgRight: img.right,
+      btnBottom: btn.bottom,
+      btnRight: btn.right,
+      btnTop: btn.top,
+      imgTop: img.top,
+    }
   }, VOTE_THREAD)
-  check(`${tag}: overlay button is bottom-right of the image`,
-    overlayBox.btnBottom <= overlayBox.imgBottom && overlayBox.btnRight <= overlayBox.imgRight + 1 &&
-    overlayBox.btnBottom > overlayBox.imgBottom - 90 && overlayBox.btnTop >= overlayBox.imgTop)
-  check(`${tag}: vote aria-pressed starts false`, (await overlay.getAttribute('aria-pressed')) === 'false')
-  check(`${tag}: accessible name contains the visible "Vote"`,
-    ((await overlay.getAttribute('aria-label')) ?? '').includes('Vote'))
+  check(
+    `${tag}: overlay button is bottom-right of the image`,
+    overlayBox.btnBottom <= overlayBox.imgBottom &&
+      overlayBox.btnRight <= overlayBox.imgRight + 1 &&
+      overlayBox.btnBottom > overlayBox.imgBottom - 90 &&
+      overlayBox.btnTop >= overlayBox.imgTop
+  )
+  check(
+    `${tag}: vote aria-pressed starts false`,
+    (await overlay.getAttribute('aria-pressed')) === 'false'
+  )
+  check(
+    `${tag}: accessible name contains the visible "Vote"`,
+    ((await overlay.getAttribute('aria-label')) ?? '').includes('Vote')
+  )
   // The scrim only intercepts the button: the photo underneath still opens
   // the viewer.
-  await page.locator(`.thread[data-thread-key="${VOTE_THREAD}"] .carousel-track .photo-btn`).first().click()
+  await page
+    .locator(`.thread[data-thread-key="${VOTE_THREAD}"] .carousel-track .photo-btn`)
+    .first()
+    .click()
   await page.locator('dialog.viewer[open]').waitFor({ timeout: 5000 })
   await page.locator('.viewer-close').click()
   await page.locator('dialog.viewer[open]').waitFor({ state: 'detached', timeout: 5000 })
@@ -897,35 +1446,52 @@ async function carouselChecks(page, tag) {
   const track = card.locator('.carousel-track')
   await track.scrollIntoViewIfNeeded()
   const snap = await track.evaluate((el) => getComputedStyle(el).scrollSnapType)
-  check(`${tag}: track snaps horizontally (${snap})`, snap.startsWith('x') && snap.includes('mandatory'))
+  check(
+    `${tag}: track snaps horizontally (${snap})`,
+    snap.startsWith('x') && snap.includes('mandatory')
+  )
   check(`${tag}: one slide per candidate photo`, (await card.locator('.slide').count()) === 3)
   check(`${tag}: a dot per slide`, (await card.locator('.car-dot').count()) === 3)
-  check(`${tag}: prev/next arrows for multiple candidates`, (await card.locator('.car-arrow').count()) === 2)
-  check(`${tag}: slide 1 is announced as 1 of 3`,
-    ((await card.locator('.slide').first().getAttribute('aria-label')) ?? '').includes('1 of 3'))
+  check(
+    `${tag}: prev/next arrows for multiple candidates`,
+    (await card.locator('.car-arrow').count()) === 2
+  )
+  check(
+    `${tag}: slide 1 is announced as 1 of 3`,
+    ((await card.locator('.slide').first().getAttribute('aria-label')) ?? '').includes('1 of 3')
+  )
   check(`${tag}: track is keyboard reachable`, (await track.getAttribute('tabindex')) === '0')
-  check(`${tag}: carousel role + roledescription`,
+  check(
+    `${tag}: carousel role + roledescription`,
     (await track.getAttribute('aria-roledescription')) === 'carousel' &&
-    (await track.getAttribute('role')) === 'group')
+      (await track.getAttribute('role')) === 'group'
+  )
 
   const overlay = card.locator('.vote-overlay .vote-btn')
-  check(`${tag}: ballot starts on the first candidate`,
-    ((await overlay.getAttribute('aria-label')) ?? '').includes("Matt's"))
+  check(
+    `${tag}: ballot starts on the first candidate`,
+    ((await overlay.getAttribute('aria-label')) ?? '').includes("Matt's")
+  )
 
   // Keyboard scrolling moves the displayed slide and the ballot with it.
   await track.focus()
   await page.keyboard.press('ArrowRight')
   await page.waitForFunction(
-    (key) => document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`)
-      === document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[1],
+    (key) =>
+      document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`) ===
+      document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[1],
     VOTE_THREAD,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   check(`${tag}: ArrowRight advances to slide 2`, true)
-  check(`${tag}: dot 2 is current`,
-    (await card.locator('.car-dot').nth(1).getAttribute('aria-current')) === 'true')
-  check(`${tag}: slide 2 still ballots Matt (same submission, second photo)`,
-    ((await overlay.getAttribute('aria-label')) ?? '').includes("Matt's"))
+  check(
+    `${tag}: dot 2 is current`,
+    (await card.locator('.car-dot').nth(1).getAttribute('aria-current')) === 'true'
+  )
+  check(
+    `${tag}: slide 2 still ballots Matt (same submission, second photo)`,
+    ((await overlay.getAttribute('aria-label')) ?? '').includes("Matt's")
+  )
 
   // A swipe (here: a horizontal scroll that lands on slide 3) re-targets the
   // ballot to that slide's submission.
@@ -937,44 +1503,66 @@ async function carouselChecks(page, tag) {
       return dots[2]?.getAttribute('aria-current') === 'true'
     },
     VOTE_THREAD,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   const slide3Label = (await overlay.getAttribute('aria-label')) ?? ''
-  check(`${tag}: swipe to slide 3 re-targets the ballot (${slide3Label})`,
-    slide3Label.includes("Pat's") && slide3Label.includes('Vote'))
+  check(
+    `${tag}: swipe to slide 3 re-targets the ballot (${slide3Label})`,
+    slide3Label.includes("Pat's") && slide3Label.includes('Vote')
+  )
 
   // Vote for the DISPLAYED slide.
   await overlay.click()
   await page.waitForFunction(
-    (key) => document.querySelector(`.thread[data-thread-key="${key}"] .vote-overlay .vote-btn`)
-      ?.getAttribute('aria-pressed') === 'true',
+    (key) =>
+      document
+        .querySelector(`.thread[data-thread-key="${key}"] .vote-overlay .vote-btn`)
+        ?.getAttribute('aria-pressed') === 'true',
     VOTE_THREAD,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
-  check(`${tag}: ballot records the displayed submission`,
-    db.bonus_votes.some((v) => v.bonus_id === 'b-open' && v.submission_id === SUB_VOTE2 && v.person_id === ME))
+  check(
+    `${tag}: ballot records the displayed submission`,
+    db.bonus_votes.some(
+      (v) => v.bonus_id === 'b-open' && v.submission_id === SUB_VOTE2 && v.person_id === ME
+    )
+  )
   const votedLabel = (await overlay.getAttribute('aria-label')) ?? ''
   check(`${tag}: voted accessible name contains visible "Voted"`, votedLabel.includes('Voted'))
-  check(`${tag}: focus returns to the ballot`, await page.evaluate(
-    () => document.activeElement?.classList.contains('vote-btn') ?? false,
-  ))
-  check(`${tag}: the chosen slide carries the voted edge`,
-    await card.locator('.slide').nth(2).evaluate((el) => el.classList.contains('voted')))
-  check(`${tag}: unchosen slides are unmarked`,
-    !(await card.locator('.slide').nth(0).evaluate((el) => el.classList.contains('voted'))))
+  check(
+    `${tag}: focus returns to the ballot`,
+    await page.evaluate(() => document.activeElement?.classList.contains('vote-btn') ?? false)
+  )
+  check(
+    `${tag}: the chosen slide carries the voted edge`,
+    await card
+      .locator('.slide')
+      .nth(2)
+      .evaluate((el) => el.classList.contains('voted'))
+  )
+  check(
+    `${tag}: unchosen slides are unmarked`,
+    !(await card
+      .locator('.slide')
+      .nth(0)
+      .evaluate((el) => el.classList.contains('voted')))
+  )
 
   // Changing the vote re-targets both the ballot row and the edge marker.
   await track.focus()
   await page.keyboard.press('Home')
   await page.waitForFunction(
-    (key) => document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`)
-      === document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[0],
+    (key) =>
+      document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`) ===
+      document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[0],
     VOTE_THREAD,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   check(`${tag}: Home returns to slide 1`, true)
-  check(`${tag}: an unvoted slide shows Vote, not Voted`,
-    !((await overlay.getAttribute('aria-label')) ?? '').includes('Voted'))
+  check(
+    `${tag}: an unvoted slide shows Vote, not Voted`,
+    !((await overlay.getAttribute('aria-label')) ?? '').includes('Voted')
+  )
   await overlay.click()
   await page.waitForFunction(
     (key) => {
@@ -982,30 +1570,50 @@ async function carouselChecks(page, tag) {
       return card.querySelector('.slide')?.classList.contains('voted')
     },
     VOTE_THREAD,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
-  check(`${tag}: re-voting moves the ballot to the new slide`,
+  check(
+    `${tag}: re-voting moves the ballot to the new slide`,
     db.bonus_votes.filter((v) => v.bonus_id === 'b-open' && v.person_id === ME).length === 1 &&
-    db.bonus_votes.some((v) => v.bonus_id === 'b-open' && v.submission_id === SUB_VOTEABLE))
-  const notice = await page.locator(`li.row[data-submission-id="${SUB_VOTEABLE}"] .row-msg`).first().textContent()
-  check(`${tag}: vote notice explains changeability`, notice?.trim() === 'Vote saved; change it before voting closes.')
+      db.bonus_votes.some((v) => v.bonus_id === 'b-open' && v.submission_id === SUB_VOTEABLE)
+  )
+  const notice = await page
+    .locator(`li.row[data-submission-id="${SUB_VOTEABLE}"] .row-msg`)
+    .first()
+    .textContent()
+  check(
+    `${tag}: vote notice explains changeability`,
+    notice?.trim() === 'Vote saved; change it before voting closes.'
+  )
 
   // Single candidate: gold card + overlay ballot, no carousel chrome.
   const single = page.locator(`.thread[data-thread-key="${SINGLE_THREAD}"]`)
   await single.scrollIntoViewIfNeeded()
-  check(`${tag}: single candidate keeps the ballot`,
-    (await single.locator('.vote-overlay .vote-btn').count()) === 1)
-  check(`${tag}: single candidate hides dots and arrows`,
-    (await single.locator('.car-dot').count()) === 0 && (await single.locator('.car-arrow').count()) === 0)
-  check(`${tag}: single candidate renders one slide`, (await single.locator('.slide').count()) === 1)
+  check(
+    `${tag}: single candidate keeps the ballot`,
+    (await single.locator('.vote-overlay .vote-btn').count()) === 1
+  )
+  check(
+    `${tag}: single candidate hides dots and arrows`,
+    (await single.locator('.car-dot').count()) === 0 &&
+      (await single.locator('.car-arrow').count()) === 0
+  )
+  check(
+    `${tag}: single candidate renders one slide`,
+    (await single.locator('.slide').count()) === 1
+  )
 
   // No candidate media: the ballot falls back under the rows.
   const bare = page.locator(`.thread[data-thread-key="${BARE_THREAD}"]`)
   await bare.scrollIntoViewIfNeeded()
-  check(`${tag}: media-less vote card keeps a ballot`,
-    (await bare.locator('.card-vote .vote-btn').count()) === 1)
-  check(`${tag}: media-less vote card renders no carousel`,
-    (await bare.locator('.carousel-track').count()) === 0)
+  check(
+    `${tag}: media-less vote card keeps a ballot`,
+    (await bare.locator('.card-vote .vote-btn').count()) === 1
+  )
+  check(
+    `${tag}: media-less vote card renders no carousel`,
+    (await bare.locator('.carousel-track').count()) === 0
+  )
 }
 
 async function likeChecks(page, tag) {
@@ -1013,24 +1621,41 @@ async function likeChecks(page, tag) {
   const before = (await target.textContent()).trim()
   const countBefore = Number(/·\s*(\d+)/.exec(before)?.[1] ?? -1)
   check(`${tag}: like count renders (${before})`, countBefore >= 0)
-  check(`${tag}: like aria-pressed starts false`, (await target.getAttribute('aria-pressed')) === 'false')
+  check(
+    `${tag}: like aria-pressed starts false`,
+    (await target.getAttribute('aria-pressed')) === 'false'
+  )
   await target.click()
   await page.waitForFunction(
-    (id) => document.querySelector(`li.row[data-submission-id="${id}"] .like-btn`)?.getAttribute('aria-pressed') === 'true',
+    (id) =>
+      document
+        .querySelector(`li.row[data-submission-id="${id}"] .like-btn`)
+        ?.getAttribute('aria-pressed') === 'true',
     SUB_OTHER,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   const after = (await target.textContent()).trim()
-  check(`${tag}: like toggles on and bumps count`, after.includes('Liked') && Number(/·\s*(\d+)/.exec(after)?.[1]) === countBefore + 1)
+  check(
+    `${tag}: like toggles on and bumps count`,
+    after.includes('Liked') && Number(/·\s*(\d+)/.exec(after)?.[1]) === countBefore + 1
+  )
   // M1: focus survives the disabled-while-busy state.
-  check(`${tag}: focus returns to the like button`, await page.evaluate(
-    (id) => document.activeElement === document.querySelector(`li.row[data-submission-id="${id}"] .like-btn`),
-    SUB_OTHER,
-  ))
+  check(
+    `${tag}: focus returns to the like button`,
+    await page.evaluate(
+      (id) =>
+        document.activeElement ===
+        document.querySelector(`li.row[data-submission-id="${id}"] .like-btn`),
+      SUB_OTHER
+    )
+  )
   // M2: "Liked · N" is contained in the accessible name.
   const likedLabel = await target.getAttribute('aria-label')
-  check(`${tag}: liked accessible name contains visible label and count`,
-    (likedLabel ?? '').includes(`Liked · ${countBefore + 1}`) && (likedLabel ?? '').includes('unlike'))
+  check(
+    `${tag}: liked accessible name contains visible label and count`,
+    (likedLabel ?? '').includes(`Liked · ${countBefore + 1}`) &&
+      (likedLabel ?? '').includes('unlike')
+  )
   await target.click()
   await page.waitForFunction(
     (id) => {
@@ -1038,10 +1663,15 @@ async function likeChecks(page, tag) {
       return el?.getAttribute('aria-pressed') === 'false' && /·\s*\d/.test(el.textContent ?? '')
     },
     SUB_OTHER,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   const after2 = (await target.textContent()).trim()
-  check(`${tag}: second toggle unlikes and restores count`, after2.includes('Like') && !after2.includes('Liked') && Number(/·\s*(\d+)/.exec(after2)?.[1]) === countBefore)
+  check(
+    `${tag}: second toggle unlikes and restores count`,
+    after2.includes('Like') &&
+      !after2.includes('Liked') &&
+      Number(/·\s*(\d+)/.exec(after2)?.[1]) === countBefore
+  )
 }
 
 async function like429Checks(page, tag) {
@@ -1054,11 +1684,14 @@ async function like429Checks(page, tag) {
       return row?.querySelector('[role="status"]')?.textContent?.includes('try again') ?? false
     },
     SUB_OTHER,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   like429 = false
   check(`${tag}: 429 like reverts optimistic state + retry hint`, true)
-  check(`${tag}: 429 like keeps aria-pressed false after revert`, (await target.getAttribute('aria-pressed')) === 'false')
+  check(
+    `${tag}: 429 like keeps aria-pressed false after revert`,
+    (await target.getAttribute('aria-pressed')) === 'false'
+  )
 }
 
 async function commentChecks(page, tag) {
@@ -1072,51 +1705,82 @@ async function commentChecks(page, tag) {
   await page.waitForFunction(
     () => document.activeElement?.classList.contains('thread-panel'),
     null,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   check(`${tag}: expand moves focus into the thread`, true)
   check(`${tag}: aria-expanded true`, (await toggle.getAttribute('aria-expanded')) === 'true')
   // M3: the thread's live region exists before any error, not only on failure.
-  check(`${tag}: thread live region is persistent`,
-    (await targetRow.locator('.thread-panel .thread-status[role="status"]').count()) === 1)
+  check(
+    `${tag}: thread live region is persistent`,
+    (await targetRow.locator('.thread-panel .thread-status[role="status"]').count()) === 1
+  )
   await targetRow.locator('.comment-body').first().waitFor({ timeout: 5000 })
   const bodies = await targetRow.locator('.comment-body').allTextContents()
-  check(`${tag}: comments oldest-first (First! then Second!)`, bodies.map((b) => b.trim()).join('|') === 'First!|Second!')
+  check(
+    `${tag}: comments oldest-first (First! then Second!)`,
+    bodies.map((b) => b.trim()).join('|') === 'First!|Second!'
+  )
   const author = await targetRow.locator('.comment-author').first().textContent()
   check(`${tag}: author name from people`, (author ?? '').includes('Matt'))
   // Matt (another player) has no delete button; Ada's own comment does.
-  check(`${tag}: author-only delete (no Delete on Matt's comments)`, (await targetRow.locator('.comment-del').count()) === 0)
+  check(
+    `${tag}: author-only delete (no Delete on Matt's comments)`,
+    (await targetRow.locator('.comment-del').count()) === 0
+  )
 
   // Add a comment: native submit, IME-safe guard, count bump, aria-live clear.
   const composer = targetRow.locator('.composer-input')
   const post = targetRow.locator('.composer-post')
   await composer.fill('Great find!')
-  check(`${tag}: label is visible`, (await targetRow.locator('.composer-label').isVisible()))
-  check(`${tag}: count hint shows`, ((await targetRow.locator('.composer-meta').textContent()) ?? '').includes('/500'))
+  check(`${tag}: label is visible`, await targetRow.locator('.composer-label').isVisible())
+  check(
+    `${tag}: count hint shows`,
+    ((await targetRow.locator('.composer-meta').textContent()) ?? '').includes('/500')
+  )
   // L5: the counter ignores surrounding whitespace (trimmed code points).
   await composer.fill('  Hi  ')
-  check(`${tag}: counter counts trimmed text`,
-    ((await targetRow.locator('.composer-meta > span').textContent()) ?? '').startsWith('2/500'))
+  check(
+    `${tag}: counter counts trimmed text`,
+    ((await targetRow.locator('.composer-meta > span').textContent()) ?? '').startsWith('2/500')
+  )
   await composer.fill('Great find!')
   await post.click()
   await page.waitForFunction(
-    () => [...document.querySelectorAll('.comment-body')].some((el) => el.textContent?.includes('Great find!')),
+    () =>
+      [...document.querySelectorAll('.comment-body')].some((el) =>
+        el.textContent?.includes('Great find!')
+      ),
     null,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   const afterAdd = await targetRow.locator('.comment-body').allTextContents()
-  check(`${tag}: new comment appends last (oldest-first preserved)`, afterAdd.map((b) => b.trim()).join('|') === 'First!|Second!|Great find!')
+  check(
+    `${tag}: new comment appends last (oldest-first preserved)`,
+    afterAdd.map((b) => b.trim()).join('|') === 'First!|Second!|Great find!'
+  )
   check(`${tag}: comment count bumps`, ((await toggle.textContent()) ?? '').includes('3'))
-  check(`${tag}: Ada can delete her own comment`, (await targetRow.locator('.comment-del').count()) === 1)
+  check(
+    `${tag}: Ada can delete her own comment`,
+    (await targetRow.locator('.comment-del').count()) === 1
+  )
   // L8: the delete control names the comment, not just "Delete my comment".
-  check(`${tag}: delete label includes the comment context`,
-    ((await targetRow.locator('.comment-del').getAttribute('aria-label')) ?? '').includes('Delete your comment from'))
-  page.on('dialog', (d) => { void d.accept() })
+  check(
+    `${tag}: delete label includes the comment context`,
+    ((await targetRow.locator('.comment-del').getAttribute('aria-label')) ?? '').includes(
+      'Delete your comment from'
+    )
+  )
+  page.on('dialog', (d) => {
+    void d.accept()
+  })
   await targetRow.locator('.comment-del').click()
   await page.waitForFunction(
-    () => ![...document.querySelectorAll('.comment-body')].some((el) => el.textContent?.includes('Great find!')),
+    () =>
+      ![...document.querySelectorAll('.comment-body')].some((el) =>
+        el.textContent?.includes('Great find!')
+      ),
     null,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   check(`${tag}: confirm-accepted delete removes the comment`, true)
   check(`${tag}: count back after delete`, ((await toggle.textContent()) ?? '').includes('2'))
@@ -1127,16 +1791,21 @@ async function commentChecks(page, tag) {
   await voteToggle.scrollIntoViewIfNeeded()
   await voteToggle.click()
   await page.waitForFunction(
-    () => [...document.querySelectorAll('.thread-panel p')].some((el) => el.textContent?.includes('No comments yet')),
+    () =>
+      [...document.querySelectorAll('.thread-panel p')].some((el) =>
+        el.textContent?.includes('No comments yet')
+      ),
     null,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   check(`${tag}: empty state speaks`, true)
 
   // Composer validation: whitespace-only → 1–500 error in the live region.
   await voteRow.locator('.composer-input').fill('   ')
   await voteRow.locator('.composer-post').click()
-  await voteRow.locator('.thread-panel [role="status"]', { hasText: '1–500' }).waitFor({ timeout: 5000 })
+  await voteRow
+    .locator('.thread-panel [role="status"]', { hasText: '1–500' })
+    .waitFor({ timeout: 5000 })
   check(`${tag}: whitespace comment rejected with live error`, true)
 }
 
@@ -1145,7 +1814,9 @@ async function comment429Checks(page, tag) {
   comment429 = true
   await voteRow.locator('.composer-input').fill('Too many!')
   await voteRow.locator('.composer-post').click()
-  await voteRow.locator('.thread-panel .row-msg', { hasText: 'try again' }).waitFor({ timeout: 5000 })
+  await voteRow
+    .locator('.thread-panel .row-msg', { hasText: 'try again' })
+    .waitFor({ timeout: 5000 })
   comment429 = false
   check(`${tag}: 429 comment posts stay in the composer + retry hint`, true)
 }
@@ -1157,8 +1828,10 @@ async function bonusChecks(page, tag) {
   const single = page.locator(`.thread[data-thread-key="${SINGLE_THREAD}"]`)
   const gold = rgbOf(await goldToken(page))
   check(`${tag}: open vote bonus offers a ballot`, (await card.locator('.vote-btn').count()) === 1)
-  check(`${tag}: single-candidate card is gold too`,
-    (await single.evaluate((el) => getComputedStyle(el).borderTopColor)) === gold)
+  check(
+    `${tag}: single-candidate card is gold too`,
+    (await single.evaluate((el) => getComputedStyle(el).borderTopColor)) === gold
+  )
 
   // Host closes the vote with no winner: active=false and NO award row, so
   // only a bonuses subscription can report it.
@@ -1171,13 +1844,18 @@ async function bonusChecks(page, tag) {
       return Boolean(el && !el.classList.contains('vote-card') && !el.querySelector('.vote-btn'))
     },
     VOTE_THREAD,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   check(`${tag}: a closed vote drops the gold border and the ballot`, true)
-  check(`${tag}: the closed card keeps its rows and media`,
-    (await card.locator('li.row').count()) === 3 && (await card.locator('.media-cluster .photo').count()) === 3)
-  check(`${tag}: other vote cards are untouched`,
-    (await single.locator('.vote-overlay .vote-btn').count()) === 1)
+  check(
+    `${tag}: the closed card keeps its rows and media`,
+    (await card.locator('li.row').count()) === 3 &&
+      (await card.locator('.media-cluster .photo').count()) === 3
+  )
+  check(
+    `${tag}: other vote cards are untouched`,
+    (await single.locator('.vote-overlay .vote-btn').count()) === 1
+  )
 
   // Reopen: the same card becomes votable again, still showing the ballot.
   open.active = true
@@ -1188,11 +1866,13 @@ async function bonusChecks(page, tag) {
       return Boolean(el && el.classList.contains('vote-card') && el.querySelector('.vote-btn'))
     },
     VOTE_THREAD,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   check(`${tag}: reopened vote restores the gold card and ballot`, true)
-  check(`${tag}: the reopened card still shows the recorded vote`,
-    (await card.locator('.vote-btn').getAttribute('aria-pressed')) === 'true')
+  check(
+    `${tag}: the reopened card still shows the recorded vote`,
+    (await card.locator('.vote-btn').getAttribute('aria-pressed')) === 'true'
+  )
 }
 
 // C2: re-opening a thread always re-reads, and an older response can never
@@ -1202,17 +1882,29 @@ async function threadRaceChecks(page, tag) {
   const toggle = row.locator('button[aria-controls^="thread-"]')
   await toggle.scrollIntoViewIfNeeded()
   if ((await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click()
-  check(`${tag}: thread closed before the race`, (await toggle.getAttribute('aria-expanded')) === 'false')
+  check(
+    `${tag}: thread closed before the race`,
+    (await toggle.getAttribute('aria-expanded')) === 'false'
+  )
 
   // A comment posted while the thread is closed must show on reopen.
-  const closedComment = { id: 'c-closed', submission_id: SUB_OTHER, person_id: MATT, body: 'While closed', created_at: new Date().toISOString() }
+  const closedComment = {
+    id: 'c-closed',
+    submission_id: SUB_OTHER,
+    person_id: MATT,
+    body: 'While closed',
+    created_at: new Date().toISOString(),
+  }
   db.comments.push(closedComment)
   deliverActivity('submission_comments', 'INSERT', closedComment)
   await toggle.click()
   await page.waitForFunction(
-    () => [...document.querySelectorAll('.comment-body')].some((el) => el.textContent?.includes('While closed')),
+    () =>
+      [...document.querySelectorAll('.comment-body')].some((el) =>
+        el.textContent?.includes('While closed')
+      ),
     null,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   check(`${tag}: comment added while closed appears on reopen`, true)
 
@@ -1220,15 +1912,24 @@ async function threadRaceChecks(page, tag) {
   // A captured membership before the insert, so it must lose to B.
   commentDelayMs = 350
   await toggle.click()
-  const raced = { id: 'c-race', submission_id: SUB_OTHER, person_id: MATT, body: 'Raced in', created_at: new Date().toISOString() }
+  const raced = {
+    id: 'c-race',
+    submission_id: SUB_OTHER,
+    person_id: MATT,
+    body: 'Raced in',
+    created_at: new Date().toISOString(),
+  }
   await toggle.click()
   await page.waitForTimeout(60)
   db.comments.push(raced)
   deliverActivity('submission_comments', 'INSERT', raced)
   await page.waitForFunction(
-    () => [...document.querySelectorAll('.comment-body')].some((el) => el.textContent?.includes('Raced in')),
+    () =>
+      [...document.querySelectorAll('.comment-body')].some((el) =>
+        el.textContent?.includes('Raced in')
+      ),
     null,
-    { timeout: 8000 },
+    { timeout: 8000 }
   )
   commentDelayMs = 0
   check(`${tag}: in-flight refresh keeps a comment that arrived mid-load`, true)
@@ -1240,34 +1941,56 @@ async function realtimeChecks(page, tag) {
   check(`${tag}: deliver hook ready`, typeof deliverActivity === 'function')
   const before = Number(/·\s*(\d+)/.exec((await target.textContent()) ?? '')?.[1] ?? 0)
   // A teammate's like arrives over realtime; the count must update live.
-  db.reactions.push({ id: 'r-live', submission_id: SUB_OTHER, person_id: MATT, created_at: new Date().toISOString() })
-  deliverActivity('submission_reactions', 'INSERT', { id: 'r-live', submission_id: SUB_OTHER, person_id: MATT, created_at: new Date().toISOString() })
+  db.reactions.push({
+    id: 'r-live',
+    submission_id: SUB_OTHER,
+    person_id: MATT,
+    created_at: new Date().toISOString(),
+  })
+  deliverActivity('submission_reactions', 'INSERT', {
+    id: 'r-live',
+    submission_id: SUB_OTHER,
+    person_id: MATT,
+    created_at: new Date().toISOString(),
+  })
   await page.waitForFunction(
     ({ id, n }) => {
       const el = document.querySelector(`li.row[data-submission-id="${id}"] .like-btn`)
       return Number(/·\s*(\d+)/.exec(el?.textContent ?? '')?.[1] ?? -1) === n
     },
     { id: SUB_OTHER, n: before + 1 },
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   check(`${tag}: realtime reaction updates the live count`, true)
   // And a realtime comment appears in the open thread without a reload.
-  const commentRow = { id: 'c-live', submission_id: SUB_OTHER, person_id: MATT, body: 'Live hi!', created_at: new Date().toISOString() }
+  const commentRow = {
+    id: 'c-live',
+    submission_id: SUB_OTHER,
+    person_id: MATT,
+    body: 'Live hi!',
+    created_at: new Date().toISOString(),
+  }
   db.comments.push(commentRow)
   deliverActivity('submission_comments', 'INSERT', commentRow)
   await page.waitForFunction(
-    () => [...document.querySelectorAll('.comment-body')].some((el) => el.textContent?.includes('Live hi!')),
+    () =>
+      [...document.querySelectorAll('.comment-body')].some((el) =>
+        el.textContent?.includes('Live hi!')
+      ),
     null,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   check(`${tag}: realtime comment arrives in the open thread`, true)
   // DELETE carries no new row; the refetch still drops the comment.
   db.comments = db.comments.filter((c) => c.id !== 'c-live')
   deliverActivity('submission_comments', 'DELETE', { id: 'c-live' })
   await page.waitForFunction(
-    () => ![...document.querySelectorAll('.comment-body')].some((el) => el.textContent?.includes('Live hi!')),
+    () =>
+      ![...document.querySelectorAll('.comment-body')].some((el) =>
+        el.textContent?.includes('Live hi!')
+      ),
     null,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   check(`${tag}: realtime delete removes the comment`, true)
 }
@@ -1282,9 +2005,12 @@ async function screenshotShots(page, dir) {
     // Lazy images only start loading once in view; settle rather than hang.
     await page
       .waitForFunction(
-        () => [...document.querySelectorAll('.carousel-track img, .media-cluster img')].every((img) => img.complete),
+        () =>
+          [...document.querySelectorAll('.carousel-track img, .media-cluster img')].every(
+            (img) => img.complete
+          ),
         null,
-        { timeout: 4000 },
+        { timeout: 4000 }
       )
       .catch(() => {})
     await page.waitForTimeout(250)
@@ -1308,27 +2034,29 @@ async function screenshotShots(page, dir) {
   await page.waitForTimeout(200)
   await page.screenshot({ path: join(dir, 'feed-sticky-scrolled-390-dark.png') })
   await page.evaluate(() => window.scrollTo(0, 0))
-await shoot(page.locator(`.thread[data-thread-key="${PLAIN_THREAD}"]`), 'feed-normal-card')
+  await shoot(page.locator(`.thread[data-thread-key="${PLAIN_THREAD}"]`), 'feed-normal-card')
   const vote = page.locator(`.thread[data-thread-key="${VOTE_THREAD}"]`)
   await shoot(vote, 'feed-vote-card')
   const track = vote.locator('.carousel-track')
   await track.focus()
   await page.keyboard.press('ArrowRight')
   await page.waitForFunction(
-    (key) => document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`)
-      === document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[1],
+    (key) =>
+      document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`) ===
+      document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[1],
     VOTE_THREAD,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   await page.waitForTimeout(150)
   await vote.screenshot({ path: join(dir, 'feed-carousel-slide-2-390-dark.png') })
   // Back to the first slide so the checks below start from slide 1.
   await track.evaluate((el) => el.scrollTo({ left: 0, behavior: 'auto' }))
   await page.waitForFunction(
-    (key) => document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`)
-      === document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[0],
+    (key) =>
+      document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`) ===
+      document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[0],
     VOTE_THREAD,
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
 }
 
@@ -1369,16 +2097,20 @@ async function runAll(browserType, browser) {
   }
 }
 
-const engines = browserFilter ? [{ name: browserFilter, browser: browserFilter === 'chromium' ? chromium : firefox }] : [
-  { name: 'chromium', browser: chromium },
-  { name: 'firefox', browser: firefox },
-]
+const engines = browserFilter
+  ? [{ name: browserFilter, browser: browserFilter === 'chromium' ? chromium : firefox }]
+  : [
+      { name: 'chromium', browser: chromium },
+      { name: 'firefox', browser: firefox },
+    ]
 for (const { name, browser } of engines) {
   console.log(`— ${name} —`)
   let channel = null
   try {
     if (name === 'chromium') {
-      channel = await browser.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox'] }).catch(() => browser.launch())
+      channel = await browser
+        .launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox'] })
+        .catch(() => browser.launch())
     } else {
       channel = await browser.launch()
     }

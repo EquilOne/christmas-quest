@@ -44,7 +44,7 @@ const COLOR_MAP: Record<string, string> = {
 }
 
 const HEX_NAMES: Partial<Record<string, string>> = Object.fromEntries(
-  TEAM_COLORS.map((hex) => [hex, TEAM_COLOR_NAMES[hex]]),
+  TEAM_COLORS.map((hex) => [hex, TEAM_COLOR_NAMES[hex]])
 )
 
 function isHexColor(c: string): boolean {

@@ -42,7 +42,8 @@ if (!existsSync(join(distDir, 'index.html'))) {
 }
 
 async function loadPlaywright() {
-  if (process.env.PLAYWRIGHT_PATH) return import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href)
+  if (process.env.PLAYWRIGHT_PATH)
+    return import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href)
   try {
     return await import('playwright')
   } catch {}
@@ -57,7 +58,13 @@ async function loadPlaywright() {
 const { chromium, firefox } = await loadPlaywright()
 
 const APP_PATH = '/quest/'
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.svg': 'image/svg+xml' }
+const MIME = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+}
 const server = createServer(async (req, res) => {
   const path = req.url?.split('?')[0] ?? '/'
   if (path === '/') {
@@ -228,16 +235,28 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
     }
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
     const fulfill = (body, status = 200) =>
-      route.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(body) })
+      route.fulfill({
+        status,
+        headers,
+        contentType: 'application/json',
+        body: JSON.stringify(body),
+      })
     if (u.pathname === '/functions/v1/host-op') return hostOp(req.postDataJSON() ?? {}, fulfill)
     // Keyset paging: a request with an `or` cursor has already read page 1;
     // the next page is empty, so pagedAll stops (same as the other harnesses).
     if (u.searchParams.has('or')) return fulfill([])
     if (u.pathname === '/rest/v1/rpc/get_onboarding_state') {
       return fulfill({
-        cycle: 1, phase: 'idle', version: 1, teamCount: 4, currentPickIndex: 0,
-        serverTime: new Date().toISOString(), clockRunning: gameState.game_start !== null,
-        attempt: null, offer: null, candidatesExhausted: false,
+        cycle: 1,
+        phase: 'idle',
+        version: 1,
+        teamCount: 4,
+        currentPickIndex: 0,
+        serverTime: new Date().toISOString(),
+        clockRunning: gameState.game_start !== null,
+        attempt: null,
+        offer: null,
+        candidatesExhausted: false,
       })
     }
     if (u.pathname === '/rest/v1/teams') {
@@ -250,9 +269,15 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
     if (u.pathname === '/rest/v1/tasks') return fulfill(fixtureTasks())
     if (u.pathname === '/rest/v1/submissions') return fulfill(fixtureSubmissions())
     if (u.pathname === '/rest/v1/game_state') {
-      return fulfill(req.headers()['accept']?.includes('vnd.pgrst.object') ? gameState : [gameState])
+      return fulfill(
+        req.headers()['accept']?.includes('vnd.pgrst.object') ? gameState : [gameState]
+      )
     }
-    if (u.pathname === '/rest/v1/categories') return fulfill([{ id: 'c1', name: 'fetch', display_order: 0 }, { id: 'c2', name: 'challenges', display_order: 1 }])
+    if (u.pathname === '/rest/v1/categories')
+      return fulfill([
+        { id: 'c1', name: 'fetch', display_order: 0 },
+        { id: 'c2', name: 'challenges', display_order: 1 },
+      ])
     return fulfill([])
   })
 
@@ -263,8 +288,19 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
         ? m
         : [m.join_ref, m.ref, m.topic, m.event, m.payload]
       if (event === 'phx_join') {
-        const bindings = (payload?.config?.postgres_changes ?? []).map((f, i) => ({ id: i + 1, ...f }))
-        ws.send(JSON.stringify([jref, ref, tpc, 'phx_reply', { status: 'ok', response: { status: 'ok', postgres_changes: bindings } }]))
+        const bindings = (payload?.config?.postgres_changes ?? []).map((f, i) => ({
+          id: i + 1,
+          ...f,
+        }))
+        ws.send(
+          JSON.stringify([
+            jref,
+            ref,
+            tpc,
+            'phx_reply',
+            { status: 'ok', response: { status: 'ok', postgres_changes: bindings } },
+          ])
+        )
         return
       }
       if (Array.isArray(m) || m.event) {
@@ -274,41 +310,49 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
   })
 
   const page = await context.newPage()
-  await page.addInitScript(({ person, accuracy }) => {
-    localStorage.setItem('csh-session', JSON.stringify({
-      teamCode: 'FIXT',
-      teamId: person.team_id,
-      personId: person.id,
-      personName: person.name,
-    }))
-    document.addEventListener('DOMContentLoaded', () => {
-      document.documentElement.style.fontSize = '32px'
-    })
-    // Mock geolocation for the clock-start scenarios: window.__geoMode is
-    // 'ok' (resolve with the fixture position) or 'deny' (permission error).
-    window.__geoMode = 'deny'
-    const position = {
-      coords: { latitude: 32.78, longitude: -96.8, accuracy },
-      timestamp: Date.now(),
-    }
-    const geoMock = {
-      getCurrentPosition(ok, err) {
-        if (window.__geoMode === 'ok') return ok(position)
-        const error = new Error('denied')
-        error.code = 1
-        error.PERMISSION_DENIED = 1
-        return err(error)
-      },
-      watchPosition() { return 1 },
-      clearWatch() {},
-    }
-    // navigator.geolocation is a non-configurable instance accessor in
-    // Chromium, so the prototype getter is what can be replaced.
-    Object.defineProperty(Navigator.prototype, 'geolocation', {
-      configurable: true,
-      get: () => geoMock,
-    })
-  }, { person: PERSON, accuracy })
+  await page.addInitScript(
+    ({ person, accuracy }) => {
+      localStorage.setItem(
+        'csh-session',
+        JSON.stringify({
+          teamCode: 'FIXT',
+          teamId: person.team_id,
+          personId: person.id,
+          personName: person.name,
+        })
+      )
+      document.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.style.fontSize = '32px'
+      })
+      // Mock geolocation for the clock-start scenarios: window.__geoMode is
+      // 'ok' (resolve with the fixture position) or 'deny' (permission error).
+      window.__geoMode = 'deny'
+      const position = {
+        coords: { latitude: 32.78, longitude: -96.8, accuracy },
+        timestamp: Date.now(),
+      }
+      const geoMock = {
+        getCurrentPosition(ok, err) {
+          if (window.__geoMode === 'ok') return ok(position)
+          const error = new Error('denied')
+          error.code = 1
+          error.PERMISSION_DENIED = 1
+          return err(error)
+        },
+        watchPosition() {
+          return 1
+        },
+        clearWatch() {},
+      }
+      // navigator.geolocation is a non-configurable instance accessor in
+      // Chromium, so the prototype getter is what can be replaced.
+      Object.defineProperty(Navigator.prototype, 'geolocation', {
+        configurable: true,
+        get: () => geoMock,
+      })
+    },
+    { person: PERSON, accuracy }
+  )
   await page.goto(appUrl)
   return { context, page }
 }
@@ -323,19 +367,22 @@ function check(label, cond, detail = '') {
 }
 
 async function noHorizontalOverflow(page) {
-  return page.evaluate(() =>
-    document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)
+  return page.evaluate(
+    () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1
+  )
 }
 
 // Diagnostic for a failed overflow check: the widest offending elements.
 async function overflowReport(page) {
   return page.evaluate(() => {
     const vw = document.documentElement.clientWidth
-    return [...document.querySelectorAll('*')]
-      .filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0)
-      .slice(0, 6)
-      .map((el) => `${el.tagName}.${el.className}: ${el.clientWidth}<${el.scrollWidth}`)
-      .join(' | ') + ` (viewport ${vw}, doc ${document.documentElement.scrollWidth})`
+    return (
+      [...document.querySelectorAll('*')]
+        .filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0)
+        .slice(0, 6)
+        .map((el) => `${el.tagName}.${el.className}: ${el.clientWidth}<${el.scrollWidth}`)
+        .join(' | ') + ` (viewport ${vw}, doc ${document.documentElement.scrollWidth})`
+    )
   })
 }
 
@@ -345,41 +392,69 @@ async function scenarioBadgesAndPenalty(env) {
   const tag = `${env.type}/${env.width}/${env.theme}`
   page.on('dialog', (d) => void d.accept())
   try {
-    await page.getByText('Find a tree').first().waitFor().catch(async (e) => {
-      console.log('PAGE TEXT:', (await page.locator('body').innerText()).slice(0, 1500))
-      throw e
-    })
-    check(`${tag}: first-mover badge on the task list`,
-      (await page.getByText('First team +2').count()) === 1)
-    check(`${tag}: return-to-start badge on the task list`,
-      (await page.getByText('Return to start').count()) === 1)
+    await page
+      .getByText('Find a tree')
+      .first()
+      .waitFor()
+      .catch(async (e) => {
+        console.log('PAGE TEXT:', (await page.locator('body').innerText()).slice(0, 1500))
+        throw e
+      })
+    check(
+      `${tag}: first-mover badge on the task list`,
+      (await page.getByText('First team +2').count()) === 1
+    )
+    check(
+      `${tag}: return-to-start badge on the task list`,
+      (await page.getByText('Return to start').count()) === 1
+    )
     check(`${tag}: task list does not overflow horizontally`, await noHorizontalOverflow(page))
 
     // The scoreboard shows the live accruing penalty (champion line + total).
     await page.getByRole('button', { name: 'Scores', exact: true }).click()
-    await page.getByText(/late return/).first().waitFor()
-    const penaltyText = await page.getByText(/late return/).first().textContent()
-    check(`${tag}: scoreboard shows the accruing penalty`, /^−\d+ late return$/.test((penaltyText ?? '').trim()),
-      `got "${penaltyText}"`)
+    await page
+      .getByText(/late return/)
+      .first()
+      .waitFor()
+    const penaltyText = await page
+      .getByText(/late return/)
+      .first()
+      .textContent()
+    check(
+      `${tag}: scoreboard shows the accruing penalty`,
+      /^−\d+ late return$/.test((penaltyText ?? '').trim()),
+      `got "${penaltyText}"`
+    )
     await page.getByRole('button', { name: /Fixture Team/ }).click()
     await page.getByText('Late return penalty').waitFor()
-    check(`${tag}: breakdown explains the penalty`, (await page.getByText('Stops when return is approved.', { exact: true }).count()) === 1)
+    check(
+      `${tag}: breakdown explains the penalty`,
+      (await page.getByText('Stops when return is approved.', { exact: true }).count()) === 1
+    )
     check(`${tag}: scoreboard does not overflow horizontally`, await noHorizontalOverflow(page))
 
     // The return task explains the 150 m / team-selfie rule.
     await page.getByRole('button', { name: 'Tasks' }).click()
     await page.getByText('Back to base').first().click()
     await page.getByText(/within 150 m of start/i).waitFor()
-    check(`${tag}: return task shows the 150 m + selfie instructions`,
-      (await page.getByText(/team selfie/).count()) >= 1)
-    check(`${tag}: task detail does not overflow horizontally`, await noHorizontalOverflow(page),
-      await overflowReport(page))
+    check(
+      `${tag}: return task shows the 150 m + selfie instructions`,
+      (await page.getByText(/team selfie/).count()) >= 1
+    )
+    check(
+      `${tag}: task detail does not overflow horizontally`,
+      await noHorizontalOverflow(page),
+      await overflowReport(page)
+    )
 
     // The start marker is drawn on the map (the return-task anchor).
     await page.getByRole('button', { name: /Back to tasks/ }).click()
     await page.getByRole('button', { name: 'Map' }).click()
     await page.locator('.start-marker').waitFor()
-    check(`${tag}: the map shows the start marker`, (await page.locator('.start-marker').count()) === 1)
+    check(
+      `${tag}: the map shows the start marker`,
+      (await page.locator('.start-marker').count()) === 1
+    )
   } finally {
     await context.close()
   }
@@ -392,7 +467,9 @@ async function scenarioResetControl(env) {
   const tag = `${env.type}/${env.width}/${env.theme}`
   page.on('dialog', (d) => void d.accept())
   page.on('pageerror', (e) => console.log('PAGEERROR:', e.message))
-  page.on('console', (m) => { if (m.type() === 'error') console.log('CONSOLE:', m.text()) })
+  page.on('console', (m) => {
+    if (m.type() === 'error') console.log('CONSOLE:', m.text())
+  })
   try {
     await page.getByRole('button', { name: 'Game menu' }).click()
     await page.getByRole('button', { name: 'Host setup' }).first().click()
@@ -400,31 +477,50 @@ async function scenarioResetControl(env) {
     await page.getByRole('button', { name: 'Unlock' }).click()
     await page.getByRole('button', { name: /Game clock/ }).click()
     await page.getByText(/are WIPED/).waitFor()
-    check(`${tag}: the ended state states the wipe`, (await page.getByText(/are WIPED/).count()) >= 1)
+    check(
+      `${tag}: the ended state states the wipe`,
+      (await page.getByText(/are WIPED/).count()) >= 1
+    )
     // Issue #17: ONE reset control. The restart-as-a-new-game button and its
     // next-game limits are gone.
-    check(`${tag}: exactly one reset control`,
-      (await page.getByRole('button', { name: /Reset game/ }).count()) === 1)
-    check(`${tag}: the restart button is gone`,
-      (await page.getByRole('button', { name: /Restart as a new game/ }).count()) === 0)
-    check(`${tag}: no next-game limit fields`,
-      (await page.getByText('Optional limits for the next game:').count()) === 0)
+    check(
+      `${tag}: exactly one reset control`,
+      (await page.getByRole('button', { name: /Reset game/ }).count()) === 1
+    )
+    check(
+      `${tag}: the restart button is gone`,
+      (await page.getByRole('button', { name: /Restart as a new game/ }).count()) === 0
+    )
+    check(
+      `${tag}: no next-game limit fields`,
+      (await page.getByText('Optional limits for the next game:').count()) === 0
+    )
 
     await page.getByRole('button', { name: /Reset game/ }).click()
     const dialog = page.getByRole('dialog', { name: 'Reset for a new game?' })
     await dialog.waitFor()
-    check(`${tag}: the dialog offers export before any reset attempt`,
-      await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible())
-    check(`${tag}: the dialog names the export first`,
-      await dialog.getByText('Export the results before resetting an ended game.').isVisible())
-    check(`${tag}: the plain reset is the primary`,
-      await dialog.getByRole('button', { name: 'Reset game', exact: true }).isVisible())
-    check(`${tag}: the force path is not offered up front`,
-      (await dialog.getByRole('button', { name: 'Reset anyway' }).count()) === 0)
+    check(
+      `${tag}: the dialog offers export before any reset attempt`,
+      await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible()
+    )
+    check(
+      `${tag}: the dialog names the export first`,
+      await dialog.getByText('Export the results before resetting an ended game.').isVisible()
+    )
+    check(
+      `${tag}: the plain reset is the primary`,
+      await dialog.getByRole('button', { name: 'Reset game', exact: true }).isVisible()
+    )
+    check(
+      `${tag}: the force path is not offered up front`,
+      (await dialog.getByRole('button', { name: 'Reset anyway' }).count()) === 0
+    )
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await dialog.waitFor({ state: 'hidden' })
-    check(`${tag}: cancelling runs no reset`,
-      capturedOps.every((o) => o.action !== 'clock-reset'))
+    check(
+      `${tag}: cancelling runs no reset`,
+      capturedOps.every((o) => o.action !== 'clock-reset')
+    )
     check(`${tag}: clock screen does not overflow horizontally`, await noHorizontalOverflow(page))
   } finally {
     await context.close()
@@ -437,7 +533,9 @@ async function scenarioClockStart(env, accuracy) {
   const tag = `${env.type}/${env.width}/${env.theme}`
   page.on('dialog', (d) => void d.accept())
   page.on('pageerror', (e) => console.log('PAGEERROR:', e.message))
-  page.on('console', (m) => { if (m.type() === 'error') console.log('CONSOLE:', m.text()) })
+  page.on('console', (m) => {
+    if (m.type() === 'error') console.log('CONSOLE:', m.text())
+  })
   try {
     await page.getByRole('button', { name: 'Game menu' }).click()
     await page.getByRole('button', { name: 'Host setup' }).first().click()
@@ -445,34 +543,66 @@ async function scenarioClockStart(env, accuracy) {
     // clock section renders (host-op 'ping' is mocked).
     await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
     await page.getByRole('button', { name: 'Unlock' }).click()
-    await page.getByRole('button', { name: /Game clock/ }).click().catch(async (e) => {
-      console.log('PAGE TEXT:', (await page.locator('body').innerText()).slice(0, 1200))
-      console.log('HAS WIPES NODE:', await page.getByText(/WIPES/).count())
-      const html = await page.locator('section.host-panel').innerHTML()
-      console.log('HAS RESET BTN:', html.includes('Reset game'), 'HAS WIPES:', html.includes('WIPES'), 'LEN:', html.length)
-      console.log('ERROR BOXES:', await page.locator('.error-box').count(), JSON.stringify(await page.locator('.error-box').allInnerTexts()))
-      throw e
-    })
+    await page
+      .getByRole('button', { name: /Game clock/ })
+      .click()
+      .catch(async (e) => {
+        console.log('PAGE TEXT:', (await page.locator('body').innerText()).slice(0, 1200))
+        console.log('HAS WIPES NODE:', await page.getByText(/WIPES/).count())
+        const html = await page.locator('section.host-panel').innerHTML()
+        console.log(
+          'HAS RESET BTN:',
+          html.includes('Reset game'),
+          'HAS WIPES:',
+          html.includes('WIPES'),
+          'LEN:',
+          html.length
+        )
+        console.log(
+          'ERROR BOXES:',
+          await page.locator('.error-box').count(),
+          JSON.stringify(await page.locator('.error-box').allInnerTexts())
+        )
+        throw e
+      })
 
     // Failure path: location denied must block the start with an actionable
     // message and never call scoring-start.
     await page.getByRole('button', { name: /Start game/ }).click()
     await page.getByText(/allow location/i).waitFor()
-    check(`${tag}: denied location blocks the start`,
-      capturedOps.every((o) => o.action !== 'scoring-start'))
-    check(`${tag}: the failure names the fix`, (await page.getByText(/tap Start again/i).count()) >= 1)
+    check(
+      `${tag}: denied location blocks the start`,
+      capturedOps.every((o) => o.action !== 'scoring-start')
+    )
+    check(
+      `${tag}: the failure names the fix`,
+      (await page.getByText(/tap Start again/i).count()) >= 1
+    )
 
-    await page.evaluate(() => { window.__geoMode = 'ok' })
+    await page.evaluate(() => {
+      window.__geoMode = 'ok'
+    })
     const startBtn = page.locator('button', { hasText: 'Start game' })
     await startBtn.first().click()
     await page.getByText(/min elapsed/).waitFor()
-    const warning = page.getByText('Location is coarse — the start marker may be off', { exact: true })
-    check(`${tag}: accuracy ${accuracy} m warns only above 150 m`, await warning.isVisible() === (accuracy > 150))
+    const warning = page.getByText('Location is coarse — the start marker may be off', {
+      exact: true,
+    })
+    check(
+      `${tag}: accuracy ${accuracy} m warns only above 150 m`,
+      (await warning.isVisible()) === accuracy > 150
+    )
     const start = capturedOps.find((o) => o.action === 'scoring-start')
-    check(`${tag}: starting captures the host position`,
-      start != null && start.body.startLat === 32.78 && start.body.startLng === -96.8
-        && (start.body.startAccuracy ?? null) === accuracy,
-      start ? JSON.stringify(start.body) : `no scoring-start call; ops=${JSON.stringify(capturedOps.map((o) => o.action))} text=${(await page.locator('body').innerText()).slice(0, 500)}`)
+    check(
+      `${tag}: starting captures the host position`,
+      start != null &&
+        start.body.startLat === 32.78 &&
+        start.body.startLng === -96.8 &&
+        (start.body.startAccuracy ?? null) === accuracy,
+      start
+        ? JSON.stringify(start.body)
+        : `no scoring-start call; ops=${JSON.stringify(capturedOps.map((o) => o.action))} text=${(await page.locator('body').innerText()).slice(0, 500)}`
+    )
     check(`${tag}: clock start does not overflow horizontally`, await noHorizontalOverflow(page))
   } finally {
     await context.close()
@@ -490,7 +620,8 @@ for (const engine of engines) {
 
 for (const env of envs) {
   env.browser = await browsers[env.type].launch({
-    executablePath: process.env.CHROME_BIN ?? (env.type === 'chromium' ? '/usr/bin/chromium' : undefined),
+    executablePath:
+      process.env.CHROME_BIN ?? (env.type === 'chromium' ? '/usr/bin/chromium' : undefined),
   })
   try {
     await scenarioBadgesAndPenalty(env)

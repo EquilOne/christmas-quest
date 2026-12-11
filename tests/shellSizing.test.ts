@@ -61,7 +61,7 @@ test('shell clearance variables are set and consumed for scroll padding', () => 
   }
   assert.match(
     appCss,
-    /scroll-padding-top: calc\(var\(--top-bar-height, 0px\) \+ var\(--screen-header-height, 0px\) \+ 5px\)/,
+    /scroll-padding-top: calc\(var\(--top-bar-height, 0px\) \+ var\(--screen-header-height, 0px\) \+ 5px\)/
   )
   assert.match(appCss, /scroll-padding-bottom: calc\(var\(--bottom-nav-height, 0px\)/)
 })
@@ -74,11 +74,14 @@ test('shell views and standalone host setup have one main and one banner', async
     // P-1511: the setup view's Scoreboard is a deferred chunk, so the branch
     // renders it through the lazy wrapper — still one banner, one main, and
     // the same setup-mode Scoreboard.
-    /\{:else if hostSetup\}\s*<header class="setup-bar">\s*<button class="btn btn-secondary"[\s\S]*?<\/header>\s*<main class="screen-body">\s*\{#await import\('\.\/screens\/Scoreboard\.svelte'\)\}[\s\S]*?<ScoreboardScreen supabase=\{supabase!\} setup \/>[\s\S]*?\{@render screenLoadFailed\('host setup'\)\}\s*\{\/await\}\s*<\/main>\s*<div class="report-footer">\{@render reportButton\('scoreboard'\)\}<\/div>\s*\{:else if !joined\}/,
+    /\{:else if hostSetup\}\s*<header class="setup-bar">\s*<button\s+class="btn btn-secondary"[\s\S]*?<\/header>\s*<main class="screen-body">\s*\{#await import\('\.\/screens\/Scoreboard\.svelte'\)\}[\s\S]*?<ScoreboardScreen supabase=\{supabase!\} setup \/>[\s\S]*?\{@render screenLoadFailed\('host setup'\)\}\s*\{\/await\}\s*<\/main>\s*<div class="report-footer">\{@render reportButton\('scoreboard'\)\}<\/div>\s*\{:else if !joined\}/
   )
   const wrappers = [...app.matchAll(/<(section|main|div)\s+class="screen-body/g)]
   assert.equal(wrappers.length, 6)
-  assert.ok(wrappers.every(([, el]) => el === 'main'), 'every screen body must be the shell <main>')
+  assert.ok(
+    wrappers.every(([, el]) => el === 'main'),
+    'every screen body must be the shell <main>'
+  )
   assert.equal([...app.matchAll(/<section\s+class="screen-body/g)].length, 0)
   // The shell main hosts the screens' own content shells, which are <div>s
   // (never a second <main>), and keep their h1 headings.
@@ -116,14 +119,22 @@ test('page headers pin under the shell top bar', async () => {
     return m[1]
   }
   for (const [name, src] of Object.entries(sources)) {
-    assert.equal([...src.matchAll(new RegExp(notch.source, 'g'))].length, 1, `${name} header subtracts the shell bar from the notch inset`)
+    assert.equal(
+      [...src.matchAll(new RegExp(notch.source, 'g'))].length,
+      1,
+      `${name} header subtracts the shell bar from the notch inset`
+    )
     // A raw env() inside a header rule would bypass the token seam the notch
     // fixtures override on both engines.
     const headerRules = src.match(/\.header(?:\.[a-z]+)? \{[^}]*\}/g) ?? []
     assert.ok(headerRules.length >= 1, `${name} has a header rule`)
     for (const rule of headerRules) {
       for (const line of rule.split('\n').filter((l) => l.includes('env(safe-area-inset-top'))) {
-        assert.match(line, /var\(--inset-top/, `${name} header reads the notch through --inset-top (${line.trim()})`)
+        assert.match(
+          line,
+          /var\(--inset-top/,
+          `${name} header reads the notch through --inset-top (${line.trim()})`
+        )
       }
     }
     // Pinned height is published for scroll-padding-top.
@@ -131,12 +142,12 @@ test('page headers pin under the shell top bar', async () => {
     assert.match(
       src,
       /setProperty\('--screen-header-height', `\$\{headerHeight\}px`\)/,
-      `${name} publishes --screen-header-height`,
+      `${name} publishes --screen-header-height`
     )
     assert.match(
       src,
       /removeProperty\('--screen-header-height'\)/,
-      `${name} clears --screen-header-height on destroy`,
+      `${name} clears --screen-header-height on destroy`
     )
   }
   // TaskList and Feed pin unconditionally.
@@ -151,7 +162,7 @@ test('page headers pin under the shell top bar', async () => {
   assert.match(
     scoreboard,
     /if \(!setup\) root\.setProperty\('--screen-header-height'/,
-    'scoreboard setup mode publishes no header height',
+    'scoreboard setup mode publishes no header height'
   )
 })
 
@@ -160,7 +171,14 @@ test('page headers pin under the shell top bar', async () => {
 test('page headers carry no clock or status line', async () => {
   const taskList = await readFile(resolve(repoRoot, 'src/screens/TaskList.svelte'), 'utf8')
   for (const src of [taskList, scoreboard]) {
-    for (const icon of ['ClockDarkIcon', 'ClockLightIcon', 'FinishFlagDarkIcon', 'FinishFlagLightIcon', 'WarningDarkIcon', 'WarningLightIcon']) {
+    for (const icon of [
+      'ClockDarkIcon',
+      'ClockLightIcon',
+      'FinishFlagDarkIcon',
+      'FinishFlagLightIcon',
+      'WarningDarkIcon',
+      'WarningLightIcon',
+    ]) {
       assert.doesNotMatch(src, new RegExp(`import ${icon} from`))
     }
     assert.doesNotMatch(src, /fmtCountdown/)
@@ -190,11 +208,20 @@ test('floating countdown pill waits for its first clock read', async () => {
   // The realtime channel keeps running while nothing renders.
   assert.match(pill, /subscribeGameState\(supabase, \(\) => void apply\(\)\)/)
   // Seeds from the snapshot and only publishes the last good read.
-  assert.match(pill, /lastGood = \{ gameStart: gs\.gameStart, endedAt: gs\.endedAt, limits: gs\.limits \}/)
+  assert.match(
+    pill,
+    /lastGood = \{ gameStart: gs\.gameStart, endedAt: gs\.endedAt, limits: gs\.limits \}/
+  )
   assert.match(pill, /countdownLabel\(\{/)
-  assert.ok(existsSync(resolve(repoRoot, 'tests/countdown.test.ts')), 'label state machine has a unit test')
+  assert.ok(
+    existsSync(resolve(repoRoot, 'tests/countdown.test.ts')),
+    'label state machine has a unit test'
+  )
   // Mounted with the nav on every joined shell view, never inside <main>.
-  assert.match(app, /\{#if showShell && !hostSetup\}[\s\S]{0,300}?<CountdownPill supabase=\{supabase!\} \/>[\s\S]{0,200}?<footer class="bottom-nav"/)
+  assert.match(
+    app,
+    /\{#if showShell && !hostSetup\}[\s\S]{0,300}?<CountdownPill supabase=\{supabase!\} \/>[\s\S]{0,200}?<footer class="bottom-nav"/
+  )
   assert.equal([...app.matchAll(/<CountdownPill/g)].length, 1)
 })
 
@@ -267,7 +294,10 @@ test('scoreboard shows the champion profile without expansion', () => {
   assert.match(scoreboard, /class="card champ-profile" aria-label="First place"/)
   const profile = scoreboard.indexOf('champ-profile')
   const list = scoreboard.indexOf('{#each ranked')
-  assert.ok(profile !== -1 && list !== -1 && profile < list, 'profile renders before the ranked list, outside expansion')
+  assert.ok(
+    profile !== -1 && list !== -1 && profile < list,
+    'profile renders before the ranked list, outside expansion'
+  )
   // Mascot icons are lazy-loaded per champion (one webp-backed icon), never
   // imported eagerly — 16 icons in the entry bundle cost ~234 kB gzip. A
   // failed import is caught: the stale icon is dropped, then retried on a
@@ -276,7 +306,16 @@ test('scoreboard shows the champion profile without expansion', () => {
   assert.match(scoreboard, /import \{ mascotLoader \} from '\.\.\/lib\/mascots'/)
   assert.doesNotMatch(scoreboard, /import\.meta\.glob/)
   assert.match(scoreboard, /mascotKey\(teamId\)/)
-  for (const mascot of ['Santa', 'Reindeer', 'Snowman', 'Elf', 'Penguin', 'PolarBear', 'Gingerbread', 'Nutcracker']) {
+  for (const mascot of [
+    'Santa',
+    'Reindeer',
+    'Snowman',
+    'Elf',
+    'Penguin',
+    'PolarBear',
+    'Gingerbread',
+    'Nutcracker',
+  ]) {
     assert.doesNotMatch(scoreboard, new RegExp(`import ${mascot}(Dark|Light)Icon`))
   }
   assert.match(scoreboard, /load\(\)\.then\(\s*\(m\) => \{[\s\S]*?\},\s*\(\) => \{/)

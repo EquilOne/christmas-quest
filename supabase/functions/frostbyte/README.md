@@ -38,11 +38,11 @@ drivers are safe.
 
 ## Secrets / env
 
-| Var | Purpose |
-| --- | --- |
-| `OPENROUTER_API_KEY` | OpenRouter key (Supabase secret). Missing → `{"ok":false,"error":"not configured"}`, graceful — the app skips silently. Checked BEFORE claiming a tick, so the tick stays open for when the key lands. |
-| `OPENROUTER_MODEL` | Model id, default `google/gemini-3.8-flash`. |
-| `OPENROUTER_BASE_URL` | **Test hook.** Overrides the API origin (default `https://openrouter.ai/api/v1`) so verification can mock the endpoint. Do not set in production. |
+| Var                   | Purpose                                                                                                                                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OPENROUTER_API_KEY`  | OpenRouter key (Supabase secret). Missing → `{"ok":false,"error":"not configured"}`, graceful — the app skips silently. Checked BEFORE claiming a tick, so the tick stays open for when the key lands. |
+| `OPENROUTER_MODEL`    | Model id, default `google/gemini-3.8-flash`.                                                                                                                                                           |
+| `OPENROUTER_BASE_URL` | **Test hook.** Overrides the API origin (default `https://openrouter.ai/api/v1`) so verification can mock the endpoint. Do not set in production.                                                      |
 
 ## Semantics
 
@@ -54,7 +54,7 @@ drivers are safe.
   `(tick, game_start)` makes racing callers resolve deterministically — the
   winner generates, losers get `{"ok":true,"skipped":true}` (M21: claims are
   keyed per game, so a clock restart gets a fresh namespace; `clock-start
-  force` is the restart entry point in host-op).
+force` is the restart entry point in host-op).
 - **Stale claims (M18)**: a claim row with an empty body older than 5 minutes
   is recyclable — deleted and re-claimed — so a crashed generator never
   suppresses a tick. Rollback of any post-claim failure covers the "winner

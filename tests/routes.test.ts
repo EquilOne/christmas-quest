@@ -63,7 +63,14 @@ test('plain routes build the documented hashes', () => {
 test('task ids are uuids (malformed ids are rejected before the query)', () => {
   assert.equal(isTaskId('aaaaaaaa-1111-4111-8111-111111111111'), true)
   assert.equal(isTaskId('AAAAAAAA-1111-4111-8111-111111111111'), true)
-  for (const bad of ['', 'abc-123', 'not-a-uuid', 'aaaaaaaa-1111-4111-8111', 'aaaaaaaa-1111-4111-8111-11111111111g', 'aaaaaaaa_1111_4111_8111_111111111111']) {
+  for (const bad of [
+    '',
+    'abc-123',
+    'not-a-uuid',
+    'aaaaaaaa-1111-4111-8111',
+    'aaaaaaaa-1111-4111-8111-11111111111g',
+    'aaaaaaaa_1111_4111_8111_111111111111',
+  ]) {
     assert.equal(isTaskId(bad), false, bad)
   }
 })
@@ -94,7 +101,10 @@ test('document titles name the view and the app', () => {
   assert.equal(routeTitle({ name: 'scoreboard' }), 'Scoreboard — Christmas Quest')
   assert.equal(routeTitle({ name: 'team' }), 'My team — Christmas Quest')
   assert.equal(routeTitle({ name: 'draft' }), 'Draft — Christmas Quest')
-  assert.equal(routeTitle({ name: 'task-detail' }, 'Santa sighting'), 'Santa sighting — Christmas Quest')
+  assert.equal(
+    routeTitle({ name: 'task-detail' }, 'Santa sighting'),
+    'Santa sighting — Christmas Quest'
+  )
   assert.equal(routeTitle({ name: 'task-detail' }), 'Task — Christmas Quest')
 })
 

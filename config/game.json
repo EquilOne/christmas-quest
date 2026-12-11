@@ -21,12 +21,7 @@
       "name": null
     }
   ],
-  "categories": [
-    "fetch",
-    "sightings",
-    "challenges",
-    "test"
-  ],
+  "categories": ["fetch", "sightings", "challenges", "test"],
   "difficultyPoints": {
     "easy": 10,
     "medium": 25,

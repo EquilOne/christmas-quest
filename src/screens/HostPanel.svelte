@@ -3,13 +3,7 @@
   import { colorName, type CategoryRow, type TeamRow, type TaskRow } from '../lib/config'
   import type { Supabase } from '../lib/supabase'
   import { session } from '../lib/session.svelte'
-  import {
-    verifyHostCode,
-    getHostCode,
-    setHostCode,
-    clearHostCode,
-    HostOpError,
-  } from '../lib/host'
+  import { verifyHostCode, getHostCode, setHostCode, clearHostCode, HostOpError } from '../lib/host'
   import { onDestroy, tick, type Component } from 'svelte'
   import type { SVGAttributes } from 'svelte/elements'
   import { MediaQuery } from 'svelte/reactivity'
@@ -86,7 +80,9 @@
   let gateError = $state<string | null>(null)
   let checking = $state(false)
   let mounted = true
-  onDestroy(() => { mounted = false })
+  onDestroy(() => {
+    mounted = false
+  })
 
   async function unlock() {
     if (!codeInput.trim() || checking) return
@@ -100,7 +96,10 @@
       codeInput = ''
       unlocked = true
     } catch (e) {
-      gateError = e instanceof HostOpError || e instanceof Error ? e.message : "Couldn't unlock host controls."
+      gateError =
+        e instanceof HostOpError || e instanceof Error
+          ? e.message
+          : "Couldn't unlock host controls."
     } finally {
       checking = false
     }
@@ -124,7 +123,10 @@
 
   $effect(() => {
     if (!unlocked) return
-    return startNarratorWatcher(supabase, () => ({ gameStart: clockError ? null : gameStart, ended })).stop
+    return startNarratorWatcher(supabase, () => ({
+      gameStart: clockError ? null : gameStart,
+      ended,
+    })).stop
   })
 
   // -------------------------------------------------------------------------
@@ -229,7 +231,16 @@
   // Nested menu (issue #7): the panel is a list of sections; each drills into
   // a focused sub-screen with its own header and back control.
   // -------------------------------------------------------------------------
-  type SectionId = 'clock' | 'flagged' | 'teams' | 'roster' | 'onboarding' | 'tasks' | 'bonuses' | 'bugs' | 'captain'
+  type SectionId =
+    | 'clock'
+    | 'flagged'
+    | 'teams'
+    | 'roster'
+    | 'onboarding'
+    | 'tasks'
+    | 'bonuses'
+    | 'bugs'
+    | 'captain'
 
   interface MenuEntry {
     id: SectionId
@@ -240,7 +251,9 @@
   }
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
-  const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
+  const CaptainBadgeIcon = $derived(
+    darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon
+  )
   const ClockIcon = $derived(darkScheme.current ? ClockDarkIcon : ClockLightIcon)
   const LockIcon = $derived(darkScheme.current ? LockDarkIcon : LockLightIcon)
   const LockWithKeyIcon = $derived(darkScheme.current ? LockWithKeyDarkIcon : LockWithKeyLightIcon)
@@ -250,18 +263,45 @@
   const StarIcon = $derived(darkScheme.current ? StarDarkIcon : StarLightIcon)
 
   const clockChip = $derived(
-    clockError ? 'Clock error' : ended ? 'Ended' : gameStart == null ? 'Not started' : 'Running',
+    clockError ? 'Clock error' : ended ? 'Ended' : gameStart == null ? 'Not started' : 'Running'
   )
 
   const menuEntries = $derived.by(() => {
     const entries: MenuEntry[] = [
-      { id: 'clock', icon: ClockIcon, title: 'Game clock', blurb: 'Start & stop, time limits, new game', chip: clockChip },
-      { id: 'flagged', icon: FlaggedIcon, title: 'Flagged for review', blurb: 'Approve or reject flagged submissions', ...(flaggedCount > 0 ? { chip: `${flaggedCount} flagged` } : {}) },
+      {
+        id: 'clock',
+        icon: ClockIcon,
+        title: 'Game clock',
+        blurb: 'Start & stop, time limits, new game',
+        chip: clockChip,
+      },
+      {
+        id: 'flagged',
+        icon: FlaggedIcon,
+        title: 'Flagged for review',
+        blurb: 'Approve or reject flagged submissions',
+        ...(flaggedCount > 0 ? { chip: `${flaggedCount} flagged` } : {}),
+      },
       { id: 'teams', icon: MedalIcon, title: 'Teams & captains', blurb: 'Teams and captains' },
       { id: 'roster', icon: RosterIcon, title: 'Roster', blurb: 'Join names' },
-      { id: 'onboarding', icon: ElfIcon, title: 'Trivia & captains', blurb: 'Open trivia, offers, pool, small-team flags' },
-      { id: 'tasks', icon: darkScheme.current ? TasksDarkIcon : TasksLightIcon, title: 'Tasks & categories', blurb: 'Task list, points, and categories' },
-      { id: 'bonuses', icon: StarIcon, title: 'Bonuses & awards', blurb: 'Add bonuses, voting, and awards' },
+      {
+        id: 'onboarding',
+        icon: ElfIcon,
+        title: 'Trivia & captains',
+        blurb: 'Open trivia, offers, pool, small-team flags',
+      },
+      {
+        id: 'tasks',
+        icon: darkScheme.current ? TasksDarkIcon : TasksLightIcon,
+        title: 'Tasks & categories',
+        blurb: 'Task list, points, and categories',
+      },
+      {
+        id: 'bonuses',
+        icon: StarIcon,
+        title: 'Bonuses & awards',
+        blurb: 'Add bonuses, voting, and awards',
+      },
       { id: 'bugs', icon: '🐞', title: 'Bug reports', blurb: 'Player-submitted bug reports' },
     ]
     if (captainTeam) {
@@ -335,7 +375,12 @@
           {showCode ? 'Hide' : 'Show'}
         </button>
       </div>
-      <button class="btn btn-primary" type="button" disabled={checking || !codeInput.trim()} onclick={unlock}>
+      <button
+        class="btn btn-primary"
+        type="button"
+        disabled={checking || !codeInput.trim()}
+        onclick={unlock}
+      >
         {checking ? 'Checking…' : 'Unlock'}
       </button>
     </div>
@@ -388,7 +433,9 @@
         </li>
       {/each}
     </ul>
-    <button class="btn btn-sm btn-secondary lock" type="button" onclick={lock}><LockIcon /> Lock host panel</button>
+    <button class="btn btn-sm btn-secondary lock" type="button" onclick={lock}>
+      <LockIcon /> Lock host panel
+    </button>
   {:else if section === 'clock'}
     <ClockSection {supabase} {gameStart} {clockError} {ended} {limits} {...sectionProps} />
   {:else if section === 'flagged'}
@@ -405,7 +452,11 @@
     <BonusesSection {supabase} {teams} {people} {submissions} {tasks} {bonuses} {...sectionProps} />
   {:else if section === 'bugs'}
     <SectionShell title="🐞 Bug reports" {backLabel} onback={goBack}>
-      <BugReportQueue {supabase} teamLabel={(id) => teamLabel(id)} taskLabel={(id) => taskTitle(id)} />
+      <BugReportQueue
+        {supabase}
+        teamLabel={(id) => teamLabel(id)}
+        taskLabel={(id) => taskTitle(id)}
+      />
     </SectionShell>
   {:else if section === 'captain' && captainTeam}
     <CaptainSection

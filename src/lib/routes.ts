@@ -19,14 +19,7 @@
 // Welcome / player pool / trivia / captain offer are phase-driven, not
 // routable; they still get a document title (see routeTitleForView).
 
-export type RouteName =
-  | 'tasks'
-  | 'feed'
-  | 'map'
-  | 'scoreboard'
-  | 'team'
-  | 'draft'
-  | 'task-detail'
+export type RouteName = 'tasks' | 'feed' | 'map' | 'scoreboard' | 'team' | 'draft' | 'task-detail'
 
 export interface AppRoute {
   name: RouteName

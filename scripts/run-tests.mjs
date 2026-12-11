@@ -19,7 +19,9 @@ if (testFiles.length === 0) throw new Error('No test files found')
 
 const require = createRequire(repoRoot + '/package.json')
 // esbuild lives under .pnpm (transitive dep of vite) — locate it.
-const candidates = globSync(join(repoRoot, 'node_modules/.pnpm/esbuild@*/node_modules/esbuild/lib/main.js'))
+const candidates = globSync(
+  join(repoRoot, 'node_modules/.pnpm/esbuild@*/node_modules/esbuild/lib/main.js')
+)
 if (candidates.length === 0) throw new Error('esbuild not found in node_modules/.pnpm')
 const esbuild = await import(candidates[0].replace(/^file:/, ''))
 
@@ -47,14 +49,16 @@ for (const entry of testFiles) {
       // seed-game.mjs's CLI main block is skipped inside test bundles.
       'globalThis.TEST_BUNDLED': 'true',
     },
-    plugins: [{
-      name: 'stub-svelte-session',
-      setup(build) {
-        build.onResolve({ filter: /^\.\/session\.svelte$/ }, () => ({
-          path: join(repoRoot, 'tests/__mocks__/session.svelte.ts'),
-        }))
+    plugins: [
+      {
+        name: 'stub-svelte-session',
+        setup(build) {
+          build.onResolve({ filter: /^\.\/session\.svelte$/ }, () => ({
+            path: join(repoRoot, 'tests/__mocks__/session.svelte.ts'),
+          }))
+        },
       },
-    }],
+    ],
   })
   console.log(`▶ ${basename(entry)}`)
   const res = spawnSync(process.execPath, [outfile], { stdio: 'inherit' })

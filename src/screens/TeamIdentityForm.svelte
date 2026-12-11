@@ -59,7 +59,12 @@
     saved = false
     error = null
     try {
-      await saveTeamIdentity(supabase, team.id, { name: cleanName, mascotKey: mascot, color }, captainPersonId)
+      await saveTeamIdentity(
+        supabase,
+        team.id,
+        { name: cleanName, mascotKey: mascot, color },
+        captainPersonId
+      )
       dirty = false
       saved = true
       onsaved?.()
@@ -71,7 +76,13 @@
   }
 </script>
 
-<form class="identity" onsubmit={(event) => { event.preventDefault(); void save() }}>
+<form
+  class="identity"
+  onsubmit={(event) => {
+    event.preventDefault()
+    void save()
+  }}
+>
   <label class="field">
     <span>Team name</span>
     <input
@@ -80,7 +91,10 @@
       autocomplete="off"
       required
       bind:value={name}
-      oninput={() => { dirty = true; saved = false }}
+      oninput={() => {
+        dirty = true
+        saved = false
+      }}
     />
   </label>
 
@@ -93,7 +107,11 @@
           class:picked={mascot === key}
           type="button"
           aria-pressed={mascot === key}
-          onclick={() => { mascot = key; dirty = true; saved = false }}
+          onclick={() => {
+            mascot = key
+            dirty = true
+            saved = false
+          }}
         >
           <TeamMascotIcon mascot={key} />
           <span>{TEAM_MASCOT_LABELS[key]}</span>
@@ -104,13 +122,23 @@
 
   <fieldset class="picker">
     <legend>Team color</legend>
-    <ColorSwatches value={color} label="Team color" onpick={(hex) => { color = hex; dirty = true; saved = false }} />
+    <ColorSwatches
+      value={color}
+      label="Team color"
+      onpick={(hex) => {
+        color = hex
+        dirty = true
+        saved = false
+      }}
+    />
   </fieldset>
 
   {#if error}
     <p class="error-box" role="alert">{error}</p>
   {/if}
-  <p class="muted tiny" role="status">{saved ? 'Team saved.' : valid ? '' : 'Choose a name, mascot, and color.'}</p>
+  <p class="muted tiny" role="status">
+    {saved ? 'Team saved.' : valid ? '' : 'Choose a name, mascot, and color.'}
+  </p>
   <button class="btn btn-primary" type="submit" disabled={saving || !valid}>
     {saving ? 'Saving…' : 'Save team'}
   </button>

@@ -103,9 +103,7 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
     const sc = scores.get(e.teamId)
     if (!task || !sc) continue
     const minutes =
-      input.gameStart != null
-        ? effectiveMinutes(input.gameStart, endedAt, e.at)
-        : null
+      input.gameStart != null ? effectiveMinutes(input.gameStart, endedAt, e.at) : null
     const points = decayedPoints(task.points, minutes ?? 0, limits ?? undefined)
     sc.taskLines.push({
       taskId: e.taskId,
@@ -128,7 +126,7 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
     input.bonuses,
     input.gameStart,
     limits,
-    endedAt,
+    endedAt
   )
   for (const sweep of sweeps) {
     for (const line of sweep.teams) {
@@ -219,12 +217,12 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
     } else if (atReturn != null) {
       sc.latePenalty = teamLatePenalty(
         effectiveMinutes(input.gameStart, endedAt, atReturn),
-        limits ?? undefined,
+        limits ?? undefined
       )
     } else {
       sc.latePenalty = teamLatePenalty(
         effectiveMinutes(input.gameStart, endedAt, evalAt),
-        limits ?? undefined,
+        limits ?? undefined
       )
     }
     sc.bonusTotal = sc.bonusLines.reduce((sum, l) => sum + l.points, 0)
@@ -236,6 +234,6 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
 
 export function rankScores(scores: TeamScore[]): TeamScore[] {
   return [...scores].sort(
-    (a, b) => b.total - a.total || b.base - a.base || a.teamId.localeCompare(b.teamId),
+    (a, b) => b.total - a.total || b.base - a.base || a.teamId.localeCompare(b.teamId)
   )
 }

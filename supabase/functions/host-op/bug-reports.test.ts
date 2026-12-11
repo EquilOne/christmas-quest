@@ -20,7 +20,8 @@ import { bugReportAction, readHostBody, REPORT_BODY_LIMIT } from './bug-reports.
 const liveFetch = globalThis.fetch
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-  if (/^https?:\/\/(localhost|127\.0\.0\.1)(?::|\/|$)/.test(url)) return await liveFetch(input, init)
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(?::|\/|$)/.test(url))
+    return await liveFetch(input, init)
   throw new Error('outbound network disabled in unit tests; stub fetch with stubFetch()')
 }) as typeof fetch
 
@@ -40,7 +41,10 @@ function deq(actual: unknown, expected: unknown, msg?: string): void {
 }
 
 type Op = { m: string; a: unknown[] }
-interface Chain { table: string; ops: Op[] }
+interface Chain {
+  table: string
+  ops: Op[]
+}
 
 function arg(c: Chain, m: string): any {
   return c.ops.find((o) => o.m === m)?.a[0]
@@ -56,7 +60,9 @@ function fakeAdmin(handler: (c: Chain) => unknown) {
       chains.push(chain)
       const target = {
         then: (onF: any, onR: any) =>
-          Promise.resolve().then(() => handler(chain)).then(onF, onR),
+          Promise.resolve()
+            .then(() => handler(chain))
+            .then(onF, onR),
       }
       const proxy: any = new Proxy(target, {
         get(t, prop: string) {
@@ -73,10 +79,14 @@ function fakeAdmin(handler: (c: Chain) => unknown) {
   return { admin, chains }
 }
 
-interface RecordedResponse { body: any; status: number; headers?: Record<string, string> }
+interface RecordedResponse {
+  body: any
+  status: number
+  headers?: Record<string, string>
+}
 
 function fakeServices(
-  consumeLimit: (key: string, max: number, seconds: number) => Promise<boolean> = async () => true,
+  consumeLimit: (key: string, max: number, seconds: number) => Promise<boolean> = async () => true
 ) {
   const responses: RecordedResponse[] = []
   const services = {
@@ -102,7 +112,7 @@ function fakeServices(
 async function requestHashOf(parts: unknown[]): Promise<string> {
   const digest = await crypto.subtle.digest(
     'SHA-256',
-    new TextEncoder().encode(JSON.stringify(parts)),
+    new TextEncoder().encode(JSON.stringify(parts))
   )
   return '\\x' + Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
 }
@@ -122,7 +132,9 @@ function stubFetch(status: number, body: unknown) {
     return new Response(JSON.stringify(body), { status })
   }) as typeof fetch
   return {
-    restore: () => { globalThis.fetch = original },
+    restore: () => {
+      globalThis.fetch = original
+    },
     calls: () => calls,
     bodies: () => bodies,
   }
@@ -156,7 +168,9 @@ function submitHandler(opts: {
     const patch = arg(c, 'update') as any
     if (c.table === 'teams') {
       // 'id' select = FK existence check in insert(); 'join_code' = redactor page fetch.
-      return arg(c, 'select') === 'id' ? { data: opts.teamRef ?? null, error: null } : { data: opts.teams ?? [], error: null }
+      return arg(c, 'select') === 'id'
+        ? { data: opts.teamRef ?? null, error: null }
+        : { data: opts.teams ?? [], error: null }
     }
     if (c.table === 'tasks') return { data: opts.taskRef ?? null, error: null }
     if (c.table !== 'bug_reports') throw new Error('unexpected table: ' + c.table)
@@ -164,8 +178,12 @@ function submitHandler(opts: {
       if (patch.github_status === 'sending') {
         return {
           data: {
-            id: UUID, description: opts.storedDescription ?? '', screen: 'tasks',
-            task_id: null, team_id: null, build_id: null,
+            id: UUID,
+            description: opts.storedDescription ?? '',
+            screen: 'tasks',
+            task_id: null,
+            team_id: null,
+            build_id: null,
           },
           error: null,
         }
@@ -173,10 +191,17 @@ function submitHandler(opts: {
       return { data: null, error: null } // 'failed' / 'created' follow-up updates
     }
     if (arg(c, 'upsert') != null) {
-      return opts.upsertResult ?? {
-        data: { id: UUID, created_at: '2026-12-24T00:00:00Z', github_issue_url: null, github_status: 'pending' },
-        error: null,
-      }
+      return (
+        opts.upsertResult ?? {
+          data: {
+            id: UUID,
+            created_at: '2026-12-24T00:00:00Z',
+            github_issue_url: null,
+            github_status: 'pending',
+          },
+          error: null,
+        }
+      )
     }
     const cols = arg(c, 'select') as string
     if (cols.includes('request_hash')) {
@@ -197,11 +222,16 @@ function submitBody(description: string, extra: Record<string, unknown> = {}) {
 async function runSubmit(
   handler: (c: Chain) => unknown,
   body: Record<string, unknown>,
-  consumeLimit?: Parameters<typeof fakeServices>[0],
+  consumeLimit?: Parameters<typeof fakeServices>[0]
 ) {
   const { admin, chains } = fakeAdmin(handler)
   const { services, responses } = fakeServices(consumeLimit)
-  const res = await bugReportAction(admin as any, 'submit-bug-report', body, services as any) as any
+  const res = (await bugReportAction(
+    admin as any,
+    'submit-bug-report',
+    body,
+    services as any
+  )) as any
   return { res, chains }
 }
 
@@ -236,16 +266,19 @@ Deno.test('readHostBody: rejects 32 KiB + 1 byte regardless of host-code validit
   eq(parsed, null)
 })
 
-Deno.test('readHostBody: enforces an arbitrary (host) limit larger than the report cap', async () => {
-  const req = new Request('http://edge/host-op', {
-    method: 'POST',
-    body: 'x'.repeat(REPORT_BODY_LIMIT + 1),
-  })
-  // Host-authenticated requests use HOST_BODY_LIMIT (1 MiB): 32 KiB + 1 passes.
-  const parsed = await readHostBody(req, 1024 * 1024)
-  ok(parsed)
-  eq(parsed.bytes, REPORT_BODY_LIMIT + 1)
-})
+Deno.test(
+  'readHostBody: enforces an arbitrary (host) limit larger than the report cap',
+  async () => {
+    const req = new Request('http://edge/host-op', {
+      method: 'POST',
+      body: 'x'.repeat(REPORT_BODY_LIMIT + 1),
+    })
+    // Host-authenticated requests use HOST_BODY_LIMIT (1 MiB): 32 KiB + 1 passes.
+    const parsed = await readHostBody(req, 1024 * 1024)
+    ok(parsed)
+    eq(parsed.bytes, REPORT_BODY_LIMIT + 1)
+  }
+)
 
 // ── submit ───────────────────────────────────────────────────────────────────
 
@@ -257,11 +290,14 @@ Deno.test('submit happy path: redacts codes, inserts once, returns receipt', asy
   const hash = await requestHashOf([description, 'tasks', null, null, null, null])
   const gh = stubFetch(201, { number: 42 })
   try {
-    const { res, chains } = await runSubmit(submitHandler({
-      teams: [{ join_code: 'abcd' }],
-      storedDescription: description,
-      existingSequence: [null, receiptRow(hash)],
-    }), submitBody(description))
+    const { res, chains } = await runSubmit(
+      submitHandler({
+        teams: [{ join_code: 'abcd' }],
+        storedDescription: description,
+        existingSequence: [null, receiptRow(hash)],
+      }),
+      submitBody(description)
+    )
     eq(res.status, 200)
     eq(res.body.ok, true)
     eq(res.body.id, UUID)
@@ -272,7 +308,9 @@ Deno.test('submit happy path: redacts codes, inserts once, returns receipt', asy
     eq(upsert.id, UUID)
     eq(upsert.description, 'host code: [redacted] and team [redacted] broke')
     eq(upsert.screen, 'tasks')
-    ok(chains.some((c) => c.table === 'bug_reports' && arg(c, 'update')?.github_status === 'created'))
+    ok(
+      chains.some((c) => c.table === 'bug_reports' && arg(c, 'update')?.github_status === 'created')
+    )
     eq(gh.calls(), 1)
     const issueBody = gh.bodies()[0]
     eq(issueBody.includes(UUID), false) // published reference is opaque, never the report id
@@ -283,80 +321,122 @@ Deno.test('submit happy path: redacts codes, inserts once, returns receipt', asy
   }
 })
 
-Deno.test('submit idempotency: same id + same payload replays the same receipt without reinserting', async () => {
-  setEnv('BUG_REPORTS_OPEN', 'true')
-  const description = 'scoreboard froze after submit'
-  const hash = await requestHashOf([description, 'tasks', null, null, null, null])
-  const row = receiptRow(hash)
-  // Delivery is stubbed so the fresh insert never reaches GitHub, even when
-  // this file runs solo with real credentials in the environment.
-  const gh = stubFetch(201, { number: 3 })
-  try {
-    // First attempt: fresh insert.
-    const first = await runSubmit(submitHandler({
-      storedDescription: description,
-      existingSequence: [null, row],
-    }), submitBody(description))
-    eq(first.res.status, 200)
-    eq(first.chains.filter((c) => arg(c, 'upsert') != null).length, 1)
-    eq(gh.calls(), 1)
+Deno.test(
+  'submit idempotency: same id + same payload replays the same receipt without reinserting',
+  async () => {
+    setEnv('BUG_REPORTS_OPEN', 'true')
+    const description = 'scoreboard froze after submit'
+    const hash = await requestHashOf([description, 'tasks', null, null, null, null])
+    const row = receiptRow(hash)
+    // Delivery is stubbed so the fresh insert never reaches GitHub, even when
+    // this file runs solo with real credentials in the environment.
+    const gh = stubFetch(201, { number: 3 })
+    try {
+      // First attempt: fresh insert.
+      const first = await runSubmit(
+        submitHandler({
+          storedDescription: description,
+          existingSequence: [null, row],
+        }),
+        submitBody(description)
+      )
+      eq(first.res.status, 200)
+      eq(first.chains.filter((c) => arg(c, 'upsert') != null).length, 1)
+      eq(gh.calls(), 1)
 
-    // Retry with identical payload: replayed receipt, no upsert, no delivery.
-    const second = await runSubmit(submitHandler({ existingSequence: [row] }), submitBody(description))
-    eq(second.res.status, 200)
-    deq(second.res.body, first.res.body)
-    eq(second.chains.filter((c) => arg(c, 'upsert') != null).length, 0)
-    eq(second.chains.filter((c) => arg(c, 'update') != null).length, 0)
-    eq(gh.calls(), 1)
-  } finally {
-    gh.restore()
+      // Retry with identical payload: replayed receipt, no upsert, no delivery.
+      const second = await runSubmit(
+        submitHandler({ existingSequence: [row] }),
+        submitBody(description)
+      )
+      eq(second.res.status, 200)
+      deq(second.res.body, first.res.body)
+      eq(second.chains.filter((c) => arg(c, 'upsert') != null).length, 0)
+      eq(second.chains.filter((c) => arg(c, 'update') != null).length, 0)
+      eq(gh.calls(), 1)
+    } finally {
+      gh.restore()
+    }
   }
-})
+)
 
-Deno.test('submit idempotency: same id + different payload → 409 (after switch + limiter)', async () => {
-  setEnv('BUG_REPORTS_OPEN', 'true')
-  const storedHash = await requestHashOf(['original description', 'tasks', null, null, null, null])
-  const { res } = await runSubmit(
-    // ignoreDuplicates: the existing row is not overwritten, so the upsert
-    // yields no data and the mismatch is confirmed on the re-lookup.
-    submitHandler({ existingSequence: [receiptRow(storedHash)], upsertResult: { data: null, error: null } }),
-    submitBody('tampered description'),
-  )
-  eq(res.status, 409)
-  ok(String(res.body.error).includes('different report'))
-})
+Deno.test(
+  'submit idempotency: same id + different payload → 409 (after switch + limiter)',
+  async () => {
+    setEnv('BUG_REPORTS_OPEN', 'true')
+    const storedHash = await requestHashOf([
+      'original description',
+      'tasks',
+      null,
+      null,
+      null,
+      null,
+    ])
+    const { res } = await runSubmit(
+      // ignoreDuplicates: the existing row is not overwritten, so the upsert
+      // yields no data and the mismatch is confirmed on the re-lookup.
+      submitHandler({
+        existingSequence: [receiptRow(storedHash)],
+        upsertResult: { data: null, error: null },
+      }),
+      submitBody('tampered description')
+    )
+    eq(res.status, 409)
+    ok(String(res.body.error).includes('different report'))
+  }
+)
 
-Deno.test('submit idempotency: a changed payload gets the fresh 403 while intake is paused (no existence leak)', async () => {
-  setEnv('BUG_REPORTS_OPEN', 'false')
-  const storedHash = await requestHashOf(['original description', 'tasks', null, null, null, null])
-  const { res } = await runSubmit(
-    submitHandler({ existingSequence: [receiptRow(storedHash)] }),
-    submitBody('tampered description'),
-  )
-  eq(res.status, 403)
-  ok(String(res.body.error).includes('paused'))
-  setEnv('BUG_REPORTS_OPEN', undefined)
-})
+Deno.test(
+  'submit idempotency: a changed payload gets the fresh 403 while intake is paused (no existence leak)',
+  async () => {
+    setEnv('BUG_REPORTS_OPEN', 'false')
+    const storedHash = await requestHashOf([
+      'original description',
+      'tasks',
+      null,
+      null,
+      null,
+      null,
+    ])
+    const { res } = await runSubmit(
+      submitHandler({ existingSequence: [receiptRow(storedHash)] }),
+      submitBody('tampered description')
+    )
+    eq(res.status, 403)
+    ok(String(res.body.error).includes('paused'))
+    setEnv('BUG_REPORTS_OPEN', undefined)
+  }
+)
 
-Deno.test('submit idempotency: a changed payload shares the fresh 429 when the limiter is exhausted', async () => {
-  setEnv('BUG_REPORTS_OPEN', 'true')
-  const storedHash = await requestHashOf(['original description', 'tasks', null, null, null, null])
-  const { res } = await runSubmit(
-    submitHandler({ existingSequence: [receiptRow(storedHash)] }),
-    submitBody('tampered description'),
-    async () => false,
-  )
-  eq(res.status, 429)
-  ok(String(res.body.error).includes('Too many reports'))
-  eq(typeof res.body.retryAfter, 'number')
-})
+Deno.test(
+  'submit idempotency: a changed payload shares the fresh 429 when the limiter is exhausted',
+  async () => {
+    setEnv('BUG_REPORTS_OPEN', 'true')
+    const storedHash = await requestHashOf([
+      'original description',
+      'tasks',
+      null,
+      null,
+      null,
+      null,
+    ])
+    const { res } = await runSubmit(
+      submitHandler({ existingSequence: [receiptRow(storedHash)] }),
+      submitBody('tampered description'),
+      async () => false
+    )
+    eq(res.status, 429)
+    ok(String(res.body.error).includes('Too many reports'))
+    eq(typeof res.body.retryAfter, 'number')
+  }
+)
 
 Deno.test('submit rate limit: exhausted limiter → 429 with Retry-After', async () => {
   setEnv('BUG_REPORTS_OPEN', 'true')
   const { res } = await runSubmit(
     submitHandler({ existingSequence: [null, null] }),
     submitBody('map markers vanish'),
-    async () => false,
+    async () => false
   )
   eq(res.status, 429)
   ok(String(res.body.error).includes('Too many reports'))
@@ -372,7 +452,7 @@ Deno.test('submit rate limit: a matching replay is served before the 429', async
   const { res, chains } = await runSubmit(
     submitHandler({ existingSequence: [receiptRow(hash)] }),
     submitBody(description),
-    async () => false,
+    async () => false
   )
   eq(res.status, 200)
   eq(res.body.id, UUID)
@@ -381,24 +461,30 @@ Deno.test('submit rate limit: a matching replay is served before the 429', async
 
 Deno.test('submit paused: BUG_REPORTS_OPEN != "true" → 403', async () => {
   setEnv('BUG_REPORTS_OPEN', 'false')
-  const { res } = await runSubmit(submitHandler({ existingSequence: [null] }), submitBody('paused check'))
+  const { res } = await runSubmit(
+    submitHandler({ existingSequence: [null] }),
+    submitBody('paused check')
+  )
   eq(res.status, 403)
   ok(String(res.body.error).includes('paused'))
   setEnv('BUG_REPORTS_OPEN', undefined)
 })
 
-Deno.test('submit rejects malformed context: bad uuid, unknown screen, control chars, extra fields', async () => {
-  const { res: r1 } = await runSubmit(submitHandler({}), submitBody('hi', { id: 'not-a-uuid' }))
-  eq(r1.status, 400)
-  const { res: r2 } = await runSubmit(submitHandler({}), submitBody('hi', { screen: 'narnia' }))
-  eq(r2.status, 400)
-  const { res: r3 } = await runSubmit(submitHandler({}), submitBody('bad\u0000char'))
-  eq(r3.status, 400)
-  ok(String(r3.body.error).includes('Describe the problem'))
-  const { res: r4 } = await runSubmit(submitHandler({}), { ...submitBody('hi'), sneaky: 'x' })
-  eq(r4.status, 400)
-  ok(String(r4.body.error).includes('Unexpected report field'))
-})
+Deno.test(
+  'submit rejects malformed context: bad uuid, unknown screen, control chars, extra fields',
+  async () => {
+    const { res: r1 } = await runSubmit(submitHandler({}), submitBody('hi', { id: 'not-a-uuid' }))
+    eq(r1.status, 400)
+    const { res: r2 } = await runSubmit(submitHandler({}), submitBody('hi', { screen: 'narnia' }))
+    eq(r2.status, 400)
+    const { res: r3 } = await runSubmit(submitHandler({}), submitBody('bad\u0000char'))
+    eq(r3.status, 400)
+    ok(String(r3.body.error).includes('Describe the problem'))
+    const { res: r4 } = await runSubmit(submitHandler({}), { ...submitBody('hi'), sneaky: 'x' })
+    eq(r4.status, 400)
+    ok(String(r4.body.error).includes('Unexpected report field'))
+  }
+)
 
 Deno.test('submit length boundary: exactly 2000 codepoints accepted, 2001 rejected', async () => {
   setEnv('BUG_REPORTS_OPEN', 'true')
@@ -408,10 +494,13 @@ Deno.test('submit length boundary: exactly 2000 codepoints accepted, 2001 reject
   const hash = await requestHashOf([emoji2000, 'tasks', null, null, null, null])
   const gh = stubFetch(201, { number: 7 })
   try {
-    const { res, chains } = await runSubmit(submitHandler({
-      storedDescription: emoji2000,
-      existingSequence: [null, receiptRow(hash)],
-    }), submitBody(emoji2000))
+    const { res, chains } = await runSubmit(
+      submitHandler({
+        storedDescription: emoji2000,
+        existingSequence: [null, receiptRow(hash)],
+      }),
+      submitBody(emoji2000)
+    )
     eq(res.status, 200)
     const upsert = chains.map((c) => arg(c, 'upsert')).find(Boolean) as any
     eq(Array.from(upsert.description as string).length, 2000)
@@ -423,40 +512,52 @@ Deno.test('submit length boundary: exactly 2000 codepoints accepted, 2001 reject
   ok(String(tooLong.body.error).includes('1–2000 characters'))
 })
 
-Deno.test('submit redaction covers team codes embedded in identifiers (adjacent to _ and digits)', async () => {
-  setEnv('BUG_REPORTS_OPEN', 'true')
-  setEnv('GITHUB_TOKEN', 't')
-  setEnv('GITHUB_REPO', 'org/repo')
-  const description = 'logs show SNOW_42 then 42JING plus plain SNOW and snowy'
-  const hash = await requestHashOf([description, 'tasks', null, null, null, null])
-  const gh = stubFetch(201, { number: 5 })
-  try {
-    const { res, chains } = await runSubmit(submitHandler({
-      teams: [{ join_code: 'SNOW' }, { join_code: 'JING' }],
-      storedDescription: description,
-      existingSequence: [null, receiptRow(hash)],
-    }), submitBody(description))
-    eq(res.status, 200)
-    const upsert = chains.map((c) => arg(c, 'upsert')).find(Boolean) as any
-    eq(upsert.description, 'logs show [redacted]_42 then 42[redacted] plus plain [redacted] and snowy')
-  } finally {
-    gh.restore()
+Deno.test(
+  'submit redaction covers team codes embedded in identifiers (adjacent to _ and digits)',
+  async () => {
+    setEnv('BUG_REPORTS_OPEN', 'true')
+    setEnv('GITHUB_TOKEN', 't')
+    setEnv('GITHUB_REPO', 'org/repo')
+    const description = 'logs show SNOW_42 then 42JING plus plain SNOW and snowy'
+    const hash = await requestHashOf([description, 'tasks', null, null, null, null])
+    const gh = stubFetch(201, { number: 5 })
+    try {
+      const { res, chains } = await runSubmit(
+        submitHandler({
+          teams: [{ join_code: 'SNOW' }, { join_code: 'JING' }],
+          storedDescription: description,
+          existingSequence: [null, receiptRow(hash)],
+        }),
+        submitBody(description)
+      )
+      eq(res.status, 200)
+      const upsert = chains.map((c) => arg(c, 'upsert')).find(Boolean) as any
+      eq(
+        upsert.description,
+        'logs show [redacted]_42 then 42[redacted] plus plain [redacted] and snowy'
+      )
+    } finally {
+      gh.restore()
+    }
   }
-})
+)
 
-Deno.test('submit redaction post-length: redaction growth past 2000 → 400, no silent truncation', async () => {
-  setEnv('BUG_REPORTS_OPEN', 'true')
-  // 1990 'x' + ' abcd' = 1995 chars pre-redaction (passes raw cap);
-  // 'abcd' → '[redacted]' grows it to 2001 → must be rejected, not truncated.
-  const grows = 'x'.repeat(1990) + ' abcd'
-  const { res, chains } = await runSubmit(
-    submitHandler({ teams: [{ join_code: 'abcd' }], existingSequence: [null] }),
-    submitBody(grows),
-  )
-  eq(res.status, 400)
-  ok(String(res.body.error).includes('exceeds 2000 characters after codes are redacted'))
-  eq(chains.filter((c) => arg(c, 'upsert') != null).length, 0)
-})
+Deno.test(
+  'submit redaction post-length: redaction growth past 2000 → 400, no silent truncation',
+  async () => {
+    setEnv('BUG_REPORTS_OPEN', 'true')
+    // 1990 'x' + ' abcd' = 1995 chars pre-redaction (passes raw cap);
+    // 'abcd' → '[redacted]' grows it to 2001 → must be rejected, not truncated.
+    const grows = 'x'.repeat(1990) + ' abcd'
+    const { res, chains } = await runSubmit(
+      submitHandler({ teams: [{ join_code: 'abcd' }], existingSequence: [null] }),
+      submitBody(grows)
+    )
+    eq(res.status, 400)
+    ok(String(res.body.error).includes('exceeds 2000 characters after codes are redacted'))
+    eq(chains.filter((c) => arg(c, 'upsert') != null).length, 0)
+  }
+)
 
 Deno.test('submit redaction post-length: exactly 2000 after redaction still inserts', async () => {
   setEnv('BUG_REPORTS_OPEN', 'true')
@@ -467,11 +568,14 @@ Deno.test('submit redaction post-length: exactly 2000 after redaction still inse
   const hash = await requestHashOf([fits, 'tasks', null, null, null, null])
   const gh = stubFetch(201, { number: 9 })
   try {
-    const { res, chains } = await runSubmit(submitHandler({
-      teams: [{ join_code: 'abcd' }],
-      storedDescription: fits,
-      existingSequence: [null, receiptRow(hash)],
-    }), submitBody(fits))
+    const { res, chains } = await runSubmit(
+      submitHandler({
+        teams: [{ join_code: 'abcd' }],
+        storedDescription: fits,
+        existingSequence: [null, receiptRow(hash)],
+      }),
+      submitBody(fits)
+    )
     eq(res.status, 200)
     const upsert = chains.map((c) => arg(c, 'upsert')).find(Boolean) as any
     eq(Array.from(upsert.description as string).length, 2000)
@@ -481,36 +585,45 @@ Deno.test('submit redaction post-length: exactly 2000 after redaction still inse
   }
 })
 
-Deno.test('submit context refs: taskId only honored for task_detail, unknown refs stored as null', async () => {
-  setEnv('BUG_REPORTS_OPEN', 'true')
-  setEnv('GITHUB_TOKEN', 't')
-  setEnv('GITHUB_REPO', 'org/repo')
-  const TASK_ID = '22222222-2222-2222-2222-222222222222'
-  const TEAM_ID = '33333333-3333-3333-3333-333333333333'
-  const description = 'task detail crash'
-  const hash = await requestHashOf([description, 'task_detail', TASK_ID, TEAM_ID, null, null])
-  const gh = stubFetch(201, { number: 11 })
-  try {
-    const { res, chains } = await runSubmit(submitHandler({
-      taskRef: { id: TASK_ID },
-      teamRef: { id: TEAM_ID },
-      storedDescription: description,
-      existingSequence: [null, receiptRow(hash)],
-    }), submitBody(description, { screen: 'task_detail', taskId: TASK_ID, teamId: TEAM_ID }))
-    eq(res.status, 200)
-    const upsert = chains.map((c) => arg(c, 'upsert')).find(Boolean) as any
-    eq(upsert.task_id, TASK_ID)
-    eq(upsert.team_id, TEAM_ID)
-    const issueBody = gh.bodies()[0]
-    eq(issueBody.includes(TASK_ID), false) // replay-hash inputs stay unpublished
-    eq(issueBody.includes(TEAM_ID), false)
-  } finally {
-    gh.restore()
+Deno.test(
+  'submit context refs: taskId only honored for task_detail, unknown refs stored as null',
+  async () => {
+    setEnv('BUG_REPORTS_OPEN', 'true')
+    setEnv('GITHUB_TOKEN', 't')
+    setEnv('GITHUB_REPO', 'org/repo')
+    const TASK_ID = '22222222-2222-2222-2222-222222222222'
+    const TEAM_ID = '33333333-3333-3333-3333-333333333333'
+    const description = 'task detail crash'
+    const hash = await requestHashOf([description, 'task_detail', TASK_ID, TEAM_ID, null, null])
+    const gh = stubFetch(201, { number: 11 })
+    try {
+      const { res, chains } = await runSubmit(
+        submitHandler({
+          taskRef: { id: TASK_ID },
+          teamRef: { id: TEAM_ID },
+          storedDescription: description,
+          existingSequence: [null, receiptRow(hash)],
+        }),
+        submitBody(description, { screen: 'task_detail', taskId: TASK_ID, teamId: TEAM_ID })
+      )
+      eq(res.status, 200)
+      const upsert = chains.map((c) => arg(c, 'upsert')).find(Boolean) as any
+      eq(upsert.task_id, TASK_ID)
+      eq(upsert.team_id, TEAM_ID)
+      const issueBody = gh.bodies()[0]
+      eq(issueBody.includes(TASK_ID), false) // replay-hash inputs stay unpublished
+      eq(issueBody.includes(TEAM_ID), false)
+    } finally {
+      gh.restore()
+    }
+    // Same taskId on a non-task_detail screen is rejected.
+    const { res: rejected } = await runSubmit(
+      submitHandler({}),
+      submitBody('x', { taskId: TASK_ID })
+    )
+    eq(rejected.status, 400)
   }
-  // Same taskId on a non-task_detail screen is rejected.
-  const { res: rejected } = await runSubmit(submitHandler({}), submitBody('x', { taskId: TASK_ID }))
-  eq(rejected.status, 400)
-})
+)
 
 // ── GitHub delivery failure keeps the row ────────────────────────────────────
 
@@ -522,14 +635,19 @@ Deno.test('submit GitHub failure: row is kept, marked failed, receipt still retu
   const hash = await requestHashOf([description, 'tasks', null, null, null, null])
   const gh = stubFetch(500, { message: 'boom' })
   try {
-    const { res, chains } = await runSubmit(submitHandler({
-      storedDescription: description,
-      existingSequence: [null, receiptRow(hash, 'failed')],
-    }), submitBody(description))
+    const { res, chains } = await runSubmit(
+      submitHandler({
+        storedDescription: description,
+        existingSequence: [null, receiptRow(hash, 'failed')],
+      }),
+      submitBody(description)
+    )
     eq(res.status, 200) // report is still saved and receipted
     eq(res.body.githubFailed, true)
     eq(chains.filter((c) => arg(c, 'upsert') != null).length, 1) // row persisted
-    ok(chains.some((c) => c.table === 'bug_reports' && arg(c, 'update')?.github_status === 'failed'))
+    ok(
+      chains.some((c) => c.table === 'bug_reports' && arg(c, 'update')?.github_status === 'failed')
+    )
     eq(gh.calls(), 1)
   } finally {
     gh.restore()
@@ -544,14 +662,23 @@ Deno.test('submit GitHub invalid issue number (0): treated as failure, row kept'
   const hash = await requestHashOf([description, 'tasks', null, null, null, null])
   const gh = stubFetch(201, { number: 0 }) // violates the created-requires-issue CHECK
   try {
-    const { res, chains } = await runSubmit(submitHandler({
-      storedDescription: description,
-      existingSequence: [null, receiptRow(hash, 'failed')],
-    }), submitBody(description))
+    const { res, chains } = await runSubmit(
+      submitHandler({
+        storedDescription: description,
+        existingSequence: [null, receiptRow(hash, 'failed')],
+      }),
+      submitBody(description)
+    )
     eq(res.status, 200)
     eq(res.body.githubFailed, true)
-    ok(chains.some((c) => c.table === 'bug_reports' && arg(c, 'update')?.github_status === 'failed'))
-    ok(!chains.some((c) => c.table === 'bug_reports' && arg(c, 'update')?.github_status === 'created'))
+    ok(
+      chains.some((c) => c.table === 'bug_reports' && arg(c, 'update')?.github_status === 'failed')
+    )
+    ok(
+      !chains.some(
+        (c) => c.table === 'bug_reports' && arg(c, 'update')?.github_status === 'created'
+      )
+    )
   } finally {
     gh.restore()
   }
@@ -576,16 +703,29 @@ function listRow(i: number) {
   return {
     id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
     created_at: `2026-12-24T00:00:${String(i).padStart(2, '0')}Z`,
-    status: 'new', triaged_at: null, description: `d${i}`, screen: 'map',
-    task_id: null, team_id: null, build_id: null, reporter_name: null,
-    github_status: 'pending', github_issue_number: null, github_issue_url: null,
+    status: 'new',
+    triaged_at: null,
+    description: `d${i}`,
+    screen: 'map',
+    task_id: null,
+    team_id: null,
+    build_id: null,
+    reporter_name: null,
+    github_status: 'pending',
+    github_issue_number: null,
+    github_issue_url: null,
   }
 }
 
 async function runList(handler: (c: Chain) => unknown, body: Record<string, unknown>) {
   const { admin, chains } = fakeAdmin(handler)
   const { services, responses } = fakeServices()
-  const res = await bugReportAction(admin as any, 'list-bug-reports', body, services as any) as any
+  const res = (await bugReportAction(
+    admin as any,
+    'list-bug-reports',
+    body,
+    services as any
+  )) as any
   return { res, chains }
 }
 
@@ -600,7 +740,9 @@ Deno.test('list: validates status, pageSize, and cursor; pages with nextCursor',
   eq(bigPage.status, 400)
   ok(String(bigPage.body.error).includes('1–50'))
 
-  const { res: badCursor } = await runList(listHandler({}), { cursor: { createdAt: 'nope', id: UUID } })
+  const { res: badCursor } = await runList(listHandler({}), {
+    cursor: { createdAt: 'nope', id: UUID },
+  })
   eq(badCursor.status, 400)
   ok(String(badCursor.body.error).includes('Invalid report cursor'))
 
@@ -616,7 +758,9 @@ Deno.test('list: validates status, pageSize, and cursor; pages with nextCursor',
   deq(paged.body.nextCursor, { createdAt: rows[19].created_at, id: rows[19].id })
   // Cursor filter applied to the query chain.
   const { res: cur } = await runList(listHandler({ rows: [] }), {
-    status: 'new', pageSize: 20, cursor: { createdAt: rows[19].created_at, id: rows[19].id },
+    status: 'new',
+    pageSize: 20,
+    cursor: { createdAt: rows[19].created_at, id: rows[19].id },
   })
   eq(cur.status, 200)
 })
@@ -630,33 +774,48 @@ function triageHandler(opts: { updated?: unknown; lookup?: unknown; newCount?: n
       return { data: null, error: null, count: opts.newCount ?? 0 }
     }
     if (c.table === 'bug_reports' && cols.includes('triaged_at')) {
-      return { data: arg(c, 'update') ? opts.updated ?? null : opts.lookup ?? null, error: null }
+      return {
+        data: arg(c, 'update') ? (opts.updated ?? null) : (opts.lookup ?? null),
+        error: null,
+      }
     }
     throw new Error('unexpected triage chain: ' + JSON.stringify(c.ops))
   }
 }
 
-async function runTriage(action: 'resolve-bug-report' | 'dismiss-bug-report', handler: (c: Chain) => unknown, body: Record<string, unknown>) {
+async function runTriage(
+  action: 'resolve-bug-report' | 'dismiss-bug-report',
+  handler: (c: Chain) => unknown,
+  body: Record<string, unknown>
+) {
   const { admin, chains } = fakeAdmin(handler)
   const { services, responses } = fakeServices()
-  const res = await bugReportAction(admin as any, action, body, services as any) as any
+  const res = (await bugReportAction(admin as any, action, body, services as any)) as any
   return { res, chains }
 }
 
 Deno.test('resolve: success returns newCount; wrong-status → 409; unknown id → 404', async () => {
-  const { res: resOk2 } = await runTriage('resolve-bug-report', triageHandler({
-    updated: { id: UUID, status: 'resolved', triaged_at: '2026-12-24T01:00:00Z' },
-    newCount: 3,
-  }), { id: UUID })
+  const { res: resOk2 } = await runTriage(
+    'resolve-bug-report',
+    triageHandler({
+      updated: { id: UUID, status: 'resolved', triaged_at: '2026-12-24T01:00:00Z' },
+      newCount: 3,
+    }),
+    { id: UUID }
+  )
   eq(resOk2.status, 200)
   eq(resOk2.body.ok, true)
   eq(resOk2.body.status, 'resolved')
   eq(resOk2.body.newCount, 3)
 
-  const { res: conflict } = await runTriage('resolve-bug-report', triageHandler({
-    updated: null,
-    lookup: { id: UUID, status: 'dismissed', triaged_at: '2026-12-24T01:00:00Z' },
-  }), { id: UUID })
+  const { res: conflict } = await runTriage(
+    'resolve-bug-report',
+    triageHandler({
+      updated: null,
+      lookup: { id: UUID, status: 'dismissed', triaged_at: '2026-12-24T01:00:00Z' },
+    }),
+    { id: UUID }
+  )
   eq(conflict.status, 409)
   ok(String(conflict.body.error).includes('already dismissed'))
 
@@ -668,10 +827,14 @@ Deno.test('resolve: success returns newCount; wrong-status → 409; unknown id �
 })
 
 Deno.test('dismiss: success returns newCount', async () => {
-  const { res } = await runTriage('dismiss-bug-report', triageHandler({
-    updated: { id: UUID, status: 'dismissed', triaged_at: '2026-12-24T01:00:00Z' },
-    newCount: 1,
-  }), { id: UUID })
+  const { res } = await runTriage(
+    'dismiss-bug-report',
+    triageHandler({
+      updated: { id: UUID, status: 'dismissed', triaged_at: '2026-12-24T01:00:00Z' },
+      newCount: 1,
+    }),
+    { id: UUID }
+  )
   eq(res.status, 200)
   eq(res.body.status, 'dismissed')
   eq(res.body.newCount, 1)
@@ -699,12 +862,30 @@ Deno.test('retry-bug-report-github: created → 200 with issue URL', async () =>
   setEnv('GITHUB_REPO', 'org/repo')
   const gh = stubFetch(201, { number: 7 })
   try {
-    const { admin } = fakeAdmin(deliveryHandler({
-      deliveryRow: { id: UUID, description: 'd', screen: 'map', task_id: null, team_id: null, build_id: null },
-      lookup: { github_status: 'created', github_issue_url: 'https://github.com/org/repo/issues/7', github_issue_number: 7 },
-    }))
+    const { admin } = fakeAdmin(
+      deliveryHandler({
+        deliveryRow: {
+          id: UUID,
+          description: 'd',
+          screen: 'map',
+          task_id: null,
+          team_id: null,
+          build_id: null,
+        },
+        lookup: {
+          github_status: 'created',
+          github_issue_url: 'https://github.com/org/repo/issues/7',
+          github_issue_number: 7,
+        },
+      })
+    )
     const { services, responses } = fakeServices()
-    const res = await bugReportAction(admin as any, 'retry-bug-report-github', { id: UUID }, services as any) as any
+    const res = (await bugReportAction(
+      admin as any,
+      'retry-bug-report-github',
+      { id: UUID },
+      services as any
+    )) as any
     eq(res.status, 200)
     eq(res.body.github_status, 'created')
     eq(res.body.github_issue_number, 7)
@@ -713,36 +894,70 @@ Deno.test('retry-bug-report-github: created → 200 with issue URL', async () =>
   }
 })
 
-Deno.test('retry-bug-report-github: GitHub failure → 502; stuck sending → 409; missing → 404; bad id → 400', async () => {
-  setEnv('GITHUB_TOKEN', 't')
-  setEnv('GITHUB_REPO', 'org/repo')
-  const gh = stubFetch(500, { message: 'boom' })
-  try {
-    const { admin } = fakeAdmin(deliveryHandler({
-      deliveryRow: { id: UUID, description: 'd', screen: 'map', task_id: null, team_id: null, build_id: null },
-      lookup: { github_status: 'failed', github_issue_url: null, github_issue_number: null },
-    }))
-    const { services, responses } = fakeServices()
-    const res = await bugReportAction(admin as any, 'retry-bug-report-github', { id: UUID }, services as any) as any
-    eq(res.status, 502)
-    ok(String(res.body.error).includes("Couldn't create the GitHub issue"))
-  } finally {
-    gh.restore()
+Deno.test(
+  'retry-bug-report-github: GitHub failure → 502; stuck sending → 409; missing → 404; bad id → 400',
+  async () => {
+    setEnv('GITHUB_TOKEN', 't')
+    setEnv('GITHUB_REPO', 'org/repo')
+    const gh = stubFetch(500, { message: 'boom' })
+    try {
+      const { admin } = fakeAdmin(
+        deliveryHandler({
+          deliveryRow: {
+            id: UUID,
+            description: 'd',
+            screen: 'map',
+            task_id: null,
+            team_id: null,
+            build_id: null,
+          },
+          lookup: { github_status: 'failed', github_issue_url: null, github_issue_number: null },
+        })
+      )
+      const { services, responses } = fakeServices()
+      const res = (await bugReportAction(
+        admin as any,
+        'retry-bug-report-github',
+        { id: UUID },
+        services as any
+      )) as any
+      eq(res.status, 502)
+      ok(String(res.body.error).includes("Couldn't create the GitHub issue"))
+    } finally {
+      gh.restore()
+    }
+
+    const { admin: a2 } = fakeAdmin(
+      deliveryHandler({ deliveryRow: null, lookup: { github_status: 'sending' } })
+    )
+    const { services: s2 } = fakeServices()
+    const stuck = (await bugReportAction(
+      a2 as any,
+      'retry-bug-report-github',
+      { id: UUID },
+      s2 as any
+    )) as any
+    eq(stuck.status, 409)
+    ok(String(stuck.body.error).includes('unconfirmed'))
+
+    const { admin: a3 } = fakeAdmin(deliveryHandler({}))
+    const { services: s3 } = fakeServices()
+    const missing = (await bugReportAction(
+      a3 as any,
+      'retry-bug-report-github',
+      { id: UUID },
+      s3 as any
+    )) as any
+    eq(missing.status, 404)
+
+    const { admin: a4 } = fakeAdmin(deliveryHandler({}))
+    const { services: s4 } = fakeServices()
+    const bad = (await bugReportAction(
+      a4 as any,
+      'retry-bug-report-github',
+      { id: 'zzz' },
+      s4 as any
+    )) as any
+    eq(bad.status, 400)
   }
-
-  const { admin: a2 } = fakeAdmin(deliveryHandler({ deliveryRow: null, lookup: { github_status: 'sending' } }))
-  const { services: s2 } = fakeServices()
-  const stuck = await bugReportAction(a2 as any, 'retry-bug-report-github', { id: UUID }, s2 as any) as any
-  eq(stuck.status, 409)
-  ok(String(stuck.body.error).includes('unconfirmed'))
-
-  const { admin: a3 } = fakeAdmin(deliveryHandler({}))
-  const { services: s3 } = fakeServices()
-  const missing = await bugReportAction(a3 as any, 'retry-bug-report-github', { id: UUID }, s3 as any) as any
-  eq(missing.status, 404)
-
-  const { admin: a4 } = fakeAdmin(deliveryHandler({}))
-  const { services: s4 } = fakeServices()
-  const bad = await bugReportAction(a4 as any, 'retry-bug-report-github', { id: 'zzz' }, s4 as any) as any
-  eq(bad.status, 400)
-})
+)

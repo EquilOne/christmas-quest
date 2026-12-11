@@ -2,12 +2,7 @@ import type { Supabase } from './supabase'
 import type { SubmissionRow, TaskRow, TeamRow } from './config'
 import { getGameState, type GameLimits } from './game'
 import { pagedAll, tableOrder } from './paged'
-import {
-  computeScoreboard,
-  rankScores,
-  type BonusAwardRow,
-  type BonusRow,
-} from './scoring'
+import { computeScoreboard, rankScores, type BonusAwardRow, type BonusRow } from './scoring'
 
 export interface TeamStanding {
   rank: number
@@ -70,7 +65,7 @@ function rankedScoresFor(inputs: TeamStandingInputs, now: number) {
 export function teamStandingsFor(
   inputs: TeamStandingInputs,
   teamId: string | null,
-  now: number = Date.now(),
+  now: number = Date.now()
 ) {
   const ranked = rankedScoresFor(inputs, now)
   const index = ranked.findIndex((s) => s.teamId === teamId)
@@ -81,7 +76,7 @@ export function teamStandingsFor(
 export function teamStandingFor(
   inputs: TeamStandingInputs,
   teamId: string,
-  now: number = Date.now(),
+  now: number = Date.now()
 ): TeamStanding | null {
   const ranked = rankedScoresFor(inputs, now)
   const index = ranked.findIndex((s) => s.teamId === teamId)
@@ -96,7 +91,10 @@ export function teamStandingFor(
 }
 
 /** One-shot read (kept for callers that do not tick). */
-export async function fetchTeamStanding(sb: Supabase, teamId: string): Promise<TeamStanding | null> {
+export async function fetchTeamStanding(
+  sb: Supabase,
+  teamId: string
+): Promise<TeamStanding | null> {
   const inputs = await fetchTeamStandingInputs(sb)
   return inputs ? teamStandingFor(inputs, teamId) : null
 }

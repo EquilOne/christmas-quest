@@ -3,7 +3,16 @@
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
   import { DIFFICULTY_POINTS, type CategoryRow, type TaskRow } from '../../lib/config'
-  import { createTask, updateTask, deleteTask, replaceTasks, createCategory, updateCategory, deleteCategory, setTaskFlags } from '../../lib/host'
+  import {
+    createTask,
+    updateTask,
+    deleteTask,
+    replaceTasks,
+    createCategory,
+    updateCategory,
+    deleteCategory,
+    setTaskFlags,
+  } from '../../lib/host'
   import CloseDarkIcon from '../../lib/icons/CloseDarkIcon.svelte'
   import CloseLightIcon from '../../lib/icons/CloseLightIcon.svelte'
   import TasksDarkIcon from '../../lib/icons/TasksDarkIcon.svelte'
@@ -247,13 +256,13 @@
     }
     if (!Array.isArray(parsed) || parsed.length === 0) {
       fail(
-        'Paste a JSON array of tasks, e.g. [{"title": "…", "category": "fetch", "difficulty": "easy", "points": 10}]',
+        'Paste a JSON array of tasks, e.g. [{"title": "…", "category": "fetch", "difficulty": "easy", "points": 10}]'
       )
       return
     }
     if (
       !confirm(
-        `Replace the task list with ${parsed.length} tasks? Existing tasks not in the list are removed unless they already have submissions.`,
+        `Replace the task list with ${parsed.length} tasks? Existing tasks not in the list are removed unless they already have submissions.`
       )
     ) {
       return
@@ -309,7 +318,8 @@
   const doDeleteCategory = (categoryId: string) =>
     wrap(async () => {
       const cat = categories.find((c) => c.id === categoryId)
-      if (!confirm(`Delete category “${cat?.name}”? Categories used by tasks can't be deleted.`)) return
+      if (!confirm(`Delete category “${cat?.name}”? Categories used by tasks can't be deleted.`))
+        return
       await deleteCategory(supabase, categoryId)
       await reloadSetup()
       onChanged()
@@ -325,7 +335,12 @@
     <h3 class="sub">Categories</h3>
     {#each categories as c (c.id)}
       <div class="setup-row">
-        <input type="text" maxlength="40" bind:value={categoryEdits[c.id].name} aria-label="Category name" />
+        <input
+          type="text"
+          maxlength="40"
+          bind:value={categoryEdits[c.id].name}
+          aria-label="Category name"
+        />
         <input
           class="order-input"
           type="number"
@@ -334,12 +349,32 @@
           aria-label="Display order"
         />
         <span class="muted tiny">{categoryUseCount.get(c.name) ?? 0} tasks</span>
-        <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doSaveCategory(c.id)}>Save</button>
-        <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} aria-label={`Delete category ${c.name}`} onclick={doDeleteCategory(c.id)}><CloseIcon /></button>
+        <button
+          class="btn btn-sm btn-secondary"
+          type="button"
+          disabled={ctx.busy}
+          onclick={doSaveCategory(c.id)}
+        >
+          Save
+        </button>
+        <button
+          class="btn btn-sm btn-danger"
+          type="button"
+          disabled={ctx.busy}
+          aria-label={`Delete category ${c.name}`}
+          onclick={doDeleteCategory(c.id)}
+        >
+          <CloseIcon />
+        </button>
       </div>
     {/each}
     <div class="setup-row">
-      <input type="text" placeholder="New category name" maxlength="40" bind:value={newCategoryName} />
+      <input
+        type="text"
+        placeholder="New category name"
+        maxlength="40"
+        bind:value={newCategoryName}
+      />
       <button
         class="btn btn-sm btn-secondary"
         type="button"
@@ -355,7 +390,12 @@
       <input type="text" placeholder="Task title" maxlength="80" bind:value={taskTitle} />
     </div>
     <div class="setup-row">
-      <input type="text" placeholder="Description (optional)" maxlength="500" bind:value={taskDesc} />
+      <input
+        type="text"
+        placeholder="Description (optional)"
+        maxlength="500"
+        bind:value={taskDesc}
+      />
     </div>
     <div class="setup-row">
       <label class="select-field">
@@ -369,7 +409,13 @@
       </label>
       <label class="select-field">
         <span>New task difficulty</span>
-        <select value={taskDifficulty} onchange={(e) => setNewTaskDifficulty((e.target as HTMLSelectElement).value as 'easy' | 'medium' | 'hard')}>
+        <select
+          value={taskDifficulty}
+          onchange={(e) =>
+            setNewTaskDifficulty(
+              (e.target as HTMLSelectElement).value as 'easy' | 'medium' | 'hard'
+            )}
+        >
           <option value="easy">easy ({DIFFICULTY_POINTS.easy})</option>
           <option value="medium">medium ({DIFFICULTY_POINTS.medium})</option>
           <option value="hard">hard ({DIFFICULTY_POINTS.hard})</option>
@@ -449,7 +495,8 @@
                 <span>Category for {t.title}</span>
                 <select
                   value={edit.category}
-                  onchange={(e) => setTaskEdit(t.id, { category: (e.target as HTMLSelectElement).value })}
+                  onchange={(e) =>
+                    setTaskEdit(t.id, { category: (e.target as HTMLSelectElement).value })}
                 >
                   {#each categories as category (category.id)}
                     <option value={category.name}>{category.name}</option>
@@ -461,7 +508,10 @@
                 <select
                   value={edit.difficulty}
                   onchange={(e) =>
-                    setTaskDifficulty(t.id, (e.target as HTMLSelectElement).value as 'easy' | 'medium' | 'hard')}
+                    setTaskDifficulty(
+                      t.id,
+                      (e.target as HTMLSelectElement).value as 'easy' | 'medium' | 'hard'
+                    )}
                 >
                   <option value="easy">easy ({DIFFICULTY_POINTS.easy})</option>
                   <option value="medium">medium ({DIFFICULTY_POINTS.medium})</option>
@@ -476,18 +526,25 @@
                 max="1000"
                 value={edit.points}
                 disabled={!edit.customPoints}
-                oninput={(e) => setTaskEdit(t.id, { points: Number((e.target as HTMLInputElement).value) })}
+                oninput={(e) =>
+                  setTaskEdit(t.id, { points: Number((e.target as HTMLInputElement).value) })}
               />
               <label class="custom-points">
                 <input
                   type="checkbox"
                   checked={edit.customPoints}
-                  onchange={(e) => setTaskCustomPoints(t.id, (e.target as HTMLInputElement).checked)}
+                  onchange={(e) =>
+                    setTaskCustomPoints(t.id, (e.target as HTMLInputElement).checked)}
                 />
                 <span class="muted tiny">custom points</span>
               </label>
             </div>
-            <button class="btn btn-sm btn-primary" type="button" disabled={ctx.busy || !edit.dirty} onclick={doSaveTask(t.id)}>
+            <button
+              class="btn btn-sm btn-primary"
+              type="button"
+              disabled={ctx.busy || !edit.dirty}
+              onclick={doSaveTask(t.id)}
+            >
               Save task
             </button>
             <div class="setup-row">
@@ -531,10 +588,14 @@
         rows="5"
         spellcheck="false"
         placeholder={'[{"title": "Big tree", "category": "sightings", "difficulty": "easy", "points": 10, "lat": 32.78, "lng": -96.8}]'}
-        bind:value={tasksJson}
-      ></textarea>
+        bind:value={tasksJson}></textarea>
     </div>
-    <button class="btn btn-sm btn-primary" type="button" disabled={ctx.busy || !tasksJson.trim()} onclick={doReplaceTasks}>
+    <button
+      class="btn btn-sm btn-primary"
+      type="button"
+      disabled={ctx.busy || !tasksJson.trim()}
+      onclick={doReplaceTasks}
+    >
       Replace tasks
     </button>
   </div>

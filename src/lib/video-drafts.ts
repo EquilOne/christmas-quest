@@ -48,7 +48,7 @@ function openDrafts(): Promise<IDBDatabase> {
 
 async function transact<T>(
   mode: IDBTransactionMode,
-  run: (store: IDBObjectStore, result: (data: T) => void) => void,
+  run: (store: IDBObjectStore, result: (data: T) => void) => void
 ): Promise<T | undefined> {
   const db = await openDrafts()
   try {
@@ -57,7 +57,9 @@ async function transact<T>(
       let data: T | undefined
       tx.oncomplete = () => resolve(data)
       tx.onabort = () => reject(tx.error)
-      run(tx.objectStore('drafts'), (value) => { data = value })
+      run(tx.objectStore('drafts'), (value) => {
+        data = value
+      })
     })
   } finally {
     db.close()
@@ -133,7 +135,7 @@ async function updateVideoDraft(draft: VideoDraft, remove: boolean): Promise<voi
 export const deleteVideoDraft = (draft: VideoDraft) => updateVideoDraft(draft, true)
 
 export function videoUrlStorage(draft: VideoDraft): TusStore {
-  const find = async () => draft.upload ? [draft.upload] : []
+  const find = async () => (draft.upload ? [draft.upload] : [])
   return {
     findAllUploads: find,
     findUploadsByFingerprint: find,

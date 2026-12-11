@@ -13,7 +13,12 @@ const playwright = process.env.PLAYWRIGHT_PATH
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname
   const file = path === '/' ? '/index.html' : path
-  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp' }
+  const types = {
+    '.html': 'text/html',
+    '.js': 'text/javascript',
+    '.css': 'text/css',
+    '.webp': 'image/webp',
+  }
   try {
     const body = await readFile(new URL(`../../dist${file}`, import.meta.url))
     res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' })
@@ -22,7 +27,9 @@ const server = createServer(async (req, res) => {
     res.writeHead(404).end()
   }
 })
-const app = await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}/`)))
+const app = await new Promise((resolve) =>
+  server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}/`))
+)
 
 const sb = 'http://127.0.0.1:46150'
 const hostCode = 'fixture-host-code-123'
@@ -42,13 +49,16 @@ const NAMES = {
   [AVERY]: 'Avery',
   [LONG]: 'AlexandriettaLongUnbrokenName',
 }
-const STRAND = 'would_strand: this pool cannot be seated by these teams — use restart-captains and adjust the teams'
+const STRAND =
+  'would_strand: this pool cannot be seated by these teams — use restart-captains and adjust the teams'
 const FULL = 'This team has no seat for that player. Try someone else.'
 const STALE = 'The turn changed. Check who is picking before trying again.'
 const DRAFT_TABLES = ['draft_state', 'draft_log', 'draft_order', 'draft_pool']
 
-const snapshot = (w) => w.people.filter((p) => !p.team_id).map((p) => ({ person_id: p.id, small_team: p.small_team }))
-const remaining = (w) => w.pool.filter(({ person_id }) => !w.people.find((p) => p.id === person_id)?.team_id)
+const snapshot = (w) =>
+  w.people.filter((p) => !p.team_id).map((p) => ({ person_id: p.id, small_team: p.small_team }))
+const remaining = (w) =>
+  w.pool.filter(({ person_id }) => !w.people.find((p) => p.id === person_id)?.team_id)
 const snake = (pos, n) => (Math.floor(pos / n) % 2 === 0 ? (pos % n) + 1 : n - (pos % n))
 const teamAt = (w, ordinal) => w.order.find((o) => o.ordinal === ordinal).team_id
 const captainOf = (w, teamId) => w.teams.find((t) => t.id === teamId).captain_person_id
@@ -65,22 +75,51 @@ function newWorld({ started = true, pool = [SAM, AVERY, LONG] } = {}) {
       current_team_id: started ? BLUE : null,
       current_pick_index: 0,
     },
-    order: [{ team_id: BLUE, ordinal: 1 }, { team_id: RED, ordinal: 2 }],
+    order: [
+      { team_id: BLUE, ordinal: 1 },
+      { team_id: RED, ordinal: 2 },
+    ],
     teams: [
-      { id: BLUE, name: 'Team Blue', join_code: 'BLUE', color: '#2563eb', captain_person_id: PAT, created_at: '2026-12-01T00:00:00Z' },
-      { id: RED, name: 'Team Red', join_code: 'REDD', color: '#b91c1c', captain_person_id: JULES, created_at: '2026-12-01T00:00:01Z' },
+      {
+        id: BLUE,
+        name: 'Team Blue',
+        join_code: 'BLUE',
+        color: '#2563eb',
+        captain_person_id: PAT,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: RED,
+        name: 'Team Red',
+        join_code: 'REDD',
+        color: '#b91c1c',
+        captain_person_id: JULES,
+        created_at: '2026-12-01T00:00:01Z',
+      },
     ],
     people: [
       { id: PAT, name: NAMES[PAT], team_id: BLUE, small_team: false },
       { id: JULES, name: NAMES[JULES], team_id: RED, small_team: false },
-      ...pool.map((personId) => ({ id: personId, name: NAMES[personId], team_id: null, small_team: personId === AVERY })),
+      ...pool.map((personId) => ({
+        id: personId,
+        name: NAMES[personId],
+        team_id: null,
+        small_team: personId === AVERY,
+      })),
     ],
     pool: [],
     log: [
       { seq: 1, team_id: BLUE, person_id: PAT, action: 'pick', actor: 'Pat' },
       { seq: 2, team_id: RED, person_id: JULES, action: 'pick', actor: NAMES[JULES] },
     ],
-    gameState: { id: 1, game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null },
+    gameState: {
+      id: 1,
+      game_start: null,
+      ended_at: null,
+      soft_limit_minutes: 60,
+      hard_limit_minutes: 90,
+      results_exported_at: null,
+    },
     nextError: null,
     onboarding: null,
     quiet: false,
@@ -126,9 +165,20 @@ function startDraft(w) {
 }
 
 function restart(w, onboarding = { phase: 'offers', offer: null }) {
-  w.state = { cycle: 1, phase: 'idle', started_at: null, turn_seq: w.state.turn_seq + 5, version: 0, current_team_id: null, current_pick_index: 0 }
+  w.state = {
+    cycle: 1,
+    phase: 'idle',
+    started_at: null,
+    turn_seq: w.state.turn_seq + 5,
+    version: 0,
+    current_team_id: null,
+    current_pick_index: 0,
+  }
   w.onboarding = onboarding
-  w.order = [{ team_id: BLUE, ordinal: 1 }, { team_id: RED, ordinal: 2 }]
+  w.order = [
+    { team_id: BLUE, ordinal: 1 },
+    { team_id: RED, ordinal: 2 },
+  ]
   w.pool = []
   w.log = w.log.slice(0, 2)
   for (const p of w.people) p.team_id = null
@@ -139,27 +189,60 @@ function restart(w, onboarding = { phase: 'offers', offer: null }) {
 function act(w, body) {
   const s = w.state
   if (body.action === 'start-draft') {
-    if (s.started_at) return { status: 200, body: { ok: true, action: body.action, status: 'already_started' } }
+    if (s.started_at)
+      return { status: 200, body: { ok: true, action: body.action, status: 'already_started' } }
     startDraft(w)
     publish(w, DRAFT_TABLES)
-    return { status: 200, body: { ok: true, action: body.action, status: s.phase === 'complete' ? 'complete' : 'started' } }
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: body.action,
+        status: s.phase === 'complete' ? 'complete' : 'started',
+      },
+    }
   }
   if (!['draft-pick', 'draft-skip', 'draft-auto-pick'].includes(body.action)) {
     return { status: 400, body: { ok: false, error: `Unknown action: ${body.action}` } }
   }
   if (body.turnSeq !== s.turn_seq) {
-    return { status: 409, body: { ok: false, code: 'stale_turn', error: 'stale_turn: the turn changed — refresh before trying again' } }
+    return {
+      status: 409,
+      body: {
+        ok: false,
+        code: 'stale_turn',
+        error: 'stale_turn: the turn changed — refresh before trying again',
+      },
+    }
   }
   const team = s.current_team_id
-  if (!team) return { status: 409, body: { ok: false, code: 'wrong_phase', error: 'wrong_phase: the draft is not running' } }
+  if (!team)
+    return {
+      status: 409,
+      body: { ok: false, code: 'wrong_phase', error: 'wrong_phase: the draft is not running' },
+    }
   let reply
   if (body.action === 'draft-pick') {
     if (captainOf(w, team) !== body.personId) {
-      return { status: 409, body: { ok: false, code: 'not_turn', error: "not_turn: it is not your team's turn to pick" } }
+      return {
+        status: 409,
+        body: {
+          ok: false,
+          code: 'not_turn',
+          error: "not_turn: it is not your team's turn to pick",
+        },
+      }
     }
     const target = w.people.find((p) => p.id === body.pickPersonId)
     if (!target || !remaining(w).some(({ person_id }) => person_id === target.id)) {
-      return { status: 409, body: { ok: false, code: 'not_in_pool', error: 'not_in_pool: this player is not in the locked draft pool' } }
+      return {
+        status: 409,
+        body: {
+          ok: false,
+          code: 'not_in_pool',
+          error: 'not_in_pool: this player is not in the locked draft pool',
+        },
+      }
     }
     record(w, team, target.id, 'pick', NAMES[body.personId])
     target.team_id = team
@@ -193,10 +276,27 @@ function notify(link, table) {
     const binding = channel.bindings.find((b) => b.table === table)
     if (!binding) continue
     try {
-      link.ws.send(JSON.stringify([channel.joinRef, null, topic, 'postgres_changes', {
-        ids: [binding.id],
-        data: { schema: 'public', table, type: 'UPDATE', columns: [], record: {}, old_record: {}, commit_timestamp: new Date().toISOString(), errors: null },
-      }]))
+      link.ws.send(
+        JSON.stringify([
+          channel.joinRef,
+          null,
+          topic,
+          'postgres_changes',
+          {
+            ids: [binding.id],
+            data: {
+              schema: 'public',
+              table,
+              type: 'UPDATE',
+              columns: [],
+              record: {},
+              old_record: {},
+              commit_timestamp: new Date().toISOString(),
+              errors: null,
+            },
+          },
+        ])
+      )
     } catch {}
   }
 }
@@ -227,7 +327,9 @@ function onboardingPayload(w) {
 
 function hold(w, table) {
   let resolve
-  const promise = new Promise((r) => { resolve = r })
+  const promise = new Promise((r) => {
+    resolve = r
+  })
   w.holds.set(table, { promise, resolve })
 }
 
@@ -238,18 +340,30 @@ function release(w, table) {
 
 function tableRows(w, table) {
   switch (table) {
-    case 'draft_state': return [w.state]
-    case 'draft_order': return w.order
-    case 'draft_pool': return w.pool
-    case 'draft_log': return w.log
-    case 'teams': return w.teams
-    case 'people': return w.people
-    case 'game_state': return [w.gameState]
-    default: return []
+    case 'draft_state':
+      return [w.state]
+    case 'draft_order':
+      return w.order
+    case 'draft_pool':
+      return w.pool
+    case 'draft_log':
+      return w.log
+    case 'teams':
+      return w.teams
+    case 'people':
+      return w.people
+    case 'game_state':
+      return [w.gameState]
+    default:
+      return []
   }
 }
 
-async function open(browser, w, { who = null, width = 393, scheme = 'light', motion = 'no-preference', font = 32 } = {}) {
+async function open(
+  browser,
+  w,
+  { who = null, width = 393, scheme = 'light', motion = 'no-preference', font = 32 } = {}
+) {
   const context = await browser.newContext({
     viewport: { width, height: 600 },
     colorScheme: scheme,
@@ -268,18 +382,39 @@ async function open(browser, w, { who = null, width = 393, scheme = 'light', mot
     const req = route.request()
     const url = new URL(req.url())
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
-    const send = (json, status = 200) => route.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(json) })
+    const send = (json, status = 200) =>
+      route.fulfill({
+        status,
+        headers,
+        contentType: 'application/json',
+        body: JSON.stringify(json),
+      })
     try {
       if (url.pathname.endsWith('/host-op')) {
         const body = req.postDataJSON() ?? {}
         const code = req.headers()['x-host-code'] ?? null
-        w.calls.push({ action: body.action, code, turnSeq: body.turnSeq, pick: body.pickPersonId ?? null })
+        w.calls.push({
+          action: body.action,
+          code,
+          turnSeq: body.turnSeq,
+          pick: body.pickPersonId ?? null,
+        })
         if (body.action === 'ping') return send({ ok: true, action: 'ping' })
         if (body.action === 'join-person') {
-          const person = w.people.find((p) => p.name.toLowerCase() === String(body.name).toLowerCase())
-          return send({ ok: true, action: 'join-person', personId: person.id, name: person.name, teamId: person.team_id, created: false })
+          const person = w.people.find(
+            (p) => p.name.toLowerCase() === String(body.name).toLowerCase()
+          )
+          return send({
+            ok: true,
+            action: 'join-person',
+            personId: person.id,
+            name: person.name,
+            teamId: person.team_id,
+            created: false,
+          })
         }
-        if (body.action !== 'draft-pick' && code !== hostCode) return send({ ok: false, error: 'Invalid host code' }, 401)
+        if (body.action !== 'draft-pick' && code !== hostCode)
+          return send({ ok: false, error: 'Invalid host code' }, 401)
         if (w.nextError) {
           const failure = w.nextError
           w.nextError = null
@@ -295,7 +430,7 @@ async function open(browser, w, { who = null, width = 393, scheme = 'light', mot
       if (w.holds.has(table)) await w.holds.get(table).promise
       const id = url.searchParams.get('id')?.slice(3)
       const rows = tableRows(w, table).filter((row) => !id || row.id === id)
-      return send(req.headers().accept?.includes('vnd.pgrst.object') ? rows[0] ?? null : rows)
+      return send(req.headers().accept?.includes('vnd.pgrst.object') ? (rows[0] ?? null) : rows)
     } catch {}
   })
   await context.routeWebSocket(`${sb.replace('http:', 'ws:')}/realtime/v1/websocket*`, (ws) => {
@@ -311,27 +446,43 @@ async function open(browser, w, { who = null, width = 393, scheme = 'light', mot
       const [joined, ref, channel, event, payload] = Array.isArray(message)
         ? message
         : [message.join_ref, message.ref, message.topic, message.event, message.payload]
-      const changes = (payload?.config?.postgres_changes ?? []).map((filter, i) => ({ id: i + 1, ...filter }))
+      const changes = (payload?.config?.postgres_changes ?? []).map((filter, i) => ({
+        id: i + 1,
+        ...filter,
+      }))
       if (event === 'phx_join' && channel) {
         link.channels.set(channel, { joinRef: joined, bindings: changes })
         if (channel.startsWith('realtime:draft:')) h.joins++
       }
-      const reply = { status: 'ok', response: event === 'phx_join' ? { postgres_changes: changes } : {} }
-      ws.send(JSON.stringify(Array.isArray(message)
-        ? [joined, ref, channel, 'phx_reply', reply]
-        : { join_ref: joined, ref, topic: channel, event: 'phx_reply', payload: reply }))
+      const reply = {
+        status: 'ok',
+        response: event === 'phx_join' ? { postgres_changes: changes } : {},
+      }
+      ws.send(
+        JSON.stringify(
+          Array.isArray(message)
+            ? [joined, ref, channel, 'phx_reply', reply]
+            : { join_ref: joined, ref, topic: channel, event: 'phx_reply', payload: reply }
+        )
+      )
     })
   })
   const person = who ? w.people.find((p) => p.id === who) : null
-  await page.addInitScript(({ session, font }) => {
-    if (session && !localStorage.getItem('csh-session')) localStorage.setItem('csh-session', JSON.stringify(session))
-    document.addEventListener('DOMContentLoaded', () => {
-      document.documentElement.style.fontSize = `${font}px`
-    })
-  }, {
-    session: person ? { personId: person.id, personName: person.name, teamId: person.team_id, teamCode: null } : null,
-    font,
-  })
+  await page.addInitScript(
+    ({ session, font }) => {
+      if (session && !localStorage.getItem('csh-session'))
+        localStorage.setItem('csh-session', JSON.stringify(session))
+      document.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.style.fontSize = `${font}px`
+      })
+    },
+    {
+      session: person
+        ? { personId: person.id, personName: person.name, teamId: person.team_id, teamCode: null }
+        : null,
+      font,
+    }
+  )
   await page.goto(app)
   h.dispose = async () => {
     await context.close()
@@ -365,17 +516,23 @@ async function inViewport(locator) {
   const size = await locator.page().evaluate(() => ({ width: innerWidth, height: innerHeight }))
   assert.ok(box, 'element has no layout box')
   assert.ok(
-    box.x >= -0.5 && box.y >= -0.5 && box.x + box.width <= size.width + 0.5 && box.y + box.height <= size.height + 0.5,
-    `outside viewport: ${JSON.stringify(box)} in ${JSON.stringify(size)}`,
+    box.x >= -0.5 &&
+      box.y >= -0.5 &&
+      box.x + box.width <= size.width + 0.5 &&
+      box.y + box.height <= size.height + 0.5,
+    `outside viewport: ${JSON.stringify(box)} in ${JSON.stringify(size)}`
   )
 }
 
 async function fit(page, width) {
-  assert.deepEqual(await page.evaluate(() => ({
-    font: getComputedStyle(document.documentElement).fontSize,
-    scroll: document.documentElement.scrollWidth,
-    width: innerWidth,
-  })), { font: '32px', scroll: width, width })
+  assert.deepEqual(
+    await page.evaluate(() => ({
+      font: getComputedStyle(document.documentElement).fontSize,
+      scroll: document.documentElement.scrollWidth,
+      width: innerWidth,
+    })),
+    { font: '32px', scroll: width, width }
+  )
 }
 
 async function openHostSetup(page) {
@@ -393,17 +550,30 @@ async function layoutAndPick(browser, width, scheme) {
   try {
     await liveHeading(page).waitFor()
     await ownTeam(page).getByText('Pat (captain)', { exact: true }).waitFor()
-    await teamRegion(page, 'Team Red').getByText('Jules with a long surname (captain)', { exact: true }).waitFor()
+    await teamRegion(page, 'Team Red')
+      .getByText('Jules with a long surname (captain)', { exact: true })
+      .waitFor()
     await page.getByRole('heading', { name: 'Available players (3)' }).waitFor()
     await fit(page, width)
     const hostLink = page.getByRole('button', { name: 'Host setup', exact: true })
     const hostBox = await hostLink.boundingBox()
-    assert.ok(hostBox && hostBox.width < 160, `host setup link is content-width (${hostBox?.width}px)`)
+    assert.ok(
+      hostBox && hostBox.width < 160,
+      `host setup link is content-width (${hostBox?.width}px)`
+    )
     assert.ok(hostBox.height >= 44, `host setup link keeps a 44px target (${hostBox.height}px)`)
-    assert.equal(await hostLink.evaluate((el) => getComputedStyle(el).textDecorationLine), 'underline')
-    console.log(`  ${width}px / 32px ${scheme}: host setup reads as a quiet ${Math.round(hostBox.width)}px link`)
-    assert.ok(await page.locator('.pool-grid button').evaluateAll((nodes) =>
-      nodes.every((node) => node.getBoundingClientRect().height >= 44)))
+    assert.equal(
+      await hostLink.evaluate((el) => getComputedStyle(el).textDecorationLine),
+      'underline'
+    )
+    console.log(
+      `  ${width}px / 32px ${scheme}: host setup reads as a quiet ${Math.round(hostBox.width)}px link`
+    )
+    assert.ok(
+      await page
+        .locator('.pool-grid button')
+        .evaluateAll((nodes) => nodes.every((node) => node.getBoundingClientRect().height >= 44))
+    )
     const search = page.getByRole('searchbox', { name: 'Search players' })
     await search.fill('zz')
     await wait(page, 'No matching players.')
@@ -413,7 +583,11 @@ async function layoutAndPick(browser, width, scheme) {
     assert.ok(await button(page, 'Sam').evaluate((el) => el === document.activeElement))
     await page.keyboard.press('Enter')
     await page.getByRole('dialog', { name: 'Pick Sam for Team Blue?' }).waitFor()
-    assert.ok(await dialogOf(page).getByRole('button', { name: 'Cancel', exact: true }).evaluate((el) => el === document.activeElement))
+    assert.ok(
+      await dialogOf(page)
+        .getByRole('button', { name: 'Cancel', exact: true })
+        .evaluate((el) => el === document.activeElement)
+    )
     await inViewport(dialogOf(page))
     await page.keyboard.press('Escape')
     await dialogOf(page).waitFor({ state: 'hidden' })
@@ -423,18 +597,24 @@ async function layoutAndPick(browser, width, scheme) {
     await page.keyboard.press('Tab')
     await page.keyboard.press('Enter')
     await dialogOf(page).waitFor({ state: 'hidden' })
-    assert.deepEqual(w.calls.filter(({ action }) => action === 'draft-pick'), [
-      { action: 'draft-pick', code: null, turnSeq: 20, pick: SAM },
-    ])
+    assert.deepEqual(
+      w.calls.filter(({ action }) => action === 'draft-pick'),
+      [{ action: 'draft-pick', code: null, turnSeq: 20, pick: SAM }]
+    )
     await wait(page, 'Pat picked Sam for Team Blue.')
     await wait(page, 'Team Red is picking — Jules with a long surname')
     assert.equal(await page.getByText('Your turn: pick someone.', { exact: true }).count(), 0)
     assert.equal(await button(page, 'Sam').count(), 0)
     await page.waitForFunction(() => document.activeElement?.id === 'draft-search')
     const chip = ownTeam(page).getByRole('listitem').filter({ hasText: 'Sam' })
-    assert.match(await chip.evaluate((el) => getComputedStyle(el).animationName), motion === 'reduce' ? /draft-fade/ : /draft-arrival/)
+    assert.match(
+      await chip.evaluate((el) => getComputedStyle(el).animationName),
+      motion === 'reduce' ? /draft-fade/ : /draft-arrival/
+    )
     await fit(page, width)
-    console.log(`  ${width}px / 32px ${scheme}: layout, keyboard pick, announcement, ${motion} motion`)
+    console.log(
+      `  ${width}px / 32px ${scheme}: layout, keyboard pick, announcement, ${motion} motion`
+    )
   } finally {
     await pat.dispose()
   }
@@ -449,7 +629,9 @@ async function hostDrivesDraft(browser) {
     await wait(page, '2 waiting · 2 teams')
     w.nextError = { code: 'would_strand', message: STRAND }
     await button(page, 'Start draft').click()
-    await page.getByRole('dialog', { name: 'Start the draft and lock the pool?', exact: true }).waitFor()
+    await page
+      .getByRole('dialog', { name: 'Start the draft and lock the pool?', exact: true })
+      .waitFor()
     await dialogOf(page).getByRole('button', { name: 'Confirm', exact: true }).click()
     await dialogOf(page).getByRole('alert').filter({ hasText: STRAND }).waitFor()
     await inViewport(dialogOf(page))
@@ -470,7 +652,11 @@ async function hostDrivesDraft(browser) {
     await dialogOf(page).getByRole('alert').filter({ hasText: STALE }).waitFor()
     await dialogOf(page).getByRole('button', { name: 'Close', exact: true }).click()
     await dialogOf(page).waitFor({ state: 'hidden' })
-    await page.getByRole('region', { name: 'Draft', exact: true }).getByRole('alert').filter({ hasText: STALE }).waitFor()
+    await page
+      .getByRole('region', { name: 'Draft', exact: true })
+      .getByRole('alert')
+      .filter({ hasText: STALE })
+      .waitFor()
     await fit(page, 320)
     await confirm(page, 'Auto-pick', 'Auto-pick for Team Red?')
     await wait(page, 'Team Red · Jules with a long surname · Pick 3')
@@ -478,12 +664,26 @@ async function hostDrivesDraft(browser) {
     await wait(page, 'Draft complete.')
     assert.equal(await button(page, 'Skip pick').count(), 0)
     assert.equal(await button(page, 'Start draft').count(), 0)
-    assert.deepEqual(w.calls.filter(({ action }) => action !== 'ping').map(({ action }) => action), [
-      'start-draft', 'start-draft', 'draft-skip', 'draft-auto-pick', 'draft-auto-pick', 'draft-auto-pick',
-    ])
-    assert.ok(w.calls.filter(({ action }) => action !== 'ping' && action !== 'join-person').every(({ code }) => code === hostCode))
+    assert.deepEqual(
+      w.calls.filter(({ action }) => action !== 'ping').map(({ action }) => action),
+      [
+        'start-draft',
+        'start-draft',
+        'draft-skip',
+        'draft-auto-pick',
+        'draft-auto-pick',
+        'draft-auto-pick',
+      ]
+    )
+    assert.ok(
+      w.calls
+        .filter(({ action }) => action !== 'ping' && action !== 'join-person')
+        .every(({ code }) => code === hostCode)
+    )
     assert.equal(w.state.phase, 'complete')
-    console.log('  host setup: verbatim start error near Start, skip, stale turn, auto-pick to completion')
+    console.log(
+      '  host setup: verbatim start error near Start, skip, stale turn, auto-pick to completion'
+    )
   } finally {
     await host.dispose()
   }
@@ -527,14 +727,22 @@ async function heldReadRecovers(browser) {
     await dialogOf(page).getByRole('button', { name: 'Confirm', exact: true }).click()
     await dialogOf(page).waitFor({ state: 'hidden', timeout: 1_500 })
     await wait(page, 'Pat picked Sam for Team Blue.')
-    await page.getByRole('alert').filter({ hasText: 'Could not refresh the draft.' }).waitFor({ timeout: 6_000 })
+    await page
+      .getByRole('alert')
+      .filter({ hasText: 'Could not refresh the draft.' })
+      .waitFor({ timeout: 6_000 })
     await button(page, 'Retry refresh').waitFor()
     release(w, 'draft_order')
     await button(page, 'Retry refresh').dispatchEvent('click')
     await ownTeam(page).getByRole('listitem').filter({ hasText: 'Sam' }).waitFor()
     await wait(page, 'Team Red is picking — Jules with a long surname')
-    assert.equal(await page.getByRole('alert').filter({ hasText: 'Could not refresh the draft.' }).count(), 0)
-    console.log('  held board read: dialog releases on success, failure notice with retry, recovery after release')
+    assert.equal(
+      await page.getByRole('alert').filter({ hasText: 'Could not refresh the draft.' }).count(),
+      0
+    )
+    console.log(
+      '  held board read: dialog releases on success, failure notice with retry, recovery after release'
+    )
   } finally {
     release(w, 'draft_order')
     await pat.dispose()
@@ -577,7 +785,9 @@ async function completionByCaptainPick(browser) {
     await button(page, 'Continue to game').click()
     await page.getByRole('navigation', { name: 'Main' }).waitFor()
     // The Tasks header carries the player name, not the team name.
-    await page.waitForFunction(() => document.activeElement?.tagName === 'H1' && document.activeElement.textContent === 'Pat')
+    await page.waitForFunction(
+      () => document.activeElement?.tagName === 'H1' && document.activeElement.textContent === 'Pat'
+    )
     console.log('  captain completion: summary once, Continue to the Tasks heading')
   } finally {
     await pat.dispose()
@@ -594,7 +804,10 @@ async function completionByHostAutoPick(browser) {
     await confirm(host.page, 'Auto-pick', 'Auto-pick for Team Blue?')
     await member.page.getByRole('heading', { name: 'Draft complete', exact: true }).waitFor()
     await member.page.getByRole('navigation', { name: 'Main' }).waitFor({ timeout: 12_000 })
-    assert.equal(await member.page.evaluate(() => JSON.parse(localStorage.getItem('csh-session')).teamId), BLUE)
+    assert.equal(
+      await member.page.evaluate(() => JSON.parse(localStorage.getItem('csh-session')).teamId),
+      BLUE
+    )
     await member.page.waitForFunction(() => document.activeElement?.tagName === 'H1')
     console.log('  member completion: live summary, seat sync, auto-advance to the app')
   } finally {
@@ -609,7 +822,10 @@ async function reloadAfterCompletion(browser) {
   const pat = await open(browser, w, { who: PAT, width: 393 })
   try {
     await pat.page.getByRole('navigation', { name: 'Main' }).waitFor()
-    assert.equal(await pat.page.getByRole('heading', { name: 'Draft complete', exact: true }).count(), 0)
+    assert.equal(
+      await pat.page.getByRole('heading', { name: 'Draft complete', exact: true }).count(),
+      0
+    )
     assert.equal(await button(pat.page, 'Continue to game').count(), 0)
     console.log('  reload after completion: straight to the app, no summary gate')
   } finally {
@@ -663,7 +879,9 @@ async function restartReturnsToPool(browser) {
   try {
     await liveHeading(page).waitFor()
     restart(w)
-    await page.getByRole('heading', { name: "You're in the pool, Avery!" }).waitFor({ timeout: 8_000 })
+    await page
+      .getByRole('heading', { name: "You're in the pool, Avery!" })
+      .waitFor({ timeout: 8_000 })
     assert.equal(await liveHeading(page).count(), 0)
     startDraft(w)
     publish(w, DRAFT_TABLES)
@@ -690,7 +908,10 @@ async function sessionSwitch(browser) {
     release(w, 'draft_order')
     await liveHeading(page).waitFor()
     await wait(page, 'Team Blue is picking — Pat')
-    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session')).personId), JULES)
+    assert.equal(
+      await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session')).personId),
+      JULES
+    )
     console.log('  session switch: a delayed board read cannot cross sessions')
   } finally {
     release(w, 'draft_order')
@@ -710,7 +931,10 @@ async function memberRealtime(browser) {
     w.quiet = true
     act(w, { action: 'draft-pick', personId: JULES, pickPersonId: LONG, turnSeq: w.state.turn_seq })
     w.quiet = false
-    await teamRegion(page, 'Team Red').getByRole('listitem').filter({ hasText: 'AlexandriettaLongUnbrokenName' }).waitFor({ timeout: 4_500 })
+    await teamRegion(page, 'Team Red')
+      .getByRole('listitem')
+      .filter({ hasText: 'AlexandriettaLongUnbrokenName' })
+      .waitFor({ timeout: 4_500 })
     const joins = avery.joins
     avery.closeSockets()
     w.quiet = true
@@ -733,12 +957,16 @@ async function pendingOfferBeatsStaleDraft(browser) {
     await liveHeading(page).waitFor()
     hold(w, 'draft_state')
     restart(w, { phase: 'offers', offer: pendingOffer() })
-    await page.getByRole('heading', { name: 'Be a captain?', exact: true }).waitFor({ timeout: 8_000 })
+    await page
+      .getByRole('heading', { name: 'Be a captain?', exact: true })
+      .waitFor({ timeout: 8_000 })
     assert.equal(await liveHeading(page).count(), 0)
     release(w, 'draft_state')
     await page.getByRole('heading', { name: 'Be a captain?', exact: true }).waitFor()
     assert.equal(await liveHeading(page).count(), 0)
-    console.log('  pending offer beats a stale live draft: the offer shows while draft reads are stalled')
+    console.log(
+      '  pending offer beats a stale live draft: the offer shows while draft reads are stalled'
+    )
   } finally {
     release(w, 'draft_state')
     await avery.dispose()
@@ -753,7 +981,9 @@ async function restartIssuesOffer(browser) {
   try {
     await liveHeading(page).waitFor()
     restart(w, { phase: 'offers', offer: pendingOffer() })
-    await page.getByRole('heading', { name: 'Be a captain?', exact: true }).waitFor({ timeout: 8_000 })
+    await page
+      .getByRole('heading', { name: 'Be a captain?', exact: true })
+      .waitFor({ timeout: 8_000 })
     assert.equal(await liveHeading(page).count(), 0)
     await fit(page, 360)
     console.log('  draft, restart, offer reappears: the offer screen replaces the draft route')
@@ -783,7 +1013,9 @@ const requested = process.argv.slice(2)
 const browsers = requested.length ? requested : ['chromium', 'firefox']
 try {
   for (const name of browsers) {
-    const browser = await playwright[name].launch(name === 'chromium' ? { executablePath: '/usr/bin/chromium' } : {})
+    const browser = await playwright[name].launch(
+      name === 'chromium' ? { executablePath: '/usr/bin/chromium' } : {}
+    )
     try {
       console.log(`${name}:`)
       for (const width of [320, 360, 393]) {

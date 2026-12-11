@@ -32,7 +32,8 @@ if (!existsSync(join(distDir, 'index.html'))) {
 }
 
 async function loadPlaywright() {
-  if (process.env.PLAYWRIGHT_PATH) return import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href)
+  if (process.env.PLAYWRIGHT_PATH)
+    return import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href)
   try {
     return await import('playwright')
   } catch {}
@@ -41,7 +42,12 @@ async function loadPlaywright() {
       return await import(pathToFileURL(p).href)
     } catch {}
   }
-  for (const p of globSync(join(os.homedir(), '.cache/pnpm/dlx/*/node_modules/.pnpm/playwright@*/node_modules/playwright/index.mjs'))) {
+  for (const p of globSync(
+    join(
+      os.homedir(),
+      '.cache/pnpm/dlx/*/node_modules/.pnpm/playwright@*/node_modules/playwright/index.mjs'
+    )
+  )) {
     try {
       return await import(pathToFileURL(p).href)
     } catch {}
@@ -52,7 +58,13 @@ async function loadPlaywright() {
 const { chromium } = await loadPlaywright()
 
 const APP_PATH = '/quest/'
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.svg': 'image/svg+xml' }
+const MIME = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+}
 const server = createServer(async (req, res) => {
   const path = req.url?.split('?')[0] ?? '/'
   if (path === '/') {
@@ -102,15 +114,61 @@ function resetState() {
   state = {
     phase: 'complete',
     teams: [
-      { id: TEAM_A, join_code: 'ABCD', color: '#1d3a63', name: 'Blue Team', captain_person_id: CAPTAIN, mascot_key: null, created_at: '2026-12-01T00:00:00Z' },
-      { id: TEAM_B, join_code: 'EFGH', color: '#a61b1b', name: 'Red Team', captain_person_id: RIVAL_CAPTAIN, mascot_key: 'Santa', created_at: '2026-12-01T00:00:01Z' },
+      {
+        id: TEAM_A,
+        join_code: 'ABCD',
+        color: '#1d3a63',
+        name: 'Blue Team',
+        captain_person_id: CAPTAIN,
+        mascot_key: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: TEAM_B,
+        join_code: 'EFGH',
+        color: '#a61b1b',
+        name: 'Red Team',
+        captain_person_id: RIVAL_CAPTAIN,
+        mascot_key: 'Santa',
+        created_at: '2026-12-01T00:00:01Z',
+      },
     ],
     people: [
-      { id: CAPTAIN, name: 'Ada Captain', team_id: TEAM_A, small_team: false, created_at: '2026-12-01T10:00:00Z' },
-      { id: MEMBER, name: 'Bo Member', team_id: TEAM_A, small_team: false, created_at: '2026-12-01T10:00:01Z' },
-      { id: RIVAL_CAPTAIN, name: 'Cy Rival', team_id: TEAM_B, small_team: false, created_at: '2026-12-01T10:00:02Z' },
-      { id: FREE_ONE, name: 'Dee Late', team_id: null, small_team: false, created_at: '2026-12-23T10:00:00Z' },
-      { id: FREE_TWO, name: 'Eli Late', team_id: null, small_team: false, created_at: '2026-12-23T10:00:01Z' },
+      {
+        id: CAPTAIN,
+        name: 'Ada Captain',
+        team_id: TEAM_A,
+        small_team: false,
+        created_at: '2026-12-01T10:00:00Z',
+      },
+      {
+        id: MEMBER,
+        name: 'Bo Member',
+        team_id: TEAM_A,
+        small_team: false,
+        created_at: '2026-12-01T10:00:01Z',
+      },
+      {
+        id: RIVAL_CAPTAIN,
+        name: 'Cy Rival',
+        team_id: TEAM_B,
+        small_team: false,
+        created_at: '2026-12-01T10:00:02Z',
+      },
+      {
+        id: FREE_ONE,
+        name: 'Dee Late',
+        team_id: null,
+        small_team: false,
+        created_at: '2026-12-23T10:00:00Z',
+      },
+      {
+        id: FREE_TWO,
+        name: 'Eli Late',
+        team_id: null,
+        small_team: false,
+        created_at: '2026-12-23T10:00:01Z',
+      },
     ],
     tasks: [],
     submissions: [],
@@ -118,7 +176,16 @@ function resetState() {
 }
 resetState()
 
-const MASCOTS = ['Santa', 'Reindeer', 'Snowman', 'Elf', 'Penguin', 'PolarBear', 'Gingerbread', 'Nutcracker']
+const MASCOTS = [
+  'Santa',
+  'Reindeer',
+  'Snowman',
+  'Elf',
+  'Penguin',
+  'PolarBear',
+  'Gingerbread',
+  'Nutcracker',
+]
 const COLORS = {
   Holly: '#a61b1b',
   Cranberry: '#7e1f2e',
@@ -148,22 +215,53 @@ function hostOp(body, headers) {
       return [403, { ok: false, error: "Only this team's captain can change its identity" }]
     }
     const name = String(body.name ?? '').trim()
-    if (!name || name.length > 40 || !MASCOTS.includes(body.mascotKey) || !Object.values(COLORS).includes(String(body.color).toLowerCase())) {
+    if (
+      !name ||
+      name.length > 40 ||
+      !MASCOTS.includes(body.mascotKey) ||
+      !Object.values(COLORS).includes(String(body.color).toLowerCase())
+    ) {
       return [400, { ok: false, error: 'invalid identity' }]
     }
     if (state.rejectIdentity) return [503, { ok: false, error: 'Team save unavailable' }]
-    Object.assign(team, { name, mascot_key: body.mascotKey, color: String(body.color).toLowerCase() })
+    Object.assign(team, {
+      name,
+      mascot_key: body.mascotKey,
+      color: String(body.color).toLowerCase(),
+    })
     if (!hostPath) emitter?.('teams', 'UPDATE', team)
-    return [200, { ok: true, action: body.action, teamId: team.id, name, mascotKey: body.mascotKey, color: team.color }]
+    return [
+      200,
+      {
+        ok: true,
+        action: body.action,
+        teamId: team.id,
+        name,
+        mascotKey: body.mascotKey,
+        color: team.color,
+      },
+    ]
   }
   if (body.action === 'pickup-free-agent') {
     const person = state.people.find((p) => p.id === body.personId)
     const team = hostPath
       ? state.teams.find((t) => t.id === body.teamId)
       : state.teams.find((t) => t.captain_person_id === body.captainPersonId)
-    if (!person || person.team_id) return [409, { ok: false, code: 'already_seated', error: 'already_seated: this person already has a team' }]
+    if (!person || person.team_id)
+      return [
+        409,
+        {
+          ok: false,
+          code: 'already_seated',
+          error: 'already_seated: this person already has a team',
+        },
+      ]
     if (!team) return [403, { ok: false, error: 'Only a team captain can add free agents' }]
-    if (seatCount(team.id) >= 5) return [409, { ok: false, code: 'full', error: 'full: this team has no seat for this person' }]
+    if (seatCount(team.id) >= 5)
+      return [
+        409,
+        { ok: false, code: 'full', error: 'full: this team has no seat for this person' },
+      ]
     person.team_id = team.id
     emitter?.('people', 'UPDATE', person)
     return [200, { ok: true, action: body.action, teamId: team.id, personId: person.id }]
@@ -197,8 +295,25 @@ async function openFixture(browser, width, colorScheme, rootFont) {
         if (b.table !== table || (b.event !== '*' && b.event !== type)) return
         const f = /^(\w+)=eq\.(.+)$/.exec(b.filter ?? '')
         if (f && String(record[f[1]]) !== f[2]) return
-        const data = { type, schema: 'public', table, commit_timestamp: new Date().toISOString(), columns: [], record, old_record: { id: record.id }, errors: null }
-        deliverTo?.(JSON.stringify([jref, String(nextRef++), topic, 'postgres_changes', { ids: [b.id], data, errors: null }]))
+        const data = {
+          type,
+          schema: 'public',
+          table,
+          commit_timestamp: new Date().toISOString(),
+          columns: [],
+          record,
+          old_record: { id: record.id },
+          errors: null,
+        }
+        deliverTo?.(
+          JSON.stringify([
+            jref,
+            String(nextRef++),
+            topic,
+            'postgres_changes',
+            { ids: [b.id], data, errors: null },
+          ])
+        )
       })
     }
   }
@@ -214,21 +329,41 @@ async function openFixture(browser, width, colorScheme, rootFont) {
     }
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: h })
     const fulfill = (body, status = 200) =>
-      route.fulfill({ status, headers: h, contentType: 'application/json', body: JSON.stringify(body) })
+      route.fulfill({
+        status,
+        headers: h,
+        contentType: 'application/json',
+        body: JSON.stringify(body),
+      })
     if (u.pathname === '/functions/v1/host-op') {
       const [status, body] = hostOp(req.postDataJSON() ?? {}, req.headers())
       return fulfill(body, status)
     }
     if (u.pathname === '/rest/v1/rpc/get_onboarding_state') {
       return fulfill({
-        cycle: 1, phase: state.phase, version: 1, teamCount: state.teams.length, currentPickIndex: 0,
-        serverTime: new Date().toISOString(), clockRunning: false, attempt: null, offer: null, candidatesExhausted: false,
+        cycle: 1,
+        phase: state.phase,
+        version: 1,
+        teamCount: state.teams.length,
+        currentPickIndex: 0,
+        serverTime: new Date().toISOString(),
+        clockRunning: false,
+        attempt: null,
+        offer: null,
+        candidatesExhausted: false,
       })
     }
     if (u.pathname === '/rest/v1/teams') {
       if (u.searchParams.has('or')) return fulfill([])
       const id = eqParam(u, 'id')
-      if (id) return fulfill(singleOr(req, [state.teams.find((t) => t.id === id)].filter(Boolean), state.teams.find((t) => t.id === id) ?? null))
+      if (id)
+        return fulfill(
+          singleOr(
+            req,
+            [state.teams.find((t) => t.id === id)].filter(Boolean),
+            state.teams.find((t) => t.id === id) ?? null
+          )
+        )
       return fulfill(state.teams)
     }
     if (u.pathname === '/rest/v1/people') {
@@ -244,7 +379,14 @@ async function openFixture(browser, width, colorScheme, rootFont) {
     if (u.pathname === '/rest/v1/submissions')
       return fulfill(u.searchParams.has('or') ? [] : state.submissions)
     if (u.pathname === '/rest/v1/game_state') {
-      const row = { id: 1, game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
+      const row = {
+        id: 1,
+        game_start: null,
+        ended_at: null,
+        soft_limit_minutes: 60,
+        hard_limit_minutes: 90,
+        results_exported_at: null,
+      }
       return fulfill(singleOr(req, [row], row))
     }
     return fulfill([])
@@ -253,17 +395,34 @@ async function openFixture(browser, width, colorScheme, rootFont) {
     deliverTo = (raw) => ws.send(raw)
     ws.onMessage((raw) => {
       const m = JSON.parse(raw)
-      const [jref, ref, tpc, event, payload] = Array.isArray(m) ? m : [m.join_ref, m.ref, m.topic, m.event, m.payload]
+      const [jref, ref, tpc, event, payload] = Array.isArray(m)
+        ? m
+        : [m.join_ref, m.ref, m.topic, m.event, m.payload]
       if (event === 'phx_join') {
-        const bindings = (payload?.config?.postgres_changes ?? []).map((f, i) => ({ id: i + 1, ...f }))
+        const bindings = (payload?.config?.postgres_changes ?? []).map((f, i) => ({
+          id: i + 1,
+          ...f,
+        }))
         joined.set(tpc, { jref, bindings })
         const reply = { status: 'ok', response: { status: 'ok', postgres_changes: bindings } }
-        ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, tpc, 'phx_reply', reply] : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
+        ws.send(
+          JSON.stringify(
+            Array.isArray(m)
+              ? [jref, ref, tpc, 'phx_reply', reply]
+              : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }
+          )
+        )
         return
       }
       if (Array.isArray(m) || m.event) {
         const reply = { status: 'ok', response: {} }
-        ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, tpc, 'phx_reply', reply] : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
+        ws.send(
+          JSON.stringify(
+            Array.isArray(m)
+              ? [jref, ref, tpc, 'phx_reply', reply]
+              : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }
+          )
+        )
       }
     })
   })
@@ -278,9 +437,15 @@ async function openFixture(browser, width, colorScheme, rootFont) {
 
 async function openAs(browser, width, theme, personId, teamId, personName, rootFont = 32) {
   const opened = await openFixture(browser, width, theme, rootFont)
-  await opened.page.addInitScript(({ personId, teamId, personName }) => {
-    localStorage.setItem('csh-session', JSON.stringify({ teamCode: null, teamId, personId, personName }))
-  }, { personId, teamId, personName })
+  await opened.page.addInitScript(
+    ({ personId, teamId, personName }) => {
+      localStorage.setItem(
+        'csh-session',
+        JSON.stringify({ teamCode: null, teamId, personId, personName })
+      )
+    },
+    { personId, teamId, personName }
+  )
   await opened.page.goto(appUrl)
   return opened
 }
@@ -294,19 +459,38 @@ async function noOverflow(page, tag) {
       wide: [...document.querySelectorAll('body *')]
         .filter((el) => el.getBoundingClientRect().right > limit + 1)
         .slice(0, 4)
-        .map((el) => `${el.tagName}.${String(el.className).slice(0, 30)}:${(el.textContent || '').trim().slice(0, 16)}`),
+        .map(
+          (el) =>
+            `${el.tagName}.${String(el.className).slice(0, 30)}:${(el.textContent || '').trim().slice(0, 16)}`
+        ),
     }
   })
-  check(`${tag}: horizontal overflow ${scroll} > ${client} at ${wide.join(' / ')}`, scroll <= client + 1)
+  check(
+    `${tag}: horizontal overflow ${scroll} > ${client} at ${wide.join(' / ')}`,
+    scroll <= client + 1
+  )
 }
 
 async function measureTargets(page, tag, selector) {
-  const boxes = await page.evaluate((sel) => [...document.querySelectorAll(sel)].map((el) => {
-    const r = el.getBoundingClientRect()
-    return { w: r.width, h: r.height, label: (el.getAttribute('aria-label') || el.textContent || el.tagName).trim().slice(0, 24) }
-  }), selector)
+  const boxes = await page.evaluate(
+    (sel) =>
+      [...document.querySelectorAll(sel)].map((el) => {
+        const r = el.getBoundingClientRect()
+        return {
+          w: r.width,
+          h: r.height,
+          label: (el.getAttribute('aria-label') || el.textContent || el.tagName)
+            .trim()
+            .slice(0, 24),
+        }
+      }),
+    selector
+  )
   const small = boxes.filter((b) => b.w < 44 || b.h < 44)
-  check(`${tag}: ${boxes.length} targets, under 44px: ${JSON.stringify(small.slice(0, 3))}`, boxes.length > 0 && small.length === 0)
+  check(
+    `${tag}: ${boxes.length} targets, under 44px: ${JSON.stringify(small.slice(0, 3))}`,
+    boxes.length > 0 && small.length === 0
+  )
 }
 
 async function openMyTeam(page) {
@@ -322,18 +506,36 @@ const SCENARIOS = {
     await page.locator('#identity-heading').waitFor()
     await page.getByLabel('Team name').fill('Rudolph Crew')
     await page.getByRole('button', { name: 'Reindeer' }).click()
-    const swatches = page.getByRole('group', { name: 'Team color', exact: true }).getByRole('button')
-    const palette = await swatches.evaluateAll((buttons) => buttons.map((button) => {
-      const rgb = getComputedStyle(button).backgroundColor.match(/\d+/g).map(Number)
-      return [button.getAttribute('aria-label'), '#' + rgb.map((channel) => channel.toString(16).padStart(2, '0')).join('')]
-    }))
-    check('all ten palette swatches have the expected labels and colors', JSON.stringify(palette) === JSON.stringify(Object.entries(COLORS)))
+    const swatches = page
+      .getByRole('group', { name: 'Team color', exact: true })
+      .getByRole('button')
+    const palette = await swatches.evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const rgb = getComputedStyle(button).backgroundColor.match(/\d+/g).map(Number)
+        return [
+          button.getAttribute('aria-label'),
+          '#' + rgb.map((channel) => channel.toString(16).padStart(2, '0')).join(''),
+        ]
+      })
+    )
+    check(
+      'all ten palette swatches have the expected labels and colors',
+      JSON.stringify(palette) === JSON.stringify(Object.entries(COLORS))
+    )
     await page.getByRole('button', { name: 'Pine', exact: true }).click()
     await page.getByRole('button', { name: 'Save team' }).click()
     await page.getByText('Team saved.', { exact: true }).waitFor()
     const call = hostCalls.findLast((c) => c.body.action === 'update-team-identity')
-    check('identity call carries the captain session, not a host code', call && call.body.personId === CAPTAIN && !call.headers['x-host-code'])
-    check('identity call sends the normalized payload', call.body.name === 'Rudolph Crew' && call.body.mascotKey === 'Reindeer' && call.body.color === COLORS.Pine)
+    check(
+      'identity call carries the captain session, not a host code',
+      call && call.body.personId === CAPTAIN && !call.headers['x-host-code']
+    )
+    check(
+      'identity call sends the normalized payload',
+      call.body.name === 'Rudolph Crew' &&
+        call.body.mascotKey === 'Reindeer' &&
+        call.body.color === COLORS.Pine
+    )
     await page.locator('#team-card-heading').filter({ hasText: 'Rudolph Crew' }).waitFor()
     await page.getByRole('button', { name: 'View all', exact: true }).click()
     await page.getByText('Rudolph Crew', { exact: false }).first().waitFor()
@@ -500,7 +702,11 @@ const SCENARIOS = {
     const { page } = await openAs(env.browser, env.width, env.theme, CAPTAIN, TEAM_A, 'Ada Captain')
     await openMyTeam(page)
     await page.locator('#agents-heading').waitFor()
-    await page.getByRole('listitem').filter({ hasText: 'Dee Late' }).getByRole('button', { name: 'Add to team' }).click()
+    await page
+      .getByRole('listitem')
+      .filter({ hasText: 'Dee Late' })
+      .getByRole('button', { name: 'Add to team' })
+      .click()
     await page.getByRole('status').filter({ hasText: 'Dee Late joined your team.' }).waitFor()
     const roster = page.locator('#roster-heading').locator('xpath=following-sibling::ul[1]')
     await roster.getByText('Dee Late', { exact: true }).waitFor()
@@ -510,13 +716,22 @@ const SCENARIOS = {
 
   async 'a full team disables pickups'(env) {
     for (const n of FILLER.slice(0, 3)) {
-      state.people.push({ id: n, name: `Filler ${n.slice(-2)}`, team_id: TEAM_A, small_team: false, created_at: '2026-12-01T11:00:00Z' })
+      state.people.push({
+        id: n,
+        name: `Filler ${n.slice(-2)}`,
+        team_id: TEAM_A,
+        small_team: false,
+        created_at: '2026-12-01T11:00:00Z',
+      })
     }
     const { page } = await openAs(env.browser, env.width, env.theme, CAPTAIN, TEAM_A, 'Ada Captain')
     await openMyTeam(page)
     await page.locator('#agents-heading').waitFor()
     await page.getByText('Your team is full.', { exact: false }).first().waitFor()
-    check('add buttons are disabled at five seats', await page.getByRole('button', { name: 'Add to team' }).first().isDisabled())
+    check(
+      'add buttons are disabled at five seats',
+      await page.getByRole('button', { name: 'Add to team' }).first().isDisabled()
+    )
     await noOverflow(page, `${env.tag} full`)
   },
 
@@ -525,11 +740,13 @@ const SCENARIOS = {
     await openMyTeam(page)
     await page.locator('#roster-heading').waitFor()
     check('no identity form for a member', (await page.locator('#identity-heading').count()) === 0)
-    check('no free-agent pickups for a member', (await page.locator('#agents-heading').count()) === 0)
+    check(
+      'no free-agent pickups for a member',
+      (await page.locator('#agents-heading').count()) === 0
+    )
     await page.getByText('(you)', { exact: true }).waitFor()
     await noOverflow(page, `${env.tag} member`)
   },
-
 
   async 'host edits a team through the visible identity form'(env) {
     state.teams[1].color = 'red'
@@ -542,12 +759,24 @@ const SCENARIOS = {
     const team = page.getByRole('region', { name: 'Red Team' })
     const mascots = team.getByRole('group', { name: 'Mascot', exact: true })
     await mascots.waitFor()
-    check('the host teams section has no free color inputs', (await page.locator('input[type="color"]').count()) === 0)
+    check(
+      'the host teams section has no free color inputs',
+      (await page.locator('input[type="color"]').count()) === 0
+    )
     await team.getByRole('button', { name: 'Delete team Red Team' }).waitFor()
-    check('save requires a mascot', await page.getByRole('region', { name: 'Blue Team' }).getByRole('button', { name: 'Save team' }).isDisabled())
+    check(
+      'save requires a mascot',
+      await page
+        .getByRole('region', { name: 'Blue Team' })
+        .getByRole('button', { name: 'Save team' })
+        .isDisabled()
+    )
     const save = team.getByRole('button', { name: 'Save team' })
     check('save requires a palette color', await save.isDisabled())
-    check('the current mascot is selected', (await mascots.getByRole('button', { name: 'Santa' }).getAttribute('aria-pressed')) === 'true')
+    check(
+      'the current mascot is selected',
+      (await mascots.getByRole('button', { name: 'Santa' }).getAttribute('aria-pressed')) === 'true'
+    )
     await mascots.getByRole('button', { name: 'Elf' }).click()
     await team.getByRole('button', { name: 'Sugarplum', exact: true }).click()
     const name = team.getByLabel('Team name')
@@ -563,9 +792,22 @@ const SCENARIOS = {
     const updated = page.getByRole('region', { name: 'Host Crew' })
     await updated.getByText('Team saved.', { exact: true }).waitFor()
     const call = hostCalls.findLast((c) => c.body.action === 'update-team-identity')
-    check('identity save uses the host path: code header, no captain id', call.headers['x-host-code'] === HOST_CODE && !('personId' in call.body))
-    check('identity save carries the palette payload', call.body.teamId === TEAM_B && call.body.name === 'Host Crew' && call.body.mascotKey === 'Elf' && call.body.color === COLORS.Sugarplum)
-    await measureTargets(page, `${env.tag} host`, '.team-edit .swatch, .team-identity button, .team-identity input')
+    check(
+      'identity save uses the host path: code header, no captain id',
+      call.headers['x-host-code'] === HOST_CODE && !('personId' in call.body)
+    )
+    check(
+      'identity save carries the palette payload',
+      call.body.teamId === TEAM_B &&
+        call.body.name === 'Host Crew' &&
+        call.body.mascotKey === 'Elf' &&
+        call.body.color === COLORS.Sugarplum
+    )
+    await measureTargets(
+      page,
+      `${env.tag} host`,
+      '.team-edit .swatch, .team-identity button, .team-identity input'
+    )
     await noOverflow(page, `${env.tag} host`)
   },
 
@@ -573,10 +815,11 @@ const SCENARIOS = {
     const { page } = await openAs(env.browser, env.width, env.theme, CAPTAIN, TEAM_A, 'Ada Captain')
     await openMyTeam(page)
     await page.locator('#identity-heading').waitFor()
-    const focused = () => page.evaluate(() => {
-      const el = document.activeElement
-      return el ? (el.getAttribute('aria-label') || el.textContent || '').trim() : null
-    })
+    const focused = () =>
+      page.evaluate(() => {
+        const el = document.activeElement
+        return el ? (el.getAttribute('aria-label') || el.textContent || '').trim() : null
+      })
     await page.waitForTimeout(100)
     await page.getByLabel('Team name').focus()
     await page.keyboard.press('Control+A')
@@ -584,15 +827,27 @@ const SCENARIOS = {
     await page.keyboard.press('Tab')
     check('Tab from the name reaches the first mascot', (await focused()) === 'Santa')
     await page.keyboard.press('Space')
-    check('Space selects a mascot', (await page.getByRole('button', { name: 'Santa' }).getAttribute('aria-pressed')) === 'true')
+    check(
+      'Space selects a mascot',
+      (await page.getByRole('button', { name: 'Santa' }).getAttribute('aria-pressed')) === 'true'
+    )
     for (let i = 0; i < 7; i++) await page.keyboard.press('Tab')
     check('Tab walks the mascots to the last one', (await focused()) === 'Nutcracker')
     await page.keyboard.press('Space')
-    check('Space selects the last mascot', (await page.getByRole('button', { name: 'Nutcracker' }).getAttribute('aria-pressed')) === 'true')
+    check(
+      'Space selects the last mascot',
+      (await page.getByRole('button', { name: 'Nutcracker' }).getAttribute('aria-pressed')) ===
+        'true'
+    )
     await page.keyboard.press('Tab')
     check('Tab from the last mascot reaches the first color swatch', (await focused()) === 'Holly')
     await page.keyboard.press('Enter')
-    check('Enter selects a color', (await page.getByRole('button', { name: 'Holly', exact: true }).getAttribute('aria-pressed')) === 'true')
+    check(
+      'Enter selects a color',
+      (await page
+        .getByRole('button', { name: 'Holly', exact: true })
+        .getAttribute('aria-pressed')) === 'true'
+    )
     for (let i = 0; i < Object.keys(COLORS).length; i++) await page.keyboard.press('Tab')
     check('Tab reaches Save team', (await focused()) === 'Save team')
     const outline = await page.evaluate(() => getComputedStyle(document.activeElement).outlineWidth)
@@ -600,8 +855,13 @@ const SCENARIOS = {
     await page.keyboard.press('Enter')
     await page.getByText('Team saved.', { exact: true }).waitFor()
     const call = hostCalls.findLast((c) => c.body.action === 'update-team-identity')
-    check('keyboard save sends the captain session and the chosen values',
-      call.body.personId === CAPTAIN && call.body.color === COLORS.Holly && call.body.mascotKey === 'Nutcracker' && call.body.name === 'Keyboard Crew')
+    check(
+      'keyboard save sends the captain session and the chosen values',
+      call.body.personId === CAPTAIN &&
+        call.body.color === COLORS.Holly &&
+        call.body.mascotKey === 'Nutcracker' &&
+        call.body.name === 'Keyboard Crew'
+    )
     await measureTargets(page, `${env.tag} keyboard`, 'form.identity button, form.identity input')
     await noOverflow(page, `${env.tag} keyboard`)
   },
@@ -623,7 +883,12 @@ try {
           console.log(`ok ${tag}`)
         } catch (e) {
           failed++
-          const detail = e.message.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 3).join(' | ')
+          const detail = e.message
+            .split('\n')
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .slice(0, 3)
+            .join(' | ')
           console.error(`FAIL ${tag}: ${detail.slice(0, 400)}`)
         }
       }

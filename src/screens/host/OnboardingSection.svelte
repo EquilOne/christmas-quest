@@ -71,7 +71,11 @@
     const [stateRes, playersRes, offersRes] = await Promise.all([
       getOnboardingState(supabase),
       supabase.from('people').select('id, name, team_id, small_team').order('name'),
-      supabase.from('captain_offers').select('id, person_id, rank').eq('status', 'pending').order('rank'),
+      supabase
+        .from('captain_offers')
+        .select('id, person_id, rank')
+        .eq('status', 'pending')
+        .order('rank'),
     ])
     if (stateRes) {
       onboarding = stateRes
@@ -80,7 +84,9 @@
     if (playersRes.data) players = playersRes.data
     if (offersRes.data) pendingOffers = offersRes.data
     loadError =
-      stateRes && !playersRes.error && !offersRes.error ? null : "Couldn't load trivia controls. Check the connection."
+      stateRes && !playersRes.error && !offersRes.error
+        ? null
+        : "Couldn't load trivia controls. Check the connection."
   })
 
   $effect(() => {
@@ -131,7 +137,7 @@
     done(
       r.status === 'already_started'
         ? `Trivia already open (${r.phase}).`
-        : `Trivia open · ${r.teamCount ?? liveTeams} teams`,
+        : `Trivia open · ${r.teamCount ?? liveTeams} teams`
     )
   })
 
@@ -145,7 +151,7 @@
   const doRestart = wrapOp(async () => {
     if (
       !confirm(
-        'Restart captain selection? Captains, offers, and trivia answers are cleared and trivia reopens. Teams, tasks, and questions stay.',
+        'Restart captain selection? Captains, offers, and trivia answers are cleared and trivia reopens. Teams, tasks, and questions stay.'
       )
     ) {
       return
@@ -185,7 +191,7 @@
       if (!(e instanceof HostOpError) || e.code !== 'team_count_locked') throw e
       if (
         !confirm(
-          `${e.message}.\n\nForce the change? This stops the game clock, clears pending evidence, and unseats every player.`,
+          `${e.message}.\n\nForce the change? This stops the game clock, clears pending evidence, and unseats every player.`
         )
       ) {
         return
@@ -215,7 +221,9 @@
     void wrap(async () => {
       try {
         await setSmallTeam(supabase, person.id, requested)
-        done(`${person.name}: ${requested ? 'small team, max 4 players' : 'standard team, max 5 players'}.`)
+        done(
+          `${person.name}: ${requested ? 'small team, max 4 players' : 'standard team, max 5 players'}.`
+        )
       } catch (e) {
         input.checked = before
         throw e
@@ -237,7 +245,9 @@
     />
     <span class="player-text">
       <strong>{person.name}</strong>
-      <span class="muted tiny">{person.team_id ? ctx.teamLabel(person.team_id) : 'In the pool'} · small team (max 4)</span>
+      <span class="muted tiny">
+        {person.team_id ? ctx.teamLabel(person.team_id) : 'In the pool'} · small team (max 4)
+      </span>
     </span>
   </label>
 {/snippet}
@@ -250,13 +260,15 @@
     <h3 class="sub">Status</h3>
     <p class="muted tiny">
       Phase: <strong>{phaseLabel}</strong>
-      {#if onboarding?.cycle != null} · round {onboarding.cycle}{/if}
+      {#if onboarding?.cycle != null}
+        · round {onboarding.cycle}{/if}
       · {liveTeams} team{liveTeams === 1 ? '' : 's'}
       · {captainless} without a captain
     </p>
     {#if onboarding?.candidatesExhausted}
       <p class="warn-box" role="status">
-        No eligible ranked candidates remain. Restart captain selection (everyone replays trivia) or resize teams with force.
+        No eligible ranked candidates remain. Restart captain selection (everyone replays trivia) or
+        resize teams with force.
       </p>
     {/if}
     {#if onboarding?.clockRunning}
@@ -285,7 +297,10 @@
       <button
         class="btn btn-sm btn-danger"
         type="button"
-        disabled={ctx.busy || !onboarding || onboarding.phase === 'none' || onboarding.phase === 'idle'}
+        disabled={ctx.busy ||
+          !onboarding ||
+          onboarding.phase === 'none' ||
+          onboarding.phase === 'idle'}
         onclick={doRestart}
       >
         Restart captains
@@ -321,7 +336,12 @@
         bind:value={teamCountInput}
         oninput={() => (countTouched = true)}
       />
-      <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doSetTeamCount}>
+      <button
+        class="btn btn-sm btn-secondary"
+        type="button"
+        disabled={ctx.busy}
+        onclick={doSetTeamCount}
+      >
         Apply
       </button>
       <span class="muted tiny">Live: {liveTeams}</span>
@@ -333,7 +353,9 @@
       <div class="setup-row">
         <span class="row-label">{colorName(team)}{team.name ? ` · ${team.name}` : ''}</span>
         <span class="muted tiny">
-          {team.captain_person_id ? (nameOf(team.captain_person_id) ?? 'Captain set') : 'No captain yet'}
+          {team.captain_person_id
+            ? (nameOf(team.captain_person_id) ?? 'Captain set')
+            : 'No captain yet'}
         </span>
       </div>
     {/each}

@@ -30,12 +30,18 @@ export async function seedTrivia(definition, { baseUrl, apiKey, transport } = {}
       },
     }
   }
-  const post = transport ?? (async (path, headers, body) =>
-    fetch(`${baseUrl.replace(/\/$/, '')}${path}`, {
-      method: 'POST',
-      headers: { apikey: apiKey, Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }))
+  const post =
+    transport ??
+    (async (path, headers, body) =>
+      fetch(`${baseUrl.replace(/\/$/, '')}${path}`, {
+        method: 'POST',
+        headers: {
+          apikey: apiKey,
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      }))
   const res = await post('/rest/v1/rpc/reset_trivia', undefined, {
     p_questions: definition,
   })
@@ -44,7 +50,10 @@ export async function seedTrivia(definition, { baseUrl, apiKey, transport } = {}
   try {
     body = text ? JSON.parse(text) : null
   } catch {
-    return { ok: false, error: { message: `Non-JSON response: HTTP ${res.status} ${text.slice(0, 200)}` } }
+    return {
+      ok: false,
+      error: { message: `Non-JSON response: HTTP ${res.status} ${text.slice(0, 200)}` },
+    }
   }
   if (!res.ok) {
     return {
@@ -63,7 +72,9 @@ export async function seedTrivia(definition, { baseUrl, apiKey, transport } = {}
 // globalThis (not a local const) so the esbuild define can rewrite it.
 import { pathToFileURL } from 'node:url'
 const isMain =
-  !globalThis.TEST_BUNDLED && !!process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href
+  !globalThis.TEST_BUNDLED &&
+  !!process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
 if (isMain) {
   const url = process.env.SUPABASE_URL ?? ''
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_KEY ?? ''
@@ -95,6 +106,6 @@ if (isMain) {
   const c = result.counts ?? {}
   console.log(
     `Trivia seed complete (reset) — questions: ${c.questions ?? 0}. ` +
-      `Source: ${process.env.TRIVIA_CONFIG_JSON ? 'TRIVIA_CONFIG_JSON' : 'config/trivia.json'}`,
+      `Source: ${process.env.TRIVIA_CONFIG_JSON ? 'TRIVIA_CONFIG_JSON' : 'config/trivia.json'}`
   )
 }

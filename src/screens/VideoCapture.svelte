@@ -15,7 +15,12 @@
     type CameraPreview,
     type CameraRecorder,
   } from '../lib/capture'
-  import { MAX_VIDEO_BYTES, videoDurationSeconds, VideoDurationUnverifiedError, fmtSeconds } from '../lib/media'
+  import {
+    MAX_VIDEO_BYTES,
+    videoDurationSeconds,
+    VideoDurationUnverifiedError,
+    fmtSeconds,
+  } from '../lib/media'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
   import LocationPinDarkIcon from '../lib/icons/LocationPinDarkIcon.svelte'
   import LocationPinLightIcon from '../lib/icons/LocationPinLightIcon.svelte'
@@ -75,7 +80,9 @@
     const stream = camera?.stream
     if (!el || !stream) return
     el.srcObject = stream
-    return () => { el.srcObject = null }
+    return () => {
+      el.srcObject = null
+    }
   })
 
   $effect(() => {
@@ -162,7 +169,10 @@
         return
       }
       camera = preview
-      if (document.hidden || preview.stream.getTracks().some((track) => track.readyState === 'ended')) {
+      if (
+        document.hidden ||
+        preview.stream.getTracks().some((track) => track.readyState === 'ended')
+      ) {
         pausePreview()
         return
       }
@@ -208,7 +218,7 @@
         new Promise<never>((_, reject) => {
           backstop = setTimeout(
             () => reject(new Error("Recording didn't finish — try again.")),
-            (MAX_CAPTURE_SECONDS + 10) * 1000,
+            (MAX_CAPTURE_SECONDS + 10) * 1000
           )
         }),
       ])
@@ -251,7 +261,10 @@
     duration = bounds.duration
     captureRequiresTrim = bounds.mustTrim
     reading = false
-    trim = clampTrim(0, duration, duration) ?? { start: 0, end: Math.min(duration, MAX_TRIM_SECONDS) }
+    trim = clampTrim(0, duration, duration) ?? {
+      start: 0,
+      end: Math.min(duration, MAX_TRIM_SECONDS),
+    }
   }
 
   async function onPick(e: Event) {
@@ -275,9 +288,10 @@
       if (!alive) return
       teardown()
       reading = false
-      error = e instanceof VideoDurationUnverifiedError
-        ? e.message
-        : "Couldn't read that video — try a different one."
+      error =
+        e instanceof VideoDurationUnverifiedError
+          ? e.message
+          : "Couldn't read that video — try a different one."
       phase = 'fallback'
     }
   }
@@ -315,7 +329,8 @@
       }
       if (!result.hasAudio && !mustTrim) {
         phase = 'review'
-        error = "This browser can't keep sound while trimming. Post the full video instead, or re-record."
+        error =
+          "This browser can't keep sound while trimming. Post the full video instead, or re-record."
         return
       }
       // Last resort when a trim is the only way to fit the 30s cap: a silent
@@ -367,10 +382,14 @@
       {/if}
     </div>
     {#if phase === 'ready'}
-      <button class="btn btn-primary" type="button" onclick={beginRecording}><RecordIcon /> Record (up to {MAX_CAPTURE_SECONDS}s)</button>
+      <button class="btn btn-primary" type="button" onclick={beginRecording}>
+        <RecordIcon /> Record (up to {MAX_CAPTURE_SECONDS}s)
+      </button>
       <p class="muted tiny">Trim clips over {MAX_TRIM_SECONDS}s.</p>
     {:else}
-      <button class="btn btn-danger" type="button" onclick={() => rec?.stop('manual')}><StopIcon /> Stop</button>
+      <button class="btn btn-danger" type="button" onclick={() => rec?.stop('manual')}>
+        <StopIcon /> Stop
+      </button>
     {/if}
   {:else if phase === 'review'}
     {#if reading}
@@ -399,11 +418,13 @@
           step="0.1"
           value={trim.end}
           aria-label="Clip end time"
-          oninput={(e) => applyTrim(trim.start, Number((e.currentTarget as HTMLInputElement).value))}
+          oninput={(e) =>
+            applyTrim(trim.start, Number((e.currentTarget as HTMLInputElement).value))}
         />
       </div>
       <p class="muted tiny trim-note">
-        Clip: {fmtSeconds(trim.start)} → {fmtSeconds(trim.end)} ({fmtSeconds(trim.end - trim.start)} of {fmtSeconds(duration)})
+        Clip: {fmtSeconds(trim.start)} → {fmtSeconds(trim.end)} ({fmtSeconds(trim.end - trim.start)} of
+        {fmtSeconds(duration)})
       </p>
       {#if mustTrim}
         <p class="muted tiny">Drag the sliders to trim your clip.</p>
@@ -427,19 +448,27 @@
     <p class="muted" style="text-align:center">Processing trimmed clip…</p>
   {:else if phase === 'fallback'}
     <p class="muted">In-app recording unavailable; use your camera instead.</p>
-    <button class="btn btn-primary" type="button" onclick={() => pickInput!.click()}><MovieCameraIcon /> Open camera / choose video</button>
+    <button class="btn btn-primary" type="button" onclick={() => pickInput!.click()}>
+      <MovieCameraIcon /> Open camera / choose video
+    </button>
     <input bind:this={pickInput} type="file" accept="video/*" hidden onchange={onPick} />
   {:else if phase === 'error'}
     {#if error}<p class="error-box">{error}</p>{/if}
-    <button class="btn btn-secondary" type="button" onclick={() => void openCamera()}>Try camera again</button>
-    <button class="btn btn-primary" type="button" onclick={() => pickInput!.click()}><MovieCameraIcon /> Open camera / choose video</button>
+    <button class="btn btn-secondary" type="button" onclick={() => void openCamera()}>
+      Try camera again
+    </button>
+    <button class="btn btn-primary" type="button" onclick={() => pickInput!.click()}>
+      <MovieCameraIcon /> Open camera / choose video
+    </button>
     <input bind:this={pickInput} type="file" accept="video/*" hidden onchange={onPick} />
   {/if}
 
   {#if error && phase !== 'error'}
     <p class="error-box">{error}</p>
   {/if}
-  <p class="muted tiny"><LocationPinIcon /> Your location is captured on submit to pin your check-in on the map.</p>
+  <p class="muted tiny">
+    <LocationPinIcon /> Your location is captured on submit to pin your check-in on the map.
+  </p>
 </div>
 
 <style>
@@ -488,7 +517,10 @@
     width: 76px;
     height: 76px;
     border-radius: 50%;
-    background: conic-gradient(var(--ring-color, var(--green)) calc(var(--p) * 1%), var(--card-soft) 0);
+    background: conic-gradient(
+      var(--ring-color, var(--green)) calc(var(--p) * 1%),
+      var(--card-soft) 0
+    );
     display: grid;
     place-items: center;
     box-shadow: var(--shadow-md);

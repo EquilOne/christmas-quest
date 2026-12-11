@@ -114,7 +114,7 @@
   const showShell = $derived(joined && team !== null && screen !== 'detail' && !draftMode)
   const pinNav = $derived(bottomNavHeight > 0 && bottomNavHeight <= viewportHeight * 0.4)
   const pinHeader = $derived(
-    topBarHeight > 0 && topBarHeight + bottomNavHeight <= viewportHeight * 0.45,
+    topBarHeight > 0 && topBarHeight + bottomNavHeight <= viewportHeight * 0.45
   )
 
   $effect.pre(() => {
@@ -156,7 +156,11 @@
     }
     const channel = supabase
       .channel(`own-team:${teamId}`)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'teams', filter: `id=eq.${teamId}` }, refresh)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'teams', filter: `id=eq.${teamId}` },
+        refresh
+      )
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') refresh()
       })
@@ -232,7 +236,7 @@
 
   function applySnapshot(
     person: { name: string; team_id: string | null },
-    startedAt: { name: number; team_id: number },
+    startedAt: { name: number; team_id: number }
   ) {
     let applied = false
     if (machine.fieldVersion.name === startedAt.name) {
@@ -307,10 +311,16 @@
       // signing out, and never do it silently.
       await delay(400)
       if (machine.epoch !== epoch) return
-      const recheck = await supabase!.from('people').select('name, team_id').eq('id', pid).maybeSingle()
+      const recheck = await supabase!
+        .from('people')
+        .select('name, team_id')
+        .eq('id', pid)
+        .maybeSingle()
       if (machine.epoch !== epoch) return
       if (recheck.error || !recheck.data) {
-        signOutWithNotice('Your person is no longer in the game — join again with your name to wait in the pool.')
+        signOutWithNotice(
+          'Your person is no longer in the game — join again with your name to wait in the pool.'
+        )
         return
       }
       person = recheck.data
@@ -352,7 +362,9 @@
           if (payload.eventType === 'DELETE') {
             // A reset/delete wiped the roster — the stored session points at
             // a person who no longer exists.
-            signOutWithNotice('Your person was removed from the game — join again with your name to wait in the pool.')
+            signOutWithNotice(
+              'Your person was removed from the game — join again with your name to wait in the pool.'
+            )
             return
           }
           const p = payload.new as { name?: unknown; team_id?: unknown } | null
@@ -362,7 +374,7 @@
           // Buffered AND applied: the buffer only guards events that could
           // land before the handler attached / between snapshot and replay.
           if (machine.pendingSnapshot) machine.buffer.push(e)
-        },
+        }
       )
       .subscribe((status) => {
         if (status !== 'SUBSCRIBED' || machine.epoch !== myEpoch) return
@@ -375,7 +387,8 @@
     // realtime never connects.
     void reconcilePerson(pid)
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && machine.epoch === myEpoch) void reconcilePerson(pid)
+      if (document.visibilityState === 'visible' && machine.epoch === myEpoch)
+        void reconcilePerson(pid)
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => {
@@ -407,16 +420,28 @@
       if (stopped) return
       const id = ++issued
       const state = await getOnboardingState(supabase!, pid)
-      if (stopped || id < applied || machine.epoch !== epoch || session.personId !== pid || session.teamId) return
+      if (
+        stopped ||
+        id < applied ||
+        machine.epoch !== epoch ||
+        session.personId !== pid ||
+        session.teamId
+      )
+        return
       applied = id
       if (!state) return
       const roundChanged =
         previous?.phase === 'idle' &&
         state.phase === 'idle' &&
         previous.attempt != null &&
-        (state.attempt == null || previous.cycle !== state.cycle || previous.attempt.startedAt !== state.attempt.startedAt)
+        (state.attempt == null ||
+          previous.cycle !== state.cycle ||
+          previous.attempt.startedAt !== state.attempt.startedAt)
       const lostSubmission =
-        submittedSince !== null && id > submittedSince && state.phase === 'idle' && !state.attempt?.submittedAt
+        submittedSince !== null &&
+        id > submittedSince &&
+        state.phase === 'idle' &&
+        !state.attempt?.submittedAt
       if (submittedSince !== null && id > submittedSince) submittedSince = null
       if (roundChanged || lostSubmission) triviaRound += 1
       if (state.offer) {
@@ -432,11 +457,15 @@
     })
     const channel = supabase!
       .channel(`onboarding:${pid}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'draft_state' }, () => void refresh())
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'draft_state' },
+        () => void refresh()
+      )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'captain_offers', filter: `person_id=eq.${pid}` },
-        () => void refresh(),
+        () => void refresh()
       )
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') void refresh()
@@ -468,7 +497,7 @@
       case 'offers':
         return 'Choosing captains…'
       case 'draft':
-        return "Drafting teams…"
+        return 'Drafting teams…'
       case 'complete':
         return 'Ask the host for a seat.'
       default:
@@ -493,7 +522,11 @@
     const personId = session.personId
     if (!personId || !supabase) return
     const epoch = machine.epoch
-    const watcher = watchDraft(supabase, personId, () => machine.epoch === epoch && session.personId === personId)
+    const watcher = watchDraft(
+      supabase,
+      personId,
+      () => machine.epoch === epoch && session.personId === personId
+    )
     draft = watcher
     return () => watcher.stop()
   })
@@ -521,7 +554,11 @@
   // draftable and teamed players keep their seat; signing back in with the
   // same name resumes it.
   function leaveGame() {
-    if (!confirm('Leave the game on this device? Your person stays in the game — sign back in with your name to resume.')) {
+    if (
+      !confirm(
+        'Leave the game on this device? Your person stays in the game — sign back in with your name to resume.'
+      )
+    ) {
       return
     }
     bumpSessionEpoch()
@@ -631,7 +668,9 @@
     const seq = ++focusSeq
     for (let attempt = 0; attempt < 20; attempt++) {
       await tick()
-      const heading = document.querySelector<HTMLElement>('main h1[tabindex="-1"], main h2[tabindex="-1"]')
+      const heading = document.querySelector<HTMLElement>(
+        'main h1[tabindex="-1"], main h2[tabindex="-1"]'
+      )
       if (heading) {
         window.scrollTo(0, 0)
         heading.focus({ preventScroll: true })
@@ -675,9 +714,13 @@
     }
     detailSeq++
     detailError = null
-    const next = { tasks: 'list', feed: 'feed', scoreboard: 'scoreboard', map: 'map', team: 'team' }[
-      route.name as 'tasks' | 'feed' | 'scoreboard' | 'map' | 'team'
-    ]
+    const next = {
+      tasks: 'list',
+      feed: 'feed',
+      scoreboard: 'scoreboard',
+      map: 'map',
+      team: 'team',
+    }[route.name as 'tasks' | 'feed' | 'scoreboard' | 'map' | 'team']
     const changed = screen !== next || currentTask !== null
     screen = next as typeof screen
     currentTask = null
@@ -716,7 +759,8 @@
     const code = (error as { code?: string } | null)?.code
     const notFound = !error || code === 'PGRST116' || code === '22P02'
     if (!notFound) {
-      detailError = "Couldn't reach the game to load that task. Check your connection and try again."
+      detailError =
+        "Couldn't reach the game to load that task. Check your connection and try again."
       return
     }
     if (!data) {
@@ -738,9 +782,14 @@
     // it never becomes a history trap; a good hash simply waits for the
     // session/team to load and is applied by the ready effect below.
     if (location.hash && parseHash(location.hash) === null) replaceRoute({ name: 'tasks' })
-    const onPop = () => { navWasPop = true }
+    const onPop = () => {
+      navWasPop = true
+    }
     const onHash = () => {
-      if (!shellReady) { navWasPop = false; return } // waits for the session
+      if (!shellReady) {
+        navWasPop = false
+        return
+      } // waits for the session
       const wasPop = navWasPop
       navWasPop = false
       const route = parseHash(location.hash)
@@ -795,7 +844,8 @@
           ? PHASE_TITLES.trivia
           : PHASE_TITLES.pool
     } else if (!team) document.title = PHASE_TITLES.loading
-    else if (screen === 'detail') document.title = routeTitle({ name: 'task-detail' }, currentTask?.title)
+    else if (screen === 'detail')
+      document.title = routeTitle({ name: 'task-detail' }, currentTask?.title)
     else if (screen === 'feed') document.title = routeTitle({ name: 'feed' })
     else if (screen === 'scoreboard') document.title = routeTitle({ name: 'scoreboard' })
     else if (screen === 'map') document.title = routeTitle({ name: 'map' })
@@ -902,13 +952,16 @@
 
   function reportBug(reportScreen: BugReportScreen, trigger: HTMLElement) {
     const task = reportScreen === 'task_detail' ? currentTask : null
-    void reportDialog?.open({
-      screen: reportScreen,
-      taskId: task?.id ?? null,
-      taskTitle: task?.title,
-      teamId: joined ? session.teamId : null,
-      reporterName: joined ? session.personName : null,
-    }, trigger)
+    void reportDialog?.open(
+      {
+        screen: reportScreen,
+        taskId: task?.id ?? null,
+        taskTitle: task?.title,
+        teamId: joined ? session.teamId : null,
+        reporterName: joined ? session.personName : null,
+      },
+      trigger
+    )
   }
 </script>
 
@@ -943,7 +996,13 @@
   <header class="top-bar" class:pinned={pinHeader} bind:offsetHeight={topBarHeight}>
     <div class="brand">
       <div class="brand-title">
-        <img class="brand-mark" src="{import.meta.env.BASE_URL}cq_logo.webp" width="30" height="30" alt="" />
+        <img
+          class="brand-mark"
+          src="{import.meta.env.BASE_URL}cq_logo.webp"
+          width="30"
+          height="30"
+          alt=""
+        />
         <span class="brand-name">Christmas Quest</span>
       </div>
     </div>
@@ -999,7 +1058,12 @@
   </main>
 {:else if hostSetup}
   <header class="setup-bar">
-    <button class="btn btn-secondary" type="button" bind:this={exitHostSetupButton} onclick={exitHostSetup}>
+    <button
+      class="btn btn-secondary"
+      type="button"
+      bind:this={exitHostSetupButton}
+      onclick={exitHostSetup}
+    >
       ← {joined ? 'Back to game' : 'Back to join'}
     </button>
   </header>
@@ -1016,7 +1080,14 @@
 {:else if !joined}
   <Join onjoined={handleJoined} notice={leftNotice} />
   <div class="welcome-actions">
-    <button class="text-link-button" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
+    <button
+      class="text-link-button"
+      type="button"
+      bind:this={hostSetupButton}
+      onclick={openHostSetup}
+    >
+      Host setup
+    </button>
     <div class="report-footer">{@render reportButton('join')}</div>
   </div>
 {:else if draftMode && draft && !pendingOffer}
@@ -1028,8 +1099,15 @@
     </main>
   {:then { default: DraftScreen }}
     {#key draft}
-      <DraftScreen supabase={supabase!} store={draft} personId={session.personId!} seatReady={draftSeatReady}
-        oncontinue={finishDraft} onleave={leaveGame} onhostsetup={openHostSetup} />
+      <DraftScreen
+        supabase={supabase!}
+        store={draft}
+        personId={session.personId!}
+        seatReady={draftSeatReady}
+        oncontinue={finishDraft}
+        onleave={leaveGame}
+        onhostsetup={openHostSetup}
+      />
     {/key}
   {:catch}
     <main class="screen">{@render screenLoadFailed('draft')}</main>
@@ -1089,7 +1167,14 @@
     </main>
   {/if}
   <div class="report-footer">
-    <button class="text-link-button" type="button" bind:this={hostSetupButton} onclick={openHostSetup}>Host setup</button>
+    <button
+      class="text-link-button"
+      type="button"
+      bind:this={hostSetupButton}
+      onclick={openHostSetup}
+    >
+      Host setup
+    </button>
   </div>
 {:else if !team}
   <main class="screen">
@@ -1138,10 +1223,16 @@
   <main class="screen">
     <div class="card center">
       <p class="error-box" role="alert">{detailError}</p>
-      <button class="btn btn-primary" type="button" onclick={() => {
-        const route = parseHash(location.hash)
-        if (route?.name === 'task-detail' && route.taskId) void loadTaskById(route.taskId)
-      }}>Retry</button>
+      <button
+        class="btn btn-primary"
+        type="button"
+        onclick={() => {
+          const route = parseHash(location.hash)
+          if (route?.name === 'task-detail' && route.taskId) void loadTaskById(route.taskId)
+        }}
+      >
+        Retry
+      </button>
       <button class="btn btn-secondary" type="button" onclick={closeTask}>Back to tasks</button>
     </div>
   </main>
@@ -1176,7 +1267,12 @@
     {#await import('./screens/TeamCard.svelte')}
       <p class="muted" role="status">Loading team…</p>
     {:then { default: TeamCardScreen }}
-      <TeamCardScreen supabase={supabase!} personId={session.personId!} teamId={session.teamId} onstandings={toScoreboard} />
+      <TeamCardScreen
+        supabase={supabase!}
+        personId={session.personId!}
+        teamId={session.teamId}
+        onstandings={toScoreboard}
+      />
     {:catch}
       {@render screenLoadFailed('team')}
     {/await}
@@ -1213,16 +1309,36 @@
   <CountdownPill supabase={supabase!} />
   <footer class="bottom-nav" class:pinned={pinNav} bind:offsetHeight={bottomNavHeight}>
     <nav class="nav-links" aria-label="Main">
-      <button class="nav-item" aria-current={screen === 'list' ? 'page' : undefined} type="button" onclick={toTasks}>
+      <button
+        class="nav-item"
+        aria-current={screen === 'list' ? 'page' : undefined}
+        type="button"
+        onclick={toTasks}
+      >
         <TasksIcon class="nav-icon" /><span>Tasks</span>
       </button>
-      <button class="nav-item" aria-current={screen === 'feed' ? 'page' : undefined} type="button" onclick={toFeed}>
+      <button
+        class="nav-item"
+        aria-current={screen === 'feed' ? 'page' : undefined}
+        type="button"
+        onclick={toFeed}
+      >
         <FeedIcon class="nav-icon" /><span>Feed</span>
       </button>
-      <button class="nav-item" aria-current={screen === 'map' ? 'page' : undefined} type="button" onclick={toMap}>
+      <button
+        class="nav-item"
+        aria-current={screen === 'map' ? 'page' : undefined}
+        type="button"
+        onclick={toMap}
+      >
         <MapIcon class="nav-icon" /><span>Map</span>
       </button>
-      <button class="nav-item" aria-current={screen === 'scoreboard' ? 'page' : undefined} type="button" onclick={toScoreboard}>
+      <button
+        class="nav-item"
+        aria-current={screen === 'scoreboard' ? 'page' : undefined}
+        type="button"
+        onclick={toScoreboard}
+      >
         <TrophyIcon class="nav-icon" /><span>Scores</span>
       </button>
       <div class="nav-report">
@@ -1244,10 +1360,8 @@
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    padding: max(24px, env(safe-area-inset-top, 0px))
-      max(16px, env(safe-area-inset-right, 0px))
-      max(24px, env(safe-area-inset-bottom, 0px))
-      max(16px, env(safe-area-inset-left, 0px));
+    padding: max(24px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
+      max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
   }
 
   .center {
@@ -1361,7 +1475,8 @@
      Insets flow through the :root tokens (app.css), so fixtures can fake a
      notch by overriding --inset-*. */
   .setup-bar {
-    padding: max(12px, var(--inset-top)) max(16px, var(--inset-right)) 12px max(16px, var(--inset-left));
+    padding: max(12px, var(--inset-top)) max(16px, var(--inset-right)) 12px
+      max(16px, var(--inset-left));
   }
 
   .onboarding-actions {

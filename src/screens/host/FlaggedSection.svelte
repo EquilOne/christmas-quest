@@ -49,12 +49,8 @@
     }
     let alive = true
     void pagedAll<MediaRow>(
-      () =>
-        supabase
-          .from('media')
-          .select('*')
-          .in('submission_id', ids),
-      tableOrder('media'),
+      () => supabase.from('media').select('*').in('submission_id', ids),
+      tableOrder('media')
     ).then((res) => {
       if (!alive) return
       const map = new Map<string, Media[]>()
@@ -111,14 +107,25 @@
             {:else}
               <!-- svelte-ignore a11y_media_has_caption -->
               <!-- m5: flagged videos play with visible controls, no audio surprise -->
-              <video class="thumb" src={mediaUrl(m)} controls playsinline preload="metadata"></video>
+              <video class="thumb" src={mediaUrl(m)} controls playsinline preload="metadata"
+              ></video>
             {/if}
           {/each}
           <div class="flagged-actions">
-            <button class="btn btn-sm btn-primary" type="button" disabled={ctx.busy} onclick={doApprove(f.id)}>
+            <button
+              class="btn btn-sm btn-primary"
+              type="button"
+              disabled={ctx.busy}
+              onclick={doApprove(f.id)}
+            >
               Approve
             </button>
-            <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={doReject(f.id)}>
+            <button
+              class="btn btn-sm btn-danger"
+              type="button"
+              disabled={ctx.busy}
+              onclick={doReject(f.id)}
+            >
               Reject
             </button>
           </div>

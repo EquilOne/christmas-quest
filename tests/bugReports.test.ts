@@ -26,12 +26,18 @@ function fakeSupabase() {
   const calls: Array<{ body: Record<string, unknown>; headers: Record<string, string> }> = []
   const supabase = {
     functions: {
-      invoke: async (_name: string, opts: { body: Record<string, unknown>; headers: Record<string, string> }) => {
+      invoke: async (
+        _name: string,
+        opts: { body: Record<string, unknown>; headers: Record<string, string> }
+      ) => {
         calls.push(opts)
         return {
           data: {
-            ok: true, id: opts.body.id, createdAt: '2026-12-24T00:00:00Z',
-            githubIssueUrl: null, githubFailed: false,
+            ok: true,
+            id: opts.body.id,
+            createdAt: '2026-12-24T00:00:00Z',
+            githubIssueUrl: null,
+            githubFailed: false,
           } satisfies BugReportReceipt,
           error: null,
         }
@@ -47,11 +53,11 @@ test('prepareBugReport redacts host code, team code, and labeled code values; no
   session.teamCode = 'TEAM'
   const draft = prepareBugReport(
     'host code: SECRET-CODE-99\r\nTeam code = TEAM\r\njoin code: XXXX broken',
-    null,
+    null
   )
   assert.equal(
     draft.description,
-    'host code: [redacted]\n[redacted] code = [redacted]\njoin code: [redacted] broken',
+    'host code: [redacted]\n[redacted] code = [redacted]\njoin code: [redacted] broken'
   )
 })
 
@@ -86,7 +92,7 @@ test('submitBugReport throws 400 when redaction growth pushes text past 2000 (no
       assert.equal((err as HostOpError).status, 400)
       assert.match((err as Error).message, /exceeds 2000 characters after codes are redacted/)
       return true
-    },
+    }
   )
   assert.equal(calls.length, 0) // nothing sent to the server
 })
@@ -115,12 +121,16 @@ test('submitBugReport rejects more than 2000 raw codepoints', async () => {
   session.teamCode = null
   const { supabase, calls } = fakeSupabase()
   await assert.rejects(
-    submitBugReport(supabase as never, { id: 'x', description: 'a'.repeat(2001) }, { screen: 'map' }),
+    submitBugReport(
+      supabase as never,
+      { id: 'x', description: 'a'.repeat(2001) },
+      { screen: 'map' }
+    ),
     (err: unknown) => {
       assert.ok(err instanceof HostOpError)
       assert.equal((err as HostOpError).status, 400)
       return true
-    },
+    }
   )
   assert.equal(calls.length, 0)
 })
@@ -132,6 +142,10 @@ test('submitBugReport sends taskId only for task_detail screen', async () => {
   const ctx = { taskId: 'task-1', screen: 'tasks' as const }
   await submitBugReport(supabase as never, { id: 'i1', description: 'ok' }, ctx)
   assert.equal(calls[0].body.taskId, null)
-  await submitBugReport(supabase as never, { id: 'i2', description: 'ok' }, { ...ctx, screen: 'task_detail' })
+  await submitBugReport(
+    supabase as never,
+    { id: 'i2', description: 'ok' },
+    { ...ctx, screen: 'task_detail' }
+  )
   assert.equal(calls[1].body.taskId, 'task-1')
 })

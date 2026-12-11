@@ -4,11 +4,25 @@ import { serializeRefresh } from './refresh'
 import type { Supabase } from './supabase'
 
 type Tables = Database['public']['Tables']
-type Turn = Pick<Tables['draft_state']['Row'],
-  'cycle' | 'phase' | 'started_at' | 'turn_seq' | 'version' | 'current_team_id' | 'current_pick_index'>
-export type DraftTeam = Pick<Tables['teams']['Row'], 'id' | 'name' | 'join_code' | 'color' | 'captain_person_id'>
+type Turn = Pick<
+  Tables['draft_state']['Row'],
+  | 'cycle'
+  | 'phase'
+  | 'started_at'
+  | 'turn_seq'
+  | 'version'
+  | 'current_team_id'
+  | 'current_pick_index'
+>
+export type DraftTeam = Pick<
+  Tables['teams']['Row'],
+  'id' | 'name' | 'join_code' | 'color' | 'captain_person_id'
+>
 export type DraftPerson = Pick<Tables['people']['Row'], 'id' | 'name' | 'team_id'>
-export type DraftLogEntry = Pick<Tables['draft_log']['Row'], 'seq' | 'team_id' | 'person_id' | 'action' | 'actor'>
+export type DraftLogEntry = Pick<
+  Tables['draft_log']['Row'],
+  'seq' | 'team_id' | 'person_id' | 'action' | 'actor'
+>
 export interface DraftBoard {
   state: Turn
   pool: Pick<Tables['draft_pool']['Row'], 'person_id' | 'small_team'>[]
@@ -28,7 +42,8 @@ const READ_DEADLINE_MS = 2_000
 const POLL_MS = 3_000
 const ACTION_TIMEOUT_MS = 10_000
 const DRAFT_TABLES = ['draft_state', 'draft_log', 'draft_order', 'draft_pool']
-const TURN_COLUMNS = 'cycle, phase, started_at, turn_seq, version, current_team_id, current_pick_index'
+const TURN_COLUMNS =
+  'cycle, phase, started_at, turn_seq, version, current_team_id, current_pick_index'
 const STALE_TURN = 'The turn changed. Check who is picking before trying again.'
 const NETWORK_FAILURE = 'Could not update the draft. Check your connection and try again.'
 const PICK_FAILURES: Record<string, string> = {
@@ -45,28 +60,49 @@ let subscriptions = 0
 export function draftFailure(error: unknown, action: DraftAction) {
   const raw = error instanceof HostOpError && error.status !== undefined ? error.message : ''
   const code = /^([a-z_]+):/.exec(raw)?.[1] ?? null
-  const message = code === 'stale_turn' ? STALE_TURN
-    : action === 'draft-pick' && code !== null ? (PICK_FAILURES[code] ?? raw)
-    : raw || NETWORK_FAILURE
+  const message =
+    code === 'stale_turn'
+      ? STALE_TURN
+      : action === 'draft-pick' && code !== null
+        ? (PICK_FAILURES[code] ?? raw)
+        : raw || NETWORK_FAILURE
   return { code, message, retryable: code === null }
 }
 
-export function draftMove(supabase: Supabase, personId: string, pickPersonId: string, turnSeq: number) {
-  return callFn<DraftReply>(supabase, { action: 'draft-pick', personId, pickPersonId, turnSeq }, {}, ACTION_TIMEOUT_MS)
+export function draftMove(
+  supabase: Supabase,
+  personId: string,
+  pickPersonId: string,
+  turnSeq: number
+) {
+  return callFn<DraftReply>(
+    supabase,
+    { action: 'draft-pick', personId, pickPersonId, turnSeq },
+    {},
+    ACTION_TIMEOUT_MS
+  )
 }
 
-export async function hostDraftAction(supabase: Supabase, action: Exclude<DraftAction, 'draft-pick'>, turnSeq?: number) {
+export async function hostDraftAction(
+  supabase: Supabase,
+  action: Exclude<DraftAction, 'draft-pick'>,
+  turnSeq?: number
+) {
   const code = getHostCode()
   if (!code) throw new HostOpError('Unlock the host panel first.')
   return callFn<DraftReply>(
     supabase,
     turnSeq === undefined ? { action } : { action, turnSeq },
     { 'x-host-code': code },
-    ACTION_TIMEOUT_MS,
+    ACTION_TIMEOUT_MS
   )
 }
 
-export function seatReady(view: DraftBoard | null | undefined, personId: string | null, teamId: string | null): boolean {
+export function seatReady(
+  view: DraftBoard | null | undefined,
+  personId: string | null,
+  teamId: string | null
+): boolean {
   if (teamId !== null) return true
   if (!view || !personId) return false
   return (view.people.find(({ id }) => id === personId)?.team_id ?? null) === null
@@ -75,7 +111,7 @@ export function seatReady(view: DraftBoard | null | undefined, personId: string 
 export function draftScreen(
   store: DraftStore | undefined,
   personId: string | null,
-  teamId: string | null,
+  teamId: string | null
 ): 'live' | 'complete' | 'syncing' | null {
   const view = store?.view
   if (!store || !personId || store.owner !== personId || !view?.state.started_at) return null
@@ -98,7 +134,8 @@ export function watchDraft(supabase: Supabase, owner: string, inSession: () => b
   let completion = $state.raw<{ run: string; done: boolean } | null>(null)
 
   async function readTurn(signal: AbortSignal): Promise<Turn | null> {
-    const { data, error } = await supabase.from('draft_state')
+    const { data, error } = await supabase
+      .from('draft_state')
       .select(TURN_COLUMNS)
       .order('cycle', { ascending: false })
       .limit(1)
@@ -110,20 +147,45 @@ export function watchDraft(supabase: Supabase, owner: string, inSession: () => b
 
   async function readBoard(state: Turn, signal: AbortSignal): Promise<DraftBoard> {
     const [order, pool, log, teams, people] = await Promise.all([
-      supabase.from('draft_order').select('team_id, ordinal').eq('cycle', state.cycle).order('ordinal').abortSignal(signal),
-      supabase.from('draft_pool').select('person_id, small_team').eq('cycle', state.cycle).abortSignal(signal),
-      supabase.from('draft_log').select('seq, team_id, person_id, action, actor').eq('cycle', state.cycle).order('seq').abortSignal(signal),
-      supabase.from('teams').select('id, name, join_code, color, captain_person_id').order('created_at').abortSignal(signal),
+      supabase
+        .from('draft_order')
+        .select('team_id, ordinal')
+        .eq('cycle', state.cycle)
+        .order('ordinal')
+        .abortSignal(signal),
+      supabase
+        .from('draft_pool')
+        .select('person_id, small_team')
+        .eq('cycle', state.cycle)
+        .abortSignal(signal),
+      supabase
+        .from('draft_log')
+        .select('seq, team_id, person_id, action, actor')
+        .eq('cycle', state.cycle)
+        .order('seq')
+        .abortSignal(signal),
+      supabase
+        .from('teams')
+        .select('id, name, join_code, color, captain_person_id')
+        .order('created_at')
+        .abortSignal(signal),
       supabase.from('people').select('id, name, team_id').order('name').abortSignal(signal),
     ])
-    if (order.error || pool.error || log.error || teams.error || people.error) throw new Error('Draft board read failed')
+    if (order.error || pool.error || log.error || teams.error || people.error)
+      throw new Error('Draft board read failed')
     const byId = new Map(teams.data.map((team) => [team.id, team]))
     const orderedTeams = order.data.flatMap(({ team_id }) => {
       const team = byId.get(team_id)
       byId.delete(team_id)
       return team ? [team] : []
     })
-    return { state, pool: pool.data, log: log.data, people: people.data, teams: [...orderedTeams, ...byId.values()] }
+    return {
+      state,
+      pool: pool.data,
+      log: log.data,
+      people: people.data,
+      teams: [...orderedTeams, ...byId.values()],
+    }
   }
 
   function accept(state: Turn | null, board: DraftBoard | null) {
@@ -132,8 +194,12 @@ export function watchDraft(supabase: Supabase, owner: string, inSession: () => b
     view = board
     loaded = true
     if (state?.phase === 'draft' && state.started_at) liveRun = state.started_at
-    if (state?.phase === 'complete' && state.started_at && liveRun === state.started_at &&
-      completion?.run !== state.started_at) {
+    if (
+      state?.phase === 'complete' &&
+      state.started_at &&
+      liveRun === state.started_at &&
+      completion?.run !== state.started_at
+    ) {
       completion = { run: state.started_at, done: false }
     }
   }
@@ -142,13 +208,19 @@ export function watchDraft(supabase: Supabase, owner: string, inSession: () => b
     for (let attempt = 0; attempt < 3; attempt++) {
       const state = await readTurn(signal)
       if (!state) return accept(null, null)
-      if (latest && (state.turn_seq < latest.turn_seq ||
-        (state.turn_seq === latest.turn_seq && state.version < latest.version))) return
+      if (
+        latest &&
+        (state.turn_seq < latest.turn_seq ||
+          (state.turn_seq === latest.turn_seq && state.version < latest.version))
+      )
+        return
       if (state.phase !== 'draft' && state.phase !== 'complete') return accept(state, null)
-      if (state.phase === 'complete' && view?.state.turn_seq === state.turn_seq) return accept(state, view)
+      if (state.phase === 'complete' && view?.state.turn_seq === state.turn_seq)
+        return accept(state, view)
       const board = await readBoard(state, signal)
       const end = await readTurn(signal)
-      if (end?.turn_seq === state.turn_seq && end.version === state.version) return accept(state, board)
+      if (end?.turn_seq === state.turn_seq && end.version === state.version)
+        return accept(state, board)
     }
     throw new Error('Draft changed while reading')
   }
@@ -182,10 +254,18 @@ export function watchDraft(supabase: Supabase, owner: string, inSession: () => b
 
   return {
     owner,
-    get phase() { return phase },
-    get loaded() { return loaded },
-    get view() { return view },
-    get failed() { return failed },
+    get phase() {
+      return phase
+    },
+    get loaded() {
+      return loaded
+    },
+    get view() {
+      return view
+    },
+    get failed() {
+      return failed
+    },
     get completionPending() {
       return completion !== null && !completion.done && view?.state.started_at === completion.run
     },

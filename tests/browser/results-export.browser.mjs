@@ -35,7 +35,8 @@ if (!existsSync(join(distDir, 'index.html'))) {
 }
 
 async function loadPlaywright() {
-  if (process.env.PLAYWRIGHT_PATH) return import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href)
+  if (process.env.PLAYWRIGHT_PATH)
+    return import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href)
   try {
     return await import('playwright')
   } catch {}
@@ -50,7 +51,13 @@ async function loadPlaywright() {
 const { chromium, firefox } = await loadPlaywright()
 
 const APP_PATH = '/quest/'
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.svg': 'image/svg+xml' }
+const MIME = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+}
 const server = createServer(async (req, res) => {
   const path = req.url?.split('?')[0] ?? '/'
   if (path === '/') {
@@ -87,7 +94,8 @@ function check(name, value) {
 const HOST_CODE = 'fixture-host-code-123'
 const PERSON_ID = '99999999-4321-4321-4321-432143214321'
 const FP = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
-const GUARD_MESSAGE = 'Results were not exported after the game ended — export first, or call reset with force'
+const GUARD_MESSAGE =
+  'Results were not exported after the game ended — export first, or call reset with force'
 const minutesAgo = (m) => new Date(Date.now() - m * 60_000).toISOString()
 
 // Mutable mock state, reset before every scenario.
@@ -122,8 +130,15 @@ function archive() {
       soft_limit_minutes: 60,
       hard_limit_minutes: 90,
     },
-    teams: [], people: [], categories: [], tasks: [], bonuses: [], submissions: [],
-    bonus_awards: [], bonus_votes: [], vote_decisions: [],
+    teams: [],
+    people: [],
+    categories: [],
+    tasks: [],
+    bonuses: [],
+    submissions: [],
+    bonus_awards: [],
+    bonus_votes: [],
+    vote_decisions: [],
     scoreboard: scoreboardMissing ? null : { teams: [], sweeps: [] },
   }
 }
@@ -138,7 +153,14 @@ async function hostOp(body, fulfill) {
   capturedOps.push({ kind: body.action, body })
   switch (body.action) {
     case 'join-person':
-      return fulfill({ ok: true, action: body.action, personId: PERSON_ID, name: 'Chase K.', teamId: null, created: true })
+      return fulfill({
+        ok: true,
+        action: body.action,
+        personId: PERSON_ID,
+        name: 'Chase K.',
+        teamId: null,
+        created: true,
+      })
     case 'ping':
       return fulfill({ ok: true, action: body.action })
     case 'export-results':
@@ -153,13 +175,28 @@ async function hostOp(body, fulfill) {
         return fulfill({ ok: false, error: 'Network hiccup' }, 500)
       }
       if (ackChanged) {
-        return fulfill({ ok: false, error: 'Results changed since the export — export again', code: 'results_changed' }, 409)
+        return fulfill(
+          {
+            ok: false,
+            error: 'Results changed since the export — export again',
+            code: 'results_changed',
+          },
+          409
+        )
       }
       if (body.fingerprint !== FP) {
-        return fulfill({ ok: false, error: 'fingerprint must be the md5 returned by export-results' }, 400)
+        return fulfill(
+          { ok: false, error: 'fingerprint must be the md5 returned by export-results' },
+          400
+        )
       }
       acked = true
-      return fulfill({ ok: true, action: body.action, exported_at: new Date().toISOString(), fingerprint: FP })
+      return fulfill({
+        ok: true,
+        action: body.action,
+        exported_at: new Date().toISOString(),
+        fingerprint: FP,
+      })
     }
     case 'clock-reset': {
       if (guardOn && game?.ended_at && !acked && body.force !== true) {
@@ -167,7 +204,12 @@ async function hostOp(body, fulfill) {
       }
       game = { ...game, game_start: null, ended_at: null, results_exported_at: null }
       acked = false
-      return fulfill({ ok: true, action: body.action, wiped: body.wipe === true, forced: body.force === true })
+      return fulfill({
+        ok: true,
+        action: body.action,
+        wiped: body.wipe === true,
+        forced: body.force === true,
+      })
     }
     default:
       return fulfill({ ok: false, error: `Unknown action: ${body.action}` })
@@ -192,13 +234,25 @@ async function openFixture(browser, width) {
     }
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: h })
     const fulfill = (body, status = 200) =>
-      route.fulfill({ status, headers: h, contentType: 'application/json', body: JSON.stringify(body) })
+      route.fulfill({
+        status,
+        headers: h,
+        contentType: 'application/json',
+        body: JSON.stringify(body),
+      })
     if (u.pathname === '/functions/v1/host-op') return hostOp(req.postDataJSON() ?? {}, fulfill)
     if (u.pathname === '/rest/v1/rpc/get_onboarding_state') {
       return fulfill({
-        cycle: 1, phase: 'none', version: 1, teamCount: 0, currentPickIndex: 0,
-        serverTime: new Date().toISOString(), clockRunning: game?.game_start != null && game?.ended_at == null,
-        attempt: null, offer: null, candidatesExhausted: false,
+        cycle: 1,
+        phase: 'none',
+        version: 1,
+        teamCount: 0,
+        currentPickIndex: 0,
+        serverTime: new Date().toISOString(),
+        clockRunning: game?.game_start != null && game?.ended_at == null,
+        attempt: null,
+        offer: null,
+        candidatesExhausted: false,
       })
     }
     const single = (req.headers().accept ?? '').includes('vnd.pgrst.object')
@@ -218,7 +272,13 @@ async function openFixture(browser, width) {
       const [jref, ref, topic, event] = Array.isArray(m) ? m : [m.join_ref, m.ref, m.topic, m.event]
       if (Array.isArray(m) || m.event) {
         const reply = { status: 'ok', response: { status: 'ok', postgres_changes: [] } }
-        ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, topic, 'phx_reply', reply] : { topic, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
+        ws.send(
+          JSON.stringify(
+            Array.isArray(m)
+              ? [jref, ref, topic, 'phx_reply', reply]
+              : { topic, ref, join_ref: jref, event: 'phx_reply', payload: reply }
+          )
+        )
       }
     })
   })
@@ -246,9 +306,15 @@ async function joinAndOpenClock(page) {
 }
 
 async function saveDownload(download) {
-  check('download is named by the local export date', download.suggestedFilename() === expectedFilename())
+  check(
+    'download is named by the local export date',
+    download.suggestedFilename() === expectedFilename()
+  )
   const doc = JSON.parse(await readFile(await download.path(), 'utf8'))
-  check('download is the archive document', doc.schema_version === '1' && typeof doc.exported_at === 'string')
+  check(
+    'download is the archive document',
+    doc.schema_version === '1' && typeof doc.exported_at === 'string'
+  )
   return doc
 }
 
@@ -262,12 +328,25 @@ async function openGuardDialog(page) {
 }
 
 async function guardStands(dialog, tag) {
-  check(`${tag}: the forced reset is still offered`, await dialog.getByRole('button', { name: 'Reset anyway' }).isVisible())
-  check(`${tag}: the plain reset is not offered`, (await dialog.getByRole('button', { name: 'Reset game', exact: true }).count()) === 0)
+  check(
+    `${tag}: the forced reset is still offered`,
+    await dialog.getByRole('button', { name: 'Reset anyway' }).isVisible()
+  )
+  check(
+    `${tag}: the plain reset is not offered`,
+    (await dialog.getByRole('button', { name: 'Reset game', exact: true }).count()) === 0
+  )
 }
 
 async function scenarioExportFromCard(browser, tag) {
-  game = { id: 1, game_start: minutesAgo(30), ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
+  game = {
+    id: 1,
+    game_start: minutesAgo(30),
+    ended_at: null,
+    soft_limit_minutes: 60,
+    hard_limit_minutes: 90,
+    results_exported_at: null,
+  }
   const { context, page } = await openFixture(browser, 393)
   try {
     await joinAndOpenClock(page)
@@ -277,7 +356,10 @@ async function scenarioExportFromCard(browser, tag) {
     check(`${tag}: the archive carries the clock`, doc.game.game_start === game.game_start)
     await page.getByText('Results saved to christmas-quest-').waitFor()
     const acks = capturedOps.filter((op) => op.kind === 'acknowledge-results-export')
-    check(`${tag}: the download is acknowledged with its fingerprint`, acks.length === 1 && acks[0].body.fingerprint === FP)
+    check(
+      `${tag}: the download is acknowledged with its fingerprint`,
+      acks.length === 1 && acks[0].body.fingerprint === FP
+    )
     check(`${tag}: the acknowledgement stamps the game`, acked)
   } finally {
     await context.close()
@@ -285,13 +367,23 @@ async function scenarioExportFromCard(browser, tag) {
 }
 
 async function scenarioGuardExport(browser, tag) {
-  game = { id: 1, game_start: minutesAgo(120), ended_at: minutesAgo(30), soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
+  game = {
+    id: 1,
+    game_start: minutesAgo(120),
+    ended_at: minutesAgo(30),
+    soft_limit_minutes: 60,
+    hard_limit_minutes: 90,
+    results_exported_at: null,
+  }
   guardOn = true
   const { context, page } = await openFixture(browser, 320)
   try {
     await joinAndOpenClock(page)
     const dialog = await openGuardDialog(page)
-    check(`${tag}: the guard offers export beside force`, await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible())
+    check(
+      `${tag}: the guard offers export beside force`,
+      await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible()
+    )
     await guardStands(dialog, `${tag} (guard open)`)
 
     await page.evaluate(() => {
@@ -303,7 +395,10 @@ async function scenarioGuardExport(browser, tag) {
     })
     await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
     await dialog.getByText('Blob download blocked').waitFor()
-    check(`${tag}: a failed download is never acknowledged`, !capturedOps.some((op) => op.kind === 'acknowledge-results-export') && !acked)
+    check(
+      `${tag}: a failed download is never acknowledged`,
+      !capturedOps.some((op) => op.kind === 'acknowledge-results-export') && !acked
+    )
     await guardStands(dialog, `${tag} (after blob failure)`)
 
     ackFailures = 1
@@ -325,15 +420,30 @@ async function scenarioGuardExport(browser, tag) {
     await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
     await saveDownload(await downloaded)
     await dialog.getByText('Results saved to christmas-quest-').waitFor()
-    check(`${tag}: the success notice is inside the dialog`, await dialog.getByText('A reset is allowed now').isVisible())
-    check(`${tag}: the guard prompt clears after acknowledgement`, !(await dialog.getByText('Results were not exported').isVisible()))
-    check(`${tag}: force is no longer offered after acknowledgement`, (await dialog.getByRole('button', { name: 'Reset anyway' }).count()) === 0)
-    check(`${tag}: the plain reset is offered after acknowledgement`, await dialog.getByRole('button', { name: 'Reset game', exact: true }).isVisible())
+    check(
+      `${tag}: the success notice is inside the dialog`,
+      await dialog.getByText('A reset is allowed now').isVisible()
+    )
+    check(
+      `${tag}: the guard prompt clears after acknowledgement`,
+      !(await dialog.getByText('Results were not exported').isVisible())
+    )
+    check(
+      `${tag}: force is no longer offered after acknowledgement`,
+      (await dialog.getByRole('button', { name: 'Reset anyway' }).count()) === 0
+    )
+    check(
+      `${tag}: the plain reset is offered after acknowledgement`,
+      await dialog.getByRole('button', { name: 'Reset game', exact: true }).isVisible()
+    )
 
     await dialog.getByRole('button', { name: 'Reset game', exact: true }).click()
     await dialog.waitFor({ state: 'hidden' })
     const resets = capturedOps.filter((op) => op.kind === 'clock-reset')
-    check(`${tag}: the reset ran unforced after acknowledgement`, resets.length === 2 && resets.every((op) => op.body.force === false))
+    check(
+      `${tag}: the reset ran unforced after acknowledgement`,
+      resets.length === 2 && resets.every((op) => op.body.force === false)
+    )
     await page.getByText('New game ready — clock cleared').waitFor()
   } finally {
     await context.close()
@@ -341,7 +451,14 @@ async function scenarioGuardExport(browser, tag) {
 }
 
 async function scenarioStandingsWarning(browser, tag) {
-  game = { id: 1, game_start: minutesAgo(120), ended_at: minutesAgo(30), soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
+  game = {
+    id: 1,
+    game_start: minutesAgo(120),
+    ended_at: minutesAgo(30),
+    soft_limit_minutes: 60,
+    hard_limit_minutes: 90,
+    results_exported_at: null,
+  }
   guardOn = true
   scoreboardMissing = true
   const { context, page } = await openFixture(browser, 360)
@@ -352,7 +469,10 @@ async function scenarioStandingsWarning(browser, tag) {
     await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
     await saveDownload(await downloaded)
     await dialog.getByText('the standings could not be computed').waitFor()
-    check(`${tag}: the standings warning is visible inside the dialog`, await dialog.getByText('Results saved to christmas-quest-').isVisible())
+    check(
+      `${tag}: the standings warning is visible inside the dialog`,
+      await dialog.getByText('Results saved to christmas-quest-').isVisible()
+    )
     check(`${tag}: the acknowledged archive still allows the reset`, acked)
   } finally {
     await context.close()
@@ -362,7 +482,14 @@ async function scenarioStandingsWarning(browser, tag) {
 // Issue #17: the guard's force path is the only way to discard an unexported
 // archive, so it must ask first and a dismissed confirm must change nothing.
 async function scenarioForceRequiresConfirm(browser, tag) {
-  game = { id: 1, game_start: minutesAgo(120), ended_at: minutesAgo(30), soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
+  game = {
+    id: 1,
+    game_start: minutesAgo(120),
+    ended_at: minutesAgo(30),
+    soft_limit_minutes: 60,
+    hard_limit_minutes: 90,
+    results_exported_at: null,
+  }
   guardOn = true
   const { context, page } = await openFixture(browser, 360)
   try {
@@ -370,12 +497,18 @@ async function scenarioForceRequiresConfirm(browser, tag) {
     await page.getByRole('button', { name: /Reset game/ }).click()
     const dialog = page.getByRole('dialog', { name: 'Reset for a new game?' })
     await dialog.waitFor()
-    check(`${tag}: the dialog offers export before any reset attempt`,
-      await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible())
-    check(`${tag}: the dialog names the export first`,
-      await dialog.getByText('Export the results before resetting an ended game.').isVisible())
-    check(`${tag}: the force path is not offered up front`,
-      (await dialog.getByRole('button', { name: 'Reset anyway' }).count()) === 0)
+    check(
+      `${tag}: the dialog offers export before any reset attempt`,
+      await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible()
+    )
+    check(
+      `${tag}: the dialog names the export first`,
+      await dialog.getByText('Export the results before resetting an ended game.').isVisible()
+    )
+    check(
+      `${tag}: the force path is not offered up front`,
+      (await dialog.getByRole('button', { name: 'Reset anyway' }).count()) === 0
+    )
 
     await dialog.getByRole('button', { name: 'Reset game', exact: true }).click()
     await dialog.getByText('Results were not exported after the game ended').waitFor()
@@ -387,19 +520,25 @@ async function scenarioForceRequiresConfirm(browser, tag) {
       void d.dismiss()
     })
     await dialog.getByRole('button', { name: 'Reset anyway' }).click()
-    check(`${tag}: the forced reset names the loss before discarding`,
+    check(
+      `${tag}: the forced reset names the loss before discarding`,
       (confirmMessage ?? '').includes('resetting discards them permanently'),
-      `confirm said: ${confirmMessage}`)
-    check(`${tag}: a dismissed confirm runs no forced reset`,
-      capturedOps.filter((op) => op.kind === 'clock-reset' && op.body.force === true).length === 0)
+      `confirm said: ${confirmMessage}`
+    )
+    check(
+      `${tag}: a dismissed confirm runs no forced reset`,
+      capturedOps.filter((op) => op.kind === 'clock-reset' && op.body.force === true).length === 0
+    )
     await guardStands(dialog, `${tag} (after a dismissed confirm)`)
 
     page.once('dialog', (d) => void d.accept())
     await dialog.getByRole('button', { name: 'Reset anyway' }).click()
     await dialog.waitFor({ state: 'hidden' })
     const resets = capturedOps.filter((op) => op.kind === 'clock-reset')
-    check(`${tag}: the accepted confirm forces the reset`,
-      resets.length === 2 && resets[1].body.force === true)
+    check(
+      `${tag}: the accepted confirm forces the reset`,
+      resets.length === 2 && resets[1].body.force === true
+    )
     await page.getByText('New game ready — clock cleared').waitFor()
   } finally {
     await context.close()

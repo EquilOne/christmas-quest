@@ -66,7 +66,8 @@ function readStoredHostCode(): HostCodeRecord | null {
     const raw = storage.getItem(HOST_CODE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<HostCodeRecord> | null
-    if (!parsed || typeof parsed.code !== 'string' || typeof parsed.expiresAt !== 'number') return null
+    if (!parsed || typeof parsed.code !== 'string' || typeof parsed.expiresAt !== 'number')
+      return null
     return { code: parsed.code, expiresAt: parsed.expiresAt }
   } catch {
     return null
@@ -127,7 +128,11 @@ export interface HostOpResponse {
 }
 
 export class HostOpError extends Error {
-  constructor(message: string, readonly status?: number, readonly code?: string) {
+  constructor(
+    message: string,
+    readonly status?: number,
+    readonly code?: string
+  ) {
     super(message)
   }
 }
@@ -136,7 +141,7 @@ export async function callFn<T extends HostOpResponse = HostOpResponse>(
   supabase: Supabase,
   body: Record<string, unknown>,
   headers: Record<string, string> = {},
-  timeout?: number,
+  timeout?: number
 ): Promise<T> {
   // Every call carries the instance id: the server's host-code lockout is
   // per-instance (#13), so the bucket must exist even for the verify path.
@@ -147,11 +152,16 @@ export async function callFn<T extends HostOpResponse = HostOpResponse>(
   })
   if (error) {
     // FunctionsHttpError carries the function's JSON error body in `context`.
-    const ctx = (error as { context?: { status?: number; json?: () => Promise<HostOpResponse> } }).context
+    const ctx = (error as { context?: { status?: number; json?: () => Promise<HostOpResponse> } })
+      .context
     if (ctx?.json) {
       const body = await ctx.json().catch(() => null)
       if (body?.error) {
-        throw new HostOpError(String(body.error), ctx.status, typeof body.code === 'string' ? body.code : undefined)
+        throw new HostOpError(
+          String(body.error),
+          ctx.status,
+          typeof body.code === 'string' ? body.code : undefined
+        )
       }
     }
     throw new HostOpError(error.message || 'Host op failed', ctx?.status)
@@ -163,7 +173,7 @@ export async function callFn<T extends HostOpResponse = HostOpResponse>(
 export async function invoke<T extends HostOpResponse = HostOpResponse>(
   supabase: Supabase,
   action: string,
-  payload: object,
+  payload: object
 ): Promise<T> {
   const code = getHostCode()
   if (!code) throw new HostOpError('Host code missing — unlock the host panel first.')
@@ -194,7 +204,7 @@ export async function flagSubmission(supabase: Supabase, submissionId: string): 
 // `cast-vote { bonusId, submissionId, personId }`.
 export async function castVote(
   supabase: Supabase,
-  vote: { bonusId: string; submissionId: string; personId: string },
+  vote: { bonusId: string; submissionId: string; personId: string }
 ): Promise<void> {
   await callFn(supabase, { action: 'cast-vote', ...vote })
 }
@@ -207,7 +217,11 @@ export interface CloseVoteResult {
   votes?: number
 }
 
-export async function closeVote(supabase: Supabase, bonusId: string, round: number): Promise<CloseVoteResult> {
+export async function closeVote(
+  supabase: Supabase,
+  bonusId: string,
+  round: number
+): Promise<CloseVoteResult> {
   const res = await invoke(supabase, 'close-vote', { bonusId, round })
   return {
     awarded: Boolean(res.awarded),
@@ -218,7 +232,11 @@ export async function closeVote(supabase: Supabase, bonusId: string, round: numb
   }
 }
 
-export async function reopenVote(supabase: Supabase, bonusId: string, round: number): Promise<void> {
+export async function reopenVote(
+  supabase: Supabase,
+  bonusId: string,
+  round: number
+): Promise<void> {
   await invoke(supabase, 'reopen-vote', { bonusId, round })
 }
 
@@ -254,7 +272,9 @@ export async function verifyHostCode(supabase: Supabase, candidate: string): Pro
     await callFn(supabase, { action: 'ping' }, { 'x-host-code': candidate })
   } catch (e) {
     if (e instanceof HostOpError && e.status && e.status < 500) throw e
-    throw new HostOpError("Couldn't contact host controls. Check your connection or server configuration.")
+    throw new HostOpError(
+      "Couldn't contact host controls. Check your connection or server configuration."
+    )
   }
 }
 
@@ -269,7 +289,7 @@ export async function approveSubmission(supabase: Supabase, submissionId: string
 export async function setCaptain(
   supabase: Supabase,
   teamId: string,
-  personId: string | null,
+  personId: string | null
 ): Promise<void> {
   await invoke(supabase, 'set-captain', { teamId, personId })
 }
@@ -295,11 +315,18 @@ export async function resetGame(supabase: Supabase, wipe = false, force = false)
 }
 
 export async function exportResults(supabase: Supabase): Promise<ResultsExport> {
-  const res = await invoke<HostOpResponse & { results: ResultsExport }>(supabase, 'export-results', {})
+  const res = await invoke<HostOpResponse & { results: ResultsExport }>(
+    supabase,
+    'export-results',
+    {}
+  )
   return res.results
 }
 
-export async function acknowledgeResultsExport(supabase: Supabase, fingerprint: string): Promise<void> {
+export async function acknowledgeResultsExport(
+  supabase: Supabase,
+  fingerprint: string
+): Promise<void> {
   await invoke(supabase, 'acknowledge-results-export', { fingerprint })
 }
 
@@ -332,7 +359,7 @@ export async function insertBonus(supabase: Supabase, input: InsertBonusInput): 
 
 export async function awardBonus(
   supabase: Supabase,
-  award: { bonusId: string; teamId: string; submissionId?: string | null },
+  award: { bonusId: string; teamId: string; submissionId?: string | null }
 ): Promise<void> {
   await invoke(supabase, 'award-bonus', {
     bonusId: award.bonusId,
@@ -344,7 +371,7 @@ export async function awardBonus(
 export async function updateBonus(
   supabase: Supabase,
   bonusId: string,
-  patch: Record<string, unknown>,
+  patch: Record<string, unknown>
 ): Promise<void> {
   await invoke(supabase, 'update-bonus', { bonusId, patch })
 }
@@ -369,7 +396,7 @@ export async function createTeam(supabase: Supabase, input: CreateTeamInput): Pr
 export async function updateTeam(
   supabase: Supabase,
   teamId: string,
-  patch: { color?: string; name?: string | null; joinCode?: string },
+  patch: { color?: string; name?: string | null; joinCode?: string }
 ): Promise<void> {
   await invoke(supabase, 'update-team', { teamId, patch })
 }
@@ -393,7 +420,11 @@ export interface SetTeamCountResult {
 // the server refuses team changes while offers/draft run or a live game
 // clock runs (409); the force path stops the clock and clears pending
 // evidence reservations in the same transaction.
-export async function setTeamCount(supabase: Supabase, count: number, force = false): Promise<SetTeamCountResult> {
+export async function setTeamCount(
+  supabase: Supabase,
+  count: number,
+  force = false
+): Promise<SetTeamCountResult> {
   const res = await invoke(supabase, 'set-team-count', { count, ...(force ? { force: true } : {}) })
   return {
     added: Number(res.added ?? 0),
@@ -406,7 +437,11 @@ export async function setTeamCount(supabase: Supabase, count: number, force = fa
 // Pre-game rename (P-1517 owner amendment #1): name and name_key update
 // atomically through the shared normalization; a taken key is a 409, and
 // the rename hard-blocks once the game starts.
-export async function renamePerson(supabase: Supabase, personId: string, name: string): Promise<void> {
+export async function renamePerson(
+  supabase: Supabase,
+  personId: string,
+  name: string
+): Promise<void> {
   await invoke(supabase, 'rename-person', { personId, name })
 }
 
@@ -419,7 +454,10 @@ export interface CreateCategoryInput {
   displayOrder?: number
 }
 
-export async function createCategory(supabase: Supabase, input: CreateCategoryInput): Promise<string> {
+export async function createCategory(
+  supabase: Supabase,
+  input: CreateCategoryInput
+): Promise<string> {
   const res = await invoke(supabase, 'create-category', input)
   return String(res.categoryId)
 }
@@ -427,7 +465,7 @@ export async function createCategory(supabase: Supabase, input: CreateCategoryIn
 export async function updateCategory(
   supabase: Supabase,
   categoryId: string,
-  patch: { name?: string; displayOrder?: number },
+  patch: { name?: string; displayOrder?: number }
 ): Promise<void> {
   await invoke(supabase, 'update-category', { categoryId, patch })
 }
@@ -457,7 +495,7 @@ export async function createTask(supabase: Supabase, input: TaskInput): Promise<
 export async function updateTask(
   supabase: Supabase,
   taskId: string,
-  patch: Partial<TaskInput>,
+  patch: Partial<TaskInput>
 ): Promise<void> {
   await invoke(supabase, 'update-task', { taskId, patch })
 }
@@ -468,7 +506,10 @@ export async function deleteTask(supabase: Supabase, taskId: string): Promise<vo
 
 // Bulk task replacement: upserts by title, removes untitled-in-JSON tasks that
 // have no submissions (tasks with submissions are never deleted server-side).
-export async function replaceTasks(supabase: Supabase, tasks: TaskInput[]): Promise<{ inserted: number; updated: number; removed: number }> {
+export async function replaceTasks(
+  supabase: Supabase,
+  tasks: TaskInput[]
+): Promise<{ inserted: number; updated: number; removed: number }> {
   const res = await invoke(supabase, 'replace-tasks', { tasks })
   return {
     inserted: Number(res.inserted ?? 0),
@@ -509,12 +550,14 @@ export async function startGameClockWithMarker(
     limits?: { soft: number; hard: number }
     maxPenalty?: number
     marker: StartMarkerInput
-  },
+  }
 ): Promise<void> {
   await invoke(supabase, 'scoring-start', {
     force: input.force === true,
     ...(input.bypassExportGuard ? { bypassExportGuard: true } : {}),
-    ...(input.limits ? { softLimitMinutes: input.limits.soft, hardLimitMinutes: input.limits.hard } : {}),
+    ...(input.limits
+      ? { softLimitMinutes: input.limits.soft, hardLimitMinutes: input.limits.hard }
+      : {}),
     ...(input.maxPenalty != null ? { maxPenalty: input.maxPenalty } : {}),
     startLat: input.marker.lat,
     startLng: input.marker.lng,
@@ -526,7 +569,7 @@ export async function startGameClockWithMarker(
 // lock as set-limits — editable only before the clock starts.
 export async function setScoringSettings(
   supabase: Supabase,
-  settings: { soft: number; hard: number; maxPenalty: number },
+  settings: { soft: number; hard: number; maxPenalty: number }
 ): Promise<void> {
   await invoke(supabase, 'set-scoring-settings', {
     softLimitMinutes: settings.soft,
@@ -542,7 +585,7 @@ export async function setScoringSettings(
 export async function setTaskFlags(
   supabase: Supabase,
   taskId: string,
-  flags: { isReturn?: boolean; firstTeam?: boolean },
+  flags: { isReturn?: boolean; firstTeam?: boolean }
 ): Promise<void> {
   await invoke(supabase, 'set-task-flags', { taskId, ...flags })
 }

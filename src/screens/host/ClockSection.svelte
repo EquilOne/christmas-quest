@@ -81,7 +81,7 @@
     if (clockError) return
     if (
       !confirm(
-        `Start the game clock now? This sets fresh ${activeLimits.soft}/${activeLimits.hard}-minute timers and captures this phone's location as the start marker.`,
+        `Start the game clock now? This sets fresh ${activeLimits.soft}/${activeLimits.hard}-minute timers and captures this phone's location as the start marker.`
       )
     ) {
       return
@@ -91,7 +91,9 @@
     try {
       marker = await captureStartPosition()
     } catch (e) {
-      fail(e instanceof Error ? e.message : 'Location capture failed — enable location and try again.')
+      fail(
+        e instanceof Error ? e.message : 'Location capture failed — enable location and try again.'
+      )
       return
     }
     coarseStartLocation = marker.accuracy != null && marker.accuracy > 150
@@ -148,7 +150,7 @@
     }
     if (
       !confirm(
-        `Set scoring settings to soft ${soft} min / hard ${hard} min / max penalty ${maxPenalty}?\nThis locks once the game clock starts.`,
+        `Set scoring settings to soft ${soft} min / hard ${hard} min / max penalty ${maxPenalty}?\nThis locks once the game clock starts.`
       )
     ) {
       return
@@ -255,7 +257,7 @@
       done(
         wipe
           ? 'New game ready — clock cleared and scores wiped.'
-          : 'New game ready — clock cleared. Old scores are still on the board.',
+          : 'New game ready — clock cleared. Old scores are still on the board.'
       )
     })()
   }
@@ -263,7 +265,9 @@
   // The guard's bypass is the only path that discards an unexported archive:
   // it names the loss in a second confirm, never a silent force.
   function confirmForcedReset() {
-    if (!confirm('Results were not exported — resetting discards them permanently. Reset anyway?')) {
+    if (
+      !confirm('Results were not exported — resetting discards them permanently. Reset anyway?')
+    ) {
       return
     }
     runReset(true)
@@ -288,12 +292,22 @@
     {:else if gameStart == null}
       <p class="muted">Game hasn't started.</p>
       <p class="muted tiny">Starting captures this phone's location as the start marker.</p>
-      <button class="btn btn-sm btn-primary" type="button" disabled={ctx.busy} onclick={doStartClock}>
+      <button
+        class="btn btn-sm btn-primary"
+        type="button"
+        disabled={ctx.busy}
+        onclick={doStartClock}
+      >
         ▶ Start game
       </button>
     {:else if minutes >= activeLimits.hard}
       <p class="muted"><ClockIcon /> Submissions closed.</p>
-      <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doStopClock}>
+      <button
+        class="btn btn-sm btn-secondary"
+        type="button"
+        disabled={ctx.busy}
+        onclick={doStopClock}
+      >
         End game
       </button>
     {:else}
@@ -315,17 +329,38 @@
     <div class="two-col">
       <label class="limit-field">
         <span class="muted tiny">Soft (deadline)</span>
-        <input type="number" min="1" max="599" bind:value={limitsSoft} oninput={() => (limitsDirty = true)} disabled={limitsLocked} />
+        <input
+          type="number"
+          min="1"
+          max="599"
+          bind:value={limitsSoft}
+          oninput={() => (limitsDirty = true)}
+          disabled={limitsLocked}
+        />
       </label>
       <label class="limit-field">
         <span class="muted tiny">Hard (submissions close)</span>
-        <input type="number" min="2" max="600" bind:value={limitsHard} oninput={() => (limitsDirty = true)} disabled={limitsLocked} />
+        <input
+          type="number"
+          min="2"
+          max="600"
+          bind:value={limitsHard}
+          oninput={() => (limitsDirty = true)}
+          disabled={limitsLocked}
+        />
       </label>
     </div>
     <div class="two-col">
       <label class="limit-field">
         <span class="muted tiny">Max late-return penalty</span>
-        <input type="number" min="0" max="1000" bind:value={limitsPenalty} oninput={() => (limitsDirty = true)} disabled={limitsLocked} />
+        <input
+          type="number"
+          min="0"
+          max="1000"
+          bind:value={limitsPenalty}
+          oninput={() => (limitsDirty = true)}
+          disabled={limitsLocked}
+        />
       </label>
     </div>
     <button
@@ -370,24 +405,46 @@
     </span>
   </label>
   {#if resetGuarded}
-    <p class="error-box">{resetGuardMessage ?? 'Results were not exported after the game ended.'}</p>
+    <p class="error-box">
+      {resetGuardMessage ?? 'Results were not exported after the game ended.'}
+    </p>
   {/if}
   {#if dialogExportNotice}<p class="notice" role="status">{dialogExportNotice}</p>{/if}
   {#if dialogExportError}<p class="error-box">{dialogExportError}</p>{/if}
   <div class="dialog-actions">
     <!-- svelte-ignore a11y_autofocus -->
-    <button class="btn btn-sm btn-secondary" type="button" autofocus onclick={() => resetDialog?.close()}>
+    <button
+      class="btn btn-sm btn-secondary"
+      type="button"
+      autofocus
+      onclick={() => resetDialog?.close()}
+    >
       Cancel
     </button>
-    <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={exportFromDialog}>
+    <button
+      class="btn btn-sm btn-secondary"
+      type="button"
+      disabled={ctx.busy}
+      onclick={exportFromDialog}
+    >
       Export results
     </button>
     {#if resetGuarded}
-      <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={confirmForcedReset}>
+      <button
+        class="btn btn-sm btn-danger"
+        type="button"
+        disabled={ctx.busy}
+        onclick={confirmForcedReset}
+      >
         Reset anyway
       </button>
     {:else}
-      <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={() => runReset(false)}>
+      <button
+        class="btn btn-sm btn-danger"
+        type="button"
+        disabled={ctx.busy}
+        onclick={() => runReset(false)}
+      >
         Reset game
       </button>
     {/if}

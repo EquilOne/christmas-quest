@@ -104,7 +104,7 @@ the document overflows and `window.scrollTo` moves it, `scrollbar-width`
 computes to `none` on the document and on an inner `overflow: auto` scroller,
 Chromium's loaded stylesheet carries `::-webkit-scrollbar { display: none }`,
 and `html:has(dialog[open]) { overflow: hidden }` still locks the page with the
-report dialog open. Scrollbar *width* is only measurable where the engine uses
+report dialog open. Scrollbar _width_ is only measurable where the engine uses
 classic scrollbars (both engines here use overlay scrollbars, which report
 none in every configuration); the script reports which engines that covered.
 

@@ -27,7 +27,9 @@
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
-  const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
+  const CaptainBadgeIcon = $derived(
+    darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon
+  )
 
   type PersonRow = { id: string; name: string; team_id: string | null; small_team: boolean }
 
@@ -46,10 +48,14 @@
   const members = $derived(
     people
       .filter((p) => p.team_id === teamId)
-      .sort((a, b) => Number(b.id === team?.captain_person_id) - Number(a.id === team?.captain_person_id) || a.name.localeCompare(b.name)),
+      .sort(
+        (a, b) =>
+          Number(b.id === team?.captain_person_id) - Number(a.id === team?.captain_person_id) ||
+          a.name.localeCompare(b.name)
+      )
   )
   const freeAgents = $derived(
-    people.filter((p) => p.team_id === null).sort((a, b) => a.name.localeCompare(b.name)),
+    people.filter((p) => p.team_id === null).sort((a, b) => a.name.localeCompare(b.name))
   )
   const seatCap = $derived(members.some((m) => m.small_team) ? 4 : 5)
   const full = $derived(members.length >= seatCap)
@@ -58,7 +64,10 @@
   const load = serializeRefresh(async () => {
     const [teamRes, peopleRes, state] = await Promise.all([
       supabase.from('teams').select('*').eq('id', teamId).maybeSingle(),
-      pagedAll<PersonRow>(() => supabase.from('people').select('id, name, team_id, small_team'), tableOrder('people')),
+      pagedAll<PersonRow>(
+        () => supabase.from('people').select('id, name, team_id, small_team'),
+        tableOrder('people')
+      ),
       getOnboardingState(supabase),
     ])
     loaded = true
@@ -144,7 +153,9 @@
   {:else if team}
     <header class="team-head">
       {#if mascot}
-        <span class="badge-ring" style="border-color: {colorHex(team)}"><TeamMascotIcon {mascot} /></span>
+        <span class="badge-ring" style="border-color: {colorHex(team)}">
+          <TeamMascotIcon {mascot} />
+        </span>
       {:else}
         <span class="dot" style="background: {colorHex(team)}"></span>
       {/if}
@@ -154,7 +165,8 @@
           {#if isCaptain}
             <CaptainBadgeIcon /> You are the captain
           {:else if team.captain_person_id}
-            <CaptainBadgeIcon /> Captain: {people.find((p) => p.id === team?.captain_person_id)?.name ?? 'the captain'}
+            <CaptainBadgeIcon /> Captain: {people.find((p) => p.id === team?.captain_person_id)
+              ?.name ?? 'the captain'}
           {:else}
             No captain yet
           {/if}
@@ -177,7 +189,7 @@
     {#if isCaptain}
       <section class="card" aria-labelledby="identity-heading">
         <h2 id="identity-heading">Team identity</h2>
-        <TeamIdentityForm supabase={supabase} team={team} captainPersonId={personId} onsaved={identitySaved} />
+        <TeamIdentityForm {supabase} {team} captainPersonId={personId} onsaved={identitySaved} />
       </section>
     {/if}
 
@@ -218,7 +230,9 @@
                 <button
                   class="btn btn-sm btn-secondary"
                   type="button"
-                  disabled={busyPersonId !== null || full || (agent.small_team && members.length >= 4)}
+                  disabled={busyPersonId !== null ||
+                    full ||
+                    (agent.small_team && members.length >= 4)}
                   onclick={() => addFreeAgent(agent)}
                 >
                   {busyPersonId === agent.id ? 'Adding…' : 'Add to team'}
@@ -242,8 +256,7 @@
     gap: 0.9rem;
     /* Match the standard screen insets (TaskList/Feed): App wraps this route
        in .screen-body, which carries no padding of its own. */
-    padding: max(12px, env(safe-area-inset-top)) 16px
-      calc(24px + env(safe-area-inset-bottom));
+    padding: max(12px, env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
   }

@@ -156,7 +156,9 @@
         restoredVideo = true
       }
     })
-    return () => { current = false }
+    return () => {
+      current = false
+    }
   })
 
   async function applyGameState(): Promise<void> {
@@ -191,35 +193,51 @@
     const loadVotes = serializeRefresh(async () => {
       const [bonusRes, subRes, votesRes] = await Promise.all([
         pagedAll<BonusRow>(
-          () => supabase.from('bonuses').select('*')
-            .eq('rule_type', 'vote').eq('active', true).eq('config->>task_id', taskId),
-          tableOrder('bonuses'),
+          () =>
+            supabase
+              .from('bonuses')
+              .select('*')
+              .eq('rule_type', 'vote')
+              .eq('active', true)
+              .eq('config->>task_id', taskId),
+          tableOrder('bonuses')
         ),
         pagedAll<SubmissionRow>(
           () =>
-            supabase.from('submissions')
-              .select('*')
-              .eq('task_id', taskId).eq('status', 'approved'),
-          tableOrder('submissions'),
+            supabase.from('submissions').select('*').eq('task_id', taskId).eq('status', 'approved'),
+          tableOrder('submissions')
         ),
         pagedAll<{ id: string; created_at: string; bonus_id: string; submission_id: string }>(
           // Ballots bind to the person (P-1517) — "my votes" is person_id.
-          () => supabase.from('bonus_votes').select('id, created_at, bonus_id, submission_id').eq('person_id', personId),
-          tableOrder('bonus_votes'),
+          () =>
+            supabase
+              .from('bonus_votes')
+              .select('id, created_at, bonus_id, submission_id')
+              .eq('person_id', personId),
+          tableOrder('bonus_votes')
         ),
       ])
       if (!aliveEffect) return
       if (!bonusRes.error && !subRes.error && !votesRes.error) {
-        voteBonuses = bonusRes.data.filter((b) => !(b.config as { judged?: boolean } | null)?.judged)
+        voteBonuses = bonusRes.data.filter(
+          (b) => !(b.config as { judged?: boolean } | null)?.judged
+        )
         candidates = subRes.data
         myVotes = Object.fromEntries(votesRes.data.map((v) => [v.bonus_id, v.submission_id]))
       }
     })
-    const channel = supabase.channel(`task-votes:${taskId}`)
+    const channel = supabase
+      .channel(`task-votes:${taskId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bonuses' }, loadVotes)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions', filter: `task_id=eq.${taskId}` }, loadVotes)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'submissions', filter: `task_id=eq.${taskId}` },
+        loadVotes
+      )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bonus_votes' }, loadVotes)
-      .subscribe((status) => { if (status === 'SUBSCRIBED') void loadVotes() })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') void loadVotes()
+      })
     void loadVotes()
     return () => {
       aliveEffect = false
@@ -298,9 +316,10 @@
       }
     } catch (e) {
       if (alive) {
-        error = e instanceof VideoDurationUnverifiedError
-          ? e.message
-          : "Couldn't read that video. Try a different one."
+        error =
+          e instanceof VideoDurationUnverifiedError
+            ? e.message
+            : "Couldn't read that video. Try a different one."
       }
     }
     if (!alive) return
@@ -367,7 +386,12 @@
 <header class="header">
   <div class="header-actions">
     <button class="back" type="button" onclick={onclose}>← Back to tasks</button>
-    <button class="report-button" type="button" aria-haspopup="dialog" onclick={(event) => onreport(event.currentTarget)}>
+    <button
+      class="report-button"
+      type="button"
+      aria-haspopup="dialog"
+      onclick={(event) => onreport(event.currentTarget)}
+    >
       Report a bug
     </button>
   </div>
@@ -381,7 +405,9 @@
       <span class="badge badge-{task.difficulty}">{task.points} pts</span>
     </div>
     {#if task.first_team}
-      <p class="flag-note"><TrophyIcon /> First approved submission: +{firstMoverPoints(task.points)} bonus pts.</p>
+      <p class="flag-note">
+        <TrophyIcon /> First approved submission: +{firstMoverPoints(task.points)} bonus pts.
+      </p>
     {/if}
     {#if task.is_return}
       <p class="flag-note">
@@ -393,7 +419,9 @@
       <p class="decay-note"><ClockIcon /> {currentPoints} pts now · decaying</p>
     {/if}
     {#if clockError}
-      <p class="error-box"><WarningIcon /> Clock unavailable — submissions are paused until the connection returns.</p>
+      <p class="error-box">
+        <WarningIcon /> Clock unavailable — submissions are paused until the connection returns.
+      </p>
     {/if}
     {#if gameEnded}
       <p class="error-box"><FinishFlagIcon /> Game over.</p>
@@ -449,16 +477,31 @@
         {#if capturing}
           <VideoCapture ondone={onCaptureDone} onclose={() => (capturing = false)} />
         {:else}
-          <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => photoInput!.click()}>
+          <button
+            class="btn btn-secondary"
+            type="button"
+            disabled={busy}
+            onclick={() => photoInput!.click()}
+          >
             <SightingsIcon /> Take / pick a photo
           </button>
           {#if canCapture}
-            <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => (capturing = true)}>
+            <button
+              class="btn btn-secondary"
+              type="button"
+              disabled={busy}
+              onclick={() => (capturing = true)}
+            >
               <RecordIcon /> Record video (up to {MAX_CAPTURE_SECONDS}s)
             </button>
             <p class="muted tiny">Trim clips over {MAX_VIDEO_SECONDS}s.</p>
           {/if}
-          <button class="btn btn-secondary" type="button" disabled={busy} onclick={() => videoInput!.click()}>
+          <button
+            class="btn btn-secondary"
+            type="button"
+            disabled={busy}
+            onclick={() => videoInput!.click()}
+          >
             <MovieCameraIcon /> Pick a video (≤{MAX_VIDEO_SECONDS}s)
           </button>
           <input
@@ -504,7 +547,9 @@
         <p class="muted" style="text-align:center">{stage}</p>
       {/if}
       {#if error}<p class="error-box">{error}</p>{/if}
-      <p class="muted tiny"><LocationPinIcon /> Your location is captured on submit to pin your check-in on the map.</p>
+      <p class="muted tiny">
+        <LocationPinIcon /> Your location is captured on submit to pin your check-in on the map.
+      </p>
     </div>
   {/if}
 </main>

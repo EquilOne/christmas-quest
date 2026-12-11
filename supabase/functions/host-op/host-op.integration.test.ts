@@ -34,7 +34,8 @@ const REPORT_OVER = 32 * 1024 + 1
 
 // RPC calls the edge made during identity tests (join_person, etc.).
 const captured: { kind: string; body: unknown }[] = []
-let resizeTeams: { id: string; name: string | null; join_code: string; color: string }[] | null = null
+let resizeTeams: { id: string; name: string | null; join_code: string; color: string }[] | null =
+  null
 
 // When set, the mock's host_clock_reset RPC fails with this Postgres error
 // body (used to pin the P17IX → 409 mapping).
@@ -78,7 +79,10 @@ const COMMENT_ID = '44444444-4444-4444-4444-444444444444'
 const UNKNOWN = '00000000-0000-0000-0000-000000000000'
 
 function json(v: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } })
+  return new Response(JSON.stringify(v), {
+    status,
+    headers: { 'content-type': 'application/json', ...headers },
+  })
 }
 
 const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) }, async (req) => {
@@ -92,8 +96,10 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/rpc/toggle_submission_like') {
     const payload = req.body ? await req.json() : {}
     record('toggle_submission_like', payload)
-    if (payload.p_person === UNKNOWN) return json({ message: 'Person not found', code: 'P0002' }, 400)
-    if (payload.p_submission === UNKNOWN) return json({ message: 'Submission not found', code: 'P0002' }, 400)
+    if (payload.p_person === UNKNOWN)
+      return json({ message: 'Person not found', code: 'P0002' }, 400)
+    if (payload.p_submission === UNKNOWN)
+      return json({ message: 'Submission not found', code: 'P0002' }, 400)
     const key = `${payload.p_submission}:${payload.p_person}`
     const liked = !reactions.has(key)
     if (liked) reactions.add(key)
@@ -104,8 +110,10 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/rpc/add_submission_comment') {
     const payload = req.body ? await req.json() : {}
     record('add_submission_comment', payload)
-    if (payload.p_person === UNKNOWN) return json({ message: 'Person not found', code: 'P0002' }, 400)
-    if (payload.p_submission === UNKNOWN) return json({ message: 'Submission not found', code: 'P0002' }, 400)
+    if (payload.p_person === UNKNOWN)
+      return json({ message: 'Person not found', code: 'P0002' }, 400)
+    if (payload.p_submission === UNKNOWN)
+      return json({ message: 'Submission not found', code: 'P0002' }, 400)
     return json({
       id: COMMENT_ID,
       submission_id: payload.p_submission,
@@ -123,7 +131,14 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/rpc/clear_host_failures') return json(null)
   if (url.pathname === '/rest/v1/rpc/join_person') {
     record('join_person', req.body ? await req.json() : null)
-    return json([{ person_id: '99999999-1111-1111-1111-111111111111', name: 'Chase K.', team_id: null, created: true }])
+    return json([
+      {
+        person_id: '99999999-1111-1111-1111-111111111111',
+        name: 'Chase K.',
+        team_id: null,
+        created: true,
+      },
+    ])
   }
   if (url.pathname === '/rest/v1/rpc/cast_bonus_vote') {
     record('cast_bonus_vote', req.body ? await req.json() : null)
@@ -148,8 +163,13 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('host_game_restart', payload)
     if (restartError) return json(restartError, 400)
     return json({
-      game_start: '2026-12-24T12:05:00Z', soft_limit_minutes: 45, hard_limit_minutes: 75,
-      max_penalty: 25, start_lat: 32.78, start_lng: -96.8, start_accuracy: payload.p_start_accuracy,
+      game_start: '2026-12-24T12:05:00Z',
+      soft_limit_minutes: 45,
+      hard_limit_minutes: 75,
+      max_penalty: 25,
+      start_lat: 32.78,
+      start_lng: -96.8,
+      start_accuracy: payload.p_start_accuracy,
     })
   }
   if (url.pathname === '/rest/v1/rpc/host_clock_reset') {
@@ -165,12 +185,18 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/rpc/acknowledge_game_results_export') {
     record('acknowledge_game_results_export', req.body ? await req.json() : null)
     if (ackError) return json(ackError, 400)
-    return json({ exported_at: '2026-12-23T20:01:00.000000+00:00', fingerprint: EXPORT_FINGERPRINT })
+    return json({
+      exported_at: '2026-12-23T20:01:00.000000+00:00',
+      fingerprint: EXPORT_FINGERPRINT,
+    })
   }
   if (url.pathname === '/rest/v1/rpc/get_trivia_questions') {
     record('get_trivia_questions', req.body ? await req.json() : null)
     if (triviaError) return json(triviaError, 400)
-    return json({ cycle: 1, questions: [{ id: UUID, ordinal: 1, prompt: 'P', options: ['A', 'B'] }] })
+    return json({
+      cycle: 1,
+      questions: [{ id: UUID, ordinal: 1, prompt: 'P', options: ['A', 'B'] }],
+    })
   }
   if (url.pathname === '/rest/v1/rpc/submit_trivia') {
     record('submit_trivia', req.body ? await req.json() : null)
@@ -180,9 +206,16 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/rpc/get_onboarding_state') {
     record('get_onboarding_state', null)
     return json({
-      cycle: 1, phase: onboardingPhase, version: 1, teamCount: 4, currentPickIndex: 0,
-      serverTime: '2026-12-24T12:00:00Z', clockRunning: onboardingClockRunning,
-      attempt: null, offer: null, candidatesExhausted: false,
+      cycle: 1,
+      phase: onboardingPhase,
+      version: 1,
+      teamCount: 4,
+      currentPickIndex: 0,
+      serverTime: '2026-12-24T12:00:00Z',
+      clockRunning: onboardingClockRunning,
+      attempt: null,
+      offer: null,
+      candidatesExhausted: false,
     })
   }
   if (url.pathname === '/rest/v1/rpc/clear_onboarding_for_team_change') {
@@ -223,41 +256,76 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('draft_pick', req.body ? await req.json() : null)
     if (draftError) return json(draftError, 400)
     return json({
-      status: 'picked', seq: 4, teamId: UUID, personId: UUID, phase: 'draft',
-      currentPickIndex: 2, currentTeamId: UUID, poolRemaining: 5,
+      status: 'picked',
+      seq: 4,
+      teamId: UUID,
+      personId: UUID,
+      phase: 'draft',
+      currentPickIndex: 2,
+      currentTeamId: UUID,
+      poolRemaining: 5,
     })
   }
   if (url.pathname === '/rest/v1/rpc/start_draft') {
     record('start_draft', null)
     if (draftError) return json(draftError, 400)
     return json({
-      status: 'started', cycle: 1, pool: 12, phase: 'draft',
-      currentPickIndex: 0, currentTeamId: UUID,
+      status: 'started',
+      cycle: 1,
+      pool: 12,
+      phase: 'draft',
+      currentPickIndex: 0,
+      currentTeamId: UUID,
     })
   }
   if (url.pathname === '/rest/v1/rpc/draft_skip') {
     record('draft_skip', await req.json())
     if (draftError) return json(draftError, 400)
     return json({
-      status: 'skipped', seq: 5, teamId: UUID, phase: 'draft',
-      currentPickIndex: 3, currentTeamId: UUID, poolRemaining: 5,
+      status: 'skipped',
+      seq: 5,
+      teamId: UUID,
+      phase: 'draft',
+      currentPickIndex: 3,
+      currentTeamId: UUID,
+      poolRemaining: 5,
     })
   }
   if (url.pathname === '/rest/v1/rpc/draft_auto_pick') {
     record('draft_auto_pick', await req.json())
     if (draftError) return json(draftError, 400)
     return json({
-      status: 'auto_picked', seq: 6, teamId: UUID, personId: UUID, phase: 'draft',
-      currentPickIndex: 3, currentTeamId: UUID, poolRemaining: 4,
+      status: 'auto_picked',
+      seq: 6,
+      teamId: UUID,
+      personId: UUID,
+      phase: 'draft',
+      currentPickIndex: 3,
+      currentTeamId: UUID,
+      poolRemaining: 4,
     })
   }
   if (url.pathname === '/rest/v1/rpc/issue_captain_offers') {
     record('issue_captain_offers', req.body ? await req.json() : null)
-    return json({ expired: 0, offered: 4, pending: 4, captainless: 4, phase: 'offers', candidatesExhausted: false })
+    return json({
+      expired: 0,
+      offered: 4,
+      pending: 4,
+      captainless: 4,
+      phase: 'offers',
+      candidatesExhausted: false,
+    })
   }
   if (url.pathname === '/rest/v1/rpc/expire_captain_offers') {
     record('expire_captain_offers', null)
-    return json({ expired: 1, offered: 1, pending: 4, captainless: 4, phase: 'offers', candidatesExhausted: false })
+    return json({
+      expired: 1,
+      offered: 1,
+      pending: 4,
+      captainless: 4,
+      phase: 'offers',
+      candidatesExhausted: false,
+    })
   }
   if (url.pathname === '/rest/v1/rpc/skip_current_offer') {
     record('skip_current_offer', await req.json())
@@ -266,7 +334,8 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   }
   if (url.pathname === '/rest/v1/bug_reports') {
     // countNew() issues a HEAD with Prefer: count=exact; count comes from content-range.
-    if (prefer.includes('count=exact')) return new Response(null, { headers: { 'content-range': '*/0' } })
+    if (prefer.includes('count=exact'))
+      return new Response(null, { headers: { 'content-range': '*/0' } })
     return json([])
   }
   if (url.pathname === '/rest/v1/teams') {
@@ -281,11 +350,21 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
       const row = { id: UUID, join_code: 'NEWA' }
       return accept.includes('vnd.pgrst.object') ? json(row) : json([row])
     }
-    if (resizeTeams && url.searchParams.get('select') === 'id,name,join_code,color') return json(resizeTeams)
-    return json(shrinkArtifact ? [
-      { id: UUID, name: 'Newest team', join_code: 'NEWA', color: '#123123' },
-      { id: '22222222-2222-2222-2222-222222222222', name: 'Older team', join_code: 'OLDA', color: '#321321' },
-    ] : [])
+    if (resizeTeams && url.searchParams.get('select') === 'id,name,join_code,color')
+      return json(resizeTeams)
+    return json(
+      shrinkArtifact
+        ? [
+            { id: UUID, name: 'Newest team', join_code: 'NEWA', color: '#123123' },
+            {
+              id: '22222222-2222-2222-2222-222222222222',
+              name: 'Older team',
+              join_code: 'OLDA',
+              color: '#321321',
+            },
+          ]
+        : []
+    )
   }
   if (shrinkArtifact && ['/rest/v1/submissions', '/rest/v1/bonus_awards'].includes(url.pathname)) {
     return json(url.pathname.endsWith(shrinkArtifact) ? [{ id: UUID }] : [])
@@ -313,10 +392,16 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     const row = { id, is_return: id === RETURN_TASK_ID, first_team: false }
     return (req.headers.get('accept') ?? '').includes('vnd.pgrst.object') ? json(row) : json([row])
   }
-  if (url.pathname === '/rest/v1/submissions' && req.method === 'GET' && url.searchParams.has('id')) {
+  if (
+    url.pathname === '/rest/v1/submissions' &&
+    req.method === 'GET' &&
+    url.searchParams.has('id')
+  ) {
     const id = url.searchParams.get('id')?.replace(/^eq\./, '') ?? OTHER_SUB_ID
     const row = {
-      id, task_id: id === RETURN_SUB_ID ? RETURN_TASK_ID : UUID, status: 'approved',
+      id,
+      task_id: id === RETURN_SUB_ID ? RETURN_TASK_ID : UUID,
+      status: 'approved',
     }
     return (req.headers.get('accept') ?? '').includes('vnd.pgrst.object') ? json(row) : json([row])
   }
@@ -340,7 +425,9 @@ async function waitForEdge(): Promise<void> {
     try {
       const res = await fetch(`http://localhost:${EDGE_PORT}/`, { method: 'OPTIONS' })
       if (res.status === 200) return
-    } catch { /* not up yet */ }
+    } catch {
+      /* not up yet */
+    }
     if (Date.now() > deadline) throw new Error('edge function did not start on port ' + EDGE_PORT)
     await new Promise((r) => setTimeout(r, 250))
   }
@@ -358,7 +445,10 @@ const proc = new Deno.Command('deno', {
   stderr: 'piped',
 }).spawn()
 
-async function post(body: string, headers: Record<string, string> = {}): Promise<{ status: number; body: any; headers: Headers }> {
+async function post(
+  body: string,
+  headers: Record<string, string> = {}
+): Promise<{ status: number; body: any; headers: Headers }> {
   const res = await fetch(`http://localhost:${EDGE_PORT}/`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
@@ -368,522 +458,631 @@ async function post(body: string, headers: Record<string, string> = {}): Promise
 }
 
 // JSON body padded with a description so the serialized size is exact.
-function sizedBody(action: string, totalBytes: number, extra: Record<string, unknown> = {}): string {
+function sizedBody(
+  action: string,
+  totalBytes: number,
+  extra: Record<string, unknown> = {}
+): string {
   const base = JSON.stringify({ action, ...extra, description: '' })
   const pad = totalBytes - base.length
   ok(pad >= 0, `totalBytes ${totalBytes} too small for ${action}`)
   return JSON.stringify({ action, ...extra, description: 'a'.repeat(pad) })
 }
 
-Deno.test('host-op edge routing: pre-auth size limit and host-only bug report actions', async (t) => {
-  await waitForEdge()
+Deno.test(
+  'host-op edge routing: pre-auth size limit and host-only bug report actions',
+  async (t) => {
+    await waitForEdge()
 
-  await t.step('OPTIONS preflight → 200', async () => {
-    const res = await fetch(`http://localhost:${EDGE_PORT}/`, { method: 'OPTIONS' })
-    eq(res.status, 200)
-  })
-
-  await t.step('GET → 405', async () => {
-    const res = await fetch(`http://localhost:${EDGE_PORT}/`)
-    eq(res.status, 405)
-  })
-
-  await t.step('body without action → 400 Missing action', async () => {
-    const { status, body } = await post(JSON.stringify({ hello: 1 }))
-    eq(status, 400)
-    eq(body.error, 'Missing action')
-  })
-
-  await t.step('submit-bug-report just over 32 KiB → 413, no host code involved', async () => {
-    const { status, body } = await post(sizedBody('submit-bug-report', REPORT_OVER))
-    eq(status, 413)
-    ok(String(body.error).includes('32 KiB'))
-  })
-
-  await t.step('submit-bug-report exactly 32 KiB → passes size gate, reaches submit validation', async () => {
-    const { status, body } = await post(sizedBody('submit-bug-report', REPORT_EXACT, { id: UUID, screen: 'tasks' }))
-    // 32 KiB body ⇒ description ≫ 2000 chars ⇒ post-gate validation rejects it.
-    eq(status, 400)
-    ok(String(body.error).includes('1–2000 characters'))
-  })
-
-  await t.step('other player action (flag) just over 32 KiB → 413 generic (uniform limit)', async () => {
-    const { status, body } = await post(sizedBody('flag', REPORT_OVER, { submissionId: UUID }))
-    eq(status, 413)
-    eq(body.error, 'Request is too large')
-  })
-
-  await t.step('host action with WRONG code, over 32 KiB → 401, not a size leak', async () => {
-    const { status, body } = await post(sizedBody('list-bug-reports', REPORT_OVER, { status: 'new' }), {
-      'x-host-code': 'wrong-wrong-wrong',
-      'x-host-instance': 'inst-a',
+    await t.step('OPTIONS preflight → 200', async () => {
+      const res = await fetch(`http://localhost:${EDGE_PORT}/`, { method: 'OPTIONS' })
+      eq(res.status, 200)
     })
-    eq(status, 401)
-    eq(body.error, 'Invalid host code')
-  })
 
-  await t.step('host action without code → 401 (host-only list)', async () => {
-    const { status, body } = await post(JSON.stringify({ action: 'list-bug-reports', status: 'new' }))
-    eq(status, 401)
-    eq(body.error, 'Invalid host code')
-  })
-
-  await t.step('list-bug-reports with VALID host code → 200 empty page', async () => {
-    const { status, body } = await post(JSON.stringify({ action: 'list-bug-reports', status: 'new', pageSize: 20 }), {
-      'x-host-code': HOST_CODE,
-      'x-host-instance': 'inst-b',
+    await t.step('GET → 405', async () => {
+      const res = await fetch(`http://localhost:${EDGE_PORT}/`)
+      eq(res.status, 405)
     })
-    eq(status, 200)
-    deq(body, { ok: true, rows: [], newCount: 0, nextCursor: null })
-  })
 
-  await t.step('resolve-bug-report with valid code, bad id → 400 (host-only triage)', async () => {
-    const { status, body } = await post(JSON.stringify({ action: 'resolve-bug-report', id: 'nope' }), {
-      'x-host-code': HOST_CODE,
-      'x-host-instance': 'inst-b',
-    })
-    eq(status, 400)
-    eq(body.error, 'Invalid report reference.')
-  })
-
-  await t.step('dismiss-bug-report without code → 401 (host-only triage)', async () => {
-    const { status, body } = await post(JSON.stringify({ action: 'dismiss-bug-report', id: UUID }))
-    eq(status, 401)
-    eq(body.error, 'Invalid host code')
-  })
-
-  await t.step('small valid submit flows through limiter + redactor + insert path', async () => {
-    const { status, body } = await post(JSON.stringify({
-      action: 'submit-bug-report', id: UUID, description: 'b'.repeat(50), screen: 'tasks',
-    }))
-    // Mock returns no rows: upsert inserts nothing, replay lookup misses → 503.
-    eq(status, 503)
-    ok(String(body.error).includes('Could not save your report'))
-  })
-})
-
-Deno.test('host-op identity actions bind to person ids and shared normalization (P-1517)', async (t) => {
-  await waitForEdge()
-
-  await t.step('join-person: normalizes via the shared module, sends name + key', async () => {
-    captured.length = 0
-    const { status, body } = await post(JSON.stringify({ action: 'join-person', name: '  Chase  K. ' }))
-    eq(status, 200)
-    eq(body.ok, true)
-    eq(body.personId, '99999999-1111-1111-1111-111111111111')
-    eq(body.teamId, null)
-    eq(body.created, true)
-    eq(captured.length, 1)
-    eq(captured[0].kind, 'join_person')
-    deq(captured[0].body, { p_name: 'Chase K.', p_name_key: 'chase k.' })
-  })
-
-  await t.step('join-person: rejected shapes never reach the RPC', async () => {
-    captured.length = 0
-    for (const bad of ['👍', 'Bob\u200b', 'x'.repeat(41), '   ']) {
-      const { status, body } = await post(JSON.stringify({ action: 'join-person', name: bad }))
+    await t.step('body without action → 400 Missing action', async () => {
+      const { status, body } = await post(JSON.stringify({ hello: 1 }))
       eq(status, 400)
-      ok(String(body.error).includes('1–40'))
-    }
-    eq(captured.length, 0)
-  })
+      eq(body.error, 'Missing action')
+    })
 
-  await t.step('cast-vote: personId only — voterKey is gone from the API', async () => {
-    captured.length = 0
-    const { status, body } = await post(JSON.stringify({
-      action: 'cast-vote', bonusId: UUID, submissionId: UUID, personId: UUID,
-    }))
-    eq(status, 200)
-    eq(body.ok, true)
-    eq(captured.length, 1)
-    eq(captured[0].kind, 'cast_bonus_vote')
-    deq(captured[0].body, { p_bonus: UUID, p_submission: UUID, p_person: UUID })
-  })
+    await t.step('submit-bug-report just over 32 KiB → 413, no host code involved', async () => {
+      const { status, body } = await post(sizedBody('submit-bug-report', REPORT_OVER))
+      eq(status, 413)
+      ok(String(body.error).includes('32 KiB'))
+    })
 
-  await t.step('cast-vote: the P17VG vote gate rides along as code', async () => {
-    voteError = {
-      message: 'Voting opens when every team has entered — or when the game ends',
-      code: 'P17VG',
-    }
-    try {
-      const { status, body } = await post(JSON.stringify({
-        action: 'cast-vote', bonusId: UUID, submissionId: UUID, personId: UUID,
-      }))
-      eq(status, 409)
-      eq(body.ok, false)
-      eq(body.code, 'P17VG')
-      ok(String(body.error).includes('every team'))
-    } finally {
-      voteError = null
-    }
-  })
-
-  await t.step('rename-person: host-gated, pre-game only, name+key in one call', async () => {
-    captured.length = 0
-    const denied = await post(JSON.stringify({ action: 'rename-person', personId: UUID, name: 'New Name' }))
-    eq(denied.status, 401)
-
-    const { status, body } = await post(
-      JSON.stringify({ action: 'rename-person', personId: UUID, name: '  Émilie Q. ' }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-c' },
+    await t.step(
+      'submit-bug-report exactly 32 KiB → passes size gate, reaches submit validation',
+      async () => {
+        const { status, body } = await post(
+          sizedBody('submit-bug-report', REPORT_EXACT, { id: UUID, screen: 'tasks' })
+        )
+        // 32 KiB body ⇒ description ≫ 2000 chars ⇒ post-gate validation rejects it.
+        eq(status, 400)
+        ok(String(body.error).includes('1–2000 characters'))
+      }
     )
-    eq(status, 200)
-    eq(body.name, 'Émilie Q.')
-    eq(captured.length, 1)
-    eq(captured[0].kind, 'rename_person')
-    deq(captured[0].body, { p_id: UUID, p_name: 'Émilie Q.', p_name_key: 'emilie q.' })
-  })
 
-  await t.step('removed surfaces: create-person and set-free-names are unknown actions', async () => {
-    for (const action of ['create-person', 'set-free-names', 'update-person']) {
-      const { status, body } = await post(JSON.stringify({ action, name: 'Chase K.' }), {
-        'x-host-code': HOST_CODE,
-        'x-host-instance': 'inst-c',
-      })
-      eq(status, 400, action)
-      ok(String(body.error).includes('Unknown action'), action)
-    }
-  })
-
-  await t.step('P-1518 cutover: claim-player and the pair actions are unknown', async () => {
-    // claim-player used to be a player action — without a host code it now
-    // falls off the player surface entirely (401, not the switch's 400).
-    const unauthenticated = await post(
-      JSON.stringify({ action: 'claim-player', personId: UUID, teamId: UUID }),
+    await t.step(
+      'other player action (flag) just over 32 KiB → 413 generic (uniform limit)',
+      async () => {
+        const { status, body } = await post(sizedBody('flag', REPORT_OVER, { submissionId: UUID }))
+        eq(status, 413)
+        eq(body.error, 'Request is too large')
+      }
     )
-    eq(unauthenticated.status, 401)
-    eq(unauthenticated.body.error, 'Invalid host code')
-    for (const [action, payload] of [
-      ['claim-player', { personId: UUID, teamId: UUID }],
-      ['create-pair', { personA: UUID, personB: UUID }],
-      ['delete-pair', { pairId: UUID }],
-    ] as const) {
-      const { status, body } = await post(JSON.stringify({ action, ...payload }), {
-        'x-host-code': HOST_CODE,
-        'x-host-instance': 'inst-c',
-      })
-      eq(status, 400, action)
-      ok(String(body.error).includes('Unknown action'), action)
-    }
-  })
 
-  await t.step('clock-reset: wipe + force go to host_clock_reset; P17IX maps to 409', async () => {
-    captured.length = 0
-    clockResetError = null
-    const denied = await post(JSON.stringify({ action: 'clock-reset', wipe: true }))
-    eq(denied.status, 401)
-
-    const { status, body } = await post(
-      JSON.stringify({ action: 'clock-reset', wipe: true, force: true }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-c' },
-    )
-    eq(status, 200)
-    eq(body.ok, true)
-    eq(body.wiped, true)
-    eq(body.forced, true)
-    eq(captured.length, 1)
-    eq(captured[0].kind, 'host_clock_reset')
-    deq(captured[0].body, { p_wipe: true, p_force: true })
-
-    // Export guard: the se-definer refuses an ended, unexported game with
-    // P17IX — the edge surfaces it as a 409, not a 400.
-    clockResetError = {
-      message: 'Results were not exported after the game ended — export first, or reset with force',
-      code: 'P17IX',
-    }
-    try {
-      const guarded = await post(JSON.stringify({ action: 'clock-reset' }), {
-        'x-host-code': HOST_CODE,
-        'x-host-instance': 'inst-c',
-      })
-      eq(guarded.status, 409)
-      ok(String(guarded.body.error).includes('export first'))
-      eq(guarded.body.code, 'results_not_exported')
-    } finally {
-      clockResetError = null
-    }
-  })
-})
-
-Deno.test('host-op trivia + captain offers: player RPCs ungated, host actions gated, P17TC → 409 (P-1519)', async (t) => {
-  await waitForEdge()
-
-  await t.step('trivia-questions: player action, no host code, payload passthrough', async () => {
-    captured.length = 0
-    const { status, body } = await post(JSON.stringify({ action: 'trivia-questions', personId: UUID }))
-    eq(status, 200)
-    eq(body.ok, true)
-    eq(captured.length, 1)
-    eq(captured[0].kind, 'get_trivia_questions')
-    deq(captured[0].body, { p_person: UUID })
-    ok(Array.isArray(body.questions))
-  })
-
-  await t.step('trivia-questions: bad personId → 400 before the RPC', async () => {
-    captured.length = 0
-    const { status } = await post(JSON.stringify({ action: 'trivia-questions', personId: 'nope' }))
-    eq(status, 400)
-    eq(captured.length, 0)
-  })
-
-  await t.step('submit-trivia: answers must be an object; returns aggregate score', async () => {
-    captured.length = 0
-    const bad = await post(JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: [1] }))
-    eq(bad.status, 400)
-    eq(captured.length, 0)
-    const { status, body } = await post(
-      JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: { q1: 'Alpha' } }),
-    )
-    eq(status, 200)
-    deq(body, {
-      ok: true, action: 'submit-trivia', personId: UUID,
-      status: 'submitted', submittedAt: '2026-12-24T12:00:00Z', score: 6, total: 8,
-    })
-    eq(captured.length, 1)
-    eq(captured[0].kind, 'submit_trivia')
-    deq(captured[0].body, { p_person: UUID, p_answers: { q1: 'Alpha' } })
-  })
-
-  await t.step('respond-captain-offer: accept must be a boolean', async () => {
-    captured.length = 0
-    const bad = await post(JSON.stringify({ action: 'respond-captain-offer', personId: UUID, accept: 'yes' }))
-    eq(bad.status, 400)
-    eq(captured.length, 0)
-    const { status, body } = await post(
-      JSON.stringify({ action: 'respond-captain-offer', personId: UUID, accept: true }),
-    )
-    eq(status, 200)
-    eq(body.status, 'accepted')
-    eq(captured[0].kind, 'respond_captain_offer')
-    deq(captured[0].body, { p_person: UUID, p_accept: true })
-  })
-
-  await t.step('host actions still refuse without a host code', async () => {
-    const denied = await post(JSON.stringify({ action: 'start-trivia' }))
-    eq(denied.status, 401)
-    const deniedClose = await post(JSON.stringify({ action: 'close-trivia' }))
-    eq(deniedClose.status, 401)
-    const deniedIssue = await post(JSON.stringify({ action: 'issue-captain-offers', teamCount: 4 }))
-    eq(deniedIssue.status, 401)
-    const deniedExpire = await post(JSON.stringify({ action: 'expire-captain-offers' }))
-    eq(deniedExpire.status, 401)
-  })
-
-  await t.step('start-trivia / close-trivia: host-gated RPCs', async () => {
-    captured.length = 0
-    const { status, body } = await post(JSON.stringify({ action: 'start-trivia' }), {
-      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
-    })
-    eq(status, 200)
-    eq(body.teamCount, 4)
-    ok(captured.some((c) => c.kind === 'start_trivia'))
-    const closed = await post(JSON.stringify({ action: 'close-trivia' }), {
-      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
-    })
-    eq(closed.status, 200)
-    eq(closed.body.ranked, 12)
-  })
-
-  await t.step('issue/expire-captain-offers: teamCount validation and routing', async () => {
-    captured.length = 0
-    const bad = await post(JSON.stringify({ action: 'issue-captain-offers', teamCount: 99 }), {
-      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
-    })
-    eq(bad.status, 400)
-    eq(captured.length, 0)
-    const issued = await post(JSON.stringify({ action: 'issue-captain-offers', teamCount: 4 }), {
-      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
-    })
-    eq(issued.status, 200)
-    eq(issued.body.offered, 4)
-    eq(captured[0].kind, 'issue_captain_offers')
-    deq(captured[0].body, { p_team_count: 4 })
-    const expired = await post(JSON.stringify({ action: 'expire-captain-offers' }), {
-      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
-    })
-    eq(expired.status, 200)
-    eq(expired.body.expired, 1)
-    eq(captured[1].kind, 'expire_captain_offers')
-  })
-
-  await t.step('P17TC state conflicts map to 409, validation stays 400', async () => {
-    triviaError = { message: 'Trivia is closed (phase: offers)', code: 'P17TC' }
-    try {
+    await t.step('host action with WRONG code, over 32 KiB → 401, not a size leak', async () => {
       const { status, body } = await post(
-        JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: {} }),
+        sizedBody('list-bug-reports', REPORT_OVER, { status: 'new' }),
+        {
+          'x-host-code': 'wrong-wrong-wrong',
+          'x-host-instance': 'inst-a',
+        }
       )
-      eq(status, 409)
-      ok(String(body.error).includes('closed'))
-      const startConflict = await post(JSON.stringify({ action: 'start-trivia' }), {
-        'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
-      })
-      eq(startConflict.status, 409)
-    } finally {
-      triviaError = null
-    }
-    triviaError = { message: 'Answers include an unknown question id', code: 'P0001' }
-    try {
-      const plainError = await post(
-        JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: {} }),
-      )
-      eq(plainError.status, 400)
-    } finally {
-      triviaError = null
-    }
-  })
-
-  await t.step('restart-captains: host-gated recovery action', async () => {    const denied = await post(JSON.stringify({ action: 'restart-captains' }))
-    eq(denied.status, 401)
-    captured.length = 0
-    const { status, body } = await post(JSON.stringify({ action: 'restart-captains' }), {
-      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
+      eq(status, 401)
+      eq(body.error, 'Invalid host code')
     })
-    eq(status, 200)
-    eq(body.status, 'restarted')
-    eq(captured.length, 1)
-    eq(captured[0].kind, 'restart_captains')
-  })
 
-  await t.step('set-small-team: host-gated people.small_team flip', async () => {
-    // No host code → 401 like every other host action.
-    const denied = await post(JSON.stringify({ action: 'set-small-team', personId: UUID, small: true }))
-    eq(denied.status, 401)
+    await t.step('host action without code → 401 (host-only list)', async () => {
+      const { status, body } = await post(
+        JSON.stringify({ action: 'list-bug-reports', status: 'new' })
+      )
+      eq(status, 401)
+      eq(body.error, 'Invalid host code')
+    })
 
-    // Validation before any write.
-    const badId = await post(
-      JSON.stringify({ action: 'set-small-team', personId: 'nope', small: true }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
-    )
-    eq(badId.status, 400)
-    const badFlag = await post(
-      JSON.stringify({ action: 'set-small-team', personId: UUID, small: 'yes' }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
-    )
-    eq(badFlag.status, 400)
+    await t.step('list-bug-reports with VALID host code → 200 empty page', async () => {
+      const { status, body } = await post(
+        JSON.stringify({ action: 'list-bug-reports', status: 'new', pageSize: 20 }),
+        {
+          'x-host-code': HOST_CODE,
+          'x-host-instance': 'inst-b',
+        }
+      )
+      eq(status, 200)
+      deq(body, { ok: true, rows: [], newCount: 0, nextCursor: null })
+    })
 
-    captured.length = 0
-    const happy = await post(
-      JSON.stringify({ action: 'set-small-team', personId: UUID, small: true }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
-    )
-    eq(happy.status, 200)
-    eq(happy.body.action, 'set-small-team')
-    eq(happy.body.personId, UUID)
-    eq(happy.body.smallTeam, true)
-    eq(captured.length, 1)
-    eq(captured[0].kind, 'people.update')
-    deq(captured[0].body, { small_team: true })
-
-    // Unknown person: the update matches nothing → 404, never a silent 200.
-    const missing = await post(
-      JSON.stringify({ action: 'set-small-team', personId: '00000000-0000-0000-0000-000000000000', small: false }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
-    )
-    eq(missing.status, 404)
-    eq(missing.body.error, 'Person not found')
-  })
-
-  await t.step('skip-current-offer: host-only, targets one person and maps missing pending offer to 409', async () => {
-    const body = JSON.stringify({ action: 'skip-current-offer', personId: UUID })
-    const headers = { 'x-host-code': HOST_CODE }
-    captured.length = 0
-    eq((await post(body)).status, 401)
-    eq((await post(JSON.stringify({ action: 'skip-current-offer', personId: 'no' }), headers)).status, 400)
-    eq(captured.length, 0)
-    eq((await post(body, headers)).status, 200)
-    deq(captured, [{ kind: 'skip_current_offer', body: { p_person: UUID } }])
-    triviaError = { code: 'P17TC', message: 'No pending offer for this player' }
-    try {
-      eq((await post(body, headers)).status, 409)
-    } finally {
-      triviaError = null
-    }
-  })
-
-  await t.step('forced shrink checks artifacts before clearing the clock or seats', async () => {
-    onboardingClockRunning = true
-    try {
-      for (const artifact of ['submissions', 'bonus_awards'] as const) {
-        shrinkArtifact = artifact
-        for (const force of [false, true]) {
-          captured.length = 0
-          const reply = await post(JSON.stringify({ action: 'set-team-count', count: 1, force }), {
+    await t.step(
+      'resolve-bug-report with valid code, bad id → 400 (host-only triage)',
+      async () => {
+        const { status, body } = await post(
+          JSON.stringify({ action: 'resolve-bug-report', id: 'nope' }),
+          {
             'x-host-code': HOST_CODE,
+            'x-host-instance': 'inst-b',
+          }
+        )
+        eq(status, 400)
+        eq(body.error, 'Invalid report reference.')
+      }
+    )
+
+    await t.step('dismiss-bug-report without code → 401 (host-only triage)', async () => {
+      const { status, body } = await post(
+        JSON.stringify({ action: 'dismiss-bug-report', id: UUID })
+      )
+      eq(status, 401)
+      eq(body.error, 'Invalid host code')
+    })
+
+    await t.step('small valid submit flows through limiter + redactor + insert path', async () => {
+      const { status, body } = await post(
+        JSON.stringify({
+          action: 'submit-bug-report',
+          id: UUID,
+          description: 'b'.repeat(50),
+          screen: 'tasks',
+        })
+      )
+      // Mock returns no rows: upsert inserts nothing, replay lookup misses → 503.
+      eq(status, 503)
+      ok(String(body.error).includes('Could not save your report'))
+    })
+  }
+)
+
+Deno.test(
+  'host-op identity actions bind to person ids and shared normalization (P-1517)',
+  async (t) => {
+    await waitForEdge()
+
+    await t.step('join-person: normalizes via the shared module, sends name + key', async () => {
+      captured.length = 0
+      const { status, body } = await post(
+        JSON.stringify({ action: 'join-person', name: '  Chase  K. ' })
+      )
+      eq(status, 200)
+      eq(body.ok, true)
+      eq(body.personId, '99999999-1111-1111-1111-111111111111')
+      eq(body.teamId, null)
+      eq(body.created, true)
+      eq(captured.length, 1)
+      eq(captured[0].kind, 'join_person')
+      deq(captured[0].body, { p_name: 'Chase K.', p_name_key: 'chase k.' })
+    })
+
+    await t.step('join-person: rejected shapes never reach the RPC', async () => {
+      captured.length = 0
+      for (const bad of ['👍', 'Bob\u200b', 'x'.repeat(41), '   ']) {
+        const { status, body } = await post(JSON.stringify({ action: 'join-person', name: bad }))
+        eq(status, 400)
+        ok(String(body.error).includes('1–40'))
+      }
+      eq(captured.length, 0)
+    })
+
+    await t.step('cast-vote: personId only — voterKey is gone from the API', async () => {
+      captured.length = 0
+      const { status, body } = await post(
+        JSON.stringify({
+          action: 'cast-vote',
+          bonusId: UUID,
+          submissionId: UUID,
+          personId: UUID,
+        })
+      )
+      eq(status, 200)
+      eq(body.ok, true)
+      eq(captured.length, 1)
+      eq(captured[0].kind, 'cast_bonus_vote')
+      deq(captured[0].body, { p_bonus: UUID, p_submission: UUID, p_person: UUID })
+    })
+
+    await t.step('cast-vote: the P17VG vote gate rides along as code', async () => {
+      voteError = {
+        message: 'Voting opens when every team has entered — or when the game ends',
+        code: 'P17VG',
+      }
+      try {
+        const { status, body } = await post(
+          JSON.stringify({
+            action: 'cast-vote',
+            bonusId: UUID,
+            submissionId: UUID,
+            personId: UUID,
           })
-          eq(reply.status, 409)
-          ok(reply.body.error.includes(artifact.replace('_', ' ')))
-          eq(reply.body.code, undefined)
-          ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+        )
+        eq(status, 409)
+        eq(body.ok, false)
+        eq(body.code, 'P17VG')
+        ok(String(body.error).includes('every team'))
+      } finally {
+        voteError = null
+      }
+    })
+
+    await t.step('rename-person: host-gated, pre-game only, name+key in one call', async () => {
+      captured.length = 0
+      const denied = await post(
+        JSON.stringify({ action: 'rename-person', personId: UUID, name: 'New Name' })
+      )
+      eq(denied.status, 401)
+
+      const { status, body } = await post(
+        JSON.stringify({ action: 'rename-person', personId: UUID, name: '  Émilie Q. ' }),
+        { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-c' }
+      )
+      eq(status, 200)
+      eq(body.name, 'Émilie Q.')
+      eq(captured.length, 1)
+      eq(captured[0].kind, 'rename_person')
+      deq(captured[0].body, { p_id: UUID, p_name: 'Émilie Q.', p_name_key: 'emilie q.' })
+    })
+
+    await t.step(
+      'removed surfaces: create-person and set-free-names are unknown actions',
+      async () => {
+        for (const action of ['create-person', 'set-free-names', 'update-person']) {
+          const { status, body } = await post(JSON.stringify({ action, name: 'Chase K.' }), {
+            'x-host-code': HOST_CODE,
+            'x-host-instance': 'inst-c',
+          })
+          eq(status, 400, action)
+          ok(String(body.error).includes('Unknown action'), action)
         }
       }
-    } finally {
-      shrinkArtifact = null
-      onboardingClockRunning = false
-    }
-  })
-
-  await t.step('team mutations lock during offers/draft; force clears the chain first', async () => {
-    // Idle: create-team runs its pre-flight (get_onboarding_state) and inserts.
-    captured.length = 0
-    const happy = await post(
-      JSON.stringify({ action: 'create-team', color: '#a61b1b' }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
     )
-    eq(happy.status, 200)
-    eq(happy.body.joinCode, 'NEWA')
-    ok(captured.some((c) => c.kind === 'get_onboarding_state'))
 
-    // Offers phase, no force: clean 409 BEFORE any teams write.
-    onboardingPhase = 'offers'
-    captured.length = 0
-    const locked = await post(
-      JSON.stringify({ action: 'create-team', color: '#a61b1b' }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
-    )
-    eq(locked.status, 409)
-    ok(String(locked.body.error).includes('Teams are locked'))
-    ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
-    const lockedCount = await post(
-      JSON.stringify({ action: 'set-team-count', count: 3 }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
-    )
-    eq(lockedCount.status, 409)
-    eq(lockedCount.body.code, 'team_count_locked')
+    await t.step('P-1518 cutover: claim-player and the pair actions are unknown', async () => {
+      // claim-player used to be a player action — without a host code it now
+      // falls off the player surface entirely (401, not the switch's 400).
+      const unauthenticated = await post(
+        JSON.stringify({ action: 'claim-player', personId: UUID, teamId: UUID })
+      )
+      eq(unauthenticated.status, 401)
+      eq(unauthenticated.body.error, 'Invalid host code')
+      for (const [action, payload] of [
+        ['claim-player', { personId: UUID, teamId: UUID }],
+        ['create-pair', { personA: UUID, personB: UUID }],
+        ['delete-pair', { pairId: UUID }],
+      ] as const) {
+        const { status, body } = await post(JSON.stringify({ action, ...payload }), {
+          'x-host-code': HOST_CODE,
+          'x-host-instance': 'inst-c',
+        })
+        eq(status, 400, action)
+        ok(String(body.error).includes('Unknown action'), action)
+      }
+    })
 
-    // force=true: the clear RPC runs with p_stop_clock (stops the clock and
-    // clears reservations before the chain), then the mutation proceeds.
-    const forced = await post(
-      JSON.stringify({ action: 'create-team', color: '#a61b1b', force: true }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
-    )
-    eq(forced.status, 200)
-    const clearCall = captured.find((c) => c.kind === 'clear_onboarding_for_team_change')
-    ok(clearCall)
-    deq(clearCall.body, { p_stop_clock: true })
+    await t.step(
+      'clock-reset: wipe + force go to host_clock_reset; P17IX maps to 409',
+      async () => {
+        captured.length = 0
+        clockResetError = null
+        const denied = await post(JSON.stringify({ action: 'clock-reset', wipe: true }))
+        eq(denied.status, 401)
 
-    // A live game clock locks team mutations exactly like the offers phase.
-    onboardingPhase = 'idle'
-    onboardingClockRunning = true
-    const liveLocked = await post(
-      JSON.stringify({ action: 'create-team', color: '#a61b1b' }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
-    )
-    eq(liveLocked.status, 409)
-    ok(String(liveLocked.body.error).includes('live game'))
+        const { status, body } = await post(
+          JSON.stringify({ action: 'clock-reset', wipe: true, force: true }),
+          { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-c' }
+        )
+        eq(status, 200)
+        eq(body.ok, true)
+        eq(body.wiped, true)
+        eq(body.forced, true)
+        eq(captured.length, 1)
+        eq(captured[0].kind, 'host_clock_reset')
+        deq(captured[0].body, { p_wipe: true, p_force: true })
 
-    // C2: a missing team must 404 BEFORE any destructive clear — even forced.
-    captured.length = 0
-    const missingForced = await post(
-      JSON.stringify({ action: 'delete-team', teamId: '99999999-9999-9999-9999-999999999999', force: true }),
-      { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' },
+        // Export guard: the se-definer refuses an ended, unexported game with
+        // P17IX — the edge surfaces it as a 409, not a 400.
+        clockResetError = {
+          message:
+            'Results were not exported after the game ended — export first, or reset with force',
+          code: 'P17IX',
+        }
+        try {
+          const guarded = await post(JSON.stringify({ action: 'clock-reset' }), {
+            'x-host-code': HOST_CODE,
+            'x-host-instance': 'inst-c',
+          })
+          eq(guarded.status, 409)
+          ok(String(guarded.body.error).includes('export first'))
+          eq(guarded.body.code, 'results_not_exported')
+        } finally {
+          clockResetError = null
+        }
+      }
     )
-    eq(missingForced.status, 404)
-    eq(missingForced.body.error, 'Team not found')
-    ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+  }
+)
 
-    onboardingClockRunning = false
-  })
-})
+Deno.test(
+  'host-op trivia + captain offers: player RPCs ungated, host actions gated, P17TC → 409 (P-1519)',
+  async (t) => {
+    await waitForEdge()
+
+    await t.step('trivia-questions: player action, no host code, payload passthrough', async () => {
+      captured.length = 0
+      const { status, body } = await post(
+        JSON.stringify({ action: 'trivia-questions', personId: UUID })
+      )
+      eq(status, 200)
+      eq(body.ok, true)
+      eq(captured.length, 1)
+      eq(captured[0].kind, 'get_trivia_questions')
+      deq(captured[0].body, { p_person: UUID })
+      ok(Array.isArray(body.questions))
+    })
+
+    await t.step('trivia-questions: bad personId → 400 before the RPC', async () => {
+      captured.length = 0
+      const { status } = await post(
+        JSON.stringify({ action: 'trivia-questions', personId: 'nope' })
+      )
+      eq(status, 400)
+      eq(captured.length, 0)
+    })
+
+    await t.step('submit-trivia: answers must be an object; returns aggregate score', async () => {
+      captured.length = 0
+      const bad = await post(
+        JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: [1] })
+      )
+      eq(bad.status, 400)
+      eq(captured.length, 0)
+      const { status, body } = await post(
+        JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: { q1: 'Alpha' } })
+      )
+      eq(status, 200)
+      deq(body, {
+        ok: true,
+        action: 'submit-trivia',
+        personId: UUID,
+        status: 'submitted',
+        submittedAt: '2026-12-24T12:00:00Z',
+        score: 6,
+        total: 8,
+      })
+      eq(captured.length, 1)
+      eq(captured[0].kind, 'submit_trivia')
+      deq(captured[0].body, { p_person: UUID, p_answers: { q1: 'Alpha' } })
+    })
+
+    await t.step('respond-captain-offer: accept must be a boolean', async () => {
+      captured.length = 0
+      const bad = await post(
+        JSON.stringify({ action: 'respond-captain-offer', personId: UUID, accept: 'yes' })
+      )
+      eq(bad.status, 400)
+      eq(captured.length, 0)
+      const { status, body } = await post(
+        JSON.stringify({ action: 'respond-captain-offer', personId: UUID, accept: true })
+      )
+      eq(status, 200)
+      eq(body.status, 'accepted')
+      eq(captured[0].kind, 'respond_captain_offer')
+      deq(captured[0].body, { p_person: UUID, p_accept: true })
+    })
+
+    await t.step('host actions still refuse without a host code', async () => {
+      const denied = await post(JSON.stringify({ action: 'start-trivia' }))
+      eq(denied.status, 401)
+      const deniedClose = await post(JSON.stringify({ action: 'close-trivia' }))
+      eq(deniedClose.status, 401)
+      const deniedIssue = await post(
+        JSON.stringify({ action: 'issue-captain-offers', teamCount: 4 })
+      )
+      eq(deniedIssue.status, 401)
+      const deniedExpire = await post(JSON.stringify({ action: 'expire-captain-offers' }))
+      eq(deniedExpire.status, 401)
+    })
+
+    await t.step('start-trivia / close-trivia: host-gated RPCs', async () => {
+      captured.length = 0
+      const { status, body } = await post(JSON.stringify({ action: 'start-trivia' }), {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-t',
+      })
+      eq(status, 200)
+      eq(body.teamCount, 4)
+      ok(captured.some((c) => c.kind === 'start_trivia'))
+      const closed = await post(JSON.stringify({ action: 'close-trivia' }), {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-t',
+      })
+      eq(closed.status, 200)
+      eq(closed.body.ranked, 12)
+    })
+
+    await t.step('issue/expire-captain-offers: teamCount validation and routing', async () => {
+      captured.length = 0
+      const bad = await post(JSON.stringify({ action: 'issue-captain-offers', teamCount: 99 }), {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-t',
+      })
+      eq(bad.status, 400)
+      eq(captured.length, 0)
+      const issued = await post(JSON.stringify({ action: 'issue-captain-offers', teamCount: 4 }), {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-t',
+      })
+      eq(issued.status, 200)
+      eq(issued.body.offered, 4)
+      eq(captured[0].kind, 'issue_captain_offers')
+      deq(captured[0].body, { p_team_count: 4 })
+      const expired = await post(JSON.stringify({ action: 'expire-captain-offers' }), {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-t',
+      })
+      eq(expired.status, 200)
+      eq(expired.body.expired, 1)
+      eq(captured[1].kind, 'expire_captain_offers')
+    })
+
+    await t.step('P17TC state conflicts map to 409, validation stays 400', async () => {
+      triviaError = { message: 'Trivia is closed (phase: offers)', code: 'P17TC' }
+      try {
+        const { status, body } = await post(
+          JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: {} })
+        )
+        eq(status, 409)
+        ok(String(body.error).includes('closed'))
+        const startConflict = await post(JSON.stringify({ action: 'start-trivia' }), {
+          'x-host-code': HOST_CODE,
+          'x-host-instance': 'inst-t',
+        })
+        eq(startConflict.status, 409)
+      } finally {
+        triviaError = null
+      }
+      triviaError = { message: 'Answers include an unknown question id', code: 'P0001' }
+      try {
+        const plainError = await post(
+          JSON.stringify({ action: 'submit-trivia', personId: UUID, answers: {} })
+        )
+        eq(plainError.status, 400)
+      } finally {
+        triviaError = null
+      }
+    })
+
+    await t.step('restart-captains: host-gated recovery action', async () => {
+      const denied = await post(JSON.stringify({ action: 'restart-captains' }))
+      eq(denied.status, 401)
+      captured.length = 0
+      const { status, body } = await post(JSON.stringify({ action: 'restart-captains' }), {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-t',
+      })
+      eq(status, 200)
+      eq(body.status, 'restarted')
+      eq(captured.length, 1)
+      eq(captured[0].kind, 'restart_captains')
+    })
+
+    await t.step('set-small-team: host-gated people.small_team flip', async () => {
+      // No host code → 401 like every other host action.
+      const denied = await post(
+        JSON.stringify({ action: 'set-small-team', personId: UUID, small: true })
+      )
+      eq(denied.status, 401)
+
+      // Validation before any write.
+      const badId = await post(
+        JSON.stringify({ action: 'set-small-team', personId: 'nope', small: true }),
+        { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
+      )
+      eq(badId.status, 400)
+      const badFlag = await post(
+        JSON.stringify({ action: 'set-small-team', personId: UUID, small: 'yes' }),
+        { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
+      )
+      eq(badFlag.status, 400)
+
+      captured.length = 0
+      const happy = await post(
+        JSON.stringify({ action: 'set-small-team', personId: UUID, small: true }),
+        { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
+      )
+      eq(happy.status, 200)
+      eq(happy.body.action, 'set-small-team')
+      eq(happy.body.personId, UUID)
+      eq(happy.body.smallTeam, true)
+      eq(captured.length, 1)
+      eq(captured[0].kind, 'people.update')
+      deq(captured[0].body, { small_team: true })
+
+      // Unknown person: the update matches nothing → 404, never a silent 200.
+      const missing = await post(
+        JSON.stringify({
+          action: 'set-small-team',
+          personId: '00000000-0000-0000-0000-000000000000',
+          small: false,
+        }),
+        { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
+      )
+      eq(missing.status, 404)
+      eq(missing.body.error, 'Person not found')
+    })
+
+    await t.step(
+      'skip-current-offer: host-only, targets one person and maps missing pending offer to 409',
+      async () => {
+        const body = JSON.stringify({ action: 'skip-current-offer', personId: UUID })
+        const headers = { 'x-host-code': HOST_CODE }
+        captured.length = 0
+        eq((await post(body)).status, 401)
+        eq(
+          (await post(JSON.stringify({ action: 'skip-current-offer', personId: 'no' }), headers))
+            .status,
+          400
+        )
+        eq(captured.length, 0)
+        eq((await post(body, headers)).status, 200)
+        deq(captured, [{ kind: 'skip_current_offer', body: { p_person: UUID } }])
+        triviaError = { code: 'P17TC', message: 'No pending offer for this player' }
+        try {
+          eq((await post(body, headers)).status, 409)
+        } finally {
+          triviaError = null
+        }
+      }
+    )
+
+    await t.step('forced shrink checks artifacts before clearing the clock or seats', async () => {
+      onboardingClockRunning = true
+      try {
+        for (const artifact of ['submissions', 'bonus_awards'] as const) {
+          shrinkArtifact = artifact
+          for (const force of [false, true]) {
+            captured.length = 0
+            const reply = await post(
+              JSON.stringify({ action: 'set-team-count', count: 1, force }),
+              {
+                'x-host-code': HOST_CODE,
+              }
+            )
+            eq(reply.status, 409)
+            ok(reply.body.error.includes(artifact.replace('_', ' ')))
+            eq(reply.body.code, undefined)
+            ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+          }
+        }
+      } finally {
+        shrinkArtifact = null
+        onboardingClockRunning = false
+      }
+    })
+
+    await t.step(
+      'team mutations lock during offers/draft; force clears the chain first',
+      async () => {
+        // Idle: create-team runs its pre-flight (get_onboarding_state) and inserts.
+        captured.length = 0
+        const happy = await post(JSON.stringify({ action: 'create-team', color: '#a61b1b' }), {
+          'x-host-code': HOST_CODE,
+          'x-host-instance': 'inst-t',
+        })
+        eq(happy.status, 200)
+        eq(happy.body.joinCode, 'NEWA')
+        ok(captured.some((c) => c.kind === 'get_onboarding_state'))
+
+        // Offers phase, no force: clean 409 BEFORE any teams write.
+        onboardingPhase = 'offers'
+        captured.length = 0
+        const locked = await post(JSON.stringify({ action: 'create-team', color: '#a61b1b' }), {
+          'x-host-code': HOST_CODE,
+          'x-host-instance': 'inst-t',
+        })
+        eq(locked.status, 409)
+        ok(String(locked.body.error).includes('Teams are locked'))
+        ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+        const lockedCount = await post(JSON.stringify({ action: 'set-team-count', count: 3 }), {
+          'x-host-code': HOST_CODE,
+          'x-host-instance': 'inst-t',
+        })
+        eq(lockedCount.status, 409)
+        eq(lockedCount.body.code, 'team_count_locked')
+
+        // force=true: the clear RPC runs with p_stop_clock (stops the clock and
+        // clears reservations before the chain), then the mutation proceeds.
+        const forced = await post(
+          JSON.stringify({ action: 'create-team', color: '#a61b1b', force: true }),
+          { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
+        )
+        eq(forced.status, 200)
+        const clearCall = captured.find((c) => c.kind === 'clear_onboarding_for_team_change')
+        ok(clearCall)
+        deq(clearCall.body, { p_stop_clock: true })
+
+        // A live game clock locks team mutations exactly like the offers phase.
+        onboardingPhase = 'idle'
+        onboardingClockRunning = true
+        const liveLocked = await post(JSON.stringify({ action: 'create-team', color: '#a61b1b' }), {
+          'x-host-code': HOST_CODE,
+          'x-host-instance': 'inst-t',
+        })
+        eq(liveLocked.status, 409)
+        ok(String(liveLocked.body.error).includes('live game'))
+
+        // C2: a missing team must 404 BEFORE any destructive clear — even forced.
+        captured.length = 0
+        const missingForced = await post(
+          JSON.stringify({
+            action: 'delete-team',
+            teamId: '99999999-9999-9999-9999-999999999999',
+            force: true,
+          }),
+          { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
+        )
+        eq(missingForced.status, 404)
+        eq(missingForced.body.error, 'Team not found')
+        ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+
+        onboardingClockRunning = false
+      }
+    )
+  }
+)
 
 Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
   await waitForEdge()
@@ -903,15 +1102,13 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
 
   await t.step('draft-pick: bad pickPersonId → 400 before the RPC', async () => {
     captured.length = 0
-    const { status } = await post(
-      JSON.stringify({ ...pick, pickPersonId: 'nope' }),
-    )
+    const { status } = await post(JSON.stringify({ ...pick, pickPersonId: 'nope' }))
     eq(status, 400)
     eq(captured.length, 0)
   })
 
   await t.step('draft-pick: rule violation (P17TC) → 409 with the actionable code', async () => {
-    draftError = { message: 'not_turn: it is not your team\'s turn to pick', code: 'P17TC' }
+    draftError = { message: "not_turn: it is not your team's turn to pick", code: 'P17TC' }
     try {
       const { status, body } = await post(JSON.stringify(pick))
       eq(status, 409)
@@ -930,42 +1127,52 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
     eq(deniedAuto.status, 401)
   })
 
-  await t.step('all turn actions require the observed sequence and report stale state', async () => {
-    const currentTurn = { phase: 'draft', currentTeamId: UUID, currentPickIndex: 2, turnSeq: 13 }
-    draftError = { message: 'stale_turn: the turn changed', code: 'P17TC', details: JSON.stringify(currentTurn) }
-    try {
-      for (const action of ['draft-pick', 'draft-skip', 'draft-auto-pick']) {
-        captured.length = 0
-        const headers = action === 'draft-pick' ? {} : host
-        for (const turnSeq of [undefined, 0, '12', 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-          const bad = await post(JSON.stringify({ ...pick, action, turnSeq }), headers)
-          eq(bad.status, 400)
-        }
-        eq(captured.length, 0)
-        const stale = await post(JSON.stringify({ ...pick, action }), headers)
-        eq(stale.status, 409)
-        eq(stale.body.code, 'stale_turn')
-        deq(stale.body.currentTurn, currentTurn)
+  await t.step(
+    'all turn actions require the observed sequence and report stale state',
+    async () => {
+      const currentTurn = { phase: 'draft', currentTeamId: UUID, currentPickIndex: 2, turnSeq: 13 }
+      draftError = {
+        message: 'stale_turn: the turn changed',
+        code: 'P17TC',
+        details: JSON.stringify(currentTurn),
       }
-    } finally {
-      draftError = null
+      try {
+        for (const action of ['draft-pick', 'draft-skip', 'draft-auto-pick']) {
+          captured.length = 0
+          const headers = action === 'draft-pick' ? {} : host
+          for (const turnSeq of [undefined, 0, '12', 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+            const bad = await post(JSON.stringify({ ...pick, action, turnSeq }), headers)
+            eq(bad.status, 400)
+          }
+          eq(captured.length, 0)
+          const stale = await post(JSON.stringify({ ...pick, action }), headers)
+          eq(stale.status, 409)
+          eq(stale.body.code, 'stale_turn')
+          deq(stale.body.currentTurn, currentTurn)
+        }
+      } finally {
+        draftError = null
+      }
     }
-  })
+  )
 
   await t.step('draft host actions route with a valid host code', async () => {
     captured.length = 0
     const started = await post(JSON.stringify({ action: 'start-draft' }), {
-      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
+      'x-host-code': HOST_CODE,
+      'x-host-instance': 'inst-t',
     })
     eq(started.status, 200)
     eq(started.body.status, 'started')
     const skipped = await post(JSON.stringify({ action: 'draft-skip', turnSeq: 12 }), {
-      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
+      'x-host-code': HOST_CODE,
+      'x-host-instance': 'inst-t',
     })
     eq(skipped.status, 200)
     eq(skipped.body.status, 'skipped')
     const auto = await post(JSON.stringify({ action: 'draft-auto-pick', turnSeq: 13 }), {
-      'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
+      'x-host-code': HOST_CODE,
+      'x-host-instance': 'inst-t',
     })
     eq(auto.status, 200)
     eq(auto.body.status, 'auto_picked')
@@ -981,7 +1188,8 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
     draftError = { message: 'wrong_phase: the draft is not running (phase: idle)', code: 'P17TC' }
     try {
       const { status, body } = await post(JSON.stringify({ action: 'start-draft' }), {
-        'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t',
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-t',
       })
       eq(status, 409)
       ok(String(body.error).startsWith('wrong_phase'))
@@ -1013,253 +1221,389 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
   })
 })
 
-Deno.test('host-op team identity + free agents: captain or host paths, validation, error mapping (P-1523)', async (t) => {
-  await waitForEdge()
-  const CAPTAIN = '22222222-2222-2222-2222-222222222222'
-  const FREE_AGENT = '33333333-3333-3333-3333-333333333333'
-  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
-  const identity = {
-    action: 'update-team-identity', teamId: UUID, personId: CAPTAIN,
-    name: '  Rudolph  ', mascotKey: 'Reindeer', color: '#1E4E36',
-  }
-
-  await t.step('captain path: no host code, personId is the captain, identity is normalized', async () => {
-    captured.length = 0
-    const { status, body } = await post(JSON.stringify(identity))
-    eq(status, 200)
-    eq(body.action, 'update-team-identity')
-    eq(captured.length, 1)
-    eq(captured[0].kind, 'update_team_identity')
-    deq(captured[0].body, {
-      p_team: UUID, p_captain: CAPTAIN, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#1e4e36',
-    })
-  })
-
-  await t.step('captain path: an empty x-host-code header still takes the player path', async () => {
-    captured.length = 0
-    const { status } = await post(JSON.stringify(identity), { 'x-host-code': '' })
-    eq(status, 200)
-    deq(captured[0].body, {
-      p_team: UUID, p_captain: CAPTAIN, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#1e4e36',
-    })
-  })
-
-  await t.step('captain path without a personId or with a wrong host code is refused before the RPC', async () => {
-    captured.length = 0
-    const { personId: _omit, ...noPerson } = identity
-    eq((await post(JSON.stringify(noPerson))).status, 400)
-    eq((await post(JSON.stringify(identity), { 'x-host-code': 'wrong-code-value-xyz' })).status, 401)
-    eq(captured.length, 0)
-  })
-
-  await t.step('identity validation: mascot, color, and name bounds are refused before the RPC', async () => {
-    captured.length = 0
-    const bad = [
-      { ...identity, mascotKey: 'Dragon' },
-      { ...identity, color: '#000000' },
-      { ...identity, color: 'red' },
-      { ...identity, name: '   ' },
-      { ...identity, name: 'x'.repeat(41) },
-      { ...identity, name: undefined },
-    ]
-    for (const payload of bad) {
-      eq((await post(JSON.stringify(payload))).status, 400)
+Deno.test(
+  'host-op team identity + free agents: captain or host paths, validation, error mapping (P-1523)',
+  async (t) => {
+    await waitForEdge()
+    const CAPTAIN = '22222222-2222-2222-2222-222222222222'
+    const FREE_AGENT = '33333333-3333-3333-3333-333333333333'
+    const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
+    const identity = {
+      action: 'update-team-identity',
+      teamId: UUID,
+      personId: CAPTAIN,
+      name: '  Rudolph  ',
+      mascotKey: 'Reindeer',
+      color: '#1E4E36',
     }
-    eq(captured.length, 0)
-  })
 
-  await t.step('host path: a valid host code writes without a captain (p_captain null)', async () => {
-    captured.length = 0
-    const { status } = await post(JSON.stringify({ ...identity, personId: undefined }), host)
-    eq(status, 200)
-    deq(captured[0].body, {
-      p_team: UUID, p_captain: null, p_name: 'Rudolph', p_mascot: 'Reindeer', p_color: '#1e4e36',
-    })
-  })
+    await t.step(
+      'captain path: no host code, personId is the captain, identity is normalized',
+      async () => {
+        captured.length = 0
+        const { status, body } = await post(JSON.stringify(identity))
+        eq(status, 200)
+        eq(body.action, 'update-team-identity')
+        eq(captured.length, 1)
+        eq(captured[0].kind, 'update_team_identity')
+        deq(captured[0].body, {
+          p_team: UUID,
+          p_captain: CAPTAIN,
+          p_name: 'Rudolph',
+          p_mascot: 'Reindeer',
+          p_color: '#1e4e36',
+        })
+      }
+    )
 
-  await t.step('identity RPC errors: not-captain is 403, missing team is 404', async () => {
-    teamError = { message: "Only this team's captain can change its identity", code: 'P17AU' }
-    try {
-      const denied = await post(JSON.stringify(identity))
-      eq(denied.status, 403)
-      ok(denied.body.error.includes('captain'))
-    } finally {
-      teamError = null
-    }
-    teamError = { message: 'Team not found', code: 'P0002' }
-    try {
-      eq((await post(JSON.stringify(identity))).status, 404)
-    } finally {
-      teamError = null
-    }
-  })
+    await t.step(
+      'captain path: an empty x-host-code header still takes the player path',
+      async () => {
+        captured.length = 0
+        const { status } = await post(JSON.stringify(identity), { 'x-host-code': '' })
+        eq(status, 200)
+        deq(captured[0].body, {
+          p_team: UUID,
+          p_captain: CAPTAIN,
+          p_name: 'Rudolph',
+          p_mascot: 'Reindeer',
+          p_color: '#1e4e36',
+        })
+      }
+    )
 
-  await t.step('captain free-agent pickup routes with the captain id and no team override', async () => {
-    captured.length = 0
-    const pickup = { action: 'pickup-free-agent', captainPersonId: CAPTAIN, personId: FREE_AGENT }
-    const { status, body } = await post(JSON.stringify(pickup))
-    eq(status, 200)
-    eq(body.action, 'pickup-free-agent')
-    eq(captured[0].kind, 'pickup_free_agent')
-    deq(captured[0].body, { p_captain: CAPTAIN, p_person: FREE_AGENT, p_team: null })
-  })
+    await t.step(
+      'captain path without a personId or with a wrong host code is refused before the RPC',
+      async () => {
+        captured.length = 0
+        const { personId: _omit, ...noPerson } = identity
+        eq((await post(JSON.stringify(noPerson))).status, 400)
+        eq(
+          (await post(JSON.stringify(identity), { 'x-host-code': 'wrong-code-value-xyz' })).status,
+          401
+        )
+        eq(captured.length, 0)
+      }
+    )
 
-  await t.step('free-agent pickup: missing captain or bad person is refused before the RPC', async () => {
-    captured.length = 0
-    eq((await post(JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT }))).status, 400)
-    eq((await post(JSON.stringify({ action: 'pickup-free-agent', captainPersonId: CAPTAIN, personId: 'nope' }))).status, 400)
-    eq((await post(JSON.stringify({ action: 'pickup-free-agent', captainPersonId: CAPTAIN, personId: FREE_AGENT }), { 'x-host-code': 'wrong-code-value-xyz' })).status, 401)
-    eq(captured.length, 0)
-  })
+    await t.step(
+      'identity validation: mascot, color, and name bounds are refused before the RPC',
+      async () => {
+        captured.length = 0
+        const bad = [
+          { ...identity, mascotKey: 'Dragon' },
+          { ...identity, color: '#000000' },
+          { ...identity, color: 'red' },
+          { ...identity, name: '   ' },
+          { ...identity, name: 'x'.repeat(41) },
+          { ...identity, name: undefined },
+        ]
+        for (const payload of bad) {
+          eq((await post(JSON.stringify(payload))).status, 400)
+        }
+        eq(captured.length, 0)
+      }
+    )
 
-  await t.step('host free-agent assign: explicit team or lowest-count team (p_team null)', async () => {
-    captured.length = 0
-    const explicit = await post(JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT, teamId: UUID }), host)
-    eq(explicit.status, 200)
-    deq(captured[0].body, { p_captain: null, p_person: FREE_AGENT, p_team: UUID })
-    const auto = await post(JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT }), host)
-    eq(auto.status, 200)
-    deq(captured[1].body, { p_captain: null, p_person: FREE_AGENT, p_team: null })
-    eq((await post(JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT, teamId: 'nope' }), host)).status, 400)
-  })
+    await t.step(
+      'host path: a valid host code writes without a captain (p_captain null)',
+      async () => {
+        captured.length = 0
+        const { status } = await post(JSON.stringify({ ...identity, personId: undefined }), host)
+        eq(status, 200)
+        deq(captured[0].body, {
+          p_team: UUID,
+          p_captain: null,
+          p_name: 'Rudolph',
+          p_mascot: 'Reindeer',
+          p_color: '#1e4e36',
+        })
+      }
+    )
 
-  await t.step('pickup RPC errors: wrong phase, full, and already seated map to 409 with a code', async () => {
-    for (const message of [
-      'wrong_phase: free agents can be added once the draft is complete',
-      'full: this team has no seat for this person',
-      'already_seated: this person already has a team',
-    ]) {
-      teamError = { message, code: 'P17TC' }
+    await t.step('identity RPC errors: not-captain is 403, missing team is 404', async () => {
+      teamError = { message: "Only this team's captain can change its identity", code: 'P17AU' }
       try {
-        const { status, body } = await post(JSON.stringify({
-          action: 'pickup-free-agent', captainPersonId: CAPTAIN, personId: FREE_AGENT,
-        }))
-        eq(status, 409)
-        eq(body.code, message.split(':')[0])
-        eq(body.error, message)
+        const denied = await post(JSON.stringify(identity))
+        eq(denied.status, 403)
+        ok(denied.body.error.includes('captain'))
       } finally {
         teamError = null
       }
-    }
-    teamError = { message: 'Team name must be 1–40 characters', code: '22023' }
-    try {
-      eq((await post(JSON.stringify(identity))).status, 400)
-    } finally {
-      teamError = null
-    }
-  })
-
-  await t.step('update-team: palette colors normalize; non-palette colors and name null/blank/41 are 400', async () => {
-    teamPatchRows = [{ id: UUID }]
-    captured.length = 0
-    try {
-      const accepted = await post(
-        JSON.stringify({ action: 'update-team', teamId: UUID, patch: { color: '#E9D8A6', name: '  Team Rudolph  ' } }),
-        host,
-      )
-      eq(accepted.status, 200)
-      deq(captured[0].body, { color: '#e9d8a6', name: 'Team Rudolph' })
-      for (const patch of [{ color: '#123123' }, { color: '#000000' }, { name: null }, { name: '   ' }, { name: 'x'.repeat(41) }]) {
-        const refused = await post(JSON.stringify({ action: 'update-team', teamId: UUID, patch }), host)
-        eq(refused.status, 400)
-        ok(refused.body.error.includes('must be'))
-      }
-      eq(captured.length, 1)
-    } finally {
-      teamPatchRows = null
-    }
-  })
-
-  await t.step('rename-team: bounds count code points (40 emoji pass, 41 refused before the write)', async () => {
-    teamPatchRows = [{ id: UUID }]
-    captured.length = 0
-    try {
-      const forty = '😀'.repeat(40)
-      const accepted = await post(JSON.stringify({ action: 'rename-team', teamId: UUID, name: forty }), host)
-      eq(accepted.status, 200)
-      deq(captured[0].body, { name: forty })
-      eq((await post(JSON.stringify({ action: 'rename-team', teamId: UUID, name: '😀'.repeat(41) }), host)).status, 400)
-      eq((await post(JSON.stringify({ action: 'rename-team', teamId: UUID, name: 'x'.repeat(41) }), host)).status, 400)
-      eq(captured.length, 1)
-    } finally {
-      teamPatchRows = null
-    }
-  })
-
-  await t.step(
-    'create-team: validates identity inputs and defaults to a random mascot',
-    async () => {
-      captured.length = 0
-      eq(
-        (await post(JSON.stringify({ action: 'create-team', color: '#123123' }), host)).status,
-        400
-      )
-      eq(
-        (
-          await post(
-            JSON.stringify({ action: 'create-team', color: '#a61b1b', name: 'x'.repeat(41) }),
-            host
-          )
-        ).status,
-        400
-      )
-      eq(
-        (
-          await post(
-            JSON.stringify({ action: 'create-team', color: '#a61b1b', mascotKey: 'Dragon' }),
-            host
-          )
-        ).status,
-        400
-      )
-      eq(
-        (
-          await post(
-            JSON.stringify({ action: 'create-team', color: '#A61B1B', name: ' Ok ' }),
-            host
-          )
-        ).status,
-        200
-      )
-      eq(
-        (
-          await post(
-            JSON.stringify({ action: 'create-team', color: '#a61b1b', mascotKey: 'Elf' }),
-            host
-          )
-        ).status,
-        200
-      )
-      const inserts = captured
-        .filter((call) => call.kind === 'teams.insert')
-        .map((call) => (call.body as { mascot_key?: string }).mascot_key)
-      eq(inserts.length, 2)
-      ok(isTeamMascot(inserts[0]))
-      eq(inserts[1], 'Elf')
-    }
-  )
-
-  await t.step(
-    'set-team-count: added teams use distinct palette colors and valid mascots',
-    async () => {
-      resizeTeams = [{ id: UUID, name: null, join_code: 'XMAS', color: '#A61B1B' }]
-      captured.length = 0
+      teamError = { message: 'Team not found', code: 'P0002' }
       try {
-        const resized = await post(JSON.stringify({ action: 'set-team-count', count: 8 }), host)
-        eq(resized.status, 200)
-        eq(resized.body.added, 7)
+        eq((await post(JSON.stringify(identity))).status, 404)
+      } finally {
+        teamError = null
+      }
+    })
+
+    await t.step(
+      'captain free-agent pickup routes with the captain id and no team override',
+      async () => {
+        captured.length = 0
+        const pickup = {
+          action: 'pickup-free-agent',
+          captainPersonId: CAPTAIN,
+          personId: FREE_AGENT,
+        }
+        const { status, body } = await post(JSON.stringify(pickup))
+        eq(status, 200)
+        eq(body.action, 'pickup-free-agent')
+        eq(captured[0].kind, 'pickup_free_agent')
+        deq(captured[0].body, { p_captain: CAPTAIN, p_person: FREE_AGENT, p_team: null })
+      }
+    )
+
+    await t.step(
+      'free-agent pickup: missing captain or bad person is refused before the RPC',
+      async () => {
+        captured.length = 0
+        eq(
+          (await post(JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT })))
+            .status,
+          400
+        )
+        eq(
+          (
+            await post(
+              JSON.stringify({
+                action: 'pickup-free-agent',
+                captainPersonId: CAPTAIN,
+                personId: 'nope',
+              })
+            )
+          ).status,
+          400
+        )
+        eq(
+          (
+            await post(
+              JSON.stringify({
+                action: 'pickup-free-agent',
+                captainPersonId: CAPTAIN,
+                personId: FREE_AGENT,
+              }),
+              { 'x-host-code': 'wrong-code-value-xyz' }
+            )
+          ).status,
+          401
+        )
+        eq(captured.length, 0)
+      }
+    )
+
+    await t.step(
+      'host free-agent assign: explicit team or lowest-count team (p_team null)',
+      async () => {
+        captured.length = 0
+        const explicit = await post(
+          JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT, teamId: UUID }),
+          host
+        )
+        eq(explicit.status, 200)
+        deq(captured[0].body, { p_captain: null, p_person: FREE_AGENT, p_team: UUID })
+        const auto = await post(
+          JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT }),
+          host
+        )
+        eq(auto.status, 200)
+        deq(captured[1].body, { p_captain: null, p_person: FREE_AGENT, p_team: null })
+        eq(
+          (
+            await post(
+              JSON.stringify({ action: 'pickup-free-agent', personId: FREE_AGENT, teamId: 'nope' }),
+              host
+            )
+          ).status,
+          400
+        )
+      }
+    )
+
+    await t.step(
+      'pickup RPC errors: wrong phase, full, and already seated map to 409 with a code',
+      async () => {
+        for (const message of [
+          'wrong_phase: free agents can be added once the draft is complete',
+          'full: this team has no seat for this person',
+          'already_seated: this person already has a team',
+        ]) {
+          teamError = { message, code: 'P17TC' }
+          try {
+            const { status, body } = await post(
+              JSON.stringify({
+                action: 'pickup-free-agent',
+                captainPersonId: CAPTAIN,
+                personId: FREE_AGENT,
+              })
+            )
+            eq(status, 409)
+            eq(body.code, message.split(':')[0])
+            eq(body.error, message)
+          } finally {
+            teamError = null
+          }
+        }
+        teamError = { message: 'Team name must be 1–40 characters', code: '22023' }
+        try {
+          eq((await post(JSON.stringify(identity))).status, 400)
+        } finally {
+          teamError = null
+        }
+      }
+    )
+
+    await t.step(
+      'update-team: palette colors normalize; non-palette colors and name null/blank/41 are 400',
+      async () => {
+        teamPatchRows = [{ id: UUID }]
+        captured.length = 0
+        try {
+          const accepted = await post(
+            JSON.stringify({
+              action: 'update-team',
+              teamId: UUID,
+              patch: { color: '#E9D8A6', name: '  Team Rudolph  ' },
+            }),
+            host
+          )
+          eq(accepted.status, 200)
+          deq(captured[0].body, { color: '#e9d8a6', name: 'Team Rudolph' })
+          for (const patch of [
+            { color: '#123123' },
+            { color: '#000000' },
+            { name: null },
+            { name: '   ' },
+            { name: 'x'.repeat(41) },
+          ]) {
+            const refused = await post(
+              JSON.stringify({ action: 'update-team', teamId: UUID, patch }),
+              host
+            )
+            eq(refused.status, 400)
+            ok(refused.body.error.includes('must be'))
+          }
+          eq(captured.length, 1)
+        } finally {
+          teamPatchRows = null
+        }
+      }
+    )
+
+    await t.step(
+      'rename-team: bounds count code points (40 emoji pass, 41 refused before the write)',
+      async () => {
+        teamPatchRows = [{ id: UUID }]
+        captured.length = 0
+        try {
+          const forty = '😀'.repeat(40)
+          const accepted = await post(
+            JSON.stringify({ action: 'rename-team', teamId: UUID, name: forty }),
+            host
+          )
+          eq(accepted.status, 200)
+          deq(captured[0].body, { name: forty })
+          eq(
+            (
+              await post(
+                JSON.stringify({ action: 'rename-team', teamId: UUID, name: '😀'.repeat(41) }),
+                host
+              )
+            ).status,
+            400
+          )
+          eq(
+            (
+              await post(
+                JSON.stringify({ action: 'rename-team', teamId: UUID, name: 'x'.repeat(41) }),
+                host
+              )
+            ).status,
+            400
+          )
+          eq(captured.length, 1)
+        } finally {
+          teamPatchRows = null
+        }
+      }
+    )
+
+    await t.step(
+      'create-team: validates identity inputs and defaults to a random mascot',
+      async () => {
+        captured.length = 0
+        eq(
+          (await post(JSON.stringify({ action: 'create-team', color: '#123123' }), host)).status,
+          400
+        )
+        eq(
+          (
+            await post(
+              JSON.stringify({ action: 'create-team', color: '#a61b1b', name: 'x'.repeat(41) }),
+              host
+            )
+          ).status,
+          400
+        )
+        eq(
+          (
+            await post(
+              JSON.stringify({ action: 'create-team', color: '#a61b1b', mascotKey: 'Dragon' }),
+              host
+            )
+          ).status,
+          400
+        )
+        eq(
+          (
+            await post(
+              JSON.stringify({ action: 'create-team', color: '#A61B1B', name: ' Ok ' }),
+              host
+            )
+          ).status,
+          200
+        )
+        eq(
+          (
+            await post(
+              JSON.stringify({ action: 'create-team', color: '#a61b1b', mascotKey: 'Elf' }),
+              host
+            )
+          ).status,
+          200
+        )
         const inserts = captured
           .filter((call) => call.kind === 'teams.insert')
-          .map((call) => call.body as { color: string; mascot_key?: string })
-        const colors = inserts.map((team) => team.color)
-        deq(colors, ['#7e1f2e', '#1e4e36', '#2f6b4f', '#5e7f2e', '#a67c00', '#e9d8a6', '#9cc5dc'])
-        ok(inserts.every((team) => isTeamMascot(team.mascot_key)))
-      } finally {
-        resizeTeams = null
+          .map((call) => (call.body as { mascot_key?: string }).mascot_key)
+        eq(inserts.length, 2)
+        ok(isTeamMascot(inserts[0]))
+        eq(inserts[1], 'Elf')
       }
-    }
-  )
-})
+    )
+
+    await t.step(
+      'set-team-count: added teams use distinct palette colors and valid mascots',
+      async () => {
+        resizeTeams = [{ id: UUID, name: null, join_code: 'XMAS', color: '#A61B1B' }]
+        captured.length = 0
+        try {
+          const resized = await post(JSON.stringify({ action: 'set-team-count', count: 8 }), host)
+          eq(resized.status, 200)
+          eq(resized.body.added, 7)
+          const inserts = captured
+            .filter((call) => call.kind === 'teams.insert')
+            .map((call) => call.body as { color: string; mascot_key?: string })
+          const colors = inserts.map((team) => team.color)
+          deq(colors, ['#7e1f2e', '#1e4e36', '#2f6b4f', '#5e7f2e', '#a67c00', '#e9d8a6', '#9cc5dc'])
+          ok(inserts.every((team) => isTeamMascot(team.mascot_key)))
+        } finally {
+          resizeTeams = null
+        }
+      }
+    )
+  }
+)
 
 const EXPORT_TEAM = '11111111-2222-3333-4444-555555555555'
 const EXPORT_PERSON = '22222222-3333-4444-5555-666666666666'
@@ -1279,143 +1623,222 @@ let exportDocument: Record<string, unknown> = {
     soft_limit_minutes: 60,
     hard_limit_minutes: 90,
   },
-  teams: [{
-    id: EXPORT_TEAM, name: 'Reds', color: '#c0392b', join_code: 'RED1', captain_person_id: null,
-    created_at: '2026-12-09T10:00:00.000000+00:00', members: [{ id: EXPORT_PERSON, name: 'Ada' }],
-  }],
-  people: [{ id: EXPORT_PERSON, name: 'Ada', name_key: 'ada', team_id: EXPORT_TEAM, small_team: false,
-    created_at: '2026-12-09T10:00:00.000000+00:00' }],
+  teams: [
+    {
+      id: EXPORT_TEAM,
+      name: 'Reds',
+      color: '#c0392b',
+      join_code: 'RED1',
+      captain_person_id: null,
+      created_at: '2026-12-09T10:00:00.000000+00:00',
+      members: [{ id: EXPORT_PERSON, name: 'Ada' }],
+    },
+  ],
+  people: [
+    {
+      id: EXPORT_PERSON,
+      name: 'Ada',
+      name_key: 'ada',
+      team_id: EXPORT_TEAM,
+      small_team: false,
+      created_at: '2026-12-09T10:00:00.000000+00:00',
+    },
+  ],
   categories: [{ id: '55555555-6666-7777-8888-999999999999', name: 'fetch', display_order: 1 }],
-  tasks: [{ id: EXPORT_TASK, title: 'Snowball', description: '', category: 'fetch', difficulty: 'easy',
-    points: 10, lat: null, lng: null, created_at: '2026-12-09T10:00:00.000000+00:00' }],
+  tasks: [
+    {
+      id: EXPORT_TASK,
+      title: 'Snowball',
+      description: '',
+      category: 'fetch',
+      difficulty: 'easy',
+      points: 10,
+      lat: null,
+      lng: null,
+      created_at: '2026-12-09T10:00:00.000000+00:00',
+    },
+  ],
   bonuses: [],
-  submissions: [{ id: EXPORT_SUBMISSION, task_id: EXPORT_TASK, team_id: EXPORT_TEAM, person_id: EXPORT_PERSON,
-    person_name: 'Ada', status: 'approved', created_at: '2026-12-23T18:20:00.000000+00:00', lat: null, lng: null,
-    revision: 1, task_title: 'Snowball', team_name: 'Reds', media: [] }],
+  submissions: [
+    {
+      id: EXPORT_SUBMISSION,
+      task_id: EXPORT_TASK,
+      team_id: EXPORT_TEAM,
+      person_id: EXPORT_PERSON,
+      person_name: 'Ada',
+      status: 'approved',
+      created_at: '2026-12-23T18:20:00.000000+00:00',
+      lat: null,
+      lng: null,
+      revision: 1,
+      task_title: 'Snowball',
+      team_name: 'Reds',
+      media: [],
+    },
+  ],
   bonus_awards: [],
   bonus_votes: [],
   vote_decisions: [],
 }
 
-Deno.test('host-op export-results: host-code gated, standings recomputed from the archive (P-1526)', async (t) => {
-  await waitForEdge()
-  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-x' }
-  const exportBody = JSON.stringify({ action: 'export-results' })
-  const exportCalls = () => captured.filter((c) => c.kind === 'export_game_results').length
+Deno.test(
+  'host-op export-results: host-code gated, standings recomputed from the archive (P-1526)',
+  async (t) => {
+    await waitForEdge()
+    const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-x' }
+    const exportBody = JSON.stringify({ action: 'export-results' })
+    const exportCalls = () => captured.filter((c) => c.kind === 'export_game_results').length
 
-  await t.step('host code is required; players and wrong codes cannot export', async () => {
-    captured.length = 0
-    eq((await post(exportBody)).status, 401)
-    eq((await post(exportBody, { 'x-host-code': 'wrong-host-code-000', 'x-host-instance': 'inst-x' })).status, 401)
-    eq(exportCalls(), 0)
-  })
+    await t.step('host code is required; players and wrong codes cannot export', async () => {
+      captured.length = 0
+      eq((await post(exportBody)).status, 401)
+      eq(
+        (
+          await post(exportBody, {
+            'x-host-code': 'wrong-host-code-000',
+            'x-host-instance': 'inst-x',
+          })
+        ).status,
+        401
+      )
+      eq(exportCalls(), 0)
+    })
 
-  await t.step('the host gets the archive with standings recomputed from it', async () => {
-    captured.length = 0
-    const { status, body } = await post(exportBody, host)
-    eq(status, 200)
-    eq(body.ok, true)
-    eq(body.action, 'export-results')
-    eq(body.results.schema_version, '1')
-    eq(body.results.submissions.length, 1)
-    eq(body.results.scoreboard.teams.length, 1)
-    eq(body.results.scoreboard.teams[0].teamId, EXPORT_TEAM)
-    eq(body.results.scoreboard.teams[0].total, 10)
-    eq(body.results.scoreboard_error, undefined)
-    eq(body.results.fingerprint, EXPORT_FINGERPRINT)
-    eq(exportCalls(), 1)
-  })
-
-  await t.step('an RPC failure is a 400 with no document', async () => {
-    exportError = { message: 'permission denied for function export_game_results', code: '42501' }
-    try {
-      const { status, body } = await post(exportBody, host)
-      eq(status, 400)
-      ok(String(body.error).includes('permission denied'))
-      ok(body.results === undefined)
-    } finally {
-      exportError = null
-    }
-  })
-
-  await t.step('a scoring failure still ships the raw archive', async () => {
-    const good = exportDocument
-    exportDocument = { ...good, game: null }
-    try {
+    await t.step('the host gets the archive with standings recomputed from it', async () => {
+      captured.length = 0
       const { status, body } = await post(exportBody, host)
       eq(status, 200)
-      eq(body.results.scoreboard, null)
-      ok(String(body.results.scoreboard_error).length > 0)
+      eq(body.ok, true)
+      eq(body.action, 'export-results')
+      eq(body.results.schema_version, '1')
       eq(body.results.submissions.length, 1)
-    } finally {
-      exportDocument = good
-    }
-  })
-})
+      eq(body.results.scoreboard.teams.length, 1)
+      eq(body.results.scoreboard.teams[0].teamId, EXPORT_TEAM)
+      eq(body.results.scoreboard.teams[0].total, 10)
+      eq(body.results.scoreboard_error, undefined)
+      eq(body.results.fingerprint, EXPORT_FINGERPRINT)
+      eq(exportCalls(), 1)
+    })
 
-Deno.test('host-op acknowledge-results-export: host-code gated, fingerprint-checked stamp (P-1526)', async (t) => {
-  await waitForEdge()
-  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-ack' }
-  const ackBody = (fingerprint: unknown) => JSON.stringify({ action: 'acknowledge-results-export', fingerprint })
-  const ackCalls = () => captured.filter((c) => c.kind === 'acknowledge_game_results_export')
+    await t.step('an RPC failure is a 400 with no document', async () => {
+      exportError = { message: 'permission denied for function export_game_results', code: '42501' }
+      try {
+        const { status, body } = await post(exportBody, host)
+        eq(status, 400)
+        ok(String(body.error).includes('permission denied'))
+        ok(body.results === undefined)
+      } finally {
+        exportError = null
+      }
+    })
 
-  await t.step('host code is required; malformed fingerprints never reach the RPC', async () => {
-    captured.length = 0
-    eq((await post(ackBody(EXPORT_FINGERPRINT))).status, 401)
-    eq((await post(ackBody(EXPORT_FINGERPRINT), { 'x-host-code': 'wrong-host-code-000', 'x-host-instance': 'inst-ack' })).status, 401)
-    for (const bad of [undefined, '', 'not-a-hash', EXPORT_FINGERPRINT.toUpperCase(), EXPORT_FINGERPRINT + '0']) {
-      const res = await post(ackBody(bad), host)
-      eq(res.status, 400)
-      ok(String(res.body.error).includes('md5'))
-    }
-    eq(ackCalls().length, 0)
-  })
+    await t.step('a scoring failure still ships the raw archive', async () => {
+      const good = exportDocument
+      exportDocument = { ...good, game: null }
+      try {
+        const { status, body } = await post(exportBody, host)
+        eq(status, 200)
+        eq(body.results.scoreboard, null)
+        ok(String(body.results.scoreboard_error).length > 0)
+        eq(body.results.submissions.length, 1)
+      } finally {
+        exportDocument = good
+      }
+    })
+  }
+)
 
-  await t.step('an acknowledged export returns the stamp and the fingerprint it stored', async () => {
-    captured.length = 0
-    const { status, body } = await post(ackBody(EXPORT_FINGERPRINT), host)
-    eq(status, 200)
-    eq(body.ok, true)
-    eq(body.action, 'acknowledge-results-export')
-    eq(body.fingerprint, EXPORT_FINGERPRINT)
-    eq(body.exported_at, '2026-12-23T20:01:00.000000+00:00')
-    eq(ackCalls().length, 1)
-    deq(ackCalls()[0].body, { p_fingerprint: EXPORT_FINGERPRINT })
-  })
+Deno.test(
+  'host-op acknowledge-results-export: host-code gated, fingerprint-checked stamp (P-1526)',
+  async (t) => {
+    await waitForEdge()
+    const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-ack' }
+    const ackBody = (fingerprint: unknown) =>
+      JSON.stringify({ action: 'acknowledge-results-export', fingerprint })
+    const ackCalls = () => captured.filter((c) => c.kind === 'acknowledge_game_results_export')
 
-  await t.step('a changed archive is a 409 with a machine code and stamps nothing', async () => {
-    ackError = { message: 'Results changed since the export — export again', code: 'P17XC' }
-    try {
-      const { status, body } = await post(ackBody(EXPORT_FINGERPRINT), host)
-      eq(status, 409)
-      eq(body.code, 'results_changed')
-      ok(String(body.error).includes('export again'))
-    } finally {
-      ackError = null
-    }
-  })
+    await t.step('host code is required; malformed fingerprints never reach the RPC', async () => {
+      captured.length = 0
+      eq((await post(ackBody(EXPORT_FINGERPRINT))).status, 401)
+      eq(
+        (
+          await post(ackBody(EXPORT_FINGERPRINT), {
+            'x-host-code': 'wrong-host-code-000',
+            'x-host-instance': 'inst-ack',
+          })
+        ).status,
+        401
+      )
+      for (const bad of [
+        undefined,
+        '',
+        'not-a-hash',
+        EXPORT_FINGERPRINT.toUpperCase(),
+        EXPORT_FINGERPRINT + '0',
+      ]) {
+        const res = await post(ackBody(bad), host)
+        eq(res.status, 400)
+        ok(String(res.body.error).includes('md5'))
+      }
+      eq(ackCalls().length, 0)
+    })
 
-  await t.step('other RPC failures are plain 400s', async () => {
-    ackError = { message: 'permission denied for function acknowledge_game_results_export', code: '42501' }
-    try {
-      const { status, body } = await post(ackBody(EXPORT_FINGERPRINT), host)
-      eq(status, 400)
-      eq(body.code, undefined)
-      ok(String(body.error).includes('permission denied'))
-    } finally {
-      ackError = null
-    }
-  })
-})
+    await t.step(
+      'an acknowledged export returns the stamp and the fingerprint it stored',
+      async () => {
+        captured.length = 0
+        const { status, body } = await post(ackBody(EXPORT_FINGERPRINT), host)
+        eq(status, 200)
+        eq(body.ok, true)
+        eq(body.action, 'acknowledge-results-export')
+        eq(body.fingerprint, EXPORT_FINGERPRINT)
+        eq(body.exported_at, '2026-12-23T20:01:00.000000+00:00')
+        eq(ackCalls().length, 1)
+        deq(ackCalls()[0].body, { p_fingerprint: EXPORT_FINGERPRINT })
+      }
+    )
+
+    await t.step('a changed archive is a 409 with a machine code and stamps nothing', async () => {
+      ackError = { message: 'Results changed since the export — export again', code: 'P17XC' }
+      try {
+        const { status, body } = await post(ackBody(EXPORT_FINGERPRINT), host)
+        eq(status, 409)
+        eq(body.code, 'results_changed')
+        ok(String(body.error).includes('export again'))
+      } finally {
+        ackError = null
+      }
+    })
+
+    await t.step('other RPC failures are plain 400s', async () => {
+      ackError = {
+        message: 'permission denied for function acknowledge_game_results_export',
+        code: '42501',
+      }
+      try {
+        const { status, body } = await post(ackBody(EXPORT_FINGERPRINT), host)
+        eq(status, 400)
+        eq(body.code, undefined)
+        ok(String(body.error).includes('permission denied'))
+      } finally {
+        ackError = null
+      }
+    })
+  }
+)
 
 Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => {
   await waitForEdge()
   const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-scoring' }
 
   await t.step('scoring-start without a host code → 401', async () => {
-    const { status, body } = await post(JSON.stringify({
-      action: 'scoring-start', startLat: 32.78, startLng: -96.8,
-    }))
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'scoring-start',
+        startLat: 32.78,
+        startLng: -96.8,
+      })
+    )
     eq(status, 401)
     eq(body.error, 'Invalid host code')
   })
@@ -1427,19 +1850,33 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
   })
 
   await t.step('scoring-start rejects out-of-range coordinates before any write', async () => {
-    const { status, body } = await post(JSON.stringify({
-      action: 'scoring-start', startLat: 91, startLng: -96.8,
-    }), host)
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'scoring-start',
+        startLat: 91,
+        startLng: -96.8,
+      }),
+      host
+    )
     eq(status, 400)
     ok(String(body.error).includes('startLat'))
   })
 
   await t.step('scoring-start keeps precise accuracy and drops values above 50000', async () => {
-    for (const [startAccuracy, stored] of [[50, 50], [120000, null]]) {
+    for (const [startAccuracy, stored] of [
+      [50, 50],
+      [120000, null],
+    ]) {
       captured.length = 0
-      const { status, body } = await post(JSON.stringify({
-        action: 'scoring-start', startLat: 32.78, startLng: -96.8, startAccuracy,
-      }), host)
+      const { status, body } = await post(
+        JSON.stringify({
+          action: 'scoring-start',
+          startLat: 32.78,
+          startLng: -96.8,
+          startAccuracy,
+        }),
+        host
+      )
       eq(status, 200)
       eq(body.start_accuracy, stored)
       const call = captured.find((c) => c.kind === 'game_state.update')
@@ -1449,80 +1886,127 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
   })
 
   await t.step('scoring-start rejects a soft limit at/above hard', async () => {
-    const { status, body } = await post(JSON.stringify({
-      action: 'scoring-start', startLat: 32.78, startLng: -96.8,
-      softLimitMinutes: 90, hardLimitMinutes: 90,
-    }), host)
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'scoring-start',
+        startLat: 32.78,
+        startLng: -96.8,
+        softLimitMinutes: 90,
+        hardLimitMinutes: 90,
+      }),
+      host
+    )
     eq(status, 400)
     ok(String(body.error).includes('strictly less'))
   })
 
   await t.step('set-scoring-settings caps maxPenalty at 1000', async () => {
-    const { status, body } = await post(JSON.stringify({
-      action: 'set-scoring-settings', softLimitMinutes: 60, hardLimitMinutes: 90, maxPenalty: 1001,
-    }), host)
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'set-scoring-settings',
+        softLimitMinutes: 60,
+        hardLimitMinutes: 90,
+        maxPenalty: 1001,
+      }),
+      host
+    )
     eq(status, 400)
     ok(String(body.error).includes('maxPenalty'))
   })
 
   await t.step('set-scoring-settings requires all three values', async () => {
-    const { status, body } = await post(JSON.stringify({
-      action: 'set-scoring-settings', softLimitMinutes: 60, hardLimitMinutes: 90,
-    }), host)
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'set-scoring-settings',
+        softLimitMinutes: 60,
+        hardLimitMinutes: 90,
+      }),
+      host
+    )
     eq(status, 400)
     ok(String(body.error).includes('maxPenalty'))
   })
 
   await t.step('set-task-flags needs at least one boolean flag', async () => {
-    const { status, body } = await post(JSON.stringify({ action: 'set-task-flags', taskId: UUID }), host)
+    const { status, body } = await post(
+      JSON.stringify({ action: 'set-task-flags', taskId: UUID }),
+      host
+    )
     eq(status, 400)
     ok(String(body.error).includes('At least one flag'))
   })
 
   await t.step('set-task-flags validates the task id and flag types', async () => {
-    const bad = await post(JSON.stringify({ action: 'set-task-flags', taskId: 'nope', isReturn: true }), host)
+    const bad = await post(
+      JSON.stringify({ action: 'set-task-flags', taskId: 'nope', isReturn: true }),
+      host
+    )
     eq(bad.status, 400)
     ok(String(bad.body.error).includes('taskId'))
-    const badType = await post(JSON.stringify({ action: 'set-task-flags', taskId: UUID, firstTeam: 'yes' }), host)
+    const badType = await post(
+      JSON.stringify({ action: 'set-task-flags', taskId: UUID, firstTeam: 'yes' }),
+      host
+    )
     eq(badType.status, 400)
     ok(String(badType.body.error).includes('firstTeam'))
   })
 
   await t.step('set-task-flags refuses a task that would be both roles', async () => {
-    const { status, body } = await post(JSON.stringify({
-      action: 'set-task-flags', taskId: UUID, isReturn: true, firstTeam: true,
-    }), host)
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'set-task-flags',
+        taskId: UUID,
+        isReturn: true,
+        firstTeam: true,
+      }),
+      host
+    )
     eq(status, 409)
     ok(String(body.error).includes('cannot be both'))
   })
 
   await t.step('flag: an ordinary submission is player-flaggable', async () => {
-    const { status, body } = await post(JSON.stringify({ action: 'flag', submissionId: OTHER_SUB_ID }))
+    const { status, body } = await post(
+      JSON.stringify({ action: 'flag', submissionId: OTHER_SUB_ID })
+    )
     eq(status, 200)
     eq(body.status, 'flagged')
   })
 
   await t.step('flag: the return task cannot be player-flagged (penalty clock)', async () => {
-    const { status, body } = await post(JSON.stringify({ action: 'flag', submissionId: RETURN_SUB_ID }))
+    const { status, body } = await post(
+      JSON.stringify({ action: 'flag', submissionId: RETURN_SUB_ID })
+    )
     eq(status, 409)
     ok(String(body.error).includes('cannot be player-flagged'))
   })
 
   await t.step('clock-start force restart is refused (restart = wipe)', async () => {
-    const { status, body } = await post(JSON.stringify({ action: 'clock-start', force: true }), host)
+    const { status, body } = await post(
+      JSON.stringify({ action: 'clock-start', force: true }),
+      host
+    )
     eq(status, 409)
     ok(String(body.error).includes('scoring-start'))
   })
 
   await t.step('replace-tasks forwards the task flags (C1)', async () => {
     captured.length = 0
-    const { status } = await post(JSON.stringify({
-      action: 'replace-tasks',
-      tasks: [{
-        title: 'Back to base', category: 'challenges', difficulty: 'easy', points: 10,
-        is_return: true,
-      }],
-    }), host)
+    const { status } = await post(
+      JSON.stringify({
+        action: 'replace-tasks',
+        tasks: [
+          {
+            title: 'Back to base',
+            category: 'challenges',
+            difficulty: 'easy',
+            points: 10,
+            is_return: true,
+          },
+        ],
+      }),
+      host
+    )
     eq(status, 200)
     const call = captured.find((c) => c.kind === 'replace_tasks')
     ok(call != null)
@@ -1532,24 +2016,43 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
   })
 
   await t.step('replace-tasks refuses a payload that is both roles', async () => {
-    const { status, body } = await post(JSON.stringify({
-      action: 'replace-tasks',
-      tasks: [{
-        title: 'Back to base', category: 'challenges', difficulty: 'easy', points: 10,
-        is_return: true, first_team: true,
-      }],
-    }), host)
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'replace-tasks',
+        tasks: [
+          {
+            title: 'Back to base',
+            category: 'challenges',
+            difficulty: 'easy',
+            points: 10,
+            is_return: true,
+            first_team: true,
+          },
+        ],
+      }),
+      host
+    )
     eq(status, 400)
     ok(String(body.error).includes('cannot be both'))
   })
 
   await t.step('scoring-start restart maps the export guard to 409', async () => {
     captured.length = 0
-    restartError = { message: 'Results were not exported after the game ended — export first, or restart with force', code: 'P17IX' }
+    restartError = {
+      message:
+        'Results were not exported after the game ended — export first, or restart with force',
+      code: 'P17IX',
+    }
     try {
-      const { status, body } = await post(JSON.stringify({
-        action: 'scoring-start', force: true, startLat: 32.78, startLng: -96.8,
-      }), host)
+      const { status, body } = await post(
+        JSON.stringify({
+          action: 'scoring-start',
+          force: true,
+          startLat: 32.78,
+          startLng: -96.8,
+        }),
+        host
+      )
       eq(status, 409)
       eq(body.code, 'results_not_exported')
       ok(String(body.error).includes('export first'))
@@ -1562,190 +2065,293 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
   })
 
   await t.step('insert-bonus rejects first_team rows (P-1528: retired)', async () => {
-    const { status, body } = await post(JSON.stringify({
-      action: 'insert-bonus', name: 'First', points: 5, ruleType: 'first_team', config: {},
-    }), host)
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'insert-bonus',
+        name: 'First',
+        points: 5,
+        ruleType: 'first_team',
+        config: {},
+      }),
+      host
+    )
     eq(status, 400)
     ok(String(body.error).includes('per-task toggle'))
   })
 
   await t.step('update-bonus rejects moving a bonus to first_team (P-1528)', async () => {
-    const { status, body } = await post(JSON.stringify({
-      action: 'update-bonus', bonusId: UUID, patch: { rule_type: 'first_team' },
-    }), host)
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'update-bonus',
+        bonusId: UUID,
+        patch: { rule_type: 'first_team' },
+      }),
+      host
+    )
     eq(status, 400)
     ok(String(body.error).includes('per-task toggle'))
   })
 
   await t.step('insert-bonus still rejects unknown rule types', async () => {
-    const { status, body } = await post(JSON.stringify({
-      action: 'insert-bonus', name: 'Weird', points: 5, ruleType: 'nope', config: {},
-    }), host)
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'insert-bonus',
+        name: 'Weird',
+        points: 5,
+        ruleType: 'nope',
+        config: {},
+      }),
+      host
+    )
     eq(status, 400)
     ok(String(body.error).includes('ruleType'))
   })
 
   await t.step('scoring-start restart with the explicit bypass wipes through the RPC', async () => {
     captured.length = 0
-    const { status, body } = await post(JSON.stringify({
-      action: 'scoring-start', force: true, bypassExportGuard: true,
-      startLat: 32.7801, startLng: -96.8001, startAccuracy: 120000,
-      softLimitMinutes: 45, hardLimitMinutes: 75, maxPenalty: 25,
-    }), host)
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'scoring-start',
+        force: true,
+        bypassExportGuard: true,
+        startLat: 32.7801,
+        startLng: -96.8001,
+        startAccuracy: 120000,
+        softLimitMinutes: 45,
+        hardLimitMinutes: 75,
+        maxPenalty: 25,
+      }),
+      host
+    )
     eq(status, 200)
     eq(body.wiped, true)
     eq(body.start_accuracy, null)
     const call = captured.find((c) => c.kind === 'host_game_restart')
     ok(call != null)
     deq(call.body, {
-      p_force: true, p_start_lat: 32.7801, p_start_lng: -96.8001,
-      p_start_accuracy: null, p_soft: 45, p_hard: 75, p_max_penalty: 25,
+      p_force: true,
+      p_start_lat: 32.7801,
+      p_start_lng: -96.8001,
+      p_start_accuracy: null,
+      p_soft: 45,
+      p_hard: 75,
+      p_max_penalty: 25,
     })
   })
 })
 
-Deno.test('host-op feed engagement: player write paths, validation, toggle semantics (P-1514)', async (t) => {
-  await waitForEdge()
-  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-e' }
-  const target = { personId: UUID, submissionId: UUID }
+Deno.test(
+  'host-op feed engagement: player write paths, validation, toggle semantics (P-1514)',
+  async (t) => {
+    await waitForEdge()
+    const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-e' }
+    const target = { personId: UUID, submissionId: UUID }
 
-  await t.step('toggle-like: no host code, toggles off on the second call, count follows', async () => {
-    captured.length = 0
-    reactions.clear()
-    const first = await post(JSON.stringify({ action: 'toggle-like', ...target }))
-    eq(first.status, 200)
-    eq(first.body.ok, true)
-    eq(first.body.liked, true)
-    eq(first.body.count, 1)
-    eq(captured.filter((c) => c.kind === 'toggle_submission_like').length, 1)
+    await t.step(
+      'toggle-like: no host code, toggles off on the second call, count follows',
+      async () => {
+        captured.length = 0
+        reactions.clear()
+        const first = await post(JSON.stringify({ action: 'toggle-like', ...target }))
+        eq(first.status, 200)
+        eq(first.body.ok, true)
+        eq(first.body.liked, true)
+        eq(first.body.count, 1)
+        eq(captured.filter((c) => c.kind === 'toggle_submission_like').length, 1)
 
-    const second = await post(JSON.stringify({ action: 'toggle-like', ...target }))
-    eq(second.status, 200)
-    eq(second.body.liked, false)
-    eq(second.body.count, 0)
-  })
-
-  await t.step('toggle-like/add-comment: malformed ids never reach the RPC', async () => {
-    captured.length = 0
-    for (const action of ['toggle-like', 'add-comment']) {
-      const { status, body } = await post(JSON.stringify({
-        action, personId: 'nope', submissionId: UUID, body: 'hello',
-      }))
-      eq(status, 400, action)
-      ok(String(body.error).includes('uuid'), action)
-    }
-    eq(captured.length, 0)
-  })
-
-  await t.step('add-comment: trims the body, returns the row, rejects 0/501 before the RPC', async () => {
-    captured.length = 0
-    const okBody = await post(JSON.stringify({
-      action: 'add-comment', ...target, body: '  Nice one!  ',
-    }))
-    eq(okBody.status, 200)
-    eq(okBody.body.ok, true)
-    eq(okBody.body.comment.id, COMMENT_ID)
-    eq(okBody.body.comment.body, 'Nice one!')
-    const sent = captured.find((c) => c.kind === 'add_submission_comment')
-    deq(sent?.body, { p_person: UUID, p_submission: UUID, p_body: 'Nice one!' })
-
-    for (const body of ['', '   ', 'x'.repeat(501)]) {
-      const { status, body: res } = await post(JSON.stringify({ action: 'add-comment', ...target, body }))
-      eq(status, 400)
-      ok(String(res.error).includes('1–500'))
-    }
-    eq(captured.filter((c) => c.kind === 'add_submission_comment').length, 1)
-  })
-
-  await t.step('delete-comment: own comment succeeds; another author is 403; missing is 404', async () => {
-    captured.length = 0
-    commentDeleteError = null
-    const own = await post(JSON.stringify({ action: 'delete-comment', personId: UUID, commentId: COMMENT_ID }))
-    eq(own.status, 200)
-    eq(own.body.commentId, COMMENT_ID)
-    deq(captured.find((c) => c.kind === 'delete_submission_comment')?.body,
-      { p_person: UUID, p_comment: COMMENT_ID })
-
-    commentDeleteError = { message: 'You can only delete your own comments', code: 'P17AU' }
-    const foreign = await post(JSON.stringify({ action: 'delete-comment', personId: UUID, commentId: COMMENT_ID }))
-    eq(foreign.status, 403)
-    ok(String(foreign.body.error).includes('own comments'))
-
-    commentDeleteError = { message: 'Comment not found', code: 'P0002' }
-    const missing = await post(JSON.stringify({ action: 'delete-comment', personId: UUID, commentId: COMMENT_ID }))
-    eq(missing.status, 404)
-    commentDeleteError = null
-  })
-
-  await t.step('rate limits: the denied bucket is a 429 and no write reaches the RPC', async () => {
-    captured.length = 0
-    deniedLimitKey = `add-comment:${UUID}`
-    try {
-      const { status, body } = await post(JSON.stringify({
-        action: 'add-comment', ...target, body: 'Spam',
-      }))
-      eq(status, 429)
-      ok(String(body.error).includes('Too many comments'))
-      eq(captured.length, 0)
-    } finally {
-      deniedLimitKey = null
-    }
-  })
-
-  await t.step('unknown person/submission is a 404 (P0002), not a raw 400', async () => {
-    for (const [action, extra] of [
-      ['toggle-like', {}],
-      ['add-comment', { body: 'hello' }],
-    ] as const) {
-      const badPerson = await post(JSON.stringify({
-        action, personId: UNKNOWN, submissionId: UUID, ...extra,
-      }))
-      eq(badPerson.status, 404, `${action} unknown person`)
-      ok(String(badPerson.body.error).includes('Person not found'), action)
-      const badSubmission = await post(JSON.stringify({
-        action, personId: UUID, submissionId: UNKNOWN, ...extra,
-      }))
-      eq(badSubmission.status, 404, `${action} unknown submission`)
-      ok(String(badSubmission.body.error).includes('Submission not found'), action)
-    }
-  })
-
-  await t.step('add-comment counts code points, not UTF-16 units (300 emoji pass, 501 fail)', async () => {
-    captured.length = 0
-    const accepted = await post(JSON.stringify({
-      action: 'add-comment', ...target, body: '😀'.repeat(300),
-    }))
-    eq(accepted.status, 200)
-    const sent = captured.find((c) => c.kind === 'add_submission_comment')
-    eq([...(sent!.body as { p_body: string }).p_body].length, 300)
-    const rejected = await post(JSON.stringify({
-      action: 'add-comment', ...target, body: '😀'.repeat(501),
-    }))
-    eq(rejected.status, 400)
-    ok(String(rejected.body.error).includes('1–500'))
-  })
-
-  await t.step('delete-person: a like or comment is an artifact and blocks the delete (409)', async () => {
-    for (const artifact of ['reactions', 'comments'] as const) {
-      personArtifact = artifact
-      try {
-        const { status, body } = await post(
-          JSON.stringify({ action: 'delete-person', personId: UUID }),
-          host,
-        )
-        eq(status, 409, artifact)
-        ok(String(body.error).includes('likes, or comments'), artifact)
-      } finally {
-        personArtifact = null
+        const second = await post(JSON.stringify({ action: 'toggle-like', ...target }))
+        eq(second.status, 200)
+        eq(second.body.liked, false)
+        eq(second.body.count, 0)
       }
-    }
-    const clear = await post(JSON.stringify({ action: 'delete-person', personId: UUID }), host)
-    eq(clear.status, 200)
-  })
-})
+    )
+
+    await t.step('toggle-like/add-comment: malformed ids never reach the RPC', async () => {
+      captured.length = 0
+      for (const action of ['toggle-like', 'add-comment']) {
+        const { status, body } = await post(
+          JSON.stringify({
+            action,
+            personId: 'nope',
+            submissionId: UUID,
+            body: 'hello',
+          })
+        )
+        eq(status, 400, action)
+        ok(String(body.error).includes('uuid'), action)
+      }
+      eq(captured.length, 0)
+    })
+
+    await t.step(
+      'add-comment: trims the body, returns the row, rejects 0/501 before the RPC',
+      async () => {
+        captured.length = 0
+        const okBody = await post(
+          JSON.stringify({
+            action: 'add-comment',
+            ...target,
+            body: '  Nice one!  ',
+          })
+        )
+        eq(okBody.status, 200)
+        eq(okBody.body.ok, true)
+        eq(okBody.body.comment.id, COMMENT_ID)
+        eq(okBody.body.comment.body, 'Nice one!')
+        const sent = captured.find((c) => c.kind === 'add_submission_comment')
+        deq(sent?.body, { p_person: UUID, p_submission: UUID, p_body: 'Nice one!' })
+
+        for (const body of ['', '   ', 'x'.repeat(501)]) {
+          const { status, body: res } = await post(
+            JSON.stringify({ action: 'add-comment', ...target, body })
+          )
+          eq(status, 400)
+          ok(String(res.error).includes('1–500'))
+        }
+        eq(captured.filter((c) => c.kind === 'add_submission_comment').length, 1)
+      }
+    )
+
+    await t.step(
+      'delete-comment: own comment succeeds; another author is 403; missing is 404',
+      async () => {
+        captured.length = 0
+        commentDeleteError = null
+        const own = await post(
+          JSON.stringify({ action: 'delete-comment', personId: UUID, commentId: COMMENT_ID })
+        )
+        eq(own.status, 200)
+        eq(own.body.commentId, COMMENT_ID)
+        deq(captured.find((c) => c.kind === 'delete_submission_comment')?.body, {
+          p_person: UUID,
+          p_comment: COMMENT_ID,
+        })
+
+        commentDeleteError = { message: 'You can only delete your own comments', code: 'P17AU' }
+        const foreign = await post(
+          JSON.stringify({ action: 'delete-comment', personId: UUID, commentId: COMMENT_ID })
+        )
+        eq(foreign.status, 403)
+        ok(String(foreign.body.error).includes('own comments'))
+
+        commentDeleteError = { message: 'Comment not found', code: 'P0002' }
+        const missing = await post(
+          JSON.stringify({ action: 'delete-comment', personId: UUID, commentId: COMMENT_ID })
+        )
+        eq(missing.status, 404)
+        commentDeleteError = null
+      }
+    )
+
+    await t.step(
+      'rate limits: the denied bucket is a 429 and no write reaches the RPC',
+      async () => {
+        captured.length = 0
+        deniedLimitKey = `add-comment:${UUID}`
+        try {
+          const { status, body } = await post(
+            JSON.stringify({
+              action: 'add-comment',
+              ...target,
+              body: 'Spam',
+            })
+          )
+          eq(status, 429)
+          ok(String(body.error).includes('Too many comments'))
+          eq(captured.length, 0)
+        } finally {
+          deniedLimitKey = null
+        }
+      }
+    )
+
+    await t.step('unknown person/submission is a 404 (P0002), not a raw 400', async () => {
+      for (const [action, extra] of [
+        ['toggle-like', {}],
+        ['add-comment', { body: 'hello' }],
+      ] as const) {
+        const badPerson = await post(
+          JSON.stringify({
+            action,
+            personId: UNKNOWN,
+            submissionId: UUID,
+            ...extra,
+          })
+        )
+        eq(badPerson.status, 404, `${action} unknown person`)
+        ok(String(badPerson.body.error).includes('Person not found'), action)
+        const badSubmission = await post(
+          JSON.stringify({
+            action,
+            personId: UUID,
+            submissionId: UNKNOWN,
+            ...extra,
+          })
+        )
+        eq(badSubmission.status, 404, `${action} unknown submission`)
+        ok(String(badSubmission.body.error).includes('Submission not found'), action)
+      }
+    })
+
+    await t.step(
+      'add-comment counts code points, not UTF-16 units (300 emoji pass, 501 fail)',
+      async () => {
+        captured.length = 0
+        const accepted = await post(
+          JSON.stringify({
+            action: 'add-comment',
+            ...target,
+            body: '😀'.repeat(300),
+          })
+        )
+        eq(accepted.status, 200)
+        const sent = captured.find((c) => c.kind === 'add_submission_comment')
+        eq([...(sent!.body as { p_body: string }).p_body].length, 300)
+        const rejected = await post(
+          JSON.stringify({
+            action: 'add-comment',
+            ...target,
+            body: '😀'.repeat(501),
+          })
+        )
+        eq(rejected.status, 400)
+        ok(String(rejected.body.error).includes('1–500'))
+      }
+    )
+
+    await t.step(
+      'delete-person: a like or comment is an artifact and blocks the delete (409)',
+      async () => {
+        for (const artifact of ['reactions', 'comments'] as const) {
+          personArtifact = artifact
+          try {
+            const { status, body } = await post(
+              JSON.stringify({ action: 'delete-person', personId: UUID }),
+              host
+            )
+            eq(status, 409, artifact)
+            ok(String(body.error).includes('likes, or comments'), artifact)
+          } finally {
+            personArtifact = null
+          }
+        }
+        const clear = await post(JSON.stringify({ action: 'delete-person', personId: UUID }), host)
+        eq(clear.status, 200)
+      }
+    )
+  }
+)
 
 // Stop servers after tests settle.
 globalThis.addEventListener('unload', () => {
-  try { mock.shutdown() } catch { /* noop */ }
-  try { proc.kill() } catch { /* noop */ }
+  try {
+    mock.shutdown()
+  } catch {
+    /* noop */
+  }
+  try {
+    proc.kill()
+  } catch {
+    /* noop */
+  }
 })

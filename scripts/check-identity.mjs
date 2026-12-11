@@ -49,7 +49,8 @@ const FROM_RE = /\.from\((['"])([A-Za-z_]+)\1\)/g
 // PostgREST or= conditions inside .or('...'): a name-touching condition in
 // ANY position (not just first) is an identity filter on a people chain.
 const OR_ARG_RE = /\.or\(\s*(['"])(.*?)\1/g
-const OR_NAME_COND_RE = /(^|[,(])\s*"?name"?\s*\.\s*(?:eq|neq|ilike|like|is|in|match|contains|gt|lt|gte|lte|fts)\b/i
+const OR_NAME_COND_RE =
+  /(^|[,(])\s*"?name"?\s*\.\s*(?:eq|neq|ilike|like|is|in|match|contains|gt|lt|gte|lte|fts)\b/i
 // Raw-SQL table references, for the `where name =` verdict: names are keys
 // ONLY on people — `where name =` against categories/tasks/teams/bonuses is
 // ordinary host-panel SQL and must not trip the checker.

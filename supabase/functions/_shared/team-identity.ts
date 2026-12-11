@@ -85,7 +85,8 @@ export function validateTeamIdentity(raw: {
   const name = normalizeTeamName(raw.name)
   if (name === null) return { error: `name must be 1–${TEAM_NAME_MAX} characters` }
   const mascotKey = raw.mascotKey
-  if (!isTeamMascot(mascotKey)) return { error: `mascotKey must be one of: ${TEAM_MASCOTS.join(', ')}` }
+  if (!isTeamMascot(mascotKey))
+    return { error: `mascotKey must be one of: ${TEAM_MASCOTS.join(', ')}` }
   const color = typeof raw.color === 'string' ? raw.color.toLowerCase() : raw.color
   if (!isTeamColor(color)) return { error: `color must be one of: ${TEAM_COLORS.join(', ')}` }
   return { value: { name, mascotKey, color } }

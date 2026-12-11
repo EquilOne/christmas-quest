@@ -10,7 +10,7 @@ export async function fetchNarratorHistory(sb: Supabase) {
   if (!gameStart) return { gameStart, posts: [] }
   const rows = await pagedAll<NarratorPostRow>(
     () => sb.from('narrator_posts').select('*').eq('game_start', gameStart).neq('body', ''),
-    tableOrder('narrator_posts'),
+    tableOrder('narrator_posts')
   )
   return { gameStart, posts: rows.data ?? [] }
 }
@@ -18,7 +18,7 @@ export async function fetchNarratorHistory(sb: Supabase) {
 export function startNarratorWatcher(
   sb: Supabase,
   readClock: () => { gameStart: number | null; ended: boolean },
-  pollMs = 30_000,
+  pollMs = 30_000
 ) {
   const cancel = new AbortController()
   let release: (() => void) | undefined
@@ -40,7 +40,12 @@ export function startNarratorWatcher(
       const { data, error } = await sb.functions.invoke('frostbyte', { body: { tick: 'watch' } })
       if (error) return
       if (data?.error === 'not configured') stop()
-      if (ended && data?.ok && data.tick === 0 && (data.posted || data.reason === 'already posted')) {
+      if (
+        ended &&
+        data?.ok &&
+        data.tick === 0 &&
+        (data.posted || data.reason === 'already posted')
+      ) {
         wrappedGame = gameStart
       }
     } finally {
@@ -55,13 +60,15 @@ export function startNarratorWatcher(
   }
 
   if (navigator.locks) {
-    void navigator.locks.request('christmas-quest-narrator', { signal: cancel.signal }, () => {
-      if (cancel.signal.aborted) return
-      return new Promise<void>((resolve) => {
-        release = resolve
-        watch()
+    void navigator.locks
+      .request('christmas-quest-narrator', { signal: cancel.signal }, () => {
+        if (cancel.signal.aborted) return
+        return new Promise<void>((resolve) => {
+          release = resolve
+          watch()
+        })
       })
-    }).catch(() => watch())
+      .catch(() => watch())
   } else {
     watch()
   }

@@ -70,7 +70,9 @@ async function loadPlaywright() {
     return await import('playwright')
   } catch {}
   const candidates = (await import('node:fs')).globSync
-    ? (await import('node:fs')).globSync(join(os.homedir(), '.npm/_npx/*/node_modules/playwright/index.mjs'))
+    ? (await import('node:fs')).globSync(
+        join(os.homedir(), '.npm/_npx/*/node_modules/playwright/index.mjs')
+      )
     : []
   for (const p of candidates) {
     try {
@@ -85,7 +87,13 @@ const { chromium, firefox } = await loadPlaywright()
 // The app is served under a nested path so the relative './' base must
 // resolve against the document URL, not the origin.
 const APP_PATH = '/quest/'
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.svg': 'image/svg+xml' }
+const MIME = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+}
 const server = createServer(async (req, res) => {
   const path = req.url?.split('?')[0] ?? '/'
   if (path === '/') {
@@ -153,7 +161,14 @@ let gameState = {
 }
 
 function makePerson(id, name) {
-  return { id, name, name_key: name.toLowerCase(), team_id: null, small_team: false, created_at: '2026-12-09T00:00:00Z' }
+  return {
+    id,
+    name,
+    name_key: name.toLowerCase(),
+    team_id: null,
+    small_team: false,
+    created_at: '2026-12-09T00:00:00Z',
+  }
 }
 
 function resetMockState() {
@@ -163,7 +178,14 @@ function resetMockState() {
   peopleDelayMs = 0
   peopleFailures = 0
   peopleFreeze = null
-  gameState = { id: 1, game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90, results_exported_at: null }
+  gameState = {
+    id: 1,
+    game_start: null,
+    ended_at: null,
+    soft_limit_minutes: 60,
+    hard_limit_minutes: 90,
+    results_exported_at: null,
+  }
 }
 
 function openFixture(browserType, browser, width, rootFont, colorScheme, clipboard) {
@@ -201,26 +223,53 @@ async function openInner(browserType, browser, width, rootFont, colorScheme, cli
       const body = req.postDataJSON() ?? {}
       if (body.action === 'join-person') {
         if (joinMode === 'ratelimited') {
-          return route.fulfill({ status: 429, headers: h, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Too many joins — try again in a minute' }) })
+          return route.fulfill({
+            status: 429,
+            headers: h,
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: false, error: 'Too many joins — try again in a minute' }),
+          })
         }
         if (joinMode === 'conflict') {
           // Defensive 409: the UI must offer the same recovery affordance as
           // a converged duplicate.
-          return route.fulfill({ status: 409, headers: h, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'That name is already taken' }) })
+          return route.fulfill({
+            status: 409,
+            headers: h,
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: false, error: 'That name is already taken' }),
+          })
         }
-        const who = joinMode === 'dup' ? (dupAs ?? { id: CHASE_ID, name: 'Chase K.' }) : { id: CHASE_ID, name: 'Chase K.' }
+        const who =
+          joinMode === 'dup'
+            ? (dupAs ?? { id: CHASE_ID, name: 'Chase K.' })
+            : { id: CHASE_ID, name: 'Chase K.' }
         // join_person converges: created reflects whether the identity row
         // pre-existed, not the request mode.
         const created = !peopleRows.has(who.id)
         peopleRows.set(who.id, peopleRows.get(who.id) ?? makePerson(who.id, who.name))
         const row = peopleRows.get(who.id)
         return route.fulfill({
-          status: 200, headers: h, contentType: 'application/json',
-          body: JSON.stringify({ ok: true, action: 'join-person', personId: row.id, name: row.name, teamId: row.team_id, created }),
+          status: 200,
+          headers: h,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            action: 'join-person',
+            personId: row.id,
+            name: row.name,
+            teamId: row.team_id,
+            created,
+          }),
         })
       }
       if (body.action === 'ping') {
-        return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify({ ok: true, action: 'ping' }) })
+        return route.fulfill({
+          status: 200,
+          headers: h,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true, action: 'ping' }),
+        })
       }
       if (body.action === 'scoring-start') {
         gameState = {
@@ -231,33 +280,62 @@ async function openInner(browserType, browser, width, rootFont, colorScheme, cli
           start_lng: body.startLng,
         }
         return route.fulfill({
-          status: 200, headers: h, contentType: 'application/json',
+          status: 200,
+          headers: h,
+          contentType: 'application/json',
           body: JSON.stringify({
-            ok: true, action: 'scoring-start', game_start: gameState.game_start,
-            restarted: body.force === true, soft_limit_minutes: gameState.soft_limit_minutes,
+            ok: true,
+            action: 'scoring-start',
+            game_start: gameState.game_start,
+            restarted: body.force === true,
+            soft_limit_minutes: gameState.soft_limit_minutes,
             hard_limit_minutes: gameState.hard_limit_minutes,
-            max_penalty: gameState.max_penalty, start_lat: body.startLat, start_lng: body.startLng,
+            max_penalty: gameState.max_penalty,
+            start_lat: body.startLat,
+            start_lng: body.startLng,
           }),
         })
       }
       if (body.action === 'clock-stop') {
         gameState = { ...gameState, ended_at: new Date().toISOString() }
-        return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify({ ok: true, action: 'clock-stop', ended_at: gameState.ended_at }) })
+        return route.fulfill({
+          status: 200,
+          headers: h,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true, action: 'clock-stop', ended_at: gameState.ended_at }),
+        })
       }
-      return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify({ ok: false, error: `Unknown action: ${body.action}` }) })
+      return route.fulfill({
+        status: 200,
+        headers: h,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: false, error: `Unknown action: ${body.action}` }),
+      })
     }
     if (u.pathname === '/rest/v1/people') {
       // Capture the row at REQUEST time — a delayed response must reflect the
       // read instant, exactly like a real snapshot. peopleFreeze overrides it
       // with a pre-captured (stale) payload for the replication-lag race.
-      const pid = u.searchParams.get('id')?.startsWith('eq.') ? u.searchParams.get('id').slice(3) : null
+      const pid = u.searchParams.get('id')?.startsWith('eq.')
+        ? u.searchParams.get('id').slice(3)
+        : null
       const row = peopleFreeze ?? (pid ? (peopleRows.get(pid) ?? null) : null)
       const respond = () => {
         if (peopleFailures > 0) {
           peopleFailures--
-          return route.fulfill({ status: 500, headers: h, contentType: 'application/json', body: JSON.stringify({ message: 'mock people endpoint down', code: 'P0001' }) })
+          return route.fulfill({
+            status: 500,
+            headers: h,
+            contentType: 'application/json',
+            body: JSON.stringify({ message: 'mock people endpoint down', code: 'P0001' }),
+          })
         }
-        return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify(row) })
+        return route.fulfill({
+          status: 200,
+          headers: h,
+          contentType: 'application/json',
+          body: JSON.stringify(row),
+        })
       }
       if (peopleDelayMs > 0) {
         await new Promise((r) => setTimeout(r, peopleDelayMs))
@@ -267,16 +345,36 @@ async function openInner(browserType, browser, width, rootFont, colorScheme, cli
     if (u.pathname === '/rest/v1/teams') {
       // maybeSingle() errors on multi-row arrays — object-ify id lookups.
       const team = u.searchParams.get('id')?.startsWith('eq.') ? TEAM : [TEAM]
-      return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify(team) })
+      return route.fulfill({
+        status: 200,
+        headers: h,
+        contentType: 'application/json',
+        body: JSON.stringify(team),
+      })
     }
     if (u.pathname === '/rest/v1/game_state') {
       if (req.method() === 'PATCH') {
         gameState = { ...gameState, ...((await req.postDataJSON()) ?? {}) }
-        return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify([gameState]) })
+        return route.fulfill({
+          status: 200,
+          headers: h,
+          contentType: 'application/json',
+          body: JSON.stringify([gameState]),
+        })
       }
-      return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify([gameState]) })
+      return route.fulfill({
+        status: 200,
+        headers: h,
+        contentType: 'application/json',
+        body: JSON.stringify([gameState]),
+      })
     }
-    return route.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify([]) })
+    return route.fulfill({
+      status: 200,
+      headers: h,
+      contentType: 'application/json',
+      body: JSON.stringify([]),
+    })
   })
   await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
     // topic → { joinRef }; deliver targets the pool channel explicitly (the
@@ -285,19 +383,36 @@ async function openInner(browserType, browser, width, rootFont, colorScheme, cli
     let nextRef = 1
     ws.onMessage((raw) => {
       const m = JSON.parse(raw)
-      const [jref, ref, tpc, event, payload] = Array.isArray(m) ? m : [m.join_ref, m.ref, m.topic, m.event, m.payload]
+      const [jref, ref, tpc, event, payload] = Array.isArray(m)
+        ? m
+        : [m.join_ref, m.ref, m.topic, m.event, m.payload]
       if (event === 'phx_join') {
         joined.set(tpc, jref)
         // The server ack must echo the client's postgres_changes bindings
         // (with ids) or the client errors the channel on a mismatch.
-        const bindings = (payload?.config?.postgres_changes ?? []).map((f, i) => ({ id: i + 1, ...f }))
+        const bindings = (payload?.config?.postgres_changes ?? []).map((f, i) => ({
+          id: i + 1,
+          ...f,
+        }))
         const reply = { status: 'ok', response: { status: 'ok', postgres_changes: bindings } }
-        ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, tpc, 'phx_reply', reply] : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
+        ws.send(
+          JSON.stringify(
+            Array.isArray(m)
+              ? [jref, ref, tpc, 'phx_reply', reply]
+              : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }
+          )
+        )
         return
       }
       if (Array.isArray(m) || m.event) {
         const reply = { status: 'ok', response: {} }
-        ws.send(JSON.stringify(Array.isArray(m) ? [jref, ref, tpc, 'phx_reply', reply] : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }))
+        ws.send(
+          JSON.stringify(
+            Array.isArray(m)
+              ? [jref, ref, tpc, 'phx_reply', reply]
+              : { topic: tpc, ref, join_ref: jref, event: 'phx_reply', payload: reply }
+          )
+        )
       }
     })
     deliver = (personId, type, record) => {
@@ -309,40 +424,67 @@ async function openInner(browserType, browser, width, rootFont, colorScheme, cli
         { name: 'name', type: 'text' },
         { name: 'team_id', type: 'uuid' },
       ]
-      const data = type === 'DELETE'
-        ? { type, schema: 'public', table: 'people', commit_timestamp: new Date().toISOString(), columns, old_record: record, errors: null }
-        : { type, schema: 'public', table: 'people', commit_timestamp: new Date().toISOString(), columns, record, old_record: { id: record.id }, errors: null }
-      const message = [joinRef, String(nextRef++), topic, 'postgres_changes', { ids: [1], data, errors: null }]
+      const data =
+        type === 'DELETE'
+          ? {
+              type,
+              schema: 'public',
+              table: 'people',
+              commit_timestamp: new Date().toISOString(),
+              columns,
+              old_record: record,
+              errors: null,
+            }
+          : {
+              type,
+              schema: 'public',
+              table: 'people',
+              commit_timestamp: new Date().toISOString(),
+              columns,
+              record,
+              old_record: { id: record.id },
+              errors: null,
+            }
+      const message = [
+        joinRef,
+        String(nextRef++),
+        topic,
+        'postgres_changes',
+        { ids: [1], data, errors: null },
+      ]
       ws.send(JSON.stringify(message))
     }
   })
   const page = await context.newPage()
-  await page.addInitScript(({ font }) => {
-    // Clear the session only on the FIRST navigation of this context —
-    // addInitScript re-runs on every reload, and the lane's reload scenarios
-    // exist precisely to prove the stored session survives.
-    if (!sessionStorage.getItem('csh-welcome-boot')) {
-      sessionStorage.setItem('csh-welcome-boot', '1')
-      localStorage.removeItem('csh-session')
-    }
-    document.addEventListener('DOMContentLoaded', () => {
-      document.documentElement.style.fontSize = `${font}px`
-    })
-    // The host start captures this phone's position (P-1527). Headless has no
-    // real geolocation, so answer with a fixed fix.
-    const position = {
-      coords: { latitude: 32.78, longitude: -96.8, accuracy: 8 },
-      timestamp: Date.now(),
-    }
-    Object.defineProperty(Navigator.prototype, 'geolocation', {
-      configurable: true,
-      get: () => ({
-        getCurrentPosition: (ok) => ok(position),
-        watchPosition: () => 1,
-        clearWatch: () => {},
-      }),
-    })
-  }, { font: rootFont })
+  await page.addInitScript(
+    ({ font }) => {
+      // Clear the session only on the FIRST navigation of this context —
+      // addInitScript re-runs on every reload, and the lane's reload scenarios
+      // exist precisely to prove the stored session survives.
+      if (!sessionStorage.getItem('csh-welcome-boot')) {
+        sessionStorage.setItem('csh-welcome-boot', '1')
+        localStorage.removeItem('csh-session')
+      }
+      document.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.style.fontSize = `${font}px`
+      })
+      // The host start captures this phone's position (P-1527). Headless has no
+      // real geolocation, so answer with a fixed fix.
+      const position = {
+        coords: { latitude: 32.78, longitude: -96.8, accuracy: 8 },
+        timestamp: Date.now(),
+      }
+      Object.defineProperty(Navigator.prototype, 'geolocation', {
+        configurable: true,
+        get: () => ({
+          getCurrentPosition: (ok) => ok(position),
+          watchPosition: () => 1,
+          clearWatch: () => {},
+        }),
+      })
+    },
+    { font: rootFont }
+  )
   await page.goto(appUrl)
   return { context, page, getDeliver: () => deliver }
 }
@@ -377,7 +519,10 @@ async function welcomeChecks(page, tag, rootFont) {
   check(`${tag}: h1 is the game title (${m.h1})`, m.h1.trim() === 'Christmas Quest')
   check(`${tag}: logo visible`, m.logo)
   const qrBox = m.qrSvg
-  check(`${tag}: QR rendered (${qrBox?.width}×${qrBox?.height})`, qrBox && qrBox.width > 80 && qrBox.height > 80)
+  check(
+    `${tag}: QR rendered (${qrBox?.width}×${qrBox?.height})`,
+    qrBox && qrBox.width > 80 && qrBox.height > 80
+  )
   // The rendered QR must be exactly uqr's encoding of the DISPLAYED URL.
   const expected = renderSVG(appUrl, { ecc: 'M', border: 4 })
   const dom = await page.evaluate(() => ({
@@ -386,32 +531,53 @@ async function welcomeChecks(page, tag, rootFont) {
   }))
   const exD = /d="([^"]+)"/.exec(expected)?.[1]
   const exViewBox = /viewBox="([^"]+)"/.exec(expected)?.[1]
-  check(`${tag}: QR encodes the displayed URL (uqr equality)`, dom.d === exD && dom.viewBox === exViewBox)
+  check(
+    `${tag}: QR encodes the displayed URL (uqr equality)`,
+    dom.d === exD && dom.viewBox === exViewBox
+  )
   // uqr scales modules to 10 units: border 4 → the first module sits at 40.
-  check(`${tag}: QR quiet zone is 4 modules`, dom.d.startsWith('M40,40h') && exD.startsWith('M40,40h'))
+  check(
+    `${tag}: QR quiet zone is 4 modules`,
+    dom.d.startsWith('M40,40h') && exD.startsWith('M40,40h')
+  )
   check(`${tag}: share URL is the nested app URL (${m.link})`, m.link === appUrl)
   check(`${tag}: festive example placeholder (${m.placeholder})`, m.placeholder === 'e.g. Holly N.')
   check(`${tag}: input autocomplete=name (${m.autocomplete})`, m.autocomplete === 'name')
   check(`${tag}: input required + aria-required`, m.required !== null)
-  check(`${tag}: input described by hint + live rule (${m.describedBy})`, m.describedBy.includes('name-hint') && m.describedBy.includes('name-rule'))
+  check(
+    `${tag}: input described by hint + live rule (${m.describedBy})`,
+    m.describedBy.includes('name-hint') && m.describedBy.includes('name-rule')
+  )
   check(`${tag}: label visible (not sr-only)`, m.label)
   check(`${tag}: accessible name from label`, (await page.getByLabel('Your name').count()) === 1)
-  for (const [sel, name] of [['#person-name', 'name input'], ['.share button', 'copy button'], ['main form button[type="submit"]', 'join button']]) {
+  for (const [sel, name] of [
+    ['#person-name', 'name input'],
+    ['.share button', 'copy button'],
+    ['main form button[type="submit"]', 'join button'],
+  ]) {
     check(`${tag}: 44px target — ${name}`, await targetOk(page, sel))
   }
   // The persistent live region exists before it has text to announce.
-  check(`${tag}: live rule region mounted`, (await page.locator('#name-rule').count()) === 1 && (await page.getAttribute('#name-rule', 'aria-live')) === 'polite')
+  check(
+    `${tag}: live rule region mounted`,
+    (await page.locator('#name-rule').count()) === 1 &&
+      (await page.getAttribute('#name-rule', 'aria-live')) === 'polite'
+  )
   // #11: the heading takes programmatic focus (so the view is announced) but
   // carries no focus ring — it is not an interactive control.
   const headingFocus = await page.evaluate(() => {
     const h1 = document.querySelector('main h1')
     const s = getComputedStyle(h1)
-    return { active: document.activeElement === h1, style: s.outlineStyle, width: parseFloat(s.outlineWidth) }
+    return {
+      active: document.activeElement === h1,
+      style: s.outlineStyle,
+      width: parseFloat(s.outlineWidth),
+    }
   })
   check(`${tag}: welcome heading holds programmatic focus`, headingFocus.active)
   check(
     `${tag}: welcome heading has no focus ring (${headingFocus.style} ${headingFocus.width}px)`,
-    headingFocus.style === 'none' || headingFocus.width === 0,
+    headingFocus.style === 'none' || headingFocus.width === 0
   )
   // #12/#13: copy sits under the address, and the host action stays a quiet
   // link centred in the card's column instead of spanning the wider shell.
@@ -419,41 +585,76 @@ async function welcomeChecks(page, tag, rootFont) {
     const link = document.querySelector('code.link')?.getBoundingClientRect()
     const copy = document.querySelector('.share button')?.getBoundingClientRect()
     const card = document.querySelector('main form.card')?.getBoundingClientRect()
-    const host = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Host setup')
+    const host = [...document.querySelectorAll('button')].find(
+      (b) => b.textContent.trim() === 'Host setup'
+    )
     const hostBox = host?.getBoundingClientRect()
     return {
       copyBelow: link && copy ? copy.top >= link.bottom - 1 : false,
-      copyInsideCard: link && copy ? copy.left >= link.left - 1 && copy.right <= link.right + 1 : false,
-      hostInsideCard: card && hostBox ? hostBox.left >= card.left - 1 && hostBox.right <= card.right + 1 : false,
-      hostOffset: card && hostBox ? Math.abs((hostBox.left + hostBox.right) / 2 - (card.left + card.right) / 2) : null,
+      copyInsideCard:
+        link && copy ? copy.left >= link.left - 1 && copy.right <= link.right + 1 : false,
+      hostInsideCard:
+        card && hostBox ? hostBox.left >= card.left - 1 && hostBox.right <= card.right + 1 : false,
+      hostOffset:
+        card && hostBox
+          ? Math.abs((hostBox.left + hostBox.right) / 2 - (card.left + card.right) / 2)
+          : null,
       hostWidth: hostBox?.width ?? null,
       cardWidth: card?.width ?? null,
       gap: card && hostBox ? hostBox.top - card.bottom : null,
-      hostStyle: host ? { underline: getComputedStyle(host).textDecorationLine, minHeight: getComputedStyle(host).minHeight } : null,
+      hostStyle: host
+        ? {
+            underline: getComputedStyle(host).textDecorationLine,
+            minHeight: getComputedStyle(host).minHeight,
+          }
+        : null,
       explanation: document.body.textContent.includes('type this address into their browser'),
     }
   })
   check(`${tag}: copy button sits under the share link`, share.copyBelow)
   check(`${tag}: copy button within the share column`, share.copyInsideCard)
   check(`${tag}: host action stays inside the card column`, share.hostInsideCard)
-  check(`${tag}: host action is centred under the card (offset ${share.hostOffset}px)`, share.hostOffset !== null && share.hostOffset < 1)
-  check(`${tag}: host action is content-width, not full-width (${share.hostWidth} of ${share.cardWidth})`, share.hostWidth !== null && share.hostWidth < 160 && share.hostWidth < share.cardWidth * 0.75)
-  console.log(`  ${tag}: host setup link ${Math.round(share.hostWidth)}px in a ${Math.round(share.cardWidth)}px card column`)
-  check(`${tag}: host action reads as a quiet link (${share.hostStyle?.underline}, ${share.hostStyle?.minHeight})`, share.hostStyle?.underline === 'underline' && share.hostStyle.minHeight === '48px')
+  check(
+    `${tag}: host action is centred under the card (offset ${share.hostOffset}px)`,
+    share.hostOffset !== null && share.hostOffset < 1
+  )
+  check(
+    `${tag}: host action is content-width, not full-width (${share.hostWidth} of ${share.cardWidth})`,
+    share.hostWidth !== null && share.hostWidth < 160 && share.hostWidth < share.cardWidth * 0.75
+  )
+  console.log(
+    `  ${tag}: host setup link ${Math.round(share.hostWidth)}px in a ${Math.round(share.cardWidth)}px card column`
+  )
+  check(
+    `${tag}: host action reads as a quiet link (${share.hostStyle?.underline}, ${share.hostStyle?.minHeight})`,
+    share.hostStyle?.underline === 'underline' && share.hostStyle.minHeight === '48px'
+  )
   check(`${tag}: host action clears the card (gap ${share.gap}px)`, share.gap >= 8)
   check(`${tag}: share explanation text removed`, !share.explanation)
 
   // Validation announces politely and disables Join.
   await page.fill('#person-name', 'Bob\u200b')
-  check(`${tag}: invalid shape announces via the live region`, (await page.locator('#name-rule').textContent()).includes('1–40'))
-  check(`${tag}: invalid shape disables Join`, await page.locator('main form button[type="submit"]').isDisabled())
+  check(
+    `${tag}: invalid shape announces via the live region`,
+    (await page.locator('#name-rule').textContent()).includes('1–40')
+  )
+  check(
+    `${tag}: invalid shape disables Join`,
+    await page.locator('main form button[type="submit"]').isDisabled()
+  )
   await page.fill('#person-name', '')
 
   // Empty name: submit is prevented (native required), nothing joins.
   await page.click('main form button[type="submit"]')
   await page.waitForTimeout(300)
-  check(`${tag}: empty name does not join`, (await page.evaluate(() => localStorage.getItem('csh-session'))) === null)
-  check(`${tag}: empty name stays on welcome`, (await page.locator('main h1').textContent()).includes('Christmas Quest'))
+  check(
+    `${tag}: empty name does not join`,
+    (await page.evaluate(() => localStorage.getItem('csh-session'))) === null
+  )
+  check(
+    `${tag}: empty name stays on welcome`,
+    (await page.locator('main h1').textContent()).includes('Christmas Quest')
+  )
 }
 
 async function copyChecks(page, tag, clipboard) {
@@ -468,10 +669,16 @@ async function copyChecks(page, tag, clipboard) {
   }
   if (clipboard === 'grant') {
     await page.locator('.share button').click()
-    check(`${tag}: clipboard success feedback`, (await page.locator('.share button').textContent()) === 'Copied!')
+    check(
+      `${tag}: clipboard success feedback`,
+      (await page.locator('.share button').textContent()) === 'Copied!'
+    )
   } else {
     await page.locator('.share button').click()
-    check(`${tag}: clipboard failure feedback`, (await page.locator('.share button').textContent()) === 'Copy failed')
+    check(
+      `${tag}: clipboard failure feedback`,
+      (await page.locator('.share button').textContent()) === 'Copy failed'
+    )
     const hint = await page.getByText('long-press the link above').count()
     check(`${tag}: manual copy fallback hint`, hint === 1)
   }
@@ -486,20 +693,35 @@ async function joinAndCheckPool(page, tag, name = 'Chase K.') {
 async function poolCheck(page, tag, name = 'Chase K.') {
   await page.getByRole('heading', { name: /You're in the pool/ }).waitFor()
   const h1 = await page.locator('main h1').textContent()
-  check(`${tag}: pool card addresses the player (${h1})`, h1.includes("You're in the pool") && h1.includes(name))
+  check(
+    `${tag}: pool card addresses the player (${h1})`,
+    h1.includes("You're in the pool") && h1.includes(name)
+  )
   check(`${tag}: 44px target — Leave button`, await targetOk(page, 'main .card button'))
-  check(`${tag}: host setup reachable from the pool`, (await page.getByRole('button', { name: 'Host setup' }).count()) === 1)
+  check(
+    `${tag}: host setup reachable from the pool`,
+    (await page.getByRole('button', { name: 'Host setup' }).count()) === 1
+  )
   const poolHost = await page.evaluate(() => {
-    const el = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Host setup')
+    const el = [...document.querySelectorAll('button')].find(
+      (b) => b.textContent.trim() === 'Host setup'
+    )
     if (!el) return null
     const r = el.getBoundingClientRect()
-    return { width: r.width, offset: Math.abs((r.left + r.right) / 2 - innerWidth / 2), viewport: innerWidth }
+    return {
+      width: r.width,
+      offset: Math.abs((r.left + r.right) / 2 - innerWidth / 2),
+      viewport: innerWidth,
+    }
   })
   check(
     `${tag}: pool host setup is a content-width centred link (${poolHost?.width}px, offset ${poolHost?.offset}px)`,
-    poolHost !== null && poolHost.width < poolHost.viewport * 0.75 && poolHost.offset < 2,
+    poolHost !== null && poolHost.width < poolHost.viewport * 0.75 && poolHost.offset < 2
   )
-  if (poolHost) console.log(`  ${tag}: pool host setup link ${Math.round(poolHost.width)}px in a ${poolHost.viewport}px viewport`)
+  if (poolHost)
+    console.log(
+      `  ${tag}: pool host setup link ${Math.round(poolHost.width)}px in a ${poolHost.viewport}px viewport`
+    )
   const focused = await page.evaluate(() => document.activeElement?.textContent ?? '')
   check(`${tag}: focus on the pool heading (${focused})`, focused.includes("You're in the pool"))
 }
@@ -520,23 +742,31 @@ for (const [type, impl, executablePath] of launchers) {
     continue
   }
   try {
-    const matrix = type === 'chromium'
-      ? [
-          { w: 320, font: 32, theme: 'light', flow: 'full' },
-          { w: 320, font: 32, theme: 'dark', flow: 'delete' },
-          { w: 360, font: 32, theme: 'light', flow: 'host' },
-          { w: 393, font: 32, theme: 'light', flow: 'race' },
-          { w: 360, font: 32, theme: 'dark', flow: 'resync' },
-          { w: 393, font: 32, theme: 'dark', flow: 'switch' },
-        ]
-      : [{ w: 320, font: 32, theme: 'light', flow: 'pool' }]
+    const matrix =
+      type === 'chromium'
+        ? [
+            { w: 320, font: 32, theme: 'light', flow: 'full' },
+            { w: 320, font: 32, theme: 'dark', flow: 'delete' },
+            { w: 360, font: 32, theme: 'light', flow: 'host' },
+            { w: 393, font: 32, theme: 'light', flow: 'race' },
+            { w: 360, font: 32, theme: 'dark', flow: 'resync' },
+            { w: 393, font: 32, theme: 'dark', flow: 'switch' },
+          ]
+        : [{ w: 320, font: 32, theme: 'light', flow: 'pool' }]
     for (const { w, font, theme, flow } of matrix) {
       const label = `${type} ${w}px ${font}px ${theme} ${flow}`
       let pageRef = null
       try {
         resetMockState()
         const clipboard = flow === 'full' ? 'deny' : type === 'chromium' ? 'grant' : 'deny'
-        const { context, page, getDeliver } = await openFixture(type, browser, w, font, theme, clipboard)
+        const { context, page, getDeliver } = await openFixture(
+          type,
+          browser,
+          w,
+          font,
+          theme,
+          clipboard
+        )
         pageRef = page
         page.on('dialog', (d) => void d.accept())
 
@@ -549,7 +779,10 @@ for (const [type, impl, executablePath] of launchers) {
           await page.dispatchEvent('#person-name', 'compositionstart')
           await page.click('main form button[type="submit"]')
           await page.waitForTimeout(300)
-          check(`${tag}: mid-composition submit held`, (await page.evaluate(() => localStorage.getItem('csh-session'))) === null)
+          check(
+            `${tag}: mid-composition submit held`,
+            (await page.evaluate(() => localStorage.getItem('csh-session'))) === null
+          )
           await page.dispatchEvent('#person-name', 'compositionend')
           // 429 surfaces a retry hint through a role=alert region.
           joinMode = 'ratelimited'
@@ -558,16 +791,32 @@ for (const [type, impl, executablePath] of launchers) {
           const alert429 = page.locator('main .error-box[role="alert"]')
           await alert429.waitFor()
           check(`${tag}: 429 retry hint`, (await alert429.textContent()).includes('wait a minute'))
-          check(`${tag}: busy resets after 429`, await page.locator('main form button[type="submit"]').isEnabled())
+          check(
+            `${tag}: busy resets after 429`,
+            await page.locator('main form button[type="submit"]').isEnabled()
+          )
           joinMode = 'ok'
           await joinAndCheckPool(page, tag)
-          const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
-          check(`${tag}: session stores personId`, stored?.personId === CHASE_ID && stored?.personName === 'Chase K.')
+          const stored = await page.evaluate(() =>
+            JSON.parse(localStorage.getItem('csh-session') ?? 'null')
+          )
+          check(
+            `${tag}: session stores personId`,
+            stored?.personId === CHASE_ID && stored?.personName === 'Chase K.'
+          )
           // Leave game: confirm then sign out locally.
           await page.getByRole('button', { name: 'Leave game' }).click()
           await page.locator('#person-name').waitFor()
-          check(`${tag}: leave returns to welcome`, (await page.evaluate(() => localStorage.getItem('csh-session'))) === null)
-          check(`${tag}: focus on the welcome heading after leave`, ((await page.evaluate(() => document.activeElement?.textContent ?? '')).includes('Christmas Quest')))
+          check(
+            `${tag}: leave returns to welcome`,
+            (await page.evaluate(() => localStorage.getItem('csh-session'))) === null
+          )
+          check(
+            `${tag}: focus on the welcome heading after leave`,
+            (await page.evaluate(() => document.activeElement?.textContent ?? '')).includes(
+              'Christmas Quest'
+            )
+          )
           // Defensive 409: the same recovery affordance appears, and
           // confirming re-runs the join (the mock stops 409ing), which
           // converges straight in.
@@ -576,11 +825,16 @@ for (const [type, impl, executablePath] of launchers) {
           await page.click('main form button[type="submit"]')
           const conflict = page.locator('main .error-box[role="alert"]')
           await conflict.waitFor()
-          check(`${tag}: 409 shows the recovery affordance`, (await page.getByRole('button', { name: "That's me — sign in" }).count()) === 1)
+          check(
+            `${tag}: 409 shows the recovery affordance`,
+            (await page.getByRole('button', { name: "That's me — sign in" }).count()) === 1
+          )
           joinMode = 'dup'
           await page.getByRole('button', { name: "That's me — sign in" }).click()
           await poolCheck(page, tag)
-          const via409 = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
+          const via409 = await page.evaluate(() =>
+            JSON.parse(localStorage.getItem('csh-session') ?? 'null')
+          )
           check(`${tag}: 409 recovery converges`, via409?.personId === CHASE_ID)
           await page.getByRole('button', { name: 'Leave game' }).click()
           await page.locator('#person-name').waitFor()
@@ -589,11 +843,19 @@ for (const [type, impl, executablePath] of launchers) {
           await page.click('main form button[type="submit"]')
           const dup = page.locator('main .error-box[role="alert"]')
           await dup.waitFor()
-          check(`${tag}: duplicate conflict names the person`, (await dup.textContent()).includes('Chase K.'))
+          check(
+            `${tag}: duplicate conflict names the person`,
+            (await dup.textContent()).includes('Chase K.')
+          )
           await page.getByRole('button', { name: "That's me — sign in" }).click()
           await poolCheck(page, tag)
-          const resumed = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
-          check(`${tag}: duplicate sign-in converges on the existing person`, resumed?.personId === CHASE_ID)
+          const resumed = await page.evaluate(() =>
+            JSON.parse(localStorage.getItem('csh-session') ?? 'null')
+          )
+          check(
+            `${tag}: duplicate sign-in converges on the existing person`,
+            resumed?.personId === CHASE_ID
+          )
           // The stored session survives reload and resyncs against the server.
           await page.reload()
           await poolCheck(page, tag)
@@ -610,12 +872,20 @@ for (const [type, impl, executablePath] of launchers) {
           chase.team_id = TEAM.id
           await getDeliver()(CHASE_ID, 'UPDATE', chase)
           await page.locator('header.top-bar').waitFor()
-          check(`${tag}: seat event lands without a reload`, (await page.getByText("You're in the pool").count()) === 0)
+          check(
+            `${tag}: seat event lands without a reload`,
+            (await page.getByText("You're in the pool").count()) === 0
+          )
           // The delayed snapshot (captured pre-seat: team_id null) must lose
           // to the newer event.
           await page.waitForTimeout(3000)
-          check(`${tag}: delayed snapshot does not unseat`, (await page.locator('header.top-bar').isVisible()))
-          const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
+          check(
+            `${tag}: delayed snapshot does not unseat`,
+            await page.locator('header.top-bar').isVisible()
+          )
+          const kept = await page.evaluate(() =>
+            JSON.parse(localStorage.getItem('csh-session') ?? 'null')
+          )
           check(`${tag}: session keeps the drafted team`, kept?.teamId === TEAM.id)
         } else if (flow === 'resync') {
           const tag = label
@@ -633,9 +903,17 @@ for (const [type, impl, executablePath] of launchers) {
           await getDeliver()(CHASE_ID, 'UPDATE', chase)
           peopleFreeze = { ...chase, team_id: null }
           await page.waitForTimeout(1600)
-          check(`${tag}: seat event lands without a reload`, await page.locator('header.top-bar').isVisible())
-          check(`${tag}: stale snapshot does not overwrite the newer event`, await page.locator('header.top-bar').isVisible())
-          const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
+          check(
+            `${tag}: seat event lands without a reload`,
+            await page.locator('header.top-bar').isVisible()
+          )
+          check(
+            `${tag}: stale snapshot does not overwrite the newer event`,
+            await page.locator('header.top-bar').isVisible()
+          )
+          const kept = await page.evaluate(() =>
+            JSON.parse(localStorage.getItem('csh-session') ?? 'null')
+          )
           check(`${tag}: session keeps the newer team`, kept?.teamId === TEAM.id)
           // Persistent failure surfaces a retryable error state on the pool.
           await getDeliver()(CHASE_ID, 'UPDATE', { ...chase, team_id: null })
@@ -644,11 +922,17 @@ for (const [type, impl, executablePath] of launchers) {
           await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
           const err = page.locator('main .error-box[role="alert"]')
           await err.waitFor()
-          check(`${tag}: snapshot failure surfaces an error state`, (await err.textContent()).includes("Can't reach the game"))
+          check(
+            `${tag}: snapshot failure surfaces an error state`,
+            (await err.textContent()).includes("Can't reach the game")
+          )
           peopleFailures = 0
           await page.getByRole('button', { name: 'Retry' }).click()
           await err.waitFor({ state: 'detached' })
-          check(`${tag}: retry clears the error state`, (await page.locator('main .error-box').count()) === 0)
+          check(
+            `${tag}: retry clears the error state`,
+            (await page.locator('main .error-box').count()) === 0
+          )
         } else if (flow === 'switch') {
           const tag = label
           await welcomeChecks(page, tag, font)
@@ -670,12 +954,22 @@ for (const [type, impl, executablePath] of launchers) {
           check(`${tag}: duplicate prompt for Pat`, (await dup.textContent()).includes('Pat Lee'))
           await page.getByRole('button', { name: "That's me — sign in" }).click()
           await poolCheck(page, tag, 'Pat Lee')
-          const pat = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
-          check(`${tag}: Pat is signed in`, pat?.personId === PAT_ID && pat?.personName === 'Pat Lee')
+          const pat = await page.evaluate(() =>
+            JSON.parse(localStorage.getItem('csh-session') ?? 'null')
+          )
+          check(
+            `${tag}: Pat is signed in`,
+            pat?.personId === PAT_ID && pat?.personName === 'Pat Lee'
+          )
           // The delayed CHASE snapshot lands now — the epoch guard drops it.
           await page.waitForTimeout(2600)
-          const after = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session') ?? 'null'))
-          check(`${tag}: old snapshot cannot leak across sessions`, after?.personId === PAT_ID && after?.personName === 'Pat Lee' && after?.teamId === null)
+          const after = await page.evaluate(() =>
+            JSON.parse(localStorage.getItem('csh-session') ?? 'null')
+          )
+          check(
+            `${tag}: old snapshot cannot leak across sessions`,
+            after?.personId === PAT_ID && after?.personName === 'Pat Lee' && after?.teamId === null
+          )
           await poolCheck(page, tag, 'Pat Lee')
         } else if (flow === 'delete') {
           const tag = label
@@ -685,7 +979,10 @@ for (const [type, impl, executablePath] of launchers) {
           await page.locator('#person-name').waitFor()
           const notice = await page.locator('main .notice-box').textContent()
           check(`${tag}: removal signs out with a notice`, notice.includes('removed from the game'))
-          check(`${tag}: removal clears the session`, (await page.evaluate(() => localStorage.getItem('csh-session'))) === null)
+          check(
+            `${tag}: removal clears the session`,
+            (await page.evaluate(() => localStorage.getItem('csh-session'))) === null
+          )
         } else if (flow === 'host') {
           const tag = label
           await welcomeChecks(page, tag, font)
@@ -699,16 +996,28 @@ for (const [type, impl, executablePath] of launchers) {
           chase.team_id = TEAM.id
           await getDeliver()(CHASE_ID, 'UPDATE', chase)
           await page.waitForTimeout(400)
-          check(`${tag}: draft does not re-lock the host panel`, (await page.getByLabel('Host code', { exact: true }).count()) === 0)
-          check(`${tag}: host panel still shows controls`, (await page.getByRole('button', { name: /Game clock/ }).count()) === 1)
+          check(
+            `${tag}: draft does not re-lock the host panel`,
+            (await page.getByLabel('Host code', { exact: true }).count()) === 0
+          )
+          check(
+            `${tag}: host panel still shows controls`,
+            (await page.getByRole('button', { name: /Game clock/ }).count()) === 1
+          )
           // A host action still works after the draft (host code kept).
           await page.getByRole('button', { name: /Game clock/ }).click()
           await page.getByRole('button', { name: /Start game/ }).click()
           await page.locator('p.notice').waitFor()
-          check(`${tag}: host action works after the draft`, (await page.locator('p.notice').textContent()).includes('Game on!'))
+          check(
+            `${tag}: host action works after the draft`,
+            (await page.locator('p.notice').textContent()).includes('Game on!')
+          )
           await page.getByRole('button', { name: /Back to game/ }).click()
           await page.locator('header.top-bar').waitFor()
-          check(`${tag}: leaving host setup lands in the app shell`, (await page.locator('header .brand-name').textContent()) === 'Christmas Quest')
+          check(
+            `${tag}: leaving host setup lands in the app shell`,
+            (await page.locator('header .brand-name').textContent()) === 'Christmas Quest'
+          )
         } else {
           // pool: welcome + join + reload resync.
           const tag = label
@@ -725,8 +1034,16 @@ for (const [type, impl, executablePath] of launchers) {
         try {
           const p = pageRef
           if (p) {
-            console.error('  h1s:', JSON.stringify(await p.locator('main h1, section h2, .hp-menu-title').allTextContents()))
-            console.error('  buttons:', JSON.stringify(await p.locator('button:visible').allTextContents()).slice(0, 400))
+            console.error(
+              '  h1s:',
+              JSON.stringify(
+                await p.locator('main h1, section h2, .hp-menu-title').allTextContents()
+              )
+            )
+            console.error(
+              '  buttons:',
+              JSON.stringify(await p.locator('button:visible').allTextContents()).slice(0, 400)
+            )
             console.error('  session:', await p.evaluate(() => localStorage.getItem('csh-session')))
           }
         } catch {}

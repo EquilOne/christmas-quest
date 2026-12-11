@@ -76,7 +76,7 @@ export function toOnboardingState(raw: unknown): OnboardingState | null {
 // Anon RPC (granted to anon in the P-1519 migration) — no host code.
 export async function getOnboardingState(
   supabase: Supabase,
-  personId?: string | null,
+  personId?: string | null
 ): Promise<OnboardingState | null> {
   try {
     const { data, error } = await supabase.rpc('get_onboarding_state', {
@@ -101,14 +101,17 @@ export interface TriviaSubmission {
 }
 
 // Player action (no host code) — also starts the attempt on first fetch.
-export async function fetchTriviaQuestions(supabase: Supabase, personId: string): Promise<TriviaRound> {
+export async function fetchTriviaQuestions(
+  supabase: Supabase,
+  personId: string
+): Promise<TriviaRound> {
   const res = await callFn(supabase, { action: 'trivia-questions', personId })
   const rawQuestions = Array.isArray(res.questions) ? res.questions : []
   return {
     cycle: typeof res.cycle === 'number' ? res.cycle : 1,
     questions: rawQuestions.filter(
       (q): q is TriviaQuestion =>
-        !!q && typeof q === 'object' && typeof (q as TriviaQuestion).id === 'string',
+        !!q && typeof q === 'object' && typeof (q as TriviaQuestion).id === 'string'
     ),
   }
 }
@@ -119,7 +122,7 @@ export async function fetchTriviaQuestions(supabase: Supabase, personId: string)
 export async function submitTriviaAnswers(
   supabase: Supabase,
   personId: string,
-  answers: Record<string, string | number>,
+  answers: Record<string, string | number>
 ): Promise<TriviaSubmission> {
   const res = await callFn(supabase, { action: 'submit-trivia', personId, answers })
   return {
@@ -139,7 +142,7 @@ export interface RespondOfferResult {
 export async function respondToCaptainOffer(
   supabase: Supabase,
   personId: string,
-  accept: boolean,
+  accept: boolean
 ): Promise<RespondOfferResult> {
   const res = await callFn(supabase, { action: 'respond-captain-offer', personId, accept })
   return {
@@ -170,7 +173,9 @@ export async function startTrivia(supabase: Supabase): Promise<StartTriviaResult
   }
 }
 
-export async function closeTrivia(supabase: Supabase): Promise<{ ranked?: number; phase?: string }> {
+export async function closeTrivia(
+  supabase: Supabase
+): Promise<{ ranked?: number; phase?: string }> {
   const res = await invoke(supabase, 'close-trivia', {})
   return {
     ranked: typeof res.ranked === 'number' ? res.ranked : undefined,
@@ -192,6 +197,10 @@ export async function skipCurrentOffer(supabase: Supabase, personId: string): Pr
   await invoke(supabase, 'skip-current-offer', { personId })
 }
 
-export async function setSmallTeam(supabase: Supabase, personId: string, small: boolean): Promise<void> {
+export async function setSmallTeam(
+  supabase: Supabase,
+  personId: string,
+  small: boolean
+): Promise<void> {
   await invoke(supabase, 'set-small-team', { personId, small })
 }

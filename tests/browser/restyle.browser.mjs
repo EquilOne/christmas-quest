@@ -71,7 +71,9 @@ async function loadPlaywright() {
     return await import('playwright')
   } catch {}
   const candidates = (await import('node:fs')).globSync
-    ? (await import('node:fs')).globSync(join(os.homedir(), '.npm/_npx/*/node_modules/playwright/index.mjs'))
+    ? (await import('node:fs')).globSync(
+        join(os.homedir(), '.npm/_npx/*/node_modules/playwright/index.mjs')
+      )
     : []
   for (const p of candidates) {
     try {
@@ -80,7 +82,7 @@ async function loadPlaywright() {
   }
   throw new Error(
     'playwright module not found — set PLAYWRIGHT_PATH to a playwright/index.mjs ' +
-      '(e.g. from `npm i -g playwright`) or install it resolvable from the repo',
+      '(e.g. from `npm i -g playwright`) or install it resolvable from the repo'
   )
 }
 
@@ -107,9 +109,27 @@ const otherTeam = {
   mascot_key: 'Santa',
 }
 const people = [
-  { id: '33333333-3333-4333-8333-333333333301', name: 'Fixture Player', name_key: 'fixture player', team_id: team.id, small_team: false },
-  { id: '33333333-3333-4333-8333-333333333302', name: 'Second Player', name_key: 'second player', team_id: team.id, small_team: false },
-  { id: '33333333-3333-4333-8333-333333333303', name: 'Rival Player', name_key: 'rival player', team_id: otherTeam.id, small_team: false },
+  {
+    id: '33333333-3333-4333-8333-333333333301',
+    name: 'Fixture Player',
+    name_key: 'fixture player',
+    team_id: team.id,
+    small_team: false,
+  },
+  {
+    id: '33333333-3333-4333-8333-333333333302',
+    name: 'Second Player',
+    name_key: 'second player',
+    team_id: team.id,
+    small_team: false,
+  },
+  {
+    id: '33333333-3333-4333-8333-333333333303',
+    name: 'Rival Player',
+    name_key: 'rival player',
+    team_id: otherTeam.id,
+    small_team: false,
+  },
 ]
 const task = (n) => ({
   id: `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`,
@@ -178,33 +198,45 @@ function buildTables(points, extraTeams = 0) {
     submissions,
     media: mediaRows,
     categories: [{ name: 'sightings', display_order: 1 }],
-    game_state: [{ game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90 }],
-    bonuses: bonusPoints > 0 ? [{
-      id: '44444444-9999-4999-8999-999999999999',
-      name: 'Host bonus',
-      description: '',
-      points: bonusPoints,
-      rule_type: 'manual',
-      active: true,
-      config: {},
-      vote_round: 0,
-    }] : [],
-    bonus_awards: bonusPoints > 0 ? [{
-      id: '44444444-8888-4888-8888-888888888888',
-      bonus_id: '44444444-9999-4999-8999-999999999999',
-      team_id: team.id,
-      is_vote: false,
-      submission_id: null,
-      superseded_at: null,
-      awarded_at: minutesAgo(10),
-    }] : [],
+    game_state: [
+      { game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90 },
+    ],
+    bonuses:
+      bonusPoints > 0
+        ? [
+            {
+              id: '44444444-9999-4999-8999-999999999999',
+              name: 'Host bonus',
+              description: '',
+              points: bonusPoints,
+              rule_type: 'manual',
+              active: true,
+              config: {},
+              vote_round: 0,
+            },
+          ]
+        : [],
+    bonus_awards:
+      bonusPoints > 0
+        ? [
+            {
+              id: '44444444-8888-4888-8888-888888888888',
+              bonus_id: '44444444-9999-4999-8999-999999999999',
+              team_id: team.id,
+              is_vote: false,
+              submission_id: null,
+              superseded_at: null,
+              awarded_at: minutesAgo(10),
+            },
+          ]
+        : [],
   }
 }
 // Valid 1×1 opaque pixel (Firefox rejects PNGs with bad CRCs — Chromium
 // silently tolerates them, which turns every image into a broken alt box).
 const pixel = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mNgYGAAAAAEAAHI6uv5AAAAAElFTkSuQmCC',
-  'base64',
+  'base64'
 )
 
 const server = createServer(async (req, res) => {
@@ -216,9 +248,12 @@ const server = createServer(async (req, res) => {
       return
     }
     const bytes = await readFile(await realpath(file))
-    const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp' }[
-      extname(file)
-    ]
+    const mime = {
+      '.html': 'text/html',
+      '.js': 'text/javascript',
+      '.css': 'text/css',
+      '.webp': 'image/webp',
+    }[extname(file)]
     res.writeHead(200, { 'content-type': mime ?? 'application/octet-stream' }).end(bytes)
   } catch {
     res.writeHead(404).end()
@@ -236,7 +271,18 @@ function check(name, value) {
 const SHOT_DIR = process.env.HEADERS_PILL_SCREENSHOT_DIR ?? null
 if (SHOT_DIR) await mkdir(SHOT_DIR, { recursive: true })
 
-async function openRestyle(browserType, browser, width, rootFont, colorScheme, forcedColors = false, points = 20, block = { mascots: false }, height = 760, extraTeams = 0) {
+async function openRestyle(
+  browserType,
+  browser,
+  width,
+  rootFont,
+  colorScheme,
+  forcedColors = false,
+  points = 20,
+  block = { mascots: false },
+  height = 760,
+  extraTeams = 0
+) {
   const tables = buildTables(points, extraTeams)
   const context = await browser.newContext({
     viewport: { width, height },
@@ -251,8 +297,11 @@ async function openRestyle(browserType, browser, width, rootFont, colorScheme, f
     const u = new URL(req.url())
     if (u.origin === origin) {
       // Mascot-chunk blocker for the failed-import recovery scenario.
-      if (block.mascots && /Icon-[A-Za-z0-9_-]+\.js$/.test(u.pathname) &&
-        /Santa|Reindeer|Snowman|Elf|Penguin|PolarBear|Gingerbread|Nutcracker/.test(u.pathname)) {
+      if (
+        block.mascots &&
+        /Icon-[A-Za-z0-9_-]+\.js$/.test(u.pathname) &&
+        /Santa|Reindeer|Snowman|Elf|Penguin|PolarBear|Gingerbread|Nutcracker/.test(u.pathname)
+      ) {
         return route.abort()
       }
       assetRequests.push(u.pathname)
@@ -268,7 +317,8 @@ async function openRestyle(browserType, browser, width, rootFont, colorScheme, f
       if (u.pathname.startsWith('/storage/v1/')) {
         return route.fulfill({ status: 200, headers: h, contentType: 'image/png', body: pixel })
       }
-      if (process.env.RESTYLE_DEBUG) console.error('SUPA', u.pathname.split('/').pop(), u.search.slice(0, 140))
+      if (process.env.RESTYLE_DEBUG)
+        console.error('SUPA', u.pathname.split('/').pop(), u.search.slice(0, 140))
       const single = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
       // Keyset paging issues an or= filter for later pages; serve it empty.
       const list = u.searchParams.has('or') ? [] : (tables[u.pathname.split('/').pop()] ?? [])
@@ -289,7 +339,15 @@ async function openRestyle(browserType, browser, width, rootFont, colorScheme, f
       const m = JSON.parse(raw)
       if (Array.isArray(m)) {
         const [j, r, t] = m
-        ws.send(JSON.stringify([j, r, t, 'phx_reply', { status: 'ok', response: { postgres_changes: [] } }]))
+        ws.send(
+          JSON.stringify([
+            j,
+            r,
+            t,
+            'phx_reply',
+            { status: 'ok', response: { postgres_changes: [] } },
+          ])
+        )
       } else if (m.event) {
         ws.send(
           JSON.stringify({
@@ -298,7 +356,7 @@ async function openRestyle(browserType, browser, width, rootFont, colorScheme, f
             join_ref: m.join_ref,
             event: 'phx_reply',
             payload: { status: 'ok', response: { postgres_changes: [] } },
-          }),
+          })
         )
       }
     })
@@ -306,18 +364,24 @@ async function openRestyle(browserType, browser, width, rootFont, colorScheme, f
 
   const page = await context.newPage()
   const cdp = browserType === 'chromium' ? await context.newCDPSession(page) : null
-  await page.addInitScript(({ team: t, rootFont: font, forcedColors: forced }) => {
-    // P-1517: identity is personId — a session without it is discarded.
-    localStorage.setItem('csh-session', JSON.stringify({
-      personId: '33333333-3333-4333-8333-333333333301',
-      teamId: t.id,
-      teamCode: t.join_code,
-      personName: 'Fixture Player',
-    }))
-    document.addEventListener('DOMContentLoaded', () => {
-      document.documentElement.style.fontSize = `${font}px`
-    })
-  }, { team, rootFont, forcedColors })
+  await page.addInitScript(
+    ({ team: t, rootFont: font, forcedColors: forced }) => {
+      // P-1517: identity is personId — a session without it is discarded.
+      localStorage.setItem(
+        'csh-session',
+        JSON.stringify({
+          personId: '33333333-3333-4333-8333-333333333301',
+          teamId: t.id,
+          teamCode: t.join_code,
+          personName: 'Fixture Player',
+        })
+      )
+      document.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.style.fontSize = `${font}px`
+      })
+    },
+    { team, rootFont, forcedColors }
+  )
   if (forcedColors) {
     await page.emulateMedia({ forcedColors: 'active', colorScheme })
   }
@@ -351,7 +415,10 @@ async function feedCheck(page, width, theme, label, rootFont = 16) {
   const s = await page.evaluate(async () => {
     const content = (card) => {
       const cs = getComputedStyle(card)
-      return { left: card.getBoundingClientRect().left + parseFloat(cs.borderLeftWidth), right: card.getBoundingClientRect().right - parseFloat(cs.borderRightWidth) }
+      return {
+        left: card.getBoundingClientRect().left + parseFloat(cs.borderLeftWidth),
+        right: card.getBoundingClientRect().right - parseFloat(cs.borderRightWidth),
+      }
     }
     const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
     const out = []
@@ -380,10 +447,19 @@ async function feedCheck(page, width, theme, label, rootFont = 16) {
   for (const card of s) {
     check(`${tag}: header shows a relative time`, card.time)
     // Only approved rows carry a flag action; flagged/rejected ones don't.
-    check(`${tag}: approved rows keep the flag action`, card.badges.some((b) => b.startsWith('approved')) === card.flag)
+    check(
+      `${tag}: approved rows keep the flag action`,
+      card.badges.some((b) => b.startsWith('approved')) === card.flag
+    )
     for (const p of card.photos) {
-      check(`${tag}: photo bleeds to the card edges (l=${p.left} c=${card.content.left})`, p.left >= card.content.left - 1)
-      check(`${tag}: photo bleeds to the card edges (r=${p.right} c=${card.content.right})`, p.right <= card.content.right + 1)
+      check(
+        `${tag}: photo bleeds to the card edges (l=${p.left} c=${card.content.left})`,
+        p.left >= card.content.left - 1
+      )
+      check(
+        `${tag}: photo bleeds to the card edges (r=${p.right} c=${card.content.right})`,
+        p.right <= card.content.right + 1
+      )
     }
   }
   const singles = s.filter((c) => c.photos.length === 1)
@@ -392,29 +468,51 @@ async function feedCheck(page, width, theme, label, rootFont = 16) {
   check(`${tag}: one 2-up thread`, doubles.length === 1)
   for (const card of singles) {
     const span = card.content.right - card.content.left
-    check(`${tag}: single photo spans the full card width (${card.photos[0].width} vs ${span})`, Math.abs(card.photos[0].width - span) <= 2)
+    check(
+      `${tag}: single photo spans the full card width (${card.photos[0].width} vs ${span})`,
+      Math.abs(card.photos[0].width - span) <= 2
+    )
   }
   const span = doubles[0].content.right - doubles[0].content.left
-  check(`${tag}: 2-up tiles split the card`, doubles[0].photos.every((p) => p.width < span) && doubles[0].photos.every((p) => p.width > span * 0.35))
+  check(
+    `${tag}: 2-up tiles split the card`,
+    doubles[0].photos.every((p) => p.width < span) &&
+      doubles[0].photos.every((p) => p.width > span * 0.35)
+  )
 
   // Rejected proof stays in the thread: its photo renders, tagged "Rejected"
   // (visible text is the accessible text) and never alarming (muted, not red).
   const rejected = s.find((card) => card.badges.includes('rejected'))
   check(`${tag}: the rejected submission keeps its row`, Boolean(rejected))
-  check(`${tag}: rejected media is not filtered out (${rejected?.photos.length} photo)`, rejected?.photos.length === 1)
-  check(`${tag}: rejected media carries exactly one tag (${rejected?.tags.join('|')})`, rejected?.tags.length === 1 && rejected.tags[0] === 'Rejected')
-  check(`${tag}: the other threads stay untagged`, s.filter((card) => card.tags.length > 0).length === 1)
-  const tagStyle = await page.locator('.media-tag').first().evaluate((el) => {
-    const muted = document.createElement('p')
-    muted.className = 'muted'
-    muted.textContent = 'x'
-    document.body.appendChild(muted)
-    const color = getComputedStyle(el).color
-    const mutedColor = getComputedStyle(muted).color
-    muted.remove()
-    return { color, mutedColor, weight: getComputedStyle(el).fontWeight }
-  })
-  check(`${tag}: rejected tag is muted, not an alarm colour (${tagStyle.color} vs ${tagStyle.mutedColor})`, tagStyle.color === tagStyle.mutedColor)
+  check(
+    `${tag}: rejected media is not filtered out (${rejected?.photos.length} photo)`,
+    rejected?.photos.length === 1
+  )
+  check(
+    `${tag}: rejected media carries exactly one tag (${rejected?.tags.join('|')})`,
+    rejected?.tags.length === 1 && rejected.tags[0] === 'Rejected'
+  )
+  check(
+    `${tag}: the other threads stay untagged`,
+    s.filter((card) => card.tags.length > 0).length === 1
+  )
+  const tagStyle = await page
+    .locator('.media-tag')
+    .first()
+    .evaluate((el) => {
+      const muted = document.createElement('p')
+      muted.className = 'muted'
+      muted.textContent = 'x'
+      document.body.appendChild(muted)
+      const color = getComputedStyle(el).color
+      const mutedColor = getComputedStyle(muted).color
+      muted.remove()
+      return { color, mutedColor, weight: getComputedStyle(el).fontWeight }
+    })
+  check(
+    `${tag}: rejected tag is muted, not an alarm colour (${tagStyle.color} vs ${tagStyle.mutedColor})`,
+    tagStyle.color === tagStyle.mutedColor
+  )
 
   // Media viewer still opens from the full-bleed photo.
   await page.locator('.photo-btn').first().click()
@@ -431,14 +529,26 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
   await page.locator('.champ-avatar svg image').first().waitFor()
   await page.waitForFunction(() => document.querySelectorAll('.row-avatar svg image').length === 2)
   const medal = region.locator('img')
-  check('champion has the theme-matched medal', (await medal.getAttribute('src')).includes(`medal-1-${theme}-`))
-  check('champion medal is decorative', (await medal.getAttribute('alt')) === '')
-  const ranks = await page.locator('.team-row .rank img').evaluateAll((imgs) => imgs.map((img) => img.alt))
-  check('row medals expose the ranks', ranks.join(', ') === '1st place, 2nd place')
-  const cardBorders = await page.locator('.champ-profile, .team-card').evaluateAll((cards) =>
-    cards.map((card) => [getComputedStyle(card).borderColor, getComputedStyle(card).boxShadow].join(';')),
+  check(
+    'champion has the theme-matched medal',
+    (await medal.getAttribute('src')).includes(`medal-1-${theme}-`)
   )
-  check('leader cards use the standard perimeter', cardBorders.length === 3 && new Set(cardBorders).size === 1)
+  check('champion medal is decorative', (await medal.getAttribute('alt')) === '')
+  const ranks = await page
+    .locator('.team-row .rank img')
+    .evaluateAll((imgs) => imgs.map((img) => img.alt))
+  check('row medals expose the ranks', ranks.join(', ') === '1st place, 2nd place')
+  const cardBorders = await page
+    .locator('.champ-profile, .team-card')
+    .evaluateAll((cards) =>
+      cards.map((card) =>
+        [getComputedStyle(card).borderColor, getComputedStyle(card).boxShadow].join(';')
+      )
+    )
+  check(
+    'leader cards use the standard perimeter',
+    cardBorders.length === 3 && new Set(cardBorders).size === 1
+  )
   await region.evaluate((el) => el.scrollIntoView({ block: 'nearest' }))
   await page.waitForTimeout(100)
   const tag = `${label} champion ${width}px ${theme}`
@@ -457,10 +567,14 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
       total: Number((el.querySelector('.champ-total')?.textContent ?? '').replace(/\D/g, '')),
       totalCapped: /\+/.test(el.querySelector('.champ-total')?.textContent ?? ''),
       mascot: Boolean(el.querySelector('svg image')),
-      colorRing: /border-color:\s*rgb/.test(el.querySelector('.champ-avatar').getAttribute('style')),
+      colorRing: /border-color:\s*rgb/.test(
+        el.querySelector('.champ-avatar').getAttribute('style')
+      ),
       visible: cardBox.width > 0 && cardBox.height > 0,
       meta: { w: metaBox.width, h: metaBox.height },
-      nameLines: name.getBoundingClientRect().height / parseFloat(nameStyle.lineHeight || nameStyle.fontSize),
+      nameLines:
+        name.getBoundingClientRect().height /
+        parseFloat(nameStyle.lineHeight || nameStyle.fontSize),
       scoreRight: scoreBox.right,
       cardRight: cardBox.right - parseFloat(getComputedStyle(el).borderRightWidth),
       scoreVisible: scoreBox.width > 0 && scoreBox.height > 0,
@@ -471,15 +585,24 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
   // Totals beyond the app's display bound render capped ("999999+"); within
   // it the displayed score must equal the requested one exactly.
   const expectCapped = expectedPoints > 999_999
-  check(`${tag}: score shown exactly (${s.total} vs ${expectedPoints})`, expectCapped ? s.total === 999_999 && s.totalCapped : s.total === expectedPoints)
+  check(
+    `${tag}: score shown exactly (${s.total} vs ${expectedPoints})`,
+    expectCapped ? s.total === 999_999 && s.totalCapped : s.total === expectedPoints
+  )
   check(`${tag}: pts unit shown`, s.text.replace(/\s+/g, ' ').includes('pts'))
   check(`${tag}: mascot avatar`, s.mascot)
   check(`${tag}: team-color ring`, s.colorRing)
-  check(`${tag}: member names shown`, s.text.includes('Fixture Player') && s.text.includes('Second Player'))
+  check(
+    `${tag}: member names shown`,
+    s.text.includes('Fixture Player') && s.text.includes('Second Player')
+  )
   check(`${tag}: ranked list still present`, (await page.locator('.team-card').count()) === 2)
   // Reflow: the metadata column must never collapse (a 0px column stacks the
   // names letter-by-letter) and the score must stay inside the card.
-  check(`${tag}: metadata column non-zero (${s.meta.w}×${s.meta.h})`, s.meta.w >= 100 && s.meta.h > 0)
+  check(
+    `${tag}: metadata column non-zero (${s.meta.w}×${s.meta.h})`,
+    s.meta.w >= 100 && s.meta.h > 0
+  )
   check(`${tag}: name does not letter-stack (${s.nameLines.toFixed(1)} lines)`, s.nameLines <= 2.2)
   check(`${tag}: score inside the card`, s.scoreRight <= s.cardRight + 1 && s.scoreVisible)
   await shellCheck(page, width, rootFont, theme, label)
@@ -500,39 +623,76 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
   // flow through to the computed padding — 44px, not the 12px floor.
   const pad = await page.evaluate(() => {
     const cs = getComputedStyle(document.querySelector('.setup-bar'))
-    return { top: cs.paddingTop, left: cs.paddingLeft, bottom: cs.paddingBottom, scrollPadTop: getComputedStyle(document.documentElement).scrollPaddingTop, scrollPadBottom: getComputedStyle(document.documentElement).scrollPaddingBottom }
+    return {
+      top: cs.paddingTop,
+      left: cs.paddingLeft,
+      bottom: cs.paddingBottom,
+      scrollPadTop: getComputedStyle(document.documentElement).scrollPaddingTop,
+      scrollPadBottom: getComputedStyle(document.documentElement).scrollPaddingBottom,
+    }
   })
   check(`${tag}: setup bar has side padding (${pad.left})`, parseFloat(pad.left) >= 16)
   check(`${tag}: setup bar has top padding (${pad.top})`, parseFloat(pad.top) >= 12)
   const notch = await page.evaluate(() => {
     const style = document.createElement('style')
-    style.textContent = ':root { --inset-top: 44px !important; --inset-left: 44px !important; --inset-right: 44px !important; }'
+    style.textContent =
+      ':root { --inset-top: 44px !important; --inset-left: 44px !important; --inset-right: 44px !important; }'
     document.head.appendChild(style)
     const cs = getComputedStyle(document.querySelector('.setup-bar'))
     const r = { top: cs.paddingTop, left: cs.paddingLeft, right: cs.paddingRight }
     style.remove()
     return r
   })
-  check(`${tag}: faked 44px notch reaches the setup bar top (${notch.top})`, Math.abs(parseFloat(notch.top) - 44) < 0.5)
-  check(`${tag}: faked 44px notch reaches the setup bar side (${notch.left})`, Math.abs(parseFloat(notch.left) - 44) < 0.5)
-  check(`${tag}: faked 44px notch reaches the setup bar right (${notch.right})`, Math.abs(parseFloat(notch.right) - 44) < 0.5)
+  check(
+    `${tag}: faked 44px notch reaches the setup bar top (${notch.top})`,
+    Math.abs(parseFloat(notch.top) - 44) < 0.5
+  )
+  check(
+    `${tag}: faked 44px notch reaches the setup bar side (${notch.left})`,
+    Math.abs(parseFloat(notch.left) - 44) < 0.5
+  )
+  check(
+    `${tag}: faked 44px notch reaches the setup bar right (${notch.right})`,
+    Math.abs(parseFloat(notch.right) - 44) < 0.5
+  )
   // Chromium only: the real env() path — CDP overrides env(safe-area-inset-*)
   // and the :root tokens must pass it straight through to the padding.
   if (cdp) {
-    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 44, left: 44, right: 44, bottom: 0 } })
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', {
+      insets: { top: 44, left: 44, right: 44, bottom: 0 },
+    })
     const env = await page.evaluate(() => {
       const cs = getComputedStyle(document.querySelector('.setup-bar'))
       return { top: cs.paddingTop, left: cs.paddingLeft, right: cs.paddingRight }
     })
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} })
-    check(`${tag}: CDP env() notch reaches the setup bar top (${env.top})`, Math.abs(parseFloat(env.top) - 44) < 0.5)
-    check(`${tag}: CDP env() notch reaches the setup bar left (${env.left})`, Math.abs(parseFloat(env.left) - 44) < 0.5)
-    check(`${tag}: CDP env() notch reaches the setup bar right (${env.right})`, Math.abs(parseFloat(env.right) - 44) < 0.5)
+    check(
+      `${tag}: CDP env() notch reaches the setup bar top (${env.top})`,
+      Math.abs(parseFloat(env.top) - 44) < 0.5
+    )
+    check(
+      `${tag}: CDP env() notch reaches the setup bar left (${env.left})`,
+      Math.abs(parseFloat(env.left) - 44) < 0.5
+    )
+    check(
+      `${tag}: CDP env() notch reaches the setup bar right (${env.right})`,
+      Math.abs(parseFloat(env.right) - 44) < 0.5
+    )
   }
   // Shell bars are unmounted — their scroll-padding reservation must be gone.
-  check(`${tag}: scroll-padding cleared (${pad.scrollPadTop})`, Math.abs(parseFloat(pad.scrollPadTop) - 5) < 1)
-  check(`${tag}: scroll-padding-bottom cleared (${pad.scrollPadBottom})`, Math.abs(parseFloat(pad.scrollPadBottom) - 5) < 1)
-  check(`${tag}: shell chrome hidden`, (await page.locator('.top-bar').count()) === 0 && (await page.locator('.bottom-nav').count()) === 0)
+  check(
+    `${tag}: scroll-padding cleared (${pad.scrollPadTop})`,
+    Math.abs(parseFloat(pad.scrollPadTop) - 5) < 1
+  )
+  check(
+    `${tag}: scroll-padding-bottom cleared (${pad.scrollPadBottom})`,
+    Math.abs(parseFloat(pad.scrollPadBottom) - 5) < 1
+  )
+  check(
+    `${tag}: shell chrome hidden`,
+    (await page.locator('.top-bar').count()) === 0 &&
+      (await page.locator('.bottom-nav').count()) === 0
+  )
   check(`${tag}: one main`, (await page.getByRole('main').count()) === 1)
   await page.getByRole('button', { name: '← Back to game' }).press('Enter')
   await page.locator('.top-bar').waitFor()
@@ -546,7 +706,10 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
     const root = document.documentElement
     const style = root.style
     const pad = getComputedStyle(root)
-    for (const [bar, padding] of [['--top-bar-height', 'scrollPaddingTop'], ['--bottom-nav-height', 'scrollPaddingBottom']]) {
+    for (const [bar, padding] of [
+      ['--top-bar-height', 'scrollPaddingTop'],
+      ['--bottom-nav-height', 'scrollPaddingBottom'],
+    ]) {
       const reserved = style.getPropertyValue(bar) !== ''
       const v = parseFloat(pad[padding])
       if (reserved ? !(v > 10) : Math.abs(v - 5) >= 1) return false
@@ -557,7 +720,11 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
 }
 
 async function mascotChunkCount(assetRequests) {
-  return assetRequests.filter((p) => /Icon-[A-Za-z0-9_-]+\.js$/.test(p) && /Santa|Reindeer|Snowman|Elf|Penguin|PolarBear|Gingerbread|Nutcracker/.test(p)).length
+  return assetRequests.filter(
+    (p) =>
+      /Icon-[A-Za-z0-9_-]+\.js$/.test(p) &&
+      /Santa|Reindeer|Snowman|Elf|Penguin|PolarBear|Gingerbread|Nutcracker/.test(p)
+  ).length
 }
 
 // P-1529: pinned page headers + floating countdown pill. Measures the real
@@ -609,40 +776,67 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     // The header pins directly under the shell bar: its top is the bar's
     // published height (0 when the bars legitimately stay unpinned at 200%).
     const topBar = m.topBarVar ? parseFloat(m.topBarVar) : 0
-    check(`${screenTag}: header top is the top-bar height (${m.header.top} vs ${topBar})`, Math.abs(m.header.top - topBar) <= 1)
+    check(
+      `${screenTag}: header top is the top-bar height (${m.header.top} vs ${topBar})`,
+      Math.abs(m.header.top - topBar) <= 1
+    )
     // The bar's own box agrees with its published height while pinned.
     if (m.topBarVar) {
-      check(`${screenTag}: top bar is pinned at the viewport top (${m.topBar.top})`, Math.abs(m.topBar.top) <= 1)
-      check(`${screenTag}: header starts where the top bar ends (${m.header.top} vs ${m.topBar.bottom})`, Math.abs(m.header.top - m.topBar.bottom) <= 1)
+      check(
+        `${screenTag}: top bar is pinned at the viewport top (${m.topBar.top})`,
+        Math.abs(m.topBar.top) <= 1
+      )
+      check(
+        `${screenTag}: header starts where the top bar ends (${m.header.top} vs ${m.topBar.bottom})`,
+        Math.abs(m.header.top - m.topBar.bottom) <= 1
+      )
     }
     // Pinned header height is published for focus scrolling.
     check(
       `${screenTag}: header height published (${m.headerHeightVar} vs ${m.header.height})`,
-      m.headerHeightVar !== '' && Math.abs(parseFloat(m.headerHeightVar) - m.header.height) <= 1,
+      m.headerHeightVar !== '' && Math.abs(parseFloat(m.headerHeightVar) - m.header.height) <= 1
     )
     check(
       `${screenTag}: scroll-padding clears bar + header (${m.scrollPadTop})`,
-      Math.abs(parseFloat(m.scrollPadTop) - (topBar + m.header.height + 5)) <= 1,
+      Math.abs(parseFloat(m.scrollPadTop) - (topBar + m.header.height + 5)) <= 1
     )
     // Floating pill geometry.
     check(`${screenTag}: pill exists and is a timer`, m.pill !== null && m.pillRole === 'timer')
     check(`${screenTag}: pill is not empty (${m.pillText})`, m.pillText.length > 0)
-    check(`${screenTag}: pill height published (${m.pillHeightVar})`, Math.abs(parseFloat(m.pillHeightVar || '0') - m.pill.height) <= 1)
+    check(
+      `${screenTag}: pill height published (${m.pillHeightVar})`,
+      Math.abs(parseFloat(m.pillHeightVar || '0') - m.pill.height) <= 1
+    )
     const shellCentre = m.shell.left + m.shell.width / 2
     const pillCentre = m.pill.left + m.pill.width / 2
-    check(`${screenTag}: pill centred over the shell (${pillCentre} vs ${shellCentre})`, Math.abs(pillCentre - shellCentre) <= 1)
+    check(
+      `${screenTag}: pill centred over the shell (${pillCentre} vs ${shellCentre})`,
+      Math.abs(pillCentre - shellCentre) <= 1
+    )
     const navTop = m.navVar ? m.nav.top : m.viewport
-    check(`${screenTag}: pill floats 12px above the nav (${navTop - m.pill.bottom})`, Math.abs(navTop - m.pill.bottom - 12) <= 1)
-    check(`${screenTag}: pill stays inside the viewport (${m.pill.left}…${m.pill.right})`, m.pill.left >= -0.5 && m.pill.right <= m.viewportWidth + 0.5)
+    check(
+      `${screenTag}: pill floats 12px above the nav (${navTop - m.pill.bottom})`,
+      Math.abs(navTop - m.pill.bottom - 12) <= 1
+    )
+    check(
+      `${screenTag}: pill stays inside the viewport (${m.pill.left}…${m.pill.right})`,
+      m.pill.left >= -0.5 && m.pill.right <= m.viewportWidth + 0.5
+    )
     // Nothing is left permanently under the pill.
     const last = await page.evaluate((sel) => {
       const cards = [...document.querySelectorAll(sel)]
       const card = cards[cards.length - 1]
       const pill = document.querySelector('.pill')
       if (!card || !pill) return null
-      return { bottom: card.getBoundingClientRect().bottom, pillTop: pill.getBoundingClientRect().top }
+      return {
+        bottom: card.getBoundingClientRect().bottom,
+        pillTop: pill.getBoundingClientRect().top,
+      }
     }, selector)
-    check(`${screenTag}: last card clear of the pill (${last?.bottom} vs ${last?.pillTop})`, Boolean(last) && last.bottom <= last.pillTop)
+    check(
+      `${screenTag}: last card clear of the pill (${last?.bottom} vs ${last?.pillTop})`,
+      Boolean(last) && last.bottom <= last.pillTop
+    )
 
     if (shotBase && SHOT_DIR) {
       await page.screenshot({ path: `${SHOT_DIR}/${shotBase}-${name}.png` })
@@ -661,13 +855,15 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     style.textContent = ':root { --inset-top: 44px !important; }'
     document.head.appendChild(style)
     const padding = parseFloat(getComputedStyle(document.querySelector('.header')).paddingTop)
-    const bar = parseFloat(document.documentElement.style.getPropertyValue('--top-bar-height') || '0')
+    const bar = parseFloat(
+      document.documentElement.style.getPropertyValue('--top-bar-height') || '0'
+    )
     style.remove()
     return { padding, bar }
   })
   check(
     `${tag} tasks: faked 44px notch reaches the header top (${inset.padding} vs max(12, 44-${inset.bar}))`,
-    Math.abs(inset.padding - Math.max(12, 44 - inset.bar)) <= 0.5,
+    Math.abs(inset.padding - Math.max(12, 44 - inset.bar)) <= 0.5
   )
 
   // Opening a task unmounts the shell (and the pill); coming back must show
@@ -678,12 +874,14 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   await page.locator('.task-open').first().waitFor()
   const samples = []
   for (let i = 0; i < 12; i++) {
-    samples.push(await page.evaluate(() => document.querySelector('.pill')?.textContent?.trim() ?? null))
+    samples.push(
+      await page.evaluate(() => document.querySelector('.pill')?.textContent?.trim() ?? null)
+    )
     await page.waitForTimeout(50)
   }
   check(
     `${tag} tasks: no placeholder clock label after a task remount (${samples.join('|')})`,
-    samples.every((s) => s === null || s === "Game hasn't started"),
+    samples.every((s) => s === null || s === "Game hasn't started")
   )
 
   await page.getByRole('button', { name: 'Feed', exact: true }).click()
@@ -702,18 +900,37 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
       leaderText: leader?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
       expanded: leader?.getAttribute('aria-expanded') ?? null,
       // Flat chrome: a top separator line, no nested card edge.
-      accordion: header ? getComputedStyle(header.querySelector('.accordion')).borderTopWidth : null,
-      radius: header ? getComputedStyle(header.querySelector('.accordion')).borderTopLeftRadius : null,
+      accordion: header
+        ? getComputedStyle(header.querySelector('.accordion')).borderTopWidth
+        : null,
+      radius: header
+        ? getComputedStyle(header.querySelector('.accordion')).borderTopLeftRadius
+        : null,
       shadow: header ? getComputedStyle(header.querySelector('.accordion')).boxShadow : null,
       leaderHeight: leader?.getBoundingClientRect().height ?? 0,
       previewCollapsed: preview === null,
     }
   })
-  check(`${tag} feed: standings leader row lives inside the header (${standings.leaderText})`, standings.inHeader && standings.leaderText.includes('pts'))
-  check(`${tag} feed: leader row keeps a 44px target (${standings.leaderHeight})`, standings.leaderHeight >= 44)
-  check(`${tag} feed: accordion starts collapsed`, standings.expanded === 'false' && standings.previewCollapsed)
-  check(`${tag} feed: flattened chrome keeps one separator line (${standings.accordion})`, parseFloat(standings.accordion) === 1)
-  check(`${tag} feed: no nested card edge or shadow (${standings.radius}, ${standings.shadow})`, parseFloat(standings.radius) === 0 && standings.shadow === 'none')
+  check(
+    `${tag} feed: standings leader row lives inside the header (${standings.leaderText})`,
+    standings.inHeader && standings.leaderText.includes('pts')
+  )
+  check(
+    `${tag} feed: leader row keeps a 44px target (${standings.leaderHeight})`,
+    standings.leaderHeight >= 44
+  )
+  check(
+    `${tag} feed: accordion starts collapsed`,
+    standings.expanded === 'false' && standings.previewCollapsed
+  )
+  check(
+    `${tag} feed: flattened chrome keeps one separator line (${standings.accordion})`,
+    parseFloat(standings.accordion) === 1
+  )
+  check(
+    `${tag} feed: no nested card edge or shadow (${standings.radius}, ${standings.shadow})`,
+    parseFloat(standings.radius) === 0 && standings.shadow === 'none'
+  )
   await screenCheck('feed', '.feed .card')
 
   // Expanding grows the pinned header and republishes its height.
@@ -721,7 +938,10 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   await page.waitForFunction(() => document.querySelectorAll('.header .ranked li').length > 0)
   await settle()
   const expanded = await geometry()
-  check(`${tag} feed: expanded standings publish the taller header (${expanded.headerHeightVar})`, Math.abs(parseFloat(expanded.headerHeightVar) - expanded.header.height) <= 1)
+  check(
+    `${tag} feed: expanded standings publish the taller header (${expanded.headerHeightVar})`,
+    Math.abs(parseFloat(expanded.headerHeightVar) - expanded.header.height) <= 1
+  )
   await page.locator('.header .leader').click()
 
   await page.getByRole('button', { name: 'Scores', exact: true }).click()
@@ -741,14 +961,19 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     return {
       pillTop: pill.top,
       pillCentre: pill.left + pill.width / 2,
-      shellCentre: document.querySelector('#app').getBoundingClientRect().left + document.querySelector('#app').getBoundingClientRect().width / 2,
+      shellCentre:
+        document.querySelector('#app').getBoundingClientRect().left +
+        document.querySelector('#app').getBoundingClientRect().width / 2,
       itemBottom: last ? last.getBoundingClientRect().bottom : null,
     }
   })
-  check(`${tag} map: pill rides the map screen`, map !== null && Math.abs(map.pillCentre - map.shellCentre) <= 1)
+  check(
+    `${tag} map: pill rides the map screen`,
+    map !== null && Math.abs(map.pillCentre - map.shellCentre) <= 1
+  )
   check(
     `${tag} map: last check-in clears the pill (${map?.itemBottom} vs ${map?.pillTop})`,
-    map.itemBottom === null || map.itemBottom <= map.pillTop,
+    map.itemBottom === null || map.itemBottom <= map.pillTop
   )
   if (shotBase && SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/${shotBase}-map.png` })
 }
@@ -800,7 +1025,15 @@ try {
       for (const { w, font, theme, forced } of matrix) {
         const label = `${type}${forced ? ' forced-colors' : ''}`
         const points = 20
-        const { context, page, assetRequests, cdp } = await openRestyle(type, browser, w, font, theme, forced, points)
+        const { context, page, assetRequests, cdp } = await openRestyle(
+          type,
+          browser,
+          w,
+          font,
+          theme,
+          forced,
+          points
+        )
         try {
           await shellCheck(page, w, font, theme, label)
           // Laziness proof point: no mascot chunk may arrive before the
@@ -816,8 +1049,14 @@ try {
           // mascot), fetched on the first Scores visit — which is the header
           // check's, not championCheck's.
           const mascots = await mascotChunkCount(assetRequests)
-          check(`${label}: the entry bundle fetched no mascot chunk (before: ${mascotsBefore})`, mascotsBefore === 0)
-          check(`${label}: one mascot chunk per visible mascot after the first Scores visit (got ${mascots})`, mascots === 2)
+          check(
+            `${label}: the entry bundle fetched no mascot chunk (before: ${mascotsBefore})`,
+            mascotsBefore === 0
+          )
+          check(
+            `${label}: one mascot chunk per visible mascot after the first Scores visit (got ${mascots})`,
+            mascots === 2
+          )
           console.log(`ok ${label} ${w}px ${font}px ${theme}`)
         } catch (error) {
           failures++
@@ -828,7 +1067,15 @@ try {
       }
       for (const { points, w, font, theme } of bigScoreMatrix) {
         const label = `${type} champ-${points}`
-        const { context, page, assetRequests } = await openRestyle(type, browser, w, font, theme, false, points)
+        const { context, page, assetRequests } = await openRestyle(
+          type,
+          browser,
+          w,
+          font,
+          theme,
+          false,
+          points
+        )
         try {
           await championCheck(page, w, theme, label, points, font)
           const mascots = await mascotChunkCount(assetRequests)
@@ -846,14 +1093,29 @@ try {
       // which pins the header's own top and hides the rows below it.
       for (const theme of ['light', 'dark']) {
         const label = `${type} feed-expanded`
-        const { context, page } = await openRestyle(type, browser, 320, 32, theme, false, 20, { mascots: false }, 350, 1)
+        const { context, page } = await openRestyle(
+          type,
+          browser,
+          320,
+          32,
+          theme,
+          false,
+          20,
+          { mascots: false },
+          350,
+          1
+        )
         try {
           await page.getByRole('button', { name: 'Feed', exact: true }).click()
           await page.locator('.header .leader').waitFor()
           await page.locator('.pill').waitFor()
-          await page.waitForFunction(() => /pts/.test(document.querySelector('.header .leader .points')?.textContent ?? ''))
+          await page.waitForFunction(() =>
+            /pts/.test(document.querySelector('.header .leader .points')?.textContent ?? '')
+          )
           await page.locator('.header .leader').click()
-          await page.waitForFunction(() => document.querySelectorAll('.header .ranked li').length === 3)
+          await page.waitForFunction(
+            () => document.querySelectorAll('.header .ranked li').length === 3
+          )
           // Scroll past the (unpinned) top bar so the header is actually
           // pinned, then scroll both scrollers to their ends.
           await page.evaluate(() => window.scrollTo(0, 200))
@@ -872,7 +1134,9 @@ try {
               scrolled: window.scrollY,
               headerTop: headerBox.top,
               headerHeight: headerBox.height,
-              topBar: parseFloat(document.documentElement.style.getPropertyValue('--top-bar-height') || '0'),
+              topBar: parseFloat(
+                document.documentElement.style.getPropertyValue('--top-bar-height') || '0'
+              ),
               headerOverflow: getComputedStyle(header).overflowY,
               overflowY: getComputedStyle(preview).overflowY,
               previewClient: preview.clientHeight,
@@ -883,12 +1147,28 @@ try {
             }
           })
           const probeTag = `${label} ${theme} 320px 32px`
-          check(`${probeTag}: header is pinned under the bar (${m.headerTop} vs ${m.topBar}, scrolled ${m.scrolled})`, m.scrolled > 100 && Math.abs(m.headerTop - m.topBar) <= 1)
-          check(`${probeTag}: header never outgrows the viewport (${m.headerTop}+${m.headerHeight} of ${m.viewport})`, m.headerTop + m.headerHeight <= m.viewport + 1)
-          check(`${probeTag}: cap is 40dvh at most (${m.previewClient} of ${m.viewport})`, m.previewClient <= Math.min(0.4 * m.viewport, 18 * 32) + 1)
-          check(`${probeTag}: expanded preview scrolls (${m.previewClient}/${m.previewScroll} ${m.overflowY})`, m.overflowY === 'auto' && m.previewScroll > m.previewClient)
-          check(`${probeTag}: last standings row reachable (${m.lastBottom} vs preview ${m.previewBottom}, viewport ${m.viewport})`, m.rows === 3 && m.lastBottom <= Math.min(m.previewBottom, m.viewport) + 1)  // top three
-          if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/${type}-320-32-${theme}-feed-expanded.png` })
+          check(
+            `${probeTag}: header is pinned under the bar (${m.headerTop} vs ${m.topBar}, scrolled ${m.scrolled})`,
+            m.scrolled > 100 && Math.abs(m.headerTop - m.topBar) <= 1
+          )
+          check(
+            `${probeTag}: header never outgrows the viewport (${m.headerTop}+${m.headerHeight} of ${m.viewport})`,
+            m.headerTop + m.headerHeight <= m.viewport + 1
+          )
+          check(
+            `${probeTag}: cap is 40dvh at most (${m.previewClient} of ${m.viewport})`,
+            m.previewClient <= Math.min(0.4 * m.viewport, 18 * 32) + 1
+          )
+          check(
+            `${probeTag}: expanded preview scrolls (${m.previewClient}/${m.previewScroll} ${m.overflowY})`,
+            m.overflowY === 'auto' && m.previewScroll > m.previewClient
+          )
+          check(
+            `${probeTag}: last standings row reachable (${m.lastBottom} vs preview ${m.previewBottom}, viewport ${m.viewport})`,
+            m.rows === 3 && m.lastBottom <= Math.min(m.previewBottom, m.viewport) + 1
+          ) // top three
+          if (SHOT_DIR)
+            await page.screenshot({ path: `${SHOT_DIR}/${type}-320-32-${theme}-feed-expanded.png` })
           console.log(`ok ${probeTag}`)
         } catch (error) {
           failures++
@@ -904,23 +1184,43 @@ try {
       {
         const label = `${type} mascot-recovery`
         const block = { mascots: false }
-        const { context, page } = await openRestyle(type, browser, 393, 16, 'light', false, 20, block)
+        const { context, page } = await openRestyle(
+          type,
+          browser,
+          393,
+          16,
+          'light',
+          false,
+          20,
+          block
+        )
         try {
           await page.getByRole('button', { name: 'Scores', exact: true }).click()
           await page.locator('.champ-avatar svg image').first().waitFor()
-          const avatarHasIcon = () => page.evaluate(() => document.querySelectorAll('.champ-avatar svg image').length)
+          const avatarHasIcon = () =>
+            page.evaluate(() => document.querySelectorAll('.champ-avatar svg image').length)
           // 1. Block the chunks and flip the theme: the fresh import for the
           //    other pair fails — the stale light icon must be dropped.
           block.mascots = true
           await page.emulateMedia({ colorScheme: 'dark' })
-          await page.waitForFunction(() => document.querySelectorAll('.champ-avatar svg image').length === 0, null, { timeout: 8_000 })
+          await page.waitForFunction(
+            () => document.querySelectorAll('.champ-avatar svg image').length === 0,
+            null,
+            { timeout: 8_000 }
+          )
           check(`${label}: failed theme re-import clears the stale icon`, true)
-          check(`${label}: no broken alt-box in the avatar`, (await page.evaluate(() => document.querySelectorAll('.champ-avatar img').length)) === 0)
+          check(
+            `${label}: no broken alt-box in the avatar`,
+            (await page.evaluate(() => document.querySelectorAll('.champ-avatar img').length)) === 0
+          )
           // 2. Connectivity "recovers" while the chunk is still blocked:
           //    the online-event retry runs, fails again, and leaves no icon.
           await page.evaluate(() => window.dispatchEvent(new Event('online')))
           await page.waitForTimeout(300)
-          check(`${label}: online retry against a blocked chunk leaves no icon`, (await avatarHasIcon()) === 0)
+          check(
+            `${label}: online retry against a blocked chunk leaves no icon`,
+            (await avatarHasIcon()) === 0
+          )
           // 3. Unblock: the bounded timer retries within ~5s and the avatar
           //    self-heals with the dark pair.
           block.mascots = false

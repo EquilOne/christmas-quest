@@ -15,9 +15,22 @@ test('an empty game scores to empty standings', () => {
     exported_at: '2026-12-23T10:00:00.000000+00:00',
     fingerprint: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
     game: { game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90 },
-    teams: [], people: [], categories: [], tasks: [], bonuses: [], submissions: [],
-    bonus_awards: [], bonus_votes: [], vote_decisions: [], narrator_posts: [], draft_state: [],
-    draft_order: [], draft_log: [], draft_pool: [], captain_offers: [], trivia_questions: [],
+    teams: [],
+    people: [],
+    categories: [],
+    tasks: [],
+    bonuses: [],
+    submissions: [],
+    bonus_awards: [],
+    bonus_votes: [],
+    vote_decisions: [],
+    narrator_posts: [],
+    draft_state: [],
+    draft_order: [],
+    draft_log: [],
+    draft_pool: [],
+    captain_offers: [],
+    trivia_questions: [],
     trivia_attempts: [],
   }
   const out = withScoreboard(doc)
@@ -27,7 +40,11 @@ test('an empty game scores to empty standings', () => {
 })
 
 test('a scoring failure still ships the raw document', () => {
-  const doc = { schema_version: '1', exported_at: '2026-12-23T10:00:00.000000+00:00', game: null } as unknown as ResultsDocument
+  const doc = {
+    schema_version: '1',
+    exported_at: '2026-12-23T10:00:00.000000+00:00',
+    game: null,
+  } as unknown as ResultsDocument
   const out = withScoreboard(doc)
   assert.equal(out.scoreboard, null)
   assert.match(out.scoreboard_error ?? '', /Cannot read properties of null/)

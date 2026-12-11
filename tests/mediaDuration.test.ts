@@ -6,7 +6,11 @@
 // covered by tests/browser/mediaDuration.browser.mjs; these tests use fakes.
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { MAX_VIDEO_SECONDS, VideoDurationUnverifiedError, videoDurationSeconds } from '../src/lib/media'
+import {
+  MAX_VIDEO_SECONDS,
+  VideoDurationUnverifiedError,
+  videoDurationSeconds,
+} from '../src/lib/media'
 
 const UNVERIFIED = "Video duration can't be verified — please re-record or pick a different clip"
 const UNREADABLE = 'Could not read that video — try a different file'

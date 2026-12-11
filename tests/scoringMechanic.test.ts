@@ -6,12 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  decayedPoints,
-  teamLatePenalty,
-  limitsFromRow,
-  DEFAULT_LIMITS,
-} from '../src/lib/game'
+import { decayedPoints, teamLatePenalty, limitsFromRow, DEFAULT_LIMITS } from '../src/lib/game'
 import { computeScoreboard, firstMoverPoints } from '../src/lib/scoring'
 import type { BonusRow, TaskRow, TeamRow, SubmissionRow } from '../src/lib/scoring'
 
@@ -52,7 +47,7 @@ function submission(
   taskId: string,
   teamId: string,
   minutes: number,
-  status = 'approved',
+  status = 'approved'
 ): SubmissionRow {
   return {
     id,
@@ -149,19 +144,25 @@ test('limitsFromRow: a 0 maxPenalty stays 0 (it disables the penalty)', () => {
 })
 
 test('limitsFromRow: 50 and a missing/null penalty both read as the default', () => {
-  assert.equal(limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90, max_penalty: 50 }).maxPenalty, 50)
+  assert.equal(
+    limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90, max_penalty: 50 }).maxPenalty,
+    50
+  )
   assert.equal(limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90 }).maxPenalty, 50)
-  assert.equal(limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90, max_penalty: null }).maxPenalty, 50)
+  assert.equal(
+    limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90, max_penalty: null }).maxPenalty,
+    50
+  )
 })
 
 test('limitsFromRow: invalid values fall back to the whole default set', () => {
   assert.deepEqual(
     limitsFromRow({ soft_limit_minutes: 90, hard_limit_minutes: 60, max_penalty: 50 }),
-    DEFAULT_LIMITS,
+    DEFAULT_LIMITS
   )
   assert.deepEqual(
     limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90, max_penalty: 1001 }),
-    DEFAULT_LIMITS,
+    DEFAULT_LIMITS
   )
 })
 
@@ -169,24 +170,44 @@ test('frostbyte reads max_penalty and scores with the shared limits helper', () 
   // Static guard: the narrator's game_state select must include the column,
   // and its standings must come from the shared mapping (a 0 must survive).
   const src = readFileSync(
-    join(import.meta.env.TEST_REPO_ROOT, 'supabase/functions/frostbyte/index.ts'), 'utf8')
+    join(import.meta.env.TEST_REPO_ROOT, 'supabase/functions/frostbyte/index.ts'),
+    'utf8'
+  )
   assert.match(src, /\.select\(\s*'[^']*max_penalty[^']*'\s*\)/)
   assert.match(src, /limits: limitsFromRow\(gs\)/)
 })
 
 test('frostbyte parity: a row with maxPenalty 0 scores like explicit limits', () => {
-  const rowLimits = limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90, max_penalty: 0 })
+  const rowLimits = limitsFromRow({
+    soft_limit_minutes: 60,
+    hard_limit_minutes: 90,
+    max_penalty: 0,
+  })
   const explicit = { soft: 60, hard: 90, maxPenalty: 0 }
   const tasks = [task('t1', 50), task('ret', 10, { is_return: true })]
   const subs = [submission('s1', 't1', 'a', 70)]
   const at = START + 120 * MIN
   const viaRow = computeScoreboard({
-    teams: [team('a'), team('b')], tasks, submissions: subs,
-    bonuses: [], bonusAwards: [], gameStart: START, endedAt: null, limits: rowLimits, now: at,
+    teams: [team('a'), team('b')],
+    tasks,
+    submissions: subs,
+    bonuses: [],
+    bonusAwards: [],
+    gameStart: START,
+    endedAt: null,
+    limits: rowLimits,
+    now: at,
   })
   const viaExplicit = computeScoreboard({
-    teams: [team('a'), team('b')], tasks, submissions: subs,
-    bonuses: [], bonusAwards: [], gameStart: START, endedAt: null, limits: explicit, now: at,
+    teams: [team('a'), team('b')],
+    tasks,
+    submissions: subs,
+    bonuses: [],
+    bonusAwards: [],
+    gameStart: START,
+    endedAt: null,
+    limits: explicit,
+    now: at,
   })
   assert.deepEqual(viaRow.scores, viaExplicit.scores)
   assert.equal(viaRow.scores.find((s) => s.teamId === 'a')!.latePenalty, 0)
@@ -197,7 +218,7 @@ test('frostbyte parity: a row with maxPenalty 0 scores like explicit limits', ()
 const scoresFor = (
   tasks: TaskRow[],
   submissions: SubmissionRow[],
-  opts: { now: number; endedAt?: number | null; limits?: typeof LIMITS },
+  opts: { now: number; endedAt?: number | null; limits?: typeof LIMITS }
 ) =>
   computeScoreboard({
     teams: [team('a'), team('b')],
@@ -318,11 +339,7 @@ test('scoreboard: no first-mover award when the toggle is off', () => {
 
 // --- First-team retirement (P-1528): the toggle is the only mechanism -------
 
-const scoresWith = (
-  tasks: TaskRow[],
-  submissions: SubmissionRow[],
-  bonuses: BonusRow[],
-) =>
+const scoresWith = (tasks: TaskRow[], submissions: SubmissionRow[], bonuses: BonusRow[]) =>
   computeScoreboard({
     teams: [team('a'), team('b')],
     tasks,

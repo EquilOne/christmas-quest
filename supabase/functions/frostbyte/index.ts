@@ -27,7 +27,13 @@ import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
 // modules in ../_shared — never a hand-ported copy. Same decay, same sweep
 // formula, same voided-award and microsecond handling as the scoreboard.
 import { computeScoreboard, rankScores } from '../_shared/scoring.ts'
-import type { BonusAwardRow, BonusRow, SubmissionRow, TaskRow, TeamRow } from '../_shared/scoring.ts'
+import type {
+  BonusAwardRow,
+  BonusRow,
+  SubmissionRow,
+  TaskRow,
+  TeamRow,
+} from '../_shared/scoring.ts'
 import { pagedAll, tableOrder } from '../_shared/paged.ts'
 import { preciseTimestamp, limitsFromRow } from '../_shared/game.ts'
 import { isTeamColor, TEAM_COLOR_NAMES } from '../_shared/team-identity.ts'
@@ -103,14 +109,17 @@ interface GameStateLite {
 
 async function computeStandings(
   admin: SupabaseClient,
-  gs: GameStateLite,
+  gs: GameStateLite
 ): Promise<Standing[] | null> {
   const [teamsR, tasksR, subsR, bonusesR, awardsR] = await Promise.all([
     pagedAll<TeamRow>(() => admin.from('teams').select('*'), tableOrder('teams')),
     pagedAll<TaskRow>(() => admin.from('tasks').select('*'), tableOrder('tasks')),
     pagedAll<SubmissionRow>(() => admin.from('submissions').select('*'), tableOrder('submissions')),
     pagedAll<BonusRow>(() => admin.from('bonuses').select('*'), tableOrder('bonuses')),
-    pagedAll<BonusAwardRow>(() => admin.from('bonus_awards').select('*'), tableOrder('bonus_awards')),
+    pagedAll<BonusAwardRow>(
+      () => admin.from('bonus_awards').select('*'),
+      tableOrder('bonus_awards')
+    ),
   ])
   if (teamsR.error || tasksR.error || subsR.error || bonusesR.error || awardsR.error) {
     return null
@@ -132,7 +141,7 @@ async function computeStandings(
     const team = teamsR.data.find((t) => t.id === sc.teamId)
     const lastActivityMin = sc.taskLines.reduce<number | null>(
       (acc, l) => (l.minutes == null ? acc : acc == null ? l.minutes : Math.max(acc, l.minutes)),
-      null,
+      null
     )
     return {
       name: (team ? teamName(team) : 'Unknown team').slice(0, MAX_NAME_LEN),
@@ -148,7 +157,8 @@ function standingsBlock(standings: Standing[]): string {
   let used = 0
   let omitted = 0
   for (const s of standings) {
-    const last = s.lastActivityMin != null ? `, last submission ~${Math.round(s.lastActivityMin)} min in` : ''
+    const last =
+      s.lastActivityMin != null ? `, last submission ~${Math.round(s.lastActivityMin)} min in` : ''
     const line = `- ${s.name}: ${s.score} pts${last}`
     if (used + line.length + 1 > STANDINGS_CHAR_BUDGET) {
       omitted++
@@ -187,7 +197,11 @@ interface OpenRouterResponse {
   error?: { message?: unknown }
 }
 
-async function generatePost(tick: number, minute: number, standings: Standing[]): Promise<string | null> {
+async function generatePost(
+  tick: number,
+  minute: number,
+  standings: Standing[]
+): Promise<string | null> {
   const res = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -225,7 +239,7 @@ type ClaimResult = { id: string } | 'posted' | 'in-flight' | 'error'
 async function tryClaim(
   admin: SupabaseClient,
   tick: number,
-  gameStartIso: string,
+  gameStartIso: string
 ): Promise<ClaimResult> {
   const ins = await admin
     .from('narrator_posts')
@@ -247,7 +261,12 @@ async function tryClaim(
   if (Date.now() - new Date(mine.created_at).getTime() < CLAIM_STALE_MS) return 'in-flight'
 
   // Stale empty claim: recycle it (delete + re-claim).
-  const del = await admin.from('narrator_posts').delete().eq('id', mine.id).eq('body', '').select('id')
+  const del = await admin
+    .from('narrator_posts')
+    .delete()
+    .eq('id', mine.id)
+    .eq('body', '')
+    .select('id')
   if (del.error) return 'error'
   if (!del.data.length) return 'in-flight'
   const reclaim = await admin
@@ -264,14 +283,16 @@ async function releaseClaim(admin: SupabaseClient, id: string): Promise<void> {
   await admin.from('narrator_posts').delete().eq('id', id).eq('body', '')
 }
 
-async function runTick(
-  admin: SupabaseClient,
-  tick: number,
-  gs: GameStateLite,
-): Promise<Response> {
+async function runTick(admin: SupabaseClient, tick: number, gs: GameStateLite): Promise<Response> {
   const claim = await tryClaim(admin, tick, gs.game_start)
   if (claim === 'posted' || claim === 'in-flight') {
-    return json({ ok: true, tick, posted: false, skipped: true, reason: claim === 'posted' ? 'already posted' : 'in flight' })
+    return json({
+      ok: true,
+      tick,
+      posted: false,
+      skipped: true,
+      reason: claim === 'posted' ? 'already posted' : 'in flight',
+    })
   }
   if (claim === 'error') return fail('Could not claim the tick', 500)
 
@@ -283,9 +304,10 @@ async function runTick(
   }
   lastClaim.set(tick, nowMs)
 
-  const minuteForPrompt = tick === OVER_TICK && gs.ended_at
-    ? Math.round((Date.parse(gs.ended_at) - Date.parse(gs.game_start)) / 60_000)
-    : tick
+  const minuteForPrompt =
+    tick === OVER_TICK && gs.ended_at
+      ? Math.round((Date.parse(gs.ended_at) - Date.parse(gs.game_start)) / 60_000)
+      : tick
   let text: string | null = null
   try {
     const standings = await computeStandings(admin, gs)
@@ -370,8 +392,12 @@ Deno.serve(async (req) => {
       }
       const due = TICK_MINUTES.filter((t) => t <= elapsedMin && t < gs.hard_limit_minutes)
       if (due.length) {
-        const { data: posts, error } = await admin.from('narrator_posts').select('tick')
-          .eq('game_start', gs.game_start).in('tick', due).neq('body', '')
+        const { data: posts, error } = await admin
+          .from('narrator_posts')
+          .select('tick')
+          .eq('game_start', gs.game_start)
+          .in('tick', due)
+          .neq('body', '')
         if (error) return fail('Could not read narrator status', 500)
         const selected = due.reverse().find((t) => !posts.some((p) => p.tick === t))
         if (selected != null) return await runTick(admin, selected, gs)
@@ -380,10 +406,15 @@ Deno.serve(async (req) => {
     }
 
     if (tick === OVER_TICK) {
-      if (!endedAtMs) return fail("Game has not ended — 'over' only fires after ended_at is set", 409)
+      if (!endedAtMs)
+        return fail("Game has not ended — 'over' only fires after ended_at is set", 409)
     } else {
       if (endedAtMs) return fail('Game has ended — only the wrap-up tick is allowed', 409)
-      if (elapsedMin < tick) return fail(`Tick ${tick} has not been reached yet (${Math.floor(elapsedMin)} min elapsed)`, 409)
+      if (elapsedMin < tick)
+        return fail(
+          `Tick ${tick} has not been reached yet (${Math.floor(elapsedMin)} min elapsed)`,
+          409
+        )
     }
 
     // Graceful no-key path: return before claiming so the tick stays open for

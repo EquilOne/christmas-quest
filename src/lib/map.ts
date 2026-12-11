@@ -33,9 +33,10 @@ export async function fetchMapSnapshot(sb: Supabase): Promise<MapSnapshot | null
     tasks: tasks.data ?? [],
     submissions: subs.data ?? [],
     // A clock read failure hides the star; it must never hide the map.
-    startMarker: gs.status === 'ok' && gs.startMarker
-      ? { lat: gs.startMarker.lat, lng: gs.startMarker.lng }
-      : null,
+    startMarker:
+      gs.status === 'ok' && gs.startMarker
+        ? { lat: gs.startMarker.lat, lng: gs.startMarker.lng }
+        : null,
   }
 }
 
@@ -139,7 +140,7 @@ export function buildTeamPaths(snap: MapSnapshot): TeamPath[] {
   const paths: TeamPath[] = []
   for (const team of snap.teams) {
     const subs = (byTeam.get(team.id) ?? []).sort((a, b) =>
-      a.created_at.localeCompare(b.created_at),
+      a.created_at.localeCompare(b.created_at)
     )
     const points: [number, number][] = subs.map((s) => [asCoord(s.lat)!, asCoord(s.lng)!])
     const lastSub = subs[subs.length - 1] ?? null
@@ -169,11 +170,7 @@ export function subscribeMap(sb: Supabase, h: MapRealtimeHandlers): () => void {
 
   const channel = sb
     .channel('map')
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'submissions' },
-      h.onResync,
-    )
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, h.onResync)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'teams' }, h.onResync)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, h.onResync)
     .subscribe((status) => {

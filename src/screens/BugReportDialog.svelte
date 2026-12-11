@@ -28,7 +28,9 @@
   $effect(() => {
     const viewport = window.visualViewport
     if (!viewport) return
-    const resize = () => { viewportHeight = viewport.height }
+    const resize = () => {
+      viewportHeight = viewport.height
+    }
     resize()
     viewport.addEventListener('resize', resize)
     return () => viewport.removeEventListener('resize', resize)
@@ -36,8 +38,13 @@
 
   export async function open(snapshot: BugReportContext, opener: HTMLElement) {
     if (dialog.open) return
-    if (receipt || snapshot.screen !== context.screen || snapshot.taskId !== context.taskId ||
-      snapshot.teamId !== context.teamId || snapshot.reporterName !== context.reporterName) {
+    if (
+      receipt ||
+      snapshot.screen !== context.screen ||
+      snapshot.taskId !== context.taskId ||
+      snapshot.teamId !== context.teamId ||
+      snapshot.reporterName !== context.reporterName
+    ) {
       description = ''
       attempt = null
     }
@@ -69,9 +76,10 @@
       heading.focus()
     } catch (e) {
       announcement = ''
-      error = e instanceof HostOpError && e.status
-        ? e.message
-        : "Couldn't confirm your report was saved. Check your connection and retry, or tell the game host."
+      error =
+        e instanceof HostOpError && e.status
+          ? e.message
+          : "Couldn't confirm your report was saved. Check your connection and retry, or tell the game host."
     } finally {
       sending = false
     }
@@ -99,18 +107,26 @@
   bind:this={dialog}
   aria-labelledby="report-heading"
   style:--report-height={viewportHeight ? `${viewportHeight}px` : '100dvh'}
-  oncancel={(event) => { if (sending) event.preventDefault() }}
+  oncancel={(event) => {
+    if (sending) event.preventDefault()
+  }}
   onclose={restoreFocus}
 >
-  <h2 id="report-heading" bind:this={heading} tabindex="-1">{receipt ? 'Report saved' : 'Report a bug'}</h2>
+  <h2 id="report-heading" bind:this={heading} tabindex="-1">
+    {receipt ? 'Report saved' : 'Report a bug'}
+  </h2>
   {#if receipt}
     <p>Share this reference with the host.</p>
     <label for="report-reference">Report reference</label>
     <input id="report-reference" bind:this={reference} readonly value={receipt.id} />
     <button class="btn btn-secondary" type="button" onclick={copyReference}>Copy reference</button>
-    <button class="btn btn-primary" type="button" onclick={() => dialog.close()}>Back to game</button>
+    <button class="btn btn-primary" type="button" onclick={() => dialog.close()}>
+      Back to game
+    </button>
   {:else}
-    <p class="context">{BUG_REPORT_SCREENS[context.screen]}{context.taskTitle ? ` · ${context.taskTitle}` : ''}</p>
+    <p class="context">
+      {BUG_REPORT_SCREENS[context.screen]}{context.taskTitle ? ` · ${context.taskTitle}` : ''}
+    </p>
     <form onsubmit={send}>
       <label for="report-description">What went wrong</label>
       <p id="report-prompt">What did you try, and what happened?</p>
@@ -121,12 +137,22 @@
         required
         maxlength="2000"
         rows="4"
-        readonly={sending}
-      ></textarea>
-      <p id="report-privacy">Reports may appear on GitHub. Don’t include codes, private details, or logs.</p>
+        readonly={sending}></textarea>
+      <p id="report-privacy">
+        Reports may appear on GitHub. Don’t include codes, private details, or logs.
+      </p>
       {#if error}<p class="error-box" role="alert">{error}</p>{/if}
-      <button class="btn btn-primary" type="submit" disabled={sending}>{sending ? 'Sending…' : error ? 'Retry report' : 'Send report'}</button>
-      <button class="btn btn-secondary" type="button" disabled={sending} onclick={() => dialog.close()}>Back to game</button>
+      <button class="btn btn-primary" type="submit" disabled={sending}>
+        {sending ? 'Sending…' : error ? 'Retry report' : 'Send report'}
+      </button>
+      <button
+        class="btn btn-secondary"
+        type="button"
+        disabled={sending}
+        onclick={() => dialog.close()}
+      >
+        Back to game
+      </button>
     </form>
   {/if}
   <p class="announcement" role="status">{announcement}</p>
@@ -147,16 +173,39 @@
     box-shadow: var(--shadow-md);
   }
 
-  dialog::backdrop { background: rgb(0 0 0 / 55%); }
-  h2 { font-size: 1.25rem; text-wrap: balance; }
-  form { display: grid; gap: 8px; }
-  label { font-weight: 700; }
-  p { margin: 0; text-wrap: pretty; }
-  dialog > p:not(.announcement) { margin: 8px 0 12px; }
-  dialog > .btn { margin-top: 8px; }
-  #report-prompt, #report-privacy, .context { font-size: 0.9rem; color: var(--muted); }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 55%);
+  }
+  h2 {
+    font-size: 1.25rem;
+    text-wrap: balance;
+  }
+  form {
+    display: grid;
+    gap: 8px;
+  }
+  label {
+    font-weight: 700;
+  }
+  p {
+    margin: 0;
+    text-wrap: pretty;
+  }
+  dialog > p:not(.announcement) {
+    margin: 8px 0 12px;
+  }
+  dialog > .btn {
+    margin-top: 8px;
+  }
+  #report-prompt,
+  #report-privacy,
+  .context {
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
 
-  textarea, input {
+  textarea,
+  input {
     display: block;
     width: 100%;
     font: inherit;
@@ -167,14 +216,21 @@
     padding: 10px 12px;
   }
 
-  textarea:focus, input:focus {
+  textarea:focus,
+  input:focus {
     border-color: var(--green-text);
     outline: none;
     box-shadow: 0 0 0 3px light-dark(rgb(20 83 45 / 0.15), rgb(162 198 174 / 0.25));
   }
 
-  textarea { resize: vertical; min-height: 96px; }
-  .btn, input { min-height: 48px; }
+  textarea {
+    resize: vertical;
+    min-height: 96px;
+  }
+  .btn,
+  input {
+    min-height: 48px;
+  }
   .announcement {
     position: absolute;
     width: 1px;

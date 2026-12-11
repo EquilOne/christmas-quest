@@ -52,7 +52,10 @@ function hostCodeMatches(presented: string): boolean {
 }
 
 function isUuid(v: unknown): v is string {
-  return typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
+  return (
+    typeof v === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
+  )
 }
 
 function isStr(v: unknown, min: number, max: number): v is string {
@@ -100,7 +103,8 @@ function validateTaskDef(raw: unknown): { def?: TaskDef; error?: string } {
     return { error: 'points must be an integer between 0 and 1000' }
   }
   if (t.lat != null && !isNum(t.lat, -90, 90)) return { error: 'lat must be between -90 and 90' }
-  if (t.lng != null && !isNum(t.lng, -180, 180)) return { error: 'lng must be between -180 and 180' }
+  if (t.lng != null && !isNum(t.lng, -180, 180))
+    return { error: 'lng must be between -180 and 180' }
   // P-1527: the flags are part of the task shape (bulk replace carries them).
   // An absent flag is null = "keep the existing value" in replace-tasks and
   // defaults to false on create. A task cannot be both.
@@ -161,18 +165,21 @@ function nextTeamColor(usedColors: Set<string>): string {
 async function teamRemovalBlocker(
   admin: SupabaseClient,
   teams: { id: string; name: string | null; color: string }[],
-  checkMembers = true,
+  checkMembers = true
 ): Promise<string | null> {
   const label = (t: { name: string | null; color: string }) => t.name ?? `the ${t.color} team`
   for (const team of teams) {
     const [{ data: members }, { data: subs }, { data: awards }] = await Promise.all([
-      checkMembers ? admin.from('people').select('id').eq('team_id', team.id).limit(1).throwOnError() : { data: null },
+      checkMembers
+        ? admin.from('people').select('id').eq('team_id', team.id).limit(1).throwOnError()
+        : { data: null },
       admin.from('submissions').select('id').eq('team_id', team.id).limit(1).throwOnError(),
       admin.from('bonus_awards').select('id').eq('team_id', team.id).limit(1).throwOnError(),
     ])
     if (members?.length) return `${label(team)} still has members — move or remove them first`
     if (subs?.length) return `${label(team)} has submissions — they must be preserved for scoring`
-    if (awards?.length) return `${label(team)} has bonus awards — they must be preserved for scoring`
+    if (awards?.length)
+      return `${label(team)} has bonus awards — they must be preserved for scoring`
   }
   return null
 }
@@ -188,7 +195,9 @@ interface AwardInput {
   submissionId?: unknown
 }
 
-function normalizeAward(a: unknown): { bonusId: string; teamId: string; submissionId: string | null } | null {
+function normalizeAward(
+  a: unknown
+): { bonusId: string; teamId: string; submissionId: string | null } | null {
   if (typeof a !== 'object' || a === null) return null
   const r = a as AwardInput
   if (!isUuid(r.bonusId) || !isUuid(r.teamId)) return null
@@ -200,7 +209,7 @@ function normalizeAward(a: unknown): { bonusId: string; teamId: string; submissi
 // tiebreak must be a known value.
 async function validateVoteConfig(
   admin: SupabaseClient,
-  config: Record<string, unknown>,
+  config: Record<string, unknown>
 ): Promise<Response | null> {
   const taskId = config.task_id
   if (!isUuid(taskId)) return fail('vote bonus config.task_id must be a task uuid')
@@ -230,7 +239,7 @@ async function consumeLimit(
   admin: SupabaseClient,
   key: string,
   max: number,
-  windowSecs: number,
+  windowSecs: number
 ): Promise<boolean> {
   const { data, error } = await admin.rpc('consume_rate_limit', {
     p_key: key,
@@ -288,7 +297,10 @@ async function teamChangeGuard(admin: SupabaseClient, force: boolean): Promise<R
   const state = data as { phase?: string; clockRunning?: boolean }
   const locked = state.phase === 'offers' || state.phase === 'draft' || state.clockRunning === true
   if (!locked) return null
-  if (!force) return teamCountLocked('Teams are locked while captain offers, the draft, or a live game are running')
+  if (!force)
+    return teamCountLocked(
+      'Teams are locked while captain offers, the draft, or a live game are running'
+    )
   const { error: clearError } = await admin.rpc('clear_onboarding_for_team_change', {
     p_stop_clock: true,
   })
@@ -330,17 +342,25 @@ Deno.serve(async (req) => {
 
   try {
     // Player actions need no host code; everything else does.
-    const captainOrHost = body.action === 'update-team-identity' || body.action === 'pickup-free-agent'
-    const isPlayerAction = body.action === 'flag' || body.action === 'join-person' ||
-      body.action === 'cast-vote' || body.action === 'submit-bug-report' ||
-      body.action === 'trivia-questions' || body.action === 'submit-trivia' ||
-      body.action === 'respond-captain-offer' || body.action === 'draft-pick' ||
-      body.action === 'toggle-like' || body.action === 'add-comment' ||
+    const captainOrHost =
+      body.action === 'update-team-identity' || body.action === 'pickup-free-agent'
+    const isPlayerAction =
+      body.action === 'flag' ||
+      body.action === 'join-person' ||
+      body.action === 'cast-vote' ||
+      body.action === 'submit-bug-report' ||
+      body.action === 'trivia-questions' ||
+      body.action === 'submit-trivia' ||
+      body.action === 'respond-captain-offer' ||
+      body.action === 'draft-pick' ||
+      body.action === 'toggle-like' ||
+      body.action === 'add-comment' ||
       body.action === 'delete-comment' ||
       (captainOrHost && presentedCode === '')
     const requiresHostCode = !isPlayerAction
     if (requiresHostCode) {
-      if (HOST_CODE.trim().length < 12) return fail('Server misconfigured: HOST_CODE must be at least 12 characters', 500)
+      if (HOST_CODE.trim().length < 12)
+        return fail('Server misconfigured: HOST_CODE must be at least 12 characters', 500)
       // #13: the code is checked FIRST — a correct code always succeeds
       // (exempt-success) and clears its bucket, so anonymous bad attempts can
       // never lock the real host out. Wrong attempts advance a per-INSTANCE
@@ -358,7 +378,7 @@ Deno.serve(async (req) => {
         const locked = await recordHostFailure(admin, lockKey)
         return fail(
           locked ? 'Too many failed attempts — try again in a few minutes' : 'Invalid host code',
-          locked ? 429 : 401,
+          locked ? 429 : 401
         )
       }
       await clearHostFailures(admin, lockKey)
@@ -410,12 +430,17 @@ Deno.serve(async (req) => {
           .eq('id', sub.task_id)
           .maybeSingle()
         if (task?.is_return) {
-          return fail('The return-to-start task is reviewed by the host — it cannot be player-flagged', 409)
+          return fail(
+            'The return-to-start task is reviewed by the host — it cannot be player-flagged',
+            409
+          )
         }
         const { data, error } = await admin
           .from('submissions')
           .update({ status: 'flagged' })
-          .eq('id', submissionId).eq('status', 'approved').select('id')
+          .eq('id', submissionId)
+          .eq('status', 'approved')
+          .select('id')
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Only approved submissions can be flagged', 409)
         return json({ ok: true, action: 'flag', submissionId, status: 'flagged' })
@@ -442,7 +467,9 @@ Deno.serve(async (req) => {
         }
 
         const { error } = await admin.rpc('cast_bonus_vote', {
-          p_bonus: bonusId, p_submission: submissionId, p_person: personId,
+          p_bonus: bonusId,
+          p_submission: submissionId,
+          p_person: personId,
         })
         // P17VG (vote gate: not every team has entered yet / no second entry
         // yet) rides along as `code` so the card can say "voting opens soon"
@@ -470,7 +497,9 @@ Deno.serve(async (req) => {
           p_name_key: personNameKey(normalized),
         })
         if (error) return fail(error.message, error.code === 'P17RL' ? 429 : 400)
-        const person = (data as { person_id: string; name: string; team_id: string | null; created: boolean }[])[0]
+        const person = (
+          data as { person_id: string; name: string; team_id: string | null; created: boolean }[]
+        )[0]
         return json({
           ok: true,
           action: 'join-person',
@@ -545,10 +574,7 @@ Deno.serve(async (req) => {
         if (!isUuid(teamId)) return fail('teamId must be a uuid')
         const teamName = normalizeTeamName(name)
         if (teamName === null) return fail(`name must be 1–${TEAM_NAME_MAX} characters`)
-        const { error } = await admin
-          .from('teams')
-          .update({ name: teamName })
-          .eq('id', teamId)
+        const { error } = await admin.from('teams').update({ name: teamName }).eq('id', teamId)
         if (error) return fail(error.message, 400)
         return json({ ok: true, action: 'rename-team', teamId, name: teamName })
       }
@@ -563,7 +589,10 @@ Deno.serve(async (req) => {
         // game_start; the DB trigger allows that because game_start changes.
         const force = (body as { force?: unknown }).force === true
         if (force) {
-          return fail('Restart through scoring-start — a restart starts a clean game and wipes the previous one', 409)
+          return fail(
+            'Restart through scoring-start — a restart starts a clean game and wipes the previous one',
+            409
+          )
         }
         const now = new Date().toISOString()
         const { softLimitMinutes, hardLimitMinutes } = body as {
@@ -601,8 +630,13 @@ Deno.serve(async (req) => {
 
       case 'clock-stop': {
         const now = new Date().toISOString()
-        const { data, error } = await admin.from('game_state').update({ ended_at: now }).eq('id', 1)
-          .not('game_start', 'is', null).is('ended_at', null).select('id')
+        const { data, error } = await admin
+          .from('game_state')
+          .update({ ended_at: now })
+          .eq('id', 1)
+          .not('game_start', 'is', null)
+          .is('ended_at', null)
+          .select('id')
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Game clock is not running', 409)
         return json({ ok: true, action: 'clock-stop', ended_at: now })
@@ -637,7 +671,11 @@ Deno.serve(async (req) => {
       case 'export-results': {
         const { data, error } = await admin.rpc('export_game_results')
         if (error) return fail(error.message, 400)
-        return json({ ok: true, action: 'export-results', results: withScoreboard(data as ResultsDocument) })
+        return json({
+          ok: true,
+          action: 'export-results',
+          results: withScoreboard(data as ResultsDocument),
+        })
       }
 
       case 'acknowledge-results-export': {
@@ -645,14 +683,20 @@ Deno.serve(async (req) => {
         if (typeof fingerprint !== 'string' || !/^[0-9a-f]{32}$/.test(fingerprint)) {
           return fail('fingerprint must be the md5 returned by export-results')
         }
-        const { data, error } = await admin.rpc('acknowledge_game_results_export', { p_fingerprint: fingerprint })
+        const { data, error } = await admin.rpc('acknowledge_game_results_export', {
+          p_fingerprint: fingerprint,
+        })
         if (error) {
           if (error.code === 'P17XC') {
             return json({ ok: false, error: error.message, code: 'results_changed' }, 409)
           }
           return fail(error.message, 400)
         }
-        return json({ ok: true, action: 'acknowledge-results-export', ...(data as Record<string, unknown>) })
+        return json({
+          ok: true,
+          action: 'acknowledge-results-export',
+          ...(data as Record<string, unknown>),
+        })
       }
 
       case 'set-limits': {
@@ -705,7 +749,10 @@ Deno.serve(async (req) => {
         if (typeof b.ruleType !== 'string' || !RULE_TYPES.includes(b.ruleType as never)) {
           return fail(`ruleType must be one of: ${RULE_TYPES.join(', ')}`)
         }
-        if (b.config != null && (typeof b.config !== 'object' || Array.isArray(b.config) || b.config === null)) {
+        if (
+          b.config != null &&
+          (typeof b.config !== 'object' || Array.isArray(b.config) || b.config === null)
+        ) {
           return fail('config must be a JSON object')
         }
         const config = (b.config as Record<string, unknown> | undefined) ?? {}
@@ -770,7 +817,8 @@ Deno.serve(async (req) => {
           if (error) return fail(error.message, 400)
           if (!bonus) return fail('Bonus not found', 404)
           if (bonus.rule_type === 'vote') {
-            if ('active' in update) return fail('Use voting round controls to change voting state', 409)
+            if ('active' in update)
+              return fail('Use voting round controls to change voting state', 409)
             const cfgErr = await validateVoteConfig(admin, update.config as Record<string, unknown>)
             if (cfgErr) return cfgErr
           }
@@ -792,9 +840,17 @@ Deno.serve(async (req) => {
         const raw = [body]
         const awards = raw.map(normalizeAward)
         if (awards.some((a) => a === null)) return fail('each award needs bonusId + teamId (uuids)')
-        const { data: inserted, error } = await admin.rpc('record_awards', { items: awards, computed: false })
+        const { data: inserted, error } = await admin.rpc('record_awards', {
+          items: awards,
+          computed: false,
+        })
         if (error) return fail(error.message, 409)
-        return json({ ok: true, action: body.action, inserted: !!inserted, alreadyAwarded: !inserted })
+        return json({
+          ok: true,
+          action: body.action,
+          inserted: !!inserted,
+          alreadyAwarded: !inserted,
+        })
       }
 
       // ---------------------------------------------------------------
@@ -833,7 +889,12 @@ Deno.serve(async (req) => {
           if (error.code === 'P17TC') return fail(error.message, 409)
           return fail(error.message, 400)
         }
-        return json({ ok: true, action: 'create-team', teamId: data!.id, joinCode: data!.join_code })
+        return json({
+          ok: true,
+          action: 'create-team',
+          teamId: data!.id,
+          joinCode: data!.join_code,
+        })
       }
 
       case 'update-team': {
@@ -865,7 +926,11 @@ Deno.serve(async (req) => {
           update.join_code = p.joinCode
         }
         if (Object.keys(update).length === 0) return fail('patch has no updatable fields')
-        const { data, error } = await admin.from('teams').update(update).eq('id', teamId!).select('id')
+        const { data, error } = await admin
+          .from('teams')
+          .update(update)
+          .eq('id', teamId!)
+          .select('id')
         if (error) return fail(error.message, 400)
         if (!data?.length) return fail('Team not found', 404)
         return json({ ok: true, action: 'update-team', teamId, update })
@@ -913,7 +978,14 @@ Deno.serve(async (req) => {
         if (fetchError) return fail(fetchError.message, 400)
         const teams = rows ?? []
         if (teams.length === target) {
-          return json({ ok: true, action: 'set-team-count', added: 0, removed: 0, joinCodes: [], removedCodes: [] })
+          return json({
+            ok: true,
+            action: 'set-team-count',
+            added: 0,
+            removed: 0,
+            joinCodes: [],
+            removedCodes: [],
+          })
         }
         const victims = teams.slice(0, Math.max(0, teams.length - target))
         const artifacts = await teamRemovalBlocker(admin, victims, false)
@@ -1005,19 +1077,46 @@ Deno.serve(async (req) => {
         // clean 409. The pre-check narrows the message; a 23503 from a
         // concurrent insert (artifact landed between check and delete) maps to
         // the same 409, and a vanished person is a 404, not a silent success.
-        const [{ data: subs }, { data: votes }, { data: likes }, { data: comments }] = await Promise.all([
-          admin.from('submissions').select('id').eq('person_id', personId).limit(1).throwOnError(),
-          admin.from('bonus_votes').select('id').eq('person_id', personId).limit(1).throwOnError(),
-          admin.from('submission_reactions').select('id').eq('person_id', personId).limit(1).throwOnError(),
-          admin.from('submission_comments').select('id').eq('person_id', personId).limit(1).throwOnError(),
-        ])
+        const [{ data: subs }, { data: votes }, { data: likes }, { data: comments }] =
+          await Promise.all([
+            admin
+              .from('submissions')
+              .select('id')
+              .eq('person_id', personId)
+              .limit(1)
+              .throwOnError(),
+            admin
+              .from('bonus_votes')
+              .select('id')
+              .eq('person_id', personId)
+              .limit(1)
+              .throwOnError(),
+            admin
+              .from('submission_reactions')
+              .select('id')
+              .eq('person_id', personId)
+              .limit(1)
+              .throwOnError(),
+            admin
+              .from('submission_comments')
+              .select('id')
+              .eq('person_id', personId)
+              .limit(1)
+              .throwOnError(),
+          ])
         if (subs?.length || votes?.length || likes?.length || comments?.length) {
-          return fail('This person has submissions, votes, likes, or comments — their evidence must stay attributed', 409)
+          return fail(
+            'This person has submissions, votes, likes, or comments — their evidence must stay attributed',
+            409
+          )
         }
         const { data, error } = await admin.from('people').delete().eq('id', personId!).select('id')
         if (error) {
           if (error.code === '23503') {
-            return fail('This person has submissions, votes, likes, or comments — their evidence must stay attributed', 409)
+            return fail(
+              'This person has submissions, votes, likes, or comments — their evidence must stay attributed',
+              409
+            )
           }
           return fail(error.message, error.code === 'P17TC' ? 409 : 400)
         }
@@ -1046,7 +1145,8 @@ Deno.serve(async (req) => {
           .select('id')
           .single()
         if (error) {
-          if (/duplicate key/i.test(error.message)) return fail('A category with that name exists', 409)
+          if (/duplicate key/i.test(error.message))
+            return fail('A category with that name exists', 409)
           return fail(error.message, 400)
         }
         return json({ ok: true, action: 'create-category', categoryId: data!.id })
@@ -1073,7 +1173,8 @@ Deno.serve(async (req) => {
           .eq('id', categoryId!)
           .select('id')
         if (error) {
-          if (/duplicate key/i.test(error.message)) return fail('A category with that name exists', 409)
+          if (/duplicate key/i.test(error.message))
+            return fail('A category with that name exists', 409)
           return fail(error.message, 400)
         }
         if (!data?.length) return fail('Category not found', 404)
@@ -1093,7 +1194,8 @@ Deno.serve(async (req) => {
           .from('tasks')
           .select('id')
           .eq('category', cat.name)
-          .limit(1).throwOnError()
+          .limit(1)
+          .throwOnError()
         if (used?.length) return fail('Tasks still use this category — reassign them first', 409)
         const { error } = await admin.from('categories').delete().eq('id', categoryId!)
         if (error) return fail(error.message, 400)
@@ -1159,7 +1261,8 @@ Deno.serve(async (req) => {
           merged.lat = p.lat ?? null
         }
         if ('lng' in p) {
-          if (p.lng != null && !isNum(p.lng, -180, 180)) return fail('lng must be between -180 and 180')
+          if (p.lng != null && !isNum(p.lng, -180, 180))
+            return fail('lng must be between -180 and 180')
           merged.lng = p.lng ?? null
         }
         if (Object.keys(merged).length === 0) return fail('patch has no updatable fields')
@@ -1180,7 +1283,11 @@ Deno.serve(async (req) => {
         if (frozen?.length) {
           return fail('Task has submissions — it is frozen and cannot be modified', 409)
         }
-        const { data, error } = await admin.from('tasks').update(merged).eq('id', taskId!).select('id')
+        const { data, error } = await admin
+          .from('tasks')
+          .update(merged)
+          .eq('id', taskId!)
+          .select('id')
         if (error) return fail(error.message, 400)
         if (!data?.length) return fail('Task not found', 404)
         return json({ ok: true, action: 'update-task', taskId })
@@ -1194,7 +1301,8 @@ Deno.serve(async (req) => {
           .select('id')
           .eq('task_id', taskId!)
           .limit(1)
-        if (subs?.length) return fail('Task has submissions — it must be preserved for scoring', 409)
+        if (subs?.length)
+          return fail('Task has submissions — it must be preserved for scoring', 409)
         const { data, error } = await admin.from('tasks').delete().eq('id', taskId!).select('id')
         if (error) return fail(error.message, 400)
         if (!data?.length) return fail('Task not found', 404)
@@ -1224,7 +1332,9 @@ Deno.serve(async (req) => {
         const payloadByTitle = new Map(defs.map((d) => [d.title, d]))
         const { data: existing } = await admin
           .from('tasks')
-          .select('id, title, description, category, difficulty, points, lat, lng, is_return, first_team, submissions (id)')
+          .select(
+            'id, title, description, category, difficulty, points, lat, lng, is_return, first_team, submissions (id)'
+          )
         // Friendly pre-check for the exclusive roles, including the effective
         // values when a payload sets only one flag (the SQL CHECK is the
         // backstop, but its message is not host-readable).
@@ -1234,7 +1344,10 @@ Deno.serve(async (req) => {
           const effReturn = def.is_return ?? row?.is_return === true
           const effFirst = def.first_team ?? row?.first_team === true
           if (effReturn && effFirst) {
-            return fail(`Task “${def.title}” cannot be both the return task and a first-mover task`, 409)
+            return fail(
+              `Task “${def.title}” cannot be both the return task and a first-mover task`,
+              409
+            )
           }
         }
         for (const t of existing ?? []) {
@@ -1252,8 +1365,8 @@ Deno.serve(async (req) => {
             def.points !== t.points ||
             def.lat !== (t.lat === null ? null : Number(t.lat)) ||
             def.lng !== (t.lng === null ? null : Number(t.lng)) ||
-            (def.is_return ?? (t.is_return === true)) !== (t.is_return === true) ||
-            (def.first_team ?? (t.first_team === true)) !== (t.first_team === true)
+            (def.is_return ?? t.is_return === true) !== (t.is_return === true) ||
+            (def.first_team ?? t.first_team === true) !== (t.first_team === true)
           ) {
             return fail(`Task “${t.title}” has submissions and cannot be modified`, 409)
           }
@@ -1365,9 +1478,12 @@ Deno.serve(async (req) => {
         if (teamCount != null && (!isInt(teamCount, 1) || (teamCount as number) > 16)) {
           return fail('teamCount must be an integer between 1 and 16')
         }
-        const { data, error } = body.action === 'issue-captain-offers'
-          ? await admin.rpc('issue_captain_offers', { p_team_count: (teamCount as number) ?? null })
-          : await admin.rpc('expire_captain_offers')
+        const { data, error } =
+          body.action === 'issue-captain-offers'
+            ? await admin.rpc('issue_captain_offers', {
+                p_team_count: (teamCount as number) ?? null,
+              })
+            : await admin.rpc('expire_captain_offers')
         if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
         return json({ ok: true, action: body.action, ...(data as object) })
       }
@@ -1492,17 +1608,24 @@ Deno.serve(async (req) => {
         // P-1527 H1: a restart is a NEW game. The export guard applies unless
         // the host explicitly bypasses it (distinct from `force`, which only
         // says "this is a restart").
-        const bypassExportGuard = (body as { bypassExportGuard?: unknown }).bypassExportGuard === true
+        const bypassExportGuard =
+          (body as { bypassExportGuard?: unknown }).bypassExportGuard === true
         const now = new Date().toISOString()
-        const { softLimitMinutes, hardLimitMinutes, maxPenalty, startLat, startLng, startAccuracy } =
-          body as {
-            softLimitMinutes?: unknown
-            hardLimitMinutes?: unknown
-            maxPenalty?: unknown
-            startLat?: unknown
-            startLng?: unknown
-            startAccuracy?: unknown
-          }
+        const {
+          softLimitMinutes,
+          hardLimitMinutes,
+          maxPenalty,
+          startLat,
+          startLng,
+          startAccuracy,
+        } = body as {
+          softLimitMinutes?: unknown
+          hardLimitMinutes?: unknown
+          maxPenalty?: unknown
+          startLat?: unknown
+          startLng?: unknown
+          startAccuracy?: unknown
+        }
         if (!isNum(startLat, -90, 90)) return fail('startLat must be between -90 and 90')
         if (!isNum(startLng, -180, 180)) return fail('startLng must be between -180 and 180')
         if (startAccuracy != null && !isNum(startAccuracy, 0, Number.MAX_VALUE)) {
@@ -1551,14 +1674,22 @@ Deno.serve(async (req) => {
             if (error.code === 'P17XR') return fail(error.message, 409)
             return fail(error.message, 400)
           }
-          return json({ ok: true, action: 'scoring-start', restarted: true, wiped: true, ...(data as object) })
+          return json({
+            ok: true,
+            action: 'scoring-start',
+            restarted: true,
+            wiped: true,
+            ...(data as object),
+          })
         }
         const { data, error } = await admin
           .from('game_state')
           .update(patch)
           .eq('id', 1)
           .is('game_start', null)
-          .select('id, soft_limit_minutes, hard_limit_minutes, max_penalty, start_lat, start_lng, start_accuracy')
+          .select(
+            'id, soft_limit_minutes, hard_limit_minutes, max_penalty, start_lat, start_lng, start_accuracy'
+          )
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Clock state changed — refresh before starting', 409)
         return json({
@@ -1612,7 +1743,11 @@ Deno.serve(async (req) => {
       }
 
       case 'set-task-flags': {
-        const { taskId, isReturn, firstTeam: firstTeamFlag } = body as {
+        const {
+          taskId,
+          isReturn,
+          firstTeam: firstTeamFlag,
+        } = body as {
           taskId?: unknown
           isReturn?: unknown
           firstTeam?: unknown
@@ -1621,7 +1756,8 @@ Deno.serve(async (req) => {
         if (isReturn == null && firstTeamFlag == null) {
           return fail('At least one flag is required: isReturn and/or firstTeam')
         }
-        if (isReturn != null && typeof isReturn !== 'boolean') return fail('isReturn must be a boolean')
+        if (isReturn != null && typeof isReturn !== 'boolean')
+          return fail('isReturn must be a boolean')
         if (firstTeamFlag != null && typeof firstTeamFlag !== 'boolean') {
           return fail('firstTeam must be a boolean')
         }

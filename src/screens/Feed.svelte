@@ -250,7 +250,8 @@
     const open = !openThread[subId]
     // Closing from inside the panel (keyboard) would drop focus on <body>;
     // hand it back to the toggle that controls the panel.
-    const restore = openThread[subId] === true && (threadEls[subId]?.contains(document.activeElement) ?? false)
+    const restore =
+      openThread[subId] === true && (threadEls[subId]?.contains(document.activeElement) ?? false)
     openThread = { ...openThread, [subId]: open }
     if (!open) {
       if (restore) void tick().then(() => toggleEls[subId]?.focus())
@@ -306,7 +307,10 @@
         else myLiked.delete(subId)
         likeCounts = { ...likeCounts, [subId]: prevCount }
       }
-      likeError = { ...likeError, [subId]: friendlyEngagementError(e, "Couldn't update the like — try again.") }
+      likeError = {
+        ...likeError,
+        [subId]: friendlyEngagementError(e, "Couldn't update the like — try again."),
+      }
     } finally {
       likeBusy = { ...likeBusy, [subId]: false }
       await restoreFocus(btn)
@@ -340,7 +344,11 @@
     ev.preventDefault()
   }
 
-  async function castVoteFor(sub: SubmissionRow, bonusId: string, btn?: HTMLButtonElement): Promise<void> {
+  async function castVoteFor(
+    sub: SubmissionRow,
+    bonusId: string,
+    btn?: HTMLButtonElement
+  ): Promise<void> {
     const pid = session.personId
     if (!pid || voteBusy[sub.id]) return
     voteBusy = { ...voteBusy, [sub.id]: true }
@@ -353,7 +361,10 @@
     } catch (e) {
       voteError = {
         ...voteError,
-        [sub.id]: friendlyEngagementError(e, "Couldn't record the vote — check your connection and try again."),
+        [sub.id]: friendlyEngagementError(
+          e,
+          "Couldn't record the vote — check your connection and try again."
+        ),
       }
     } finally {
       voteBusy = { ...voteBusy, [sub.id]: false }
@@ -410,7 +421,10 @@
     if (!window.confirm('Delete this comment?')) return
     const prev = threadComments[subId] ?? []
     threadComments = { ...threadComments, [subId]: prev.filter((c) => c.id !== commentId) }
-    commentCounts = { ...commentCounts, [subId]: Math.max(0, (commentCounts[subId] ?? prev.length) - 1) }
+    commentCounts = {
+      ...commentCounts,
+      [subId]: Math.max(0, (commentCounts[subId] ?? prev.length) - 1),
+    }
     composerBusy = { ...composerBusy, [subId]: true }
     try {
       await deleteCommentOp(supabase, pid, commentId)
@@ -495,7 +509,8 @@
 
   function handleNarratorInsert(row: NarratorPostRow): void {
     bufferOr((s) => {
-      if (!row.game_start || Date.parse(row.game_start) !== Date.parse(s.narratorGameStart ?? '')) return 'skip'
+      if (!row.game_start || Date.parse(row.game_start) !== Date.parse(s.narratorGameStart ?? ''))
+        return 'skip'
       if (row.body && !s.narratorPosts.some((p) => p.id === row.id)) s.narratorPosts.push(row)
       return 'applied'
     })()
@@ -505,7 +520,12 @@
   // in after generation — so UPDATE carries the post content.
   function handleNarratorUpdate(row: NarratorPostRow): void {
     bufferOr((s) => {
-      if (!row.body || !row.game_start || Date.parse(row.game_start) !== Date.parse(s.narratorGameStart ?? '')) return 'skip'
+      if (
+        !row.body ||
+        !row.game_start ||
+        Date.parse(row.game_start) !== Date.parse(s.narratorGameStart ?? '')
+      )
+        return 'skip'
       const i = s.narratorPosts.findIndex((p) => p.id === row.id)
       if (i === -1) s.narratorPosts.push(row)
       else if (row.body.length >= s.narratorPosts[i].body.length) s.narratorPosts[i] = row
@@ -600,7 +620,7 @@
           io.disconnect()
         }
       },
-      { threshold: 0.2 },
+      { threshold: 0.2 }
     )
     io.observe(node)
     return { destroy: () => io.disconnect() }
@@ -617,8 +637,7 @@
       flagState[id] = 'host-side'
     }
   }
-
-  </script>
+</script>
 
 <header class="header" bind:offsetHeight={headerHeight}>
   <div class="title-row">
@@ -662,7 +681,10 @@
               <strong>{item.ev.bonusName}</strong>
             </span>
             <span class="bonus-meta">
-              +{item.ev.points} pts{item.ev.isSweep ? ' · sweep' : ''} · {fmtFeedTime(item.ev.awardedAt, now)}
+              +{item.ev.points} pts{item.ev.isSweep ? ' · sweep' : ''} · {fmtFeedTime(
+                item.ev.awardedAt,
+                now
+              )}
             </span>
           </div>
         </div>
@@ -747,7 +769,7 @@
                           onclick={() =>
                             openViewer(
                               mediaPublicUrl(supabase, s.media),
-                              `Evidence from ${who?.person_name ?? 'a player'}`,
+                              `Evidence from ${who?.person_name ?? 'a player'}`
                             )}
                         >
                           <img
@@ -767,13 +789,17 @@
                     type="button"
                     aria-label="Previous candidate"
                     onclick={() => goToSlide(item.thread.key, idx - 1, count)}
-                  >‹</button>
+                  >
+                    ‹
+                  </button>
                   <button
                     class="car-arrow next"
                     type="button"
                     aria-label="Next candidate"
                     onclick={() => goToSlide(item.thread.key, idx + 1, count)}
-                  >›</button>
+                  >
+                    ›
+                  </button>
                 {/if}
                 <!--
                   Scrim-backed overlay: only the 44px button takes pointer
@@ -790,7 +816,10 @@
                       ? `Voted for ${shown?.person_name ?? 'this'}'s submission — change vote`
                       : `Vote for ${shown?.person_name ?? 'this'}'s submission`}
                     onclick={(e) => shown && castVoteFor(shown, vBonus.id, e.currentTarget)}
-                  ><BallotIcon /> {mine ? 'Voted' : 'Vote'}</button>
+                  >
+                    <BallotIcon />
+                    {mine ? 'Voted' : 'Vote'}
+                  </button>
                 </div>
               </div>
               {#if count > 1}
@@ -803,7 +832,9 @@
                       aria-current={i === idx ? 'true' : undefined}
                       aria-label="Show candidate {i + 1} of {count}"
                       onclick={() => goToSlide(item.thread.key, i, count)}
-                    ><span></span></button>
+                    >
+                      <span></span>
+                    </button>
                   {/each}
                 </div>
               {/if}
@@ -833,7 +864,8 @@
                     <button
                       class="photo-btn"
                       type="button"
-                      onclick={() => openViewer(mediaPublicUrl(supabase, m), `Evidence from ${sub.person_name}`)}
+                      onclick={() =>
+                        openViewer(mediaPublicUrl(supabase, m), `Evidence from ${sub.person_name}`)}
                     >
                       <img
                         class="photo"
@@ -877,7 +909,9 @@
                         ? `Liked · ${likeCounts[sub.id] ?? 0} likes — unlike ${sub.person_name}'s submission`
                         : `Like ${sub.person_name}'s submission`}
                       onclick={(e) => toggleLikeFor(sub.id, e.currentTarget)}
-                    >♥ {myLiked.has(sub.id) ? 'Liked' : 'Like'} · {likeCounts[sub.id] ?? 0}</button>
+                    >
+                      ♥ {myLiked.has(sub.id) ? 'Liked' : 'Like'} · {likeCounts[sub.id] ?? 0}
+                    </button>
                     <button
                       class="act-btn"
                       type="button"
@@ -885,7 +919,9 @@
                       aria-controls="thread-{sub.id}"
                       onclick={() => toggleThread(sub.id)}
                       bind:this={toggleEls[sub.id]}
-                    >{engagementLoaded ? `Comments · ${commentCounts[sub.id] ?? 0}` : 'Comments'}</button>
+                    >
+                      {engagementLoaded ? `Comments · ${commentCounts[sub.id] ?? 0}` : 'Comments'}
+                    </button>
                   {/if}
                   {#if flagState[sub.id] === 'sending'}
                     <span class="flag-note">sending…</span>
@@ -897,7 +933,9 @@
                       type="button"
                       onclick={() => flag(sub.id)}
                       aria-label="Flag this submission for review"
-                    ><FlaggedIcon /> Flag</button>
+                    >
+                      <FlaggedIcon /> Flag
+                    </button>
                   {/if}
                 </div>
 
@@ -906,7 +944,13 @@
                     L6: likes stay available on flagged/rejected rows —
                     engagement is social, never scoring.
                   -->
-                  <p class="row-msg" class:note={!likeError[sub.id] && !voteError[sub.id] && Boolean(voteNotice[sub.id])} role="status">
+                  <p
+                    class="row-msg"
+                    class:note={!likeError[sub.id] &&
+                      !voteError[sub.id] &&
+                      Boolean(voteNotice[sub.id])}
+                    role="status"
+                  >
                     {likeError[sub.id] ?? voteError[sub.id] ?? voteNotice[sub.id] ?? ''}
                   </p>
 
@@ -941,9 +985,14 @@
                                     class="comment-del"
                                     type="button"
                                     disabled={composerBusy[sub.id] ?? false}
-                                    aria-label="Delete your comment from {fmtFeedTime(c.createdAt, now)}"
+                                    aria-label="Delete your comment from {fmtFeedTime(
+                                      c.createdAt,
+                                      now
+                                    )}"
                                     onclick={() => deleteCommentFor(sub.id, c.id)}
-                                  >Delete</button>
+                                  >
+                                    Delete
+                                  </button>
                                 {/if}
                               </div>
                               <p class="comment-body">{c.body}</p>
@@ -989,12 +1038,16 @@
                           aria-describedby="composer-meta-{sub.id} composer-error-{sub.id}"
                         ></textarea>
                         <div class="composer-meta" id="composer-meta-{sub.id}">
-                          <span title="Up to 500 characters — emoji count as one">{commentCodePoints((composerBody[sub.id] ?? '').trim())}/500 characters</span>
+                          <span title="Up to 500 characters — emoji count as one">
+                            {commentCodePoints((composerBody[sub.id] ?? '').trim())}/500 characters
+                          </span>
                           <button
                             class="act-btn composer-post"
                             type="submit"
                             disabled={composerBusy[sub.id] ?? false}
-                          >Post</button>
+                          >
+                            Post
+                          </button>
                         </div>
                         <p class="row-msg" id="composer-error-{sub.id}" role="status">
                           {composerError[sub.id] ?? ''}
@@ -1023,7 +1076,10 @@
                   ? `Voted for ${target.person_name}'s submission — change vote`
                   : `Vote for ${target.person_name}'s submission`}
                 onclick={(e) => castVoteFor(target, vBonus.id, e.currentTarget)}
-              ><BallotIcon /> {myVotes[vBonus.id] === target.id ? 'Voted' : 'Vote'}</button>
+              >
+                <BallotIcon />
+                {myVotes[vBonus.id] === target.id ? 'Voted' : 'Vote'}
+              </button>
             </div>
           {/if}
         </section>
@@ -1043,7 +1099,9 @@
   {#if viewer}
     <img class="viewer-img" src={viewer.src} alt={viewer.alt} />
   {/if}
-  <button class="viewer-close" type="button" onclick={closeViewer} aria-label="Close"><CloseIcon /></button>
+  <button class="viewer-close" type="button" onclick={closeViewer} aria-label="Close">
+    <CloseIcon />
+  </button>
 </dialog>
 
 <style>
@@ -1735,7 +1793,10 @@
   }
 
   .narrator-card {
-    background: light-dark(linear-gradient(135deg, #eff6ff, #e0f2fe), linear-gradient(135deg, #0c2a3a, #082f49));
+    background: light-dark(
+      linear-gradient(135deg, #eff6ff, #e0f2fe),
+      linear-gradient(135deg, #0c2a3a, #082f49)
+    );
     border: 2px solid light-dark(#bae6fd, #155e75);
   }
 

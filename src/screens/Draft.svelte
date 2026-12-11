@@ -10,7 +10,15 @@
   } from '../lib/draft.svelte'
   import type { Supabase } from '../lib/supabase'
 
-  let { supabase, store, personId, seatReady, oncontinue, onleave, onhostsetup }: {
+  let {
+    supabase,
+    store,
+    personId,
+    seatReady,
+    oncontinue,
+    onleave,
+    onhostsetup,
+  }: {
     supabase: Supabase
     store: DraftStore
     personId: string
@@ -28,18 +36,33 @@
   const picking = $derived(board?.teams.find(({ id }) => id === turn?.current_team_id))
   const captain = $derived(board?.people.find(({ id }) => id === picking?.captain_person_id))
   const mySeat = $derived(board?.people.find(({ id }) => id === personId)?.team_id)
-  const myTeam = $derived(board?.teams.find(({ id, captain_person_id }) => id === mySeat || captain_person_id === personId))
+  const myTeam = $derived(
+    board?.teams.find(
+      ({ id, captain_person_id }) => id === mySeat || captain_person_id === personId
+    )
+  )
   const amCaptain = $derived(myTeam?.captain_person_id === personId)
-  const poolFlags = $derived(new Map(board?.pool.map(({ person_id, small_team }) => [person_id, small_team])))
-  const available = $derived(board?.people.filter((person) => !person.team_id && poolFlags.has(person.id)) ?? [])
-  const matches = $derived(available.filter(({ name }) => name.toLowerCase().includes(search.trim().toLowerCase())))
-  const turnOpen = $derived(Boolean(!complete && turn?.started_at && picking && turn.turn_seq !== blockedTurn))
+  const poolFlags = $derived(
+    new Map(board?.pool.map(({ person_id, small_team }) => [person_id, small_team]))
+  )
+  const available = $derived(
+    board?.people.filter((person) => !person.team_id && poolFlags.has(person.id)) ?? []
+  )
+  const matches = $derived(
+    available.filter(({ name }) => name.toLowerCase().includes(search.trim().toLowerCase()))
+  )
+  const turnOpen = $derived(
+    Boolean(!complete && turn?.started_at && picking && turn.turn_seq !== blockedTurn)
+  )
   const canPick = $derived(turnOpen && picking?.captain_person_id === personId)
   const completeCopy = $derived(
-    !seatReady ? 'Syncing your seat…'
-      : amCaptain ? 'Your team is set.'
-      : myTeam ? null
-      : "You're in the pool.",
+    !seatReady
+      ? 'Syncing your seat…'
+      : amCaptain
+        ? 'Your team is set.'
+        : myTeam
+          ? null
+          : "You're in the pool."
   )
 
   let search = $state('')
@@ -49,10 +72,17 @@
   let firstButton = $state<HTMLButtonElement>()
   let opener: HTMLButtonElement | null = null
   let live = true
-  onDestroy(() => { live = false })
+  onDestroy(() => {
+    live = false
+  })
 
   let busy = $state(false)
-  let pending = $state<{ turnSeq: number; person: DraftPerson; prompt: string; announce: string } | null>(null)
+  let pending = $state<{
+    turnSeq: number
+    person: DraftPerson
+    prompt: string
+    announce: string
+  } | null>(null)
   let dialogError = $state('')
   let dialogRetryable = $state(false)
   let poolError = $state('')
@@ -70,7 +100,11 @@
     node.scrollIntoView({ block: 'nearest' })
   }
 
-  function describe(entry: DraftLogEntry, names: Map<string, string>, teams: DraftTeam[]): string | null {
+  function describe(
+    entry: DraftLogEntry,
+    names: Map<string, string>,
+    teams: DraftTeam[]
+  ): string | null {
     const team = teams.find(({ id }) => id === entry.team_id)
     if (!team) return null
     if (entry.action === 'skip') return `The host skipped ${teamName(team)}'s pick.`
@@ -96,7 +130,10 @@
     const names = new Map(current.people.map(({ id, name }) => [id, name]))
     const fresh = current.log.filter(({ seq }) => seq > base.drawn)
     const placed = fresh.flatMap((entry) =>
-      entry.person_id && (entry.action === 'pick' || entry.action === 'auto') ? [entry.person_id] : [])
+      entry.person_id && (entry.action === 'pick' || entry.action === 'auto')
+        ? [entry.person_id]
+        : []
+    )
     if (placed.length) arrivals = new Set(placed)
     const lines = current.log
       .filter(({ seq }) => seq > base.spoken)
@@ -144,7 +181,7 @@
     await tick()
     if (!live || !store.isCurrent()) return
     if (target?.isConnected && !target.disabled) target.focus()
-    else (complete ? heading : searchField ?? heading)?.focus()
+    else (complete ? heading : (searchField ?? heading))?.focus()
   }
 
   async function confirmPick() {
@@ -187,7 +224,12 @@
 {/snippet}
 
 {#snippet roster(team: DraftTeam, own = false)}
-  <section class="roster" class:own style:--team-color={team.color} aria-label={own ? 'Your team' : teamName(team)}>
+  <section
+    class="roster"
+    class:own
+    style:--team-color={team.color}
+    aria-label={own ? 'Your team' : teamName(team)}
+  >
     {#if own}
       <p class="eyebrow">Your team</p>
       <h2>{teamName(team)}</h2>
@@ -232,8 +274,12 @@
   <p class="announce" role="status">{announcement}</p>
   {#if store.failed}
     <div class="notice-row">
-      <p class="error-box" role="alert">Could not refresh the draft. Showing the last known board.</p>
-      <button class="btn btn-secondary btn-sm" type="button" onclick={() => void store.refresh()}>Retry refresh</button>
+      <p class="error-box" role="alert">
+        Could not refresh the draft. Showing the last known board.
+      </p>
+      <button class="btn btn-secondary btn-sm" type="button" onclick={() => void store.refresh()}>
+        Retry refresh
+      </button>
     </div>
   {/if}
 
@@ -249,14 +295,28 @@
         <p class="error-box" role="alert" use:reveal>{poolError}</p>
       {/if}
       <label for="draft-search">Search players</label>
-      <input type="search" id="draft-search" autocomplete="off" bind:this={searchField} bind:value={search} />
+      <input
+        type="search"
+        id="draft-search"
+        autocomplete="off"
+        bind:this={searchField}
+        bind:value={search}
+      />
       <ul class="pool-grid">
         {#each matches as person (person.id)}
           <li>
-            <button class="player" type="button" disabled={!canPick || busy} aria-haspopup="dialog"
-              onclick={(event) => ask(person, event.currentTarget)}>
+            <button
+              class="player"
+              type="button"
+              disabled={!canPick || busy}
+              aria-haspopup="dialog"
+              onclick={(event) => ask(person, event.currentTarget)}
+            >
               <span class="initial" aria-hidden="true">{initial(person.name)}</span>
-              <span>{person.name}{#if poolFlags.get(person.id)} <small>Small-team</small>{/if}</span>
+              <span>
+                {person.name}{#if poolFlags.get(person.id)}
+                  <small>Small-team</small>{/if}
+              </span>
             </button>
           </li>
         {:else}
@@ -284,14 +344,26 @@
   </div>
 </main>
 
-<dialog bind:this={dialog} aria-labelledby="draft-confirm-heading"
-  oncancel={(event) => { event.preventDefault(); if (!busy) void dismiss() }}>
+<dialog
+  bind:this={dialog}
+  aria-labelledby="draft-confirm-heading"
+  oncancel={(event) => {
+    event.preventDefault()
+    if (!busy) void dismiss()
+  }}
+>
   <h2 id="draft-confirm-heading">{pending?.prompt}</h2>
   {#if dialogError}
     <p class="error-box" role="alert">{dialogError}</p>
   {/if}
   <div class="actions">
-    <button class="btn btn-secondary btn-sm" type="button" disabled={busy} bind:this={firstButton} onclick={dismiss}>
+    <button
+      class="btn btn-secondary btn-sm"
+      type="button"
+      disabled={busy}
+      bind:this={firstButton}
+      onclick={dismiss}
+    >
       {dialogError ? 'Close' : 'Cancel'}
     </button>
     {#if !dialogError || dialogRetryable}
@@ -311,33 +383,70 @@
       max(16px, var(--inset-bottom)) max(12px, var(--inset-left));
     overflow-wrap: anywhere;
   }
-  .roster, .turn {
+  .roster,
+  .turn {
     padding: 10px 12px;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--card);
   }
-  .roster { border-inline-start: 6px solid var(--team-color); }
-  .own { padding: 14px; border-inline-start-width: 8px; }
-  .eyebrow { margin: 0 0 4px; color: var(--muted); font-size: 0.82rem; font-weight: 700; }
-  .turn, .teams, .pool { display: grid; gap: 8px; min-inline-size: 0; }
-  .announce { margin: 0; }
-  .notice-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .notice-row .error-box { flex: 1 1 14rem; margin: 0; }
-  .pool p, .muted { margin: 0; }
-  .chips, .pool-grid {
+  .roster {
+    border-inline-start: 6px solid var(--team-color);
+  }
+  .own {
+    padding: 14px;
+    border-inline-start-width: 8px;
+  }
+  .eyebrow {
+    margin: 0 0 4px;
+    color: var(--muted);
+    font-size: 0.82rem;
+    font-weight: 700;
+  }
+  .turn,
+  .teams,
+  .pool {
+    display: grid;
+    gap: 8px;
+    min-inline-size: 0;
+  }
+  .announce {
+    margin: 0;
+  }
+  .notice-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .notice-row .error-box {
+    flex: 1 1 14rem;
+    margin: 0;
+  }
+  .pool p,
+  .muted {
+    margin: 0;
+  }
+  .chips,
+  .pool-grid {
     margin: 0;
     padding: 0;
     list-style: none;
   }
-  .chips, .actions {
+  .chips,
+  .actions {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
   }
-  .actions .text-link-button { align-self: center; }
-  .chips { margin-block-start: 8px; }
-  .chip, .player {
+  .actions .text-link-button {
+    align-self: center;
+  }
+  .chips {
+    margin-block-start: 8px;
+  }
+  .chip,
+  .player {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -350,7 +459,9 @@
     background: var(--card-soft);
     font-size: 0.82rem;
   }
-  .own .chip { font-size: 1rem; }
+  .own .chip {
+    font-size: 1rem;
+  }
   .initial {
     display: grid;
     place-items: center;
@@ -361,8 +472,14 @@
     border: 1px solid var(--border);
     font-weight: 750;
   }
-  .pool-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
-  .pool-grid li { min-inline-size: 0; }
+  .pool-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: 8px;
+  }
+  .pool-grid li {
+    min-inline-size: 0;
+  }
   .player {
     width: 100%;
     min-height: var(--target-size);
@@ -374,9 +491,20 @@
     text-align: start;
     overflow-wrap: anywhere;
   }
-  .player:not(:disabled):hover { background: var(--card-soft); }
-  .player:disabled { background: var(--card-soft); border-color: var(--border); color: var(--muted); cursor: default; }
-  .player small { display: block; font-size: 0.75em; color: var(--muted); }
+  .player:not(:disabled):hover {
+    background: var(--card-soft);
+  }
+  .player:disabled {
+    background: var(--card-soft);
+    border-color: var(--border);
+    color: var(--muted);
+    cursor: default;
+  }
+  .player small {
+    display: block;
+    font-size: 0.75em;
+    color: var(--muted);
+  }
   input {
     width: 100%;
     min-inline-size: 0;
@@ -387,7 +515,10 @@
     background: var(--card);
     color: var(--text);
   }
-  button { max-inline-size: 100%; overflow-wrap: anywhere; }
+  button {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
   dialog {
     width: min(calc(100% - 24px), 440px);
     max-height: calc(100dvh - 24px);
@@ -400,17 +531,33 @@
     overscroll-behavior: contain;
     overflow-wrap: anywhere;
   }
-  dialog h2 { margin-block-end: 12px; }
-  dialog .actions { margin-block-start: 16px; }
-  dialog::backdrop { background: rgb(0 0 0 / 55%); }
-  .arrival { animation: draft-arrival 350ms ease-out; }
+  dialog h2 {
+    margin-block-end: 12px;
+  }
+  dialog .actions {
+    margin-block-start: 16px;
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 55%);
+  }
+  .arrival {
+    animation: draft-arrival 350ms ease-out;
+  }
   @keyframes draft-arrival {
-    from { opacity: 0; transform: translateY(12px); }
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
   }
   @keyframes draft-fade {
-    from { opacity: 0; }
+    from {
+      opacity: 0;
+    }
   }
   @media (prefers-reduced-motion: reduce) {
-    .arrival { animation-name: draft-fade; animation-duration: 120ms !important; }
+    .arrival {
+      animation-name: draft-fade;
+      animation-duration: 120ms !important;
+    }
   }
 </style>

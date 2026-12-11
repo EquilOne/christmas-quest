@@ -174,7 +174,7 @@
         `<div class="map-popup">
           <strong>Start / finish</strong>
           <span class="map-popup-meta">Return here to stop the late penalty.</span>
-        </div>`,
+        </div>`
       )
       .addTo(startLayer)
     startLayer.addTo(map)
@@ -196,7 +196,9 @@
   }
 
   function pillSignature(c: CheckIn, dark: boolean): string {
-    return [c.category, c.teamName, c.teamHex, c.teamInitial, c.taskTitle, c.flagged, dark].join('\u0000')
+    return [c.category, c.teamName, c.teamHex, c.teamInitial, c.taskTitle, c.flagged, dark].join(
+      '\u0000'
+    )
   }
 
   function pillIcon(c: CheckIn): L.DivIcon {
@@ -286,7 +288,10 @@
   }
 
   function pillButton(id: string): HTMLButtonElement | null {
-    return mapEl?.querySelector<HTMLButtonElement>(`.map-pill[data-check-in="${CSS.escape(id)}"]`) ?? null
+    return (
+      mapEl?.querySelector<HTMLButtonElement>(`.map-pill[data-check-in="${CSS.escape(id)}"]`) ??
+      null
+    )
   }
 
   async function openCheckIn(id: string): Promise<void> {
@@ -364,7 +369,7 @@
         }
         // POSITION_UNAVAILABLE / TIMEOUT: stay quiet, keep any earlier fix.
       },
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 }
     )
   }
 
@@ -459,7 +464,12 @@
     >
       <div class="map-bubble-head">
         <h3 id={BUBBLE_TITLE_ID}><Icon /> {selected.taskTitle}</h3>
-        <button class="map-bubble-close" type="button" aria-label="Close details" onclick={closeCheckIn}>
+        <button
+          class="map-bubble-close"
+          type="button"
+          aria-label="Close details"
+          onclick={closeCheckIn}
+        >
           <CloseIcon />
         </button>
       </div>
@@ -478,7 +488,9 @@
         </div>
         <div>
           <dt>Status</dt>
-          <dd>{#if selected.flagged}<FlaggedIcon /> Flagged for review{:else}Approved{/if}</dd>
+          <dd>
+            {#if selected.flagged}<FlaggedIcon /> Flagged for review{:else}Approved{/if}
+          </dd>
         </div>
       </dl>
     </div>
@@ -496,7 +508,9 @@
     {/if}
 
     {#if geoDenied}
-      <div class="map-banner" role="status">Location off — your position isn't shown. Check-ins still appear.</div>
+      <div class="map-banner" role="status">
+        Location off — your position isn't shown. Check-ins still appear.
+      </div>
     {/if}
   </div>
 
@@ -516,11 +530,13 @@
           <li>
             <span><i class="team-dot" style="--c:{p.hex}"></i>{p.label}</span>
             <a
-              href="https://www.openstreetmap.org/?mlat={p.last![0]}&mlon={p.last![1]}#map=17/{p.last![0]}/{p.last![1]}"
+              href="https://www.openstreetmap.org/?mlat={p.last![0]}&mlon={p.last![1]}#map=17/{p
+                .last![0]}/{p.last![1]}"
               target="_blank"
               rel="noopener"
-              >{p.last![0].toFixed(5)}, {p.last![1].toFixed(5)}</a
             >
+              {p.last![0].toFixed(5)}, {p.last![1].toFixed(5)}
+            </a>
           </li>
         {/each}
         {#if lastCheckIns.length === 0}
@@ -547,10 +563,19 @@
             aria-current={c.id === selectedId ? 'true' : undefined}
             onclick={() => openCheckIn(c.id)}
           >
-            <span class="ci-team" style="--c:{c.teamHex};--team-ink:{teamInk(c.teamHex)}" aria-hidden="true">{c.teamInitial}</span>
+            <span
+              class="ci-team"
+              style="--c:{c.teamHex};--team-ink:{teamInk(c.teamHex)}"
+              aria-hidden="true"
+            >
+              {c.teamInitial}
+            </span>
             <span class="ci-body">
               <span class="ci-task"><Icon /> {c.taskTitle}</span>
-              <span class="ci-meta">{c.teamName} | {c.personName} | <time datetime={c.createdAt}>{fmtFeedTime(c.createdAt, now)}</time></span>
+              <span class="ci-meta">
+                {c.teamName} | {c.personName} |
+                <time datetime={c.createdAt}>{fmtFeedTime(c.createdAt, now)}</time>
+              </span>
             </span>
             {#if c.flagged}<span class="badge badge-medium">flagged</span>{/if}
           </button>
@@ -692,7 +717,9 @@
   }
 
   :global(.map-pill[aria-expanded='true']) {
-    box-shadow: 0 0 0 3px var(--gold), 0 1px 4px rgb(0 0 0 / 0.3);
+    box-shadow:
+      0 0 0 3px var(--gold),
+      0 1px 4px rgb(0 0 0 / 0.3);
   }
 
   :global(.map-pill-icon) {

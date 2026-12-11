@@ -23,7 +23,11 @@ export interface StartMarker {
   accuracy: number | null
 }
 
-export const DEFAULT_LIMITS: GameLimits = { soft: DECAY_START_MIN, hard: HARD_STOP_MIN, maxPenalty: DEFAULT_MAX_PENALTY }
+export const DEFAULT_LIMITS: GameLimits = {
+  soft: DECAY_START_MIN,
+  hard: HARD_STOP_MIN,
+  maxPenalty: DEFAULT_MAX_PENALTY,
+}
 
 /** Validated scoring limits from a game_state row. A 0 maxPenalty stays 0
  * (it disables the penalty); only a missing or invalid value falls back to
@@ -37,9 +41,13 @@ export function limitsFromRow(row: {
   const soft = Number(row.soft_limit_minutes)
   const hard = Number(row.hard_limit_minutes)
   const maxPenalty = row.max_penalty == null ? DEFAULT_MAX_PENALTY : Number(row.max_penalty)
-  return Number.isFinite(soft) && soft >= 1 &&
-    Number.isFinite(hard) && hard >= soft &&
-    Number.isFinite(maxPenalty) && maxPenalty >= 0 && maxPenalty <= 1000
+  return Number.isFinite(soft) &&
+    soft >= 1 &&
+    Number.isFinite(hard) &&
+    hard >= soft &&
+    Number.isFinite(maxPenalty) &&
+    maxPenalty >= 0 &&
+    maxPenalty <= 1000
     ? { soft, hard, maxPenalty }
     : DEFAULT_LIMITS
 }
@@ -63,10 +71,19 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
   try {
     const { data, error } = await supabase
       .from('game_state')
-      .select('game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty, start_lat, start_lng, start_accuracy')
+      .select(
+        'game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty, start_lat, start_lng, start_accuracy'
+      )
       .limit(1)
       .maybeSingle()
-    if (error || !data) return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, startMarker: null, status: 'error' }
+    if (error || !data)
+      return {
+        gameStart: null,
+        endedAt: null,
+        limits: DEFAULT_LIMITS,
+        startMarker: null,
+        status: 'error',
+      }
     const start = data.game_start ? preciseTimestamp(data.game_start) : NaN
     const end = data.ended_at ? preciseTimestamp(data.ended_at) : NaN
     const markerLat = Number(data?.start_lat)
@@ -77,14 +94,26 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
       endedAt: Number.isFinite(end) ? end : null,
       limits: limitsFromRow(data),
       startMarker:
-        data?.start_lat != null && data?.start_lng != null &&
-        Number.isFinite(markerLat) && Number.isFinite(markerLng)
-          ? { lat: markerLat, lng: markerLng, accuracy: Number.isFinite(markerAccuracy) ? markerAccuracy : null }
+        data?.start_lat != null &&
+        data?.start_lng != null &&
+        Number.isFinite(markerLat) &&
+        Number.isFinite(markerLng)
+          ? {
+              lat: markerLat,
+              lng: markerLng,
+              accuracy: Number.isFinite(markerAccuracy) ? markerAccuracy : null,
+            }
           : null,
       status: 'ok',
     }
   } catch {
-    return { gameStart: null, endedAt: null, limits: DEFAULT_LIMITS, startMarker: null, status: 'error' }
+    return {
+      gameStart: null,
+      endedAt: null,
+      limits: DEFAULT_LIMITS,
+      startMarker: null,
+      status: 'error',
+    }
   }
 }
 
@@ -127,7 +156,7 @@ export function elapsedMinutes(gameStart: number | null, now: number = Date.now(
 export function effectiveMinutes(
   gameStart: number | null,
   endedAt: number | null,
-  at: number = Date.now(),
+  at: number = Date.now()
 ): number {
   if (!gameStart) return 0
   const effective = endedAt != null && at > endedAt ? endedAt : at
@@ -139,7 +168,7 @@ export function effectiveMinutes(
 export function decayedPoints(
   full: number,
   minutes: number,
-  limits: GameLimits = DEFAULT_LIMITS,
+  limits: GameLimits = DEFAULT_LIMITS
 ): number {
   const { soft, hard } = limits
   if (minutes <= soft) return full
@@ -152,10 +181,7 @@ export function decayedPoints(
 // decay window elapsed past soft, flat at maxPenalty from hard onward.
 // 0 at soft, maxPenalty at hard; a team that has returned stops the clock
 // at its return minute (the caller picks the evaluation minute).
-export function teamLatePenalty(
-  minutes: number,
-  limits: GameLimits = DEFAULT_LIMITS,
-): number {
+export function teamLatePenalty(minutes: number, limits: GameLimits = DEFAULT_LIMITS): number {
   const { soft, hard, maxPenalty } = limits
   if (minutes <= soft || maxPenalty <= 0) return 0
   if (minutes >= hard) return maxPenalty

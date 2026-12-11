@@ -1,6 +1,12 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity'
-  import { colorName, colorHex, type SubmissionRow, type TaskRow, type TeamInfo } from '../lib/config'
+  import {
+    colorName,
+    colorHex,
+    type SubmissionRow,
+    type TaskRow,
+    type TeamInfo,
+  } from '../lib/config'
   import { categoryLabel, earliestApproved } from '../lib/bonuses'
   import { firstMoverPoints } from '../lib/scoring'
   import { categoryIcon } from '../lib/category-icons'
@@ -68,13 +74,15 @@
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
   const inDecay = $derived(
-    endedAt === null && gameStart !== null && minutes >= limits.soft && minutes < limits.hard,
+    endedAt === null && gameStart !== null && minutes >= limits.soft && minutes < limits.hard
   )
-  const hardStopped = $derived(
-    endedAt !== null || (gameStart !== null && minutes >= limits.hard),
+  const hardStopped = $derived(endedAt !== null || (gameStart !== null && minutes >= limits.hard))
+  const approvedTasks = $derived(
+    new Set(submissions.filter((s) => s.status === 'approved').map((s) => s.task_id))
   )
-  const approvedTasks = $derived(new Set(submissions.filter((s) => s.status === 'approved').map((s) => s.task_id)))
-  const eligibleTasks = $derived(new Set(earliestApproved(submissions, gameStart, limits, endedAt).map((s) => s.taskId)))
+  const eligibleTasks = $derived(
+    new Set(earliestApproved(submissions, gameStart, limits, endedAt).map((s) => s.taskId))
+  )
 
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 1000)
@@ -88,7 +96,9 @@
     if (loading || loadError || savedScroll == null) return
     window.scrollTo(0, savedScroll)
     const card = savedTaskId
-      ? listEl?.querySelector<HTMLButtonElement>(`[data-task-id="${CSS.escape(savedTaskId)}"] .task-open`)
+      ? listEl?.querySelector<HTMLButtonElement>(
+          `[data-task-id="${CSS.escape(savedTaskId)}"] .task-open`
+        )
       : null
     card?.focus({ preventScroll: true })
     onrestored?.()
@@ -119,11 +129,9 @@
     // C20: roster-sized lists page past the PostgREST 1000-row cap.
     const [tasksRes, subsRes, catsRes] = await Promise.all([
       pagedAll<TaskRow>(() => supabase.from('tasks').select('*'), tableOrder('tasks')),
-      pagedAll<SubmissionRow>(() =>
-        supabase.from('submissions')
-          .select('*')
-          .eq('team_id', team.id),
-        tableOrder('submissions'),
+      pagedAll<SubmissionRow>(
+        () => supabase.from('submissions').select('*').eq('team_id', team.id),
+        tableOrder('submissions')
       ),
       supabase.from('categories').select('*').order('display_order'),
     ])
@@ -280,7 +288,6 @@
     flex-shrink: 0;
   }
 
-
   .link {
     background: none;
     border: none;
@@ -387,9 +394,6 @@
     gap: 10px;
     flex-wrap: wrap;
   }
-
-
-
 
   .decay-note {
     color: var(--danger-text);

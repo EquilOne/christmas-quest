@@ -1,20 +1,12 @@
 <script lang="ts">
   import type { Supabase } from '../../lib/supabase'
   import { colorHex, colorName, type TeamRow } from '../../lib/config'
-  import {
-    TEAM_COLORS,
-    type TeamColor,
-  } from '../../../supabase/functions/_shared/team-identity.ts'
+  import { TEAM_COLORS, type TeamColor } from '../../../supabase/functions/_shared/team-identity.ts'
   import ColorSwatches from '../ColorSwatches.svelte'
   import { getOnboardingState } from '../../lib/trivia'
   import { assignFreeAgentAsHost } from '../../lib/teamIdentity'
   import TeamIdentityForm from '../TeamIdentityForm.svelte'
-  import {
-    setCaptain,
-    createTeam,
-    deleteTeam,
-    setTeamCount,
-  } from '../../lib/host'
+  import { setCaptain, createTeam, deleteTeam, setTeamCount } from '../../lib/host'
   import type { HostCtx, HostOps } from './context'
   import { MediaQuery } from 'svelte/reactivity'
   import CaptainBadgeDarkIcon from '../../lib/icons/CaptainBadgeDarkIcon.svelte'
@@ -46,7 +38,9 @@
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
-  const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
+  const CaptainBadgeIcon = $derived(
+    darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon
+  )
 
   function wrapOp(fn: () => Promise<void>): () => void {
     // Read the wrap prop at call time, not at component init.
@@ -80,7 +74,9 @@
       if (
         current &&
         personId &&
-        !confirm(`Make ${person?.name ?? 'this person'} captain? This replaces the current captain.`)
+        !confirm(
+          `Make ${person?.name ?? 'this person'} captain? This replaces the current captain.`
+        )
       ) {
         return
       }
@@ -111,7 +107,12 @@
 
   const doDeleteTeam = (teamId: string) =>
     wrap(async () => {
-      if (!confirm(`Delete ${ctx.teamLabel(teamId)}? Teams with members or submissions can't be deleted.`)) return
+      if (
+        !confirm(
+          `Delete ${ctx.teamLabel(teamId)}? Teams with members or submissions can't be deleted.`
+        )
+      )
+        return
       await deleteTeam(supabase, teamId)
       onChanged()
       done('Team deleted.')
@@ -120,7 +121,9 @@
   // Free agents (P-1523)
   let phase = $state<string | null>(null)
   let freeAgentTeam = $state<Record<string, string>>({})
-  const freeAgents = $derived(people.filter((p) => !p.team_id).sort((a, b) => a.name.localeCompare(b.name)))
+  const freeAgents = $derived(
+    people.filter((p) => !p.team_id).sort((a, b) => a.name.localeCompare(b.name))
+  )
 
   $effect(() => {
     void teams
@@ -150,7 +153,7 @@
     const target = teams.length - 1
     if (
       !confirm(
-        `Shrink to ${target} team${target === 1 ? '' : 's'}? The newest team is removed: teams with members, submissions, or awards block the change.`,
+        `Shrink to ${target} team${target === 1 ? '' : 's'}? The newest team is removed: teams with members, submissions, or awards block the change.`
       )
     ) {
       return
@@ -160,6 +163,7 @@
     done('Team removed.')
   })
 </script>
+
 <SectionShell title="Teams & captains" {backLabel} {onback}>
   {#snippet icon()}
     <CaptainBadgeIcon />
@@ -208,10 +212,26 @@
       </section>
     {/each}
     <div class="team-edit">
-      <ColorSwatches value={newTeamColor} label="New team color" onpick={(hex) => (newTeamColor = hex)} />
+      <ColorSwatches
+        value={newTeamColor}
+        label="New team color"
+        onpick={(hex) => (newTeamColor = hex)}
+      />
       <div class="setup-row">
-        <input type="text" placeholder="New team name (optional)" maxlength="40" bind:value={newTeamName} />
-        <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doCreateTeam}>Add team</button>
+        <input
+          type="text"
+          placeholder="New team name (optional)"
+          maxlength="40"
+          bind:value={newTeamName}
+        />
+        <button
+          class="btn btn-sm btn-secondary"
+          type="button"
+          disabled={ctx.busy}
+          onclick={doCreateTeam}
+        >
+          Add team
+        </button>
       </div>
     </div>
 

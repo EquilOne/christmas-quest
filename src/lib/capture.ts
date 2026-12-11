@@ -60,7 +60,7 @@ export function clampTrim(
   start: number,
   end: number,
   duration: number,
-  maxSeconds = MAX_TRIM_SECONDS,
+  maxSeconds = MAX_TRIM_SECONDS
 ): TrimRange | null {
   if (!Number.isFinite(duration) || duration <= MIN_TRIM_SECONDS) return null
   if (!Number.isFinite(start) || !Number.isFinite(end)) return null
@@ -160,7 +160,7 @@ export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
 
   const hardStop = setTimeout(
     () => stop('limit'),
-    Math.max(0, MAX_CAPTURE_SECONDS * 1000 - (performance.now() - startedAt)),
+    Math.max(0, MAX_CAPTURE_SECONDS * 1000 - (performance.now() - startedAt))
   )
   const onBackground = () => {
     if (document.visibilityState === 'hidden') stop('background')
@@ -218,7 +218,10 @@ export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
       return stoppedFor
     },
     get elapsedSeconds() {
-      return Math.min(MAX_CAPTURE_SECONDS, Math.max(0, ((stoppedAt ?? performance.now()) - startedAt) / 1000))
+      return Math.min(
+        MAX_CAPTURE_SECONDS,
+        Math.max(0, ((stoppedAt ?? performance.now()) - startedAt) / 1000)
+      )
     },
     done,
   }
@@ -352,7 +355,9 @@ export async function trimVideo(file: Blob, start: number, end: number): Promise
       }
       raf = requestAnimationFrame(frame)
     }
-    void video.play().catch(() => abort(new Error("Couldn't play that video for trimming — try re-recording.")))
+    void video
+      .play()
+      .catch(() => abort(new Error("Couldn't play that video for trimming — try re-recording.")))
     raf = requestAnimationFrame(frame)
     try {
       const blob = await stopped
@@ -372,7 +377,10 @@ export async function trimVideo(file: Blob, start: number, end: number): Promise
 
 function loadMetadata(video: HTMLVideoElement, timeoutMs = 10000): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => fail('Could not read that video — try a different one'), timeoutMs)
+    const timer = setTimeout(
+      () => fail('Could not read that video — try a different one'),
+      timeoutMs
+    )
     function fail(msg: string) {
       cleanup()
       reject(new Error(msg))

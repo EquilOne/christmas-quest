@@ -70,7 +70,7 @@ export function voteBonusForTask(bonuses: VoteBonusLike[], taskId: string): Vote
 /** The open, non-judged vote bonus targeting this submission's task, if any. */
 export function voteBonusForSubmission(
   bonuses: VoteBonusLike[],
-  submission: SubmissionLike,
+  submission: SubmissionLike
 ): VoteBonusLike | null {
   return voteBonusForTask(bonuses, submission.task_id)
 }
@@ -83,7 +83,7 @@ export function voteBonusForSubmission(
 export function isVoteEligible(
   bonus: VoteBonusLike | null,
   submission: SubmissionLike,
-  viewerTeamId: string | null,
+  viewerTeamId: string | null
 ): boolean {
   if (!bonus || submission.status !== 'approved') return false
   if (!viewerTeamId || viewerTeamId === submission.team_id) return false
@@ -122,7 +122,7 @@ export function isValidCommentBody(body: string): boolean {
 export async function toggleLike(
   sb: Supabase,
   personId: string,
-  submissionId: string,
+  submissionId: string
 ): Promise<{ liked: boolean; count: number }> {
   const res = await callFn(sb, { action: 'toggle-like', personId, submissionId })
   if (typeof res.liked !== 'boolean' || typeof res.count !== 'number') {
@@ -135,7 +135,7 @@ export async function addComment(
   sb: Supabase,
   personId: string,
   submissionId: string,
-  body: string,
+  body: string
 ): Promise<CommentRow> {
   const res = await callFn(sb, { action: 'add-comment', personId, submissionId, body })
   const comment = res.comment as CommentRow | undefined
@@ -145,7 +145,11 @@ export async function addComment(
   return comment
 }
 
-export async function deleteComment(sb: Supabase, personId: string, commentId: string): Promise<void> {
+export async function deleteComment(
+  sb: Supabase,
+  personId: string,
+  commentId: string
+): Promise<void> {
   await callFn(sb, { action: 'delete-comment', personId, commentId })
 }
 
@@ -160,24 +164,25 @@ export function friendlyEngagementError(e: unknown, fallback: string): string {
 
 export async function fetchReactionRows(
   sb: Supabase,
-  submissionIds: string[],
+  submissionIds: string[]
 ): Promise<ReactionRow[] | null> {
   if (submissionIds.length === 0) return []
   const rows = await pagedAll<ReactionRow>(
     () => sb.from('submission_reactions').select('*').in('submission_id', submissionIds),
-    tableOrder('submission_reactions'),
+    tableOrder('submission_reactions')
   )
   return rows.error ? null : (rows.data ?? [])
 }
 
 export async function fetchCommentCounts(
   sb: Supabase,
-  submissionIds: string[],
+  submissionIds: string[]
 ): Promise<Map<string, number> | null> {
   if (submissionIds.length === 0) return new Map()
   const rows = await pagedAll<{ id: string; submission_id: string }>(
-    () => sb.from('submission_comments').select('id,submission_id').in('submission_id', submissionIds),
-    tableOrder('submission_comments'),
+    () =>
+      sb.from('submission_comments').select('id,submission_id').in('submission_id', submissionIds),
+    tableOrder('submission_comments')
   )
   if (rows.error) return null
   const counts = new Map<string, number>()
@@ -187,21 +192,27 @@ export async function fetchCommentCounts(
   return counts
 }
 
-export async function fetchComments(sb: Supabase, submissionId: string): Promise<CommentRow[] | null> {
+export async function fetchComments(
+  sb: Supabase,
+  submissionId: string
+): Promise<CommentRow[] | null> {
   const rows = await pagedAll<CommentRow>(
     () => sb.from('submission_comments').select('*').eq('submission_id', submissionId),
-    tableOrder('submission_comments'),
+    tableOrder('submission_comments')
   )
   if (rows.error) return null
   return sortCommentsOldestFirst(rows.data ?? [])
 }
 
-export async function fetchPeopleNames(sb: Supabase, personIds: string[]): Promise<Map<string, string>> {
+export async function fetchPeopleNames(
+  sb: Supabase,
+  personIds: string[]
+): Promise<Map<string, string>> {
   const names = new Map<string, string>()
   if (personIds.length === 0) return names
   const rows = await pagedAll<{ id: string; name: string }>(
     () => sb.from('people').select('id,name').in('id', personIds),
-    tableOrder('people'),
+    tableOrder('people')
   )
   for (const r of rows.data ?? []) names.set(r.id, r.name)
   return names
@@ -212,7 +223,7 @@ export async function fetchMyVotes(sb: Supabase, personId: string): Promise<Map<
   const votes = new Map<string, string>()
   const rows = await pagedAll<{ id: string; bonus_id: string; submission_id: string }>(
     () => sb.from('bonus_votes').select('id,bonus_id,submission_id').eq('person_id', personId),
-    tableOrder('bonus_votes'),
+    tableOrder('bonus_votes')
   )
   for (const r of rows.data ?? []) votes.set(r.bonus_id, r.submission_id)
   return votes

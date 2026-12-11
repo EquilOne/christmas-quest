@@ -67,16 +67,23 @@ interface ReportPage extends HostOpResponse {
   nextCursor: BugReportCursor | null
 }
 
-export function prepareBugReport(description: string, previous: BugReportDraft | null): BugReportDraft {
+export function prepareBugReport(
+  description: string,
+  previous: BugReportDraft | null
+): BugReportDraft {
   let text = description.replace(/\r\n?/g, '\n').trim()
   const hostCode = getHostCode()
   if (hostCode) text = text.replaceAll(hostCode, '[redacted]')
   const teamCode = session.teamCode?.toUpperCase()
   if (teamCode) {
     text = text.replace(/[A-Za-z]+/g, (run) =>
-      run.length === 4 && run.toUpperCase() === teamCode ? '[redacted]' : run)
+      run.length === 4 && run.toUpperCase() === teamCode ? '[redacted]' : run
+    )
   }
-  text = text.replace(/(\b(?:join|team|host)[ \t_-]*code\b[ \t]*[:=][ \t]*)["'`]?[^"'`\s,;]+["'`]?/gi, '$1[redacted]')
+  text = text.replace(
+    /(\b(?:join|team|host)[ \t_-]*code\b[ \t]*[:=][ \t]*)["'`]?[^"'`\s,;]+["'`]?/gi,
+    '$1[redacted]'
+  )
   text = text.trim()
   return previous?.description === text ? previous : { id: crypto.randomUUID(), description: text }
 }
@@ -84,29 +91,39 @@ export function prepareBugReport(description: string, previous: BugReportDraft |
 export async function submitBugReport(
   supabase: Supabase,
   draft: BugReportDraft,
-  context: BugReportContext,
+  context: BugReportContext
 ): Promise<BugReportReceipt> {
   if (Array.from(draft.description).length > 2000) {
-    throw new HostOpError('Your report exceeds 2000 characters after codes are redacted. Shorten it and try again.', 400)
+    throw new HostOpError(
+      'Your report exceeds 2000 characters after codes are redacted. Shorten it and try again.',
+      400
+    )
   }
-  const buildId = import.meta.env.VITE_BUILD_ID ??
+  const buildId =
+    import.meta.env.VITE_BUILD_ID ??
     (import.meta.env.PROD ? new URL(import.meta.url).pathname.split('/').at(-1) : null)
-  return callFn<BugReportReceipt>(supabase, {
-    action: 'submit-bug-report',
-    id: draft.id,
-    description: draft.description,
-    screen: context.screen,
-    taskId: context.screen === 'task_detail' ? context.taskId ?? null : null,
-    teamId: context.teamId ?? null,
-    reporterName: context.reporterName ?? null,
-    buildId: typeof buildId === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(buildId) ? buildId : null,
-  }, {}, 15000)
+  return callFn<BugReportReceipt>(
+    supabase,
+    {
+      action: 'submit-bug-report',
+      id: draft.id,
+      description: draft.description,
+      screen: context.screen,
+      taskId: context.screen === 'task_detail' ? (context.taskId ?? null) : null,
+      teamId: context.teamId ?? null,
+      reporterName: context.reporterName ?? null,
+      buildId:
+        typeof buildId === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(buildId) ? buildId : null,
+    },
+    {},
+    15000
+  )
 }
 
 export function listBugReports(
   supabase: Supabase,
   status: BugReportStatus,
-  cursor: BugReportCursor | null = null,
+  cursor: BugReportCursor | null = null
 ): Promise<ReportPage> {
   return invoke<ReportPage>(supabase, 'list-bug-reports', { status, cursor, pageSize: 20 })
 }
@@ -114,10 +131,12 @@ export function listBugReports(
 export async function triageBugReport(
   supabase: Supabase,
   id: string,
-  status: Exclude<BugReportStatus, 'new'>,
+  status: Exclude<BugReportStatus, 'new'>
 ): Promise<number> {
   const result = await invoke<HostOpResponse & { newCount: number }>(
-    supabase, status === 'resolved' ? 'resolve-bug-report' : 'dismiss-bug-report', { id },
+    supabase,
+    status === 'resolved' ? 'resolve-bug-report' : 'dismiss-bug-report',
+    { id }
   )
   return result.newCount
 }

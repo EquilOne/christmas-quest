@@ -161,7 +161,9 @@
   {:else if view === 'retry'}
     <div class="card center">
       <h1 tabindex="-1" bind:this={heading}><ElfIcon /> Trivia time!</h1>
-      <p class="error-box" role="alert">{loadError ?? "Couldn't reach the game. Check your connection."}</p>
+      <p class="error-box" role="alert">
+        {loadError ?? "Couldn't reach the game. Check your connection."}
+      </p>
       <button class="btn btn-primary" type="button" onclick={load}>Try again</button>
     </div>
   {:else if view === 'closed'}
@@ -190,7 +192,12 @@
       <h1 tabindex="-1" bind:this={heading}>{question.prompt}</h1>
       <div class="options">
         {#each question.options as opt (String(opt))}
-          <button class="option" type="button" aria-pressed={answers[question.id] === opt} onclick={() => pick(opt)}>
+          <button
+            class="option"
+            type="button"
+            aria-pressed={answers[question.id] === opt}
+            onclick={() => pick(opt)}
+          >
             {opt}
           </button>
         {/each}
@@ -206,7 +213,12 @@
       <ol class="review">
         {#each questions as q, i (q.id)}
           <li>
-            <button class="review-row" type="button" disabled={sent !== null} onclick={() => edit(i)}>
+            <button
+              class="review-row"
+              type="button"
+              disabled={sent !== null}
+              onclick={() => edit(i)}
+            >
               <span class="review-prompt">{q.prompt}</span>
               <span class="review-answer">{answers[q.id] ?? '—'}</span>
             </button>
@@ -216,10 +228,20 @@
       {#if submitError}
         <p class="error-box" role="alert">{submitError}</p>
       {/if}
-      <button class="btn btn-primary submit" type="button" disabled={view === 'submitting' || answerCount !== total} onclick={submit}>
+      <button
+        class="btn btn-primary submit"
+        type="button"
+        disabled={view === 'submitting' || answerCount !== total}
+        onclick={submit}
+      >
         {#if view === 'submitting'}Sending…{:else if submitError}Try again{:else}Send my answers{/if}
       </button>
-      <button class="btn btn-secondary back" type="button" disabled={sent !== null} onclick={() => edit(total - 1)}>
+      <button
+        class="btn btn-secondary back"
+        type="button"
+        disabled={sent !== null}
+        onclick={() => edit(total - 1)}
+      >
         ‹ Change last answer
       </button>
     </div>

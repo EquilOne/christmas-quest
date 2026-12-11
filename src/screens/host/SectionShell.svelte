@@ -5,7 +5,13 @@
   // after the view it returns to and a clear section header. Focus lands on
   // the heading when the section is drilled into (user-initiated only — the
   // shell mounts on navigation, never on initial page load).
-  let { title, icon, backLabel, onback, children }: {
+  let {
+    title,
+    icon,
+    backLabel,
+    onback,
+    children,
+  }: {
     title: string
     icon?: Snippet
     backLabel: string

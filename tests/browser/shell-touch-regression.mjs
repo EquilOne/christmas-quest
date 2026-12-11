@@ -20,7 +20,9 @@ const expectFail = args.includes('--expect-fail')
 const landmarks = args.includes('--landmarks')
 const negativeFixture = args.includes('--no-map-no-css')
 if (mutate !== expectFail || (mutate && landmarks) || (negativeFixture && !mutate)) {
-  console.error('Use --mutate and --expect-fail together, optionally with --no-map-no-css, and without --landmarks')
+  console.error(
+    'Use --mutate and --expect-fail together, optionally with --no-map-no-css, and without --landmarks'
+  )
   process.exit(1)
 }
 const browserFilter = args.includes('--browser') ? args[args.indexOf('--browser') + 1] : null
@@ -44,13 +46,16 @@ async function loadPlaywright() {
   }
   throw new Error(
     'playwright module not found — set PLAYWRIGHT_PATH to a playwright/index.mjs ' +
-      '(e.g. from `pnpm add -g playwright`) or install it resolvable from the repo',
+      '(e.g. from `pnpm add -g playwright`) or install it resolvable from the repo'
   )
 }
 
 const { chromium, firefox } = await loadPlaywright()
 
-const dist = resolve(await realpath(repoRoot), negativeFixture ? 'tests/browser/fixtures/no-map-no-css' : 'dist')
+const dist = resolve(
+  await realpath(repoRoot),
+  negativeFixture ? 'tests/browser/fixtures/no-map-no-css' : 'dist'
+)
 if (!existsSync(join(dist, 'index.html'))) {
   console.error('dist/index.html missing — build first (README: fixture-env pnpm build)')
   process.exit(1)
@@ -71,11 +76,22 @@ const tasks = Array.from({ length: 24 }, (_, i) => ({
   points: 10,
 }))
 const tables = {
-  people: [{ id: '33333333-3333-4333-8333-333333333333', name: 'Fixture Player', name_key: 'fixture player', team_id: team.id, small_team: false, created_at: '2026-12-01T00:00:00Z' }],
+  people: [
+    {
+      id: '33333333-3333-4333-8333-333333333333',
+      name: 'Fixture Player',
+      name_key: 'fixture player',
+      team_id: team.id,
+      small_team: false,
+      created_at: '2026-12-01T00:00:00Z',
+    },
+  ],
   teams: [team],
   tasks,
   categories: [{ name: 'sightings', display_order: 1 }],
-  game_state: [{ game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90 }],
+  game_state: [
+    { game_start: null, ended_at: null, soft_limit_minutes: 60, hard_limit_minutes: 90 },
+  ],
 }
 const checkIn = {
   id: '22222222-2222-4222-8222-222222222222',
@@ -88,12 +104,16 @@ const checkIn = {
 }
 const pixel = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2oAAAAASUVORK5CYII=',
-  'base64',
+  'base64'
 )
 
 function mutateCss(bytes) {
-  const rule = bytes.toString().match(/(\.map-wrap\.svelte-[\w-]+)\s*\{[^}]*min-height:\s*min\(12rem,\s*50dvh\)/)
-  return rule ? Buffer.concat([bytes, Buffer.from(`\n${rule[1]}{min-height:0;--shell-floor-mutated:1}\n`)]) : bytes
+  const rule = bytes
+    .toString()
+    .match(/(\.map-wrap\.svelte-[\w-]+)\s*\{[^}]*min-height:\s*min\(12rem,\s*50dvh\)/)
+  return rule
+    ? Buffer.concat([bytes, Buffer.from(`\n${rule[1]}{min-height:0;--shell-floor-mutated:1}\n`)])
+    : bytes
 }
 
 const server = createServer(async (req, res) => {
@@ -110,9 +130,12 @@ const server = createServer(async (req, res) => {
       return
     }
     const bytes = await readFile(canonicalFile)
-    const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp' }[
-      extname(file)
-    ]
+    const mime = {
+      '.html': 'text/html',
+      '.js': 'text/javascript',
+      '.css': 'text/css',
+      '.webp': 'image/webp',
+    }[extname(file)]
     const body = mutate && extname(file) === '.css' ? mutateCss(bytes) : bytes
     res.writeHead(200, { 'content-type': mime ?? 'application/octet-stream' }).end(body)
   } catch {
@@ -126,9 +149,16 @@ const SUPABASE_ORIGIN = 'http://127.0.0.1:46150' // baked into the fixture build
 const widths = mutate ? [320] : [320, 360, 393]
 const viewportHeight = 350
 const landmarkMatrix = [
-  [320, 720, 16, 'light'], [320, 720, 32, 'dark'], [360, 720, 16, 'light'], [393, 840, 16, 'dark'],
-  [384, 800, 16, 'dark'], [412, 840, 16, 'light'], [412, 840, 32, 'light'], [1280, 800, 16, 'dark'],
-  [320, 500, 32, 'light'], [320, 350, 32, 'light'],
+  [320, 720, 16, 'light'],
+  [320, 720, 32, 'dark'],
+  [360, 720, 16, 'light'],
+  [393, 840, 16, 'dark'],
+  [384, 800, 16, 'dark'],
+  [412, 840, 16, 'light'],
+  [412, 840, 32, 'light'],
+  [1280, 800, 16, 'dark'],
+  [320, 500, 32, 'light'],
+  [320, 350, 32, 'light'],
 ]
 
 const state = (page) =>
@@ -190,7 +220,15 @@ async function mouseSwipe(page, x, start, end) {
   await page.mouse.up()
 }
 
-async function openFixture(browserType, browser, width, height, rootFont, colorScheme, failTiles = false) {
+async function openFixture(
+  browserType,
+  browser,
+  width,
+  height,
+  rootFont,
+  colorScheme,
+  failTiles = false
+) {
   const context = await browser.newContext({
     viewport: { width, height },
     isMobile: browserType === 'chromium',
@@ -212,7 +250,9 @@ async function openFixture(browserType, browser, width, height, rootFont, colorS
         'access-control-allow-methods': 'GET,POST,OPTIONS',
       }
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: h })
-      const list = u.searchParams.has('or') ? [] : (fixtureTables[u.pathname.split('/').pop()] ?? [])
+      const list = u.searchParams.has('or')
+        ? []
+        : (fixtureTables[u.pathname.split('/').pop()] ?? [])
       const single = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
       return route.fulfill({
         status: 200,
@@ -232,7 +272,15 @@ async function openFixture(browserType, browser, width, height, rootFont, colorS
       const m = JSON.parse(raw)
       if (Array.isArray(m)) {
         const [j, r, t] = m
-        ws.send(JSON.stringify([j, r, t, 'phx_reply', { status: 'ok', response: { postgres_changes: [] } }]))
+        ws.send(
+          JSON.stringify([
+            j,
+            r,
+            t,
+            'phx_reply',
+            { status: 'ok', response: { postgres_changes: [] } },
+          ])
+        )
       } else if (m.event) {
         ws.send(
           JSON.stringify({
@@ -241,19 +289,30 @@ async function openFixture(browserType, browser, width, height, rootFont, colorS
             join_ref: m.join_ref,
             event: 'phx_reply',
             payload: { status: 'ok', response: { postgres_changes: [] } },
-          }),
+          })
         )
       }
     })
   })
 
   const page = await context.newPage()
-  await page.addInitScript(({ team: t, rootFont }) => {
-    localStorage.setItem('csh-session', JSON.stringify({ teamId: t.id, teamCode: t.join_code, personId: '33333333-3333-4333-8333-333333333333', personName: 'Fixture Player' }))
-    document.addEventListener('DOMContentLoaded', () => {
-      document.documentElement.style.fontSize = `${rootFont}px`
-    })
-  }, { team, rootFont })
+  await page.addInitScript(
+    ({ team: t, rootFont }) => {
+      localStorage.setItem(
+        'csh-session',
+        JSON.stringify({
+          teamId: t.id,
+          teamCode: t.join_code,
+          personId: '33333333-3333-4333-8333-333333333333',
+          personName: 'Fixture Player',
+        })
+      )
+      document.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.style.fontSize = `${rootFont}px`
+      })
+    },
+    { team, rootFont }
+  )
   await page.goto(origin)
   await page.locator('.task-open').last().waitFor()
   const cdp = browserType === 'chromium' ? await context.newCDPSession(page) : null
@@ -262,9 +321,14 @@ async function openFixture(browserType, browser, width, height, rootFont, colorS
 
 async function auditMain(page, label) {
   check(`${label}: one main`, (await page.getByRole('main').count()) === 1)
-  check(`${label}: one top-level main`, await page.evaluate(() =>
-    document.querySelectorAll('main').length === 1 && Boolean(document.querySelector('#app > main')),
-  ))
+  check(
+    `${label}: one top-level main`,
+    await page.evaluate(
+      () =>
+        document.querySelectorAll('main').length === 1 &&
+        Boolean(document.querySelector('#app > main'))
+    )
+  )
 }
 
 async function auditLandmarks(page, cdp, label, heading, banners = 1) {
@@ -272,7 +336,10 @@ async function auditLandmarks(page, cdp, label, heading, banners = 1) {
   if (heading) await page.getByRole('heading', { level: 1, name: heading, exact: true }).waitFor()
   const headings = await page.getByRole('heading', { level: 1 }).count()
   check(`${label}: ${heading ? 'one' : 'no'} h1`, headings === (heading ? 1 : 0))
-  check(`${label}: expected ${banners} banner(s)`, (await page.getByRole('banner').count()) === banners)
+  check(
+    `${label}: expected ${banners} banner(s)`,
+    (await page.getByRole('banner').count()) === banners
+  )
   if (cdp) {
     const { nodes } = await cdp.send('Accessibility.getFullAXTree')
     const nativeCount = (role) => nodes.filter((n) => !n.ignored && n.role?.value === role).length
@@ -321,7 +388,8 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
   const { context, page, cdp } = await openFixture(browserType, browser, w, h, font, theme)
   const label = `${w}x${h} ${font}px ${theme}`
   try {
-    const audit = (view, heading, banners) => auditLandmarks(page, cdp, `${view} (${label})`, heading, banners)
+    const audit = (view, heading, banners) =>
+      auditLandmarks(page, cdp, `${view} (${label})`, heading, banners)
     await audit('Tasks', 'Fixture Player')
     await auditShellControls(page, label, font === 16)
     await audit('Tasks with game menu open', 'Fixture Player')
@@ -330,7 +398,11 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
     await audit('Task Detail', 'Task 01')
     await page.getByRole('button', { name: '← Back to tasks' }).click()
     // The bottom-nav entry is 'Scores'; the page heading stays 'Scoreboard'.
-    for (const [view, heading] of [['Feed', 'Feed'], ['Map', null], ['Scores', 'Scoreboard']]) {
+    for (const [view, heading] of [
+      ['Feed', 'Feed'],
+      ['Map', null],
+      ['Scores', 'Scoreboard'],
+    ]) {
       await page.getByRole('button', { name: view, exact: true }).click()
       if (view === 'Map') await page.locator('.map-canvas.leaflet-container').waitFor()
       await audit(view, heading)
@@ -350,10 +422,21 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
 }
 
 async function checkTileFailureOverflow(browserType, browser, w) {
-  const { context, page } = await openFixture(browserType, browser, w, viewportHeight, 32, 'light', true)
+  const { context, page } = await openFixture(
+    browserType,
+    browser,
+    w,
+    viewportHeight,
+    32,
+    'light',
+    true
+  )
   try {
     await page.getByRole('button', { name: 'Map', exact: true }).click()
-    await page.locator('.fallback-list').getByRole('link', { name: '47.60620, -122.33210', exact: true }).waitFor()
+    await page
+      .locator('.fallback-list')
+      .getByRole('link', { name: '47.60620, -122.33210', exact: true })
+      .waitFor()
     const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
     check(`tile-failure document width (${w}): ${scrollWidth} > ${w}`, scrollWidth <= w)
     return scrollWidth
@@ -363,7 +446,14 @@ async function checkTileFailureOverflow(browserType, browser, w) {
 }
 
 async function runViewport(browserType, browser, w) {
-  const { context, page, cdp } = await openFixture(browserType, browser, w, viewportHeight, 32, 'light')
+  const { context, page, cdp } = await openFixture(
+    browserType,
+    browser,
+    w,
+    viewportHeight,
+    32,
+    'light'
+  )
   await auditLandmarks(page, cdp, `Tasks (${w})`, 'Fixture Player')
   await page.getByRole('button', { name: 'Map', exact: true }).click()
   await page.locator('.map-canvas.leaflet-container').waitFor({ state: 'attached' })
@@ -372,7 +462,11 @@ async function runViewport(browserType, browser, w) {
   const geometry = await state(page)
   check(`root font is 32px (${w})`, geometry.rootFont === 32)
   const expected = Math.min(12 * geometry.rootFont, 0.5 * viewportHeight)
-  if (geometry.mapMin === null || !Number.isFinite(geometry.mapMin) || Math.abs(geometry.mapMin - expected) > 1) {
+  if (
+    geometry.mapMin === null ||
+    !Number.isFinite(geometry.mapMin) ||
+    Math.abs(geometry.mapMin - expected) > 1
+  ) {
     throw new MapFloorMismatch(geometry, expected, w)
   }
   if (mutate) {
@@ -385,7 +479,10 @@ async function runViewport(browserType, browser, w) {
   {
     const s = await state(page)
     check(`map canvas meets floor (${w}): ${s.map?.height}`, s.map && s.map.height >= expected - 1)
-    check(`map fills viewport (${w}): ${s.map && s.map.height}`, s.map && s.map.height <= 0.55 * viewportHeight)
+    check(
+      `map fills viewport (${w}): ${s.map && s.map.height}`,
+      s.map && s.map.height <= 0.55 * viewportHeight
+    )
     check(`page scroll area exists (${w}): max=${s.max}`, s.max > 0)
   }
 
@@ -398,12 +495,20 @@ async function runViewport(browserType, browser, w) {
     const range = document.createRange()
     range.selectNodeContents(el)
     const lines = Array.from(range.getClientRects())
-    return getComputedStyle(el).position === 'static' && !el.closest('.map-wrap') && box.top >= map.bottom - 1
-      && lines.length > 0 && lines.every(({ left, right, top, bottom }) =>
-        left >= Math.max(box.left, 0) && right <= Math.min(box.right, innerWidth)
-        && top >= Math.max(box.top, 0) && bottom <= Math.min(box.bottom, innerHeight)
-        && el.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)),
+    return (
+      getComputedStyle(el).position === 'static' &&
+      !el.closest('.map-wrap') &&
+      box.top >= map.bottom - 1 &&
+      lines.length > 0 &&
+      lines.every(
+        ({ left, right, top, bottom }) =>
+          left >= Math.max(box.left, 0) &&
+          right <= Math.min(box.right, innerWidth) &&
+          top >= Math.max(box.top, 0) &&
+          bottom <= Math.min(box.bottom, innerHeight) &&
+          el.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
       )
+    )
   })
   check(`all empty-state text visible outside the map (${w})`, noteVisible)
 
@@ -433,13 +538,22 @@ async function runViewport(browserType, browser, w) {
   await page.evaluate(() => scrollTo(0, 0))
   await page.waitForTimeout(200)
   const atTop = await state(page)
-  check(`top bar visible at y=0 (${w}): ${JSON.stringify(atTop)}`, atTop.y === 0 && atTop.bar && atTop.bar.bottom > 0)
+  check(
+    `top bar visible at y=0 (${w}): ${JSON.stringify(atTop)}`,
+    atTop.y === 0 && atTop.bar && atTop.bar.bottom > 0
+  )
   const before = await state(page)
   const pt = await page.evaluate((vh) => {
     const r = document.querySelector('.map-canvas').getBoundingClientRect()
     const top = Math.max(r.top, 0)
     const bottom = Math.min(r.bottom, vh)
-    for (const [fx, fy] of [[0.5, 0.35], [0.4, 0.25], [0.6, 0.2], [0.3, 0.45], [0.7, 0.3]]) {
+    for (const [fx, fy] of [
+      [0.5, 0.35],
+      [0.4, 0.25],
+      [0.6, 0.2],
+      [0.3, 0.45],
+      [0.7, 0.3],
+    ]) {
       const px = Math.round(r.left + r.width * fx)
       const py = Math.round(top + (bottom - top) * fy)
       const el = document.elementFromPoint(px, py)
@@ -474,8 +588,14 @@ async function runViewport(browserType, browser, w) {
       await page.waitForTimeout(350)
     }
     const sNav = await state(page)
-    check(`touch reaches the nav (${w}): y=${sNav.y} max=${sNav.max}`, reached || (sNav.max > 0 && sNav.y >= sNav.max))
-    check(`nav fully visible after touch (${w})`, sNav.max === 0 || sNav.footer.bottom <= viewportHeight + 1)
+    check(
+      `touch reaches the nav (${w}): y=${sNav.y} max=${sNav.max}`,
+      reached || (sNav.max > 0 && sNav.y >= sNav.max)
+    )
+    check(
+      `nav fully visible after touch (${w})`,
+      sNav.max === 0 || sNav.footer.bottom <= viewportHeight + 1
+    )
 
     let back = false
     for (let i = 0; i < 8 && !back; i++) {
@@ -497,8 +617,14 @@ async function runViewport(browserType, browser, w) {
     await page.evaluate(() => scrollTo(0, 999999))
     await page.waitForTimeout(200)
     const bottom = await state(page)
-    check(`nav reachable by scroll (${w})`, bottom.y > 0 && bottom.footer.bottom <= viewportHeight + 1)
-    check(`top bar reachable again (${w})`, (await page.evaluate(() => (scrollTo(0, 0), scrollY))) === 0)
+    check(
+      `nav reachable by scroll (${w})`,
+      bottom.y > 0 && bottom.footer.bottom <= viewportHeight + 1
+    )
+    check(
+      `top bar reachable again (${w})`,
+      (await page.evaluate(() => (scrollTo(0, 0), scrollY))) === 0
+    )
   }
 
   await context.close()

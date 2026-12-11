@@ -20,7 +20,13 @@ const red: TeamRow = {
   captain_person_id: null,
   created_at: '2026-12-01T00:00:00Z',
 }
-const snow: TeamRow = { ...red, id: 'team-snow', color: '#e9d8a6', name: 'Snow Owls', join_code: 'SNW1' }
+const snow: TeamRow = {
+  ...red,
+  id: 'team-snow',
+  color: '#e9d8a6',
+  name: 'Snow Owls',
+  join_code: 'SNW1',
+}
 
 const task = (id: string, title: string, category: string): TaskRow => ({
   id,
@@ -51,13 +57,27 @@ function sub(over: Partial<SubmissionRow> & { id: string }): SubmissionRow {
 
 const snap: MapSnapshot = {
   teams: [red, snow],
-  tasks: [task('task-tree', 'Find a tree', 'sightings'), task('task-dance', 'Dance <b>now</b>', 'challenges')],
+  tasks: [
+    task('task-tree', 'Find a tree', 'sightings'),
+    task('task-dance', 'Dance <b>now</b>', 'challenges'),
+  ],
   submissions: [
-    sub({ id: 'late', created_at: '2026-12-23T13:00:00Z', task_id: 'task-dance', team_id: snow.id, status: 'flagged' }),
+    sub({
+      id: 'late',
+      created_at: '2026-12-23T13:00:00Z',
+      task_id: 'task-dance',
+      team_id: snow.id,
+      status: 'flagged',
+    }),
     sub({ id: 'early', created_at: '2026-12-23T11:00:00Z' }),
     sub({ id: 'rejected', status: 'rejected' }),
     sub({ id: 'no-gps', lat: null, lng: null }),
-    sub({ id: 'orphan', team_id: 'team-gone', task_id: 'task-gone', created_at: '2026-12-23T12:30:00Z' }),
+    sub({
+      id: 'orphan',
+      team_id: 'team-gone',
+      task_id: 'task-gone',
+      created_at: '2026-12-23T12:30:00Z',
+    }),
   ],
 }
 
@@ -92,7 +112,9 @@ test('a check-in with missing team or task rows keeps generic labels', () => {
 test('coordinates arrive as PostgREST strings and are normalized', () => {
   const [only] = buildCheckIns({
     ...snap,
-    submissions: [sub({ id: 'str', lat: '47.5' as unknown as number, lng: '-122.25' as unknown as number })],
+    submissions: [
+      sub({ id: 'str', lat: '47.5' as unknown as number, lng: '-122.25' as unknown as number }),
+    ],
   })
   assert.equal(only.lat, 47.5)
   assert.equal(only.lng, -122.25)
@@ -108,7 +130,10 @@ test('teamInitial prefers a custom name, then the color name, then a placeholder
 })
 
 test('escapeHtml neutralizes markup in every interpolated position', () => {
-  assert.equal(escapeHtml(`<img src=x onerror="a">&'`), '&lt;img src=x onerror=&quot;a&quot;&gt;&amp;&#39;')
+  assert.equal(
+    escapeHtml(`<img src=x onerror="a">&'`),
+    '&lt;img src=x onerror=&quot;a&quot;&gt;&amp;&#39;'
+  )
 })
 
 test('pill markup is a native button with escaped label, id and state', () => {
@@ -163,7 +188,7 @@ test('map realtime subscribes to submissions, teams and tasks', () => {
       ['postgres_changes', 'submissions', '*', 'public'],
       ['postgres_changes', 'teams', '*', 'public'],
       ['postgres_changes', 'tasks', '*', 'public'],
-    ],
+    ]
   )
   for (const c of calls) assert.equal(c.handler, calls[0].handler)
   statusHandler?.('SUBSCRIBED')

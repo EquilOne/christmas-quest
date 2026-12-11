@@ -15,7 +15,11 @@
 
   let blockedTurn = $state<number>()
 
-  const store = watchDraft(untrack(() => supabase), 'host', () => true)
+  const store = watchDraft(
+    untrack(() => supabase),
+    'host',
+    () => true
+  )
   onDestroy(() => store.stop())
 
   const board = $derived(store.view)
@@ -30,7 +34,9 @@
     const inPool = new Set(board.pool.map(({ person_id }) => person_id))
     return board.people.filter(({ id, team_id }) => !team_id && inPool.has(id)).length
   })
-  const turnOpen = $derived(Boolean(started && !complete && picking && turn && turn.turn_seq !== blockedTurn))
+  const turnOpen = $derived(
+    Boolean(started && !complete && picking && turn && turn.turn_seq !== blockedTurn)
+  )
   const summary = $derived.by(() => {
     if (!store.loaded) return 'Loading draft…'
     if (!board || !turn) return 'No draft yet.'
@@ -50,7 +56,9 @@
   let firstButton = $state<HTMLButtonElement>()
   let heading = $state<HTMLHeadingElement>()
   let live = true
-  onDestroy(() => { live = false })
+  onDestroy(() => {
+    live = false
+  })
 
   function teamName(team: DraftTeam): string {
     return team.name ?? `Team ${team.join_code}`
@@ -66,13 +74,14 @@
     const team = picking ? teamName(picking) : 'the current team'
     trigger = button
     inlineError = ''
-    pending = action === 'start-draft'
-      ? { action, prompt: 'Start the draft and lock the pool?' }
-      : {
-          action,
-          turnSeq: turn.turn_seq,
-          prompt: action === 'draft-skip' ? `Skip ${team}'s pick?` : `Auto-pick for ${team}?`,
-        }
+    pending =
+      action === 'start-draft'
+        ? { action, prompt: 'Start the draft and lock the pool?' }
+        : {
+            action,
+            turnSeq: turn.turn_seq,
+            prompt: action === 'draft-skip' ? `Skip ${team}'s pick?` : `Auto-pick for ${team}?`,
+          }
     await tick()
     if (!live) return
     dialog?.showModal()
@@ -97,7 +106,8 @@
     busy = true
     dialogError = ''
     try {
-      if (move.turnSeq !== undefined && move.turnSeq !== turn?.turn_seq) throw new Error('stale_turn: the turn changed')
+      if (move.turnSeq !== undefined && move.turnSeq !== turn?.turn_seq)
+        throw new Error('stale_turn: the turn changed')
       await hostDraftAction(supabase, move.action, move.turnSeq)
       if (move.turnSeq !== undefined) blockedTurn = move.turnSeq
       busy = false
@@ -127,33 +137,68 @@
   {#if store.failed}
     <div class="notice-row">
       <p class="error-box" role="alert">Could not refresh the draft.</p>
-      <button class="btn btn-secondary btn-sm" type="button" onclick={() => void store.refresh()}>Retry refresh</button>
+      <button class="btn btn-secondary btn-sm" type="button" onclick={() => void store.refresh()}>
+        Retry refresh
+      </button>
     </div>
   {/if}
   {#if board && !complete}
     <div class="actions">
       {#if started}
-        <button class="btn btn-secondary btn-sm" type="button" disabled={busy || !turnOpen} aria-haspopup="dialog"
-          onclick={(event) => ask('draft-skip', event.currentTarget)}>Skip pick</button>
-        <button class="btn btn-secondary btn-sm" type="button" disabled={busy || !turnOpen} aria-haspopup="dialog"
-          onclick={(event) => ask('draft-auto-pick', event.currentTarget)}>Auto-pick</button>
+        <button
+          class="btn btn-secondary btn-sm"
+          type="button"
+          disabled={busy || !turnOpen}
+          aria-haspopup="dialog"
+          onclick={(event) => ask('draft-skip', event.currentTarget)}
+        >
+          Skip pick
+        </button>
+        <button
+          class="btn btn-secondary btn-sm"
+          type="button"
+          disabled={busy || !turnOpen}
+          aria-haspopup="dialog"
+          onclick={(event) => ask('draft-auto-pick', event.currentTarget)}
+        >
+          Auto-pick
+        </button>
       {:else}
-        <button class="btn btn-primary btn-sm" type="button" disabled={busy} aria-haspopup="dialog"
-          onclick={(event) => ask('start-draft', event.currentTarget)}>Start draft</button>
+        <button
+          class="btn btn-primary btn-sm"
+          type="button"
+          disabled={busy}
+          aria-haspopup="dialog"
+          onclick={(event) => ask('start-draft', event.currentTarget)}
+        >
+          Start draft
+        </button>
       {/if}
     </div>
   {/if}
   {#if inlineError && !pending}
     <p class="error-box" role="alert" use:reveal>{inlineError}</p>
   {/if}
-  <dialog bind:this={dialog} aria-labelledby="draft-host-confirm"
-    oncancel={(event) => { event.preventDefault(); if (!busy) void close() }}>
+  <dialog
+    bind:this={dialog}
+    aria-labelledby="draft-host-confirm"
+    oncancel={(event) => {
+      event.preventDefault()
+      if (!busy) void close()
+    }}
+  >
     <h2 id="draft-host-confirm">{pending?.prompt}</h2>
     {#if dialogError}
       <p class="error-box" role="alert">{dialogError}</p>
     {/if}
     <div class="actions">
-      <button class="btn btn-secondary btn-sm" type="button" disabled={busy} bind:this={firstButton} onclick={close}>
+      <button
+        class="btn btn-secondary btn-sm"
+        type="button"
+        disabled={busy}
+        bind:this={firstButton}
+        onclick={close}
+      >
         {dialogError ? 'Close' : 'Cancel'}
       </button>
       {#if !dialogError || dialogRetryable}
@@ -172,15 +217,29 @@
     margin-block-end: 12px;
     min-inline-size: 0;
   }
-  .draft-host p { margin: 0; text-wrap: pretty; }
+  .draft-host p {
+    margin: 0;
+    text-wrap: pretty;
+  }
   .actions {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
   }
-  .notice-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .notice-row .error-box { flex: 1 1 14rem; margin: 0; }
-  button { max-inline-size: 100%; overflow-wrap: anywhere; }
+  .notice-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .notice-row .error-box {
+    flex: 1 1 14rem;
+    margin: 0;
+  }
+  button {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
   dialog {
     width: min(calc(100% - 24px), 440px);
     max-height: calc(100dvh - 24px);
@@ -193,7 +252,13 @@
     overscroll-behavior: contain;
     overflow-wrap: anywhere;
   }
-  dialog h2 { margin-block-end: 12px; }
-  dialog .actions { margin-block-start: 16px; }
-  dialog::backdrop { background: rgb(0 0 0 / 55%); }
+  dialog h2 {
+    margin-block-end: 12px;
+  }
+  dialog .actions {
+    margin-block-start: 16px;
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 55%);
+  }
 </style>

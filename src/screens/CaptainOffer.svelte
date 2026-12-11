@@ -22,7 +22,9 @@
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
-  const CaptainBadgeIcon = $derived(darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon)
+  const CaptainBadgeIcon = $derived(
+    darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon
+  )
 
   // Display only. The server decides expiry (inclusive boundary inside
   // respond_captain_offer); this offset just keeps a skewed phone clock from
@@ -40,7 +42,7 @@
   })
 
   const remainingSeconds = $derived(
-    Math.min(30, Math.max(0, Math.ceil((Date.parse(offer.expiresAt) - (now + offsetMs)) / 1000))),
+    Math.min(30, Math.max(0, Math.ceil((Date.parse(offer.expiresAt) - (now + offsetMs)) / 1000)))
   )
 
   type View = 'offer' | 'sending' | 'failed' | 'captain' | 'passed' | 'full' | 'expired'
@@ -56,7 +58,7 @@
       ? 'captain'
       : withdrawn && (view === 'offer' || view === 'failed')
         ? 'expired'
-        : view,
+        : view
   )
 
   const terminalCopy: Partial<Record<View, [string, string]>> = {
@@ -116,8 +118,12 @@
         <button class="btn btn-primary" type="button" onclick={retry}>Try again</button>
       {:else}
         <div class="offer-actions">
-          <button class="btn btn-primary accept" type="button" onclick={() => respond(true)}>Accept</button>
-          <button class="btn btn-secondary" type="button" onclick={() => respond(false)}>Pass</button>
+          <button class="btn btn-primary accept" type="button" onclick={() => respond(true)}>
+            Accept
+          </button>
+          <button class="btn btn-secondary" type="button" onclick={() => respond(false)}>
+            Pass
+          </button>
         </div>
       {/if}
     {/if}
