@@ -198,7 +198,9 @@ async function hostOp(body, fulfill) {
         fingerprint: FP,
       })
     }
-    case 'clock-reset': {
+    case 'reset-game': {
+      // Full reset from the stored setup: same P-1526 guard, then every
+      // per-game row (people included) is gone.
       if (guardOn && game?.ended_at && !acked && body.force !== true) {
         return fulfill({ ok: false, error: GUARD_MESSAGE, code: 'results_not_exported' }, 409)
       }
@@ -207,8 +209,13 @@ async function hostOp(body, fulfill) {
       return fulfill({
         ok: true,
         action: body.action,
-        wiped: body.wipe === true,
         forced: body.force === true,
+        teams: 0,
+        categories: 0,
+        tasks: 0,
+        bonuses: 0,
+        trivia: 8,
+        phase: 'idle',
       })
     }
     default:
@@ -439,12 +446,24 @@ async function scenarioGuardExport(browser, tag) {
 
     await dialog.getByRole('button', { name: 'Reset game', exact: true }).click()
     await dialog.waitFor({ state: 'hidden' })
-    const resets = capturedOps.filter((op) => op.kind === 'clock-reset')
+    const resets = capturedOps.filter((op) => op.kind === 'reset-game')
     check(
       `${tag}: the reset ran unforced after acknowledgement`,
       resets.length === 2 && resets.every((op) => op.body.force === false)
     )
-    await page.getByText('New game ready — clock cleared').waitFor()
+    // A full reset deletes every people row, so the host panel closes, this
+    // device is signed out, and the join screen carries the notice. The host
+    // code survives (#16) for the next setup session.
+    await page.getByText('Game reset — everyone rejoins at the start.').waitFor()
+    check(
+      `${tag}: the full reset clears the local player session`,
+      await page.evaluate(() => localStorage.getItem('csh-session') === null)
+    )
+    check(
+      `${tag}: the host code survives the reset`,
+      await page.evaluate(() => localStorage.getItem('csh-host-code') !== null)
+    )
+    check(`${tag}: the join screen is back`, await page.locator('#person-name').isVisible())
   } finally {
     await context.close()
   }
@@ -503,7 +522,25 @@ async function scenarioForceRequiresConfirm(browser, tag) {
     )
     check(
       `${tag}: the dialog names the export first`,
-      await dialog.getByText('Export the results before resetting an ended game.').isVisible()
+      await dialog.getByText('Export the results before resetting an ended game').isVisible()
+    )
+    check(
+      `${tag}: the dialog explains the full reset from the saved config`,
+      await dialog
+        .getByText('rebuilt from the saved config — team names, mascots, and colors go back')
+        .isVisible()
+    )
+    check(
+      `${tag}: the dialog says everyone rejoins at the start`,
+      await dialog.getByText('Everyone rejoins by name at the start.').isVisible()
+    )
+    check(
+      `${tag}: there is no wipe checkbox any more`,
+      (await dialog.locator('input[type="checkbox"]').count()) === 0
+    )
+    check(
+      `${tag}: the two-option wipe wording is gone`,
+      (await dialog.getByText(/Also wipe all scores/).count()) === 0
     )
     check(
       `${tag}: the force path is not offered up front`,
@@ -527,19 +564,19 @@ async function scenarioForceRequiresConfirm(browser, tag) {
     )
     check(
       `${tag}: a dismissed confirm runs no forced reset`,
-      capturedOps.filter((op) => op.kind === 'clock-reset' && op.body.force === true).length === 0
+      capturedOps.filter((op) => op.kind === 'reset-game' && op.body.force === true).length === 0
     )
     await guardStands(dialog, `${tag} (after a dismissed confirm)`)
 
     page.once('dialog', (d) => void d.accept())
     await dialog.getByRole('button', { name: 'Reset anyway' }).click()
     await dialog.waitFor({ state: 'hidden' })
-    const resets = capturedOps.filter((op) => op.kind === 'clock-reset')
+    const resets = capturedOps.filter((op) => op.kind === 'reset-game')
     check(
       `${tag}: the accepted confirm forces the reset`,
       resets.length === 2 && resets[1].body.force === true
     )
-    await page.getByText('New game ready — clock cleared').waitFor()
+    await page.getByText('Game reset — everyone rejoins at the start.').waitFor()
   } finally {
     await context.close()
   }

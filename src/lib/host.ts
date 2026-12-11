@@ -302,16 +302,16 @@ export async function stopGameClock(supabase: Supabase): Promise<void> {
   await invoke(supabase, 'clock-stop', {})
 }
 
-// New game (issue #6): clears the game clock back to "not started" —
-// game_start/ended_at null — so time limits unlock and the next start begins
-// a fresh game. wipe=true deletes per-game scoring data (submissions, votes,
-// awards, narrator posts) for a clean scoreboard; teams/roster/tasks/bonuses
-// are setup data and are never touched. The P-1526 export guard refuses an
-// ended, unexported game unless force=true (pending evidence reservations are
-// invalidated either way). A RESTART (scoring-start with a live marker) runs
-// the same wipe in one transaction — see startGameClockWithMarker.
-export async function resetGame(supabase: Supabase, wipe = false, force = false): Promise<void> {
-  await invoke(supabase, 'clock-reset', { wipe, force })
+// Full game reset (owner decision): the stored seed snapshot is the source of
+// truth. The edge action `reset-game` runs reset_stored_game, which wipes
+// people/seats/offers/picks/scoring data, rebuilds teams/categories/tasks/
+// bonuses from the saved config (names/mascots/colors return to their seeded
+// values), clears the clock and start marker, and reopens trivia — all in one
+// transaction behind the P-1526 export guard (409 results_not_exported unless
+// force=true). After it the player rows are gone, so the caller signs this
+// device out; `clock-reset` survives only for scripted/compat callers.
+export async function resetStoredGame(supabase: Supabase, force = false): Promise<void> {
+  await invoke(supabase, 'reset-game', { force })
 }
 
 export async function exportResults(supabase: Supabase): Promise<ResultsExport> {

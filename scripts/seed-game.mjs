@@ -6,6 +6,12 @@
 // join themselves at runtime. Vote bonuses reference their task by
 // config.taskTitle; reset_game resolves it to task_id inside SQL.
 //
+// The same payload is then saved to public.game_setup via store_setup, so the
+// host panel's single "Reset game" control can rebuild the game from this
+// config later (reset_stored_game). The stored copy is the payload exactly as
+// posted (mascot_key values already resolved), so names, mascots, and colors
+// return byte-for-byte on every stored reset.
+//
 // P-1526: reset_game refuses to destroy a game that ended without an
 // exported result. Pass --force (or GAME_RESET_FORCE=1) to override.
 //
@@ -76,14 +82,15 @@ export async function seedGame(definition, { baseUrl, apiKey, force = false, tra
         },
         body: JSON.stringify(body),
       }))
+  const definitionPayload = {
+    ...definition,
+    teams: definition.teams.map(({ mascot, ...team }) => ({
+      ...team,
+      mascot_key: mascot ?? randomTeamMascot(),
+    })),
+  }
   const res = await post('/rest/v1/rpc/reset_game', undefined, {
-    p_setup: {
-      ...definition,
-      teams: definition.teams.map(({ mascot, ...team }) => ({
-        ...team,
-        mascot_key: mascot ?? randomTeamMascot(),
-      })),
-    },
+    p_setup: definitionPayload,
     p_force: force,
   })
   const text = await res.text()
@@ -103,6 +110,27 @@ export async function seedGame(definition, { baseUrl, apiKey, force = false, tra
         message: body?.message ?? `HTTP ${res.status}`,
         details: body?.details,
         hint: body?.hint,
+      },
+    }
+  }
+  // The snapshot is what the host panel's full reset rebuilds from: without
+  // it, a reset fails with "No stored setup". A failed save is a seed error
+  // even though the game itself was rebuilt.
+  const stored = await post('/rest/v1/rpc/store_setup', undefined, { p_game: definitionPayload })
+  if (!stored.ok) {
+    const storeText = await stored.text()
+    let storeBody = null
+    try {
+      storeBody = storeText ? JSON.parse(storeText) : null
+    } catch {
+      storeBody = null
+    }
+    return {
+      ok: false,
+      error: {
+        message: `Game reset succeeded, but saving the setup snapshot failed: ${storeBody?.message ?? `HTTP ${stored.status}`}`,
+        details: storeBody?.details,
+        hint: storeBody?.hint,
       },
     }
   }

@@ -55,6 +55,7 @@
     ended,
     limits,
     onChanged,
+    onreset = null,
   }: {
     supabase: Supabase
     scoreboard: ScoreboardData | null
@@ -68,6 +69,7 @@
     ended: boolean
     limits: GameLimits | null
     onChanged: () => void | Promise<void>
+    onreset?: ((message: string) => void) | null
   } = $props()
 
   // -------------------------------------------------------------------------
@@ -437,7 +439,15 @@
       <LockIcon /> Lock host panel
     </button>
   {:else if section === 'clock'}
-    <ClockSection {supabase} {gameStart} {clockError} {ended} {limits} {...sectionProps} />
+    <ClockSection
+      {supabase}
+      {gameStart}
+      {clockError}
+      {ended}
+      {limits}
+      {onreset}
+      {...sectionProps}
+    />
   {:else if section === 'flagged'}
     <FlaggedSection {supabase} {submissions} {...sectionProps} />
   {:else if section === 'teams'}

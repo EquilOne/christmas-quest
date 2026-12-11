@@ -41,6 +41,9 @@ let resizeTeams: { id: string; name: string | null; join_code: string; color: st
 // body (used to pin the P17IX → 409 mapping).
 let clockResetError: { message: string; code: string } | null = null
 
+// Same pattern for the full-reset RPC (reset-game): P17IX → 409, P0002 → 404.
+let storedResetError: { message: string; code: string } | null = null
+
 // Same pattern for the P-1519 trivia/offer RPCs (P17TC → 409 mapping).
 let triviaError: { message: string; code: string } | null = null
 
@@ -176,6 +179,12 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('host_clock_reset', req.body ? await req.json() : null)
     if (clockResetError) return json(clockResetError, 400)
     return new Response(null, { status: 204 })
+  }
+  if (url.pathname === '/rest/v1/rpc/reset_stored_game') {
+    const payload = req.body ? await req.json() : null
+    record('reset_stored_game', payload)
+    if (storedResetError) return json(storedResetError, 400)
+    return json({ teams: 4, categories: 4, tasks: 10, bonuses: 1, trivia: 8, phase: 'idle' })
   }
   if (url.pathname === '/rest/v1/rpc/export_game_results') {
     record('export_game_results', req.body ? await req.json() : null)
@@ -749,6 +758,64 @@ Deno.test(
           eq(guarded.body.code, 'results_not_exported')
         } finally {
           clockResetError = null
+        }
+      }
+    )
+
+    await t.step(
+      'reset-game: full reset from the stored setup; P17IX → 409, P0002 → 404',
+      async () => {
+        captured.length = 0
+        storedResetError = null
+        const denied = await post(JSON.stringify({ action: 'reset-game' }))
+        eq(denied.status, 401)
+        eq(captured.length, 0)
+
+        const { status, body } = await post(JSON.stringify({ action: 'reset-game', force: true }), {
+          'x-host-code': HOST_CODE,
+          'x-host-instance': 'inst-r',
+        })
+        eq(status, 200)
+        eq(body.ok, true)
+        eq(body.forced, true)
+        eq(body.phase, 'idle')
+        eq(captured.length, 1)
+        eq(captured[0].kind, 'reset_stored_game')
+        deq(captured[0].body, { p_force: true })
+
+        // The guard rides the SQL reset_game call: the edge maps the code, not
+        // the raw message, so the client can offer Export + "Reset anyway".
+        storedResetError = {
+          message:
+            'Results were not exported after the game ended — export first, or call reset with force',
+          code: 'P17IX',
+        }
+        try {
+          const guarded = await post(JSON.stringify({ action: 'reset-game' }), {
+            'x-host-code': HOST_CODE,
+            'x-host-instance': 'inst-r',
+          })
+          eq(guarded.status, 409)
+          ok(String(guarded.body.error).includes('export first'))
+          eq(guarded.body.code, 'results_not_exported')
+        } finally {
+          storedResetError = null
+        }
+
+        // No snapshot stored (fresh database): 404 with the actionable message.
+        storedResetError = {
+          message: 'No stored setup — run scripts/seed-game.mjs and scripts/seed-trivia.mjs',
+          code: 'P0002',
+        }
+        try {
+          const missing = await post(JSON.stringify({ action: 'reset-game' }), {
+            'x-host-code': HOST_CODE,
+            'x-host-instance': 'inst-r',
+          })
+          eq(missing.status, 404)
+          ok(String(missing.body.error).includes('No stored setup'))
+        } finally {
+          storedResetError = null
         }
       }
     )

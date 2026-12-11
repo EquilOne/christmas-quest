@@ -40,11 +40,15 @@ test('seed posts the WHOLE definition to reset_trivia (answers included — scor
   })
   assert.equal(result.ok, true)
   assert.deepEqual(result.counts, { questions: 8 })
-  assert.equal(calls.length, 1)
+  assert.equal(calls.length, 2)
   assert.equal(calls[0].path, '/rest/v1/rpc/reset_trivia')
   // Passthrough — the payload is NOT rewritten client-side; the answers ride
   // along and reset_trivia puts them in the private key table.
   assert.deepEqual(calls[0].payload.p_questions, definition)
+  // The payload is snapshotted for the host-panel full reset; a null game
+  // preserves the stored game config.
+  assert.equal(calls[1].path, '/rest/v1/rpc/store_setup')
+  assert.deepEqual(calls[1].payload, { p_game: null, p_trivia: definition })
 })
 
 test('non-object definitions are refused without any RPC', async () => {
@@ -76,6 +80,28 @@ test('Postgres errors surface message, detail, and hint', async () => {
   assert.equal(result.error.message, 'Exactly 8 questions are required (got 7)')
   assert.equal(result.error.hint, 'Check the questions array.')
   assert.equal(calls.length, 1)
+})
+
+test('a failed snapshot save is an error even though the questions were seeded', async () => {
+  calls.length = 0
+  let n = 0
+  const result = await seedTrivia(definition, {
+    baseUrl: 'http://mock',
+    apiKey: 'k',
+    transport: async (path, _headers, payload) => {
+      calls.push({ path, payload })
+      n += 1
+      return new Response(
+        JSON.stringify(n === 1 ? { questions: 8 } : { message: 'snapshot unavailable' }),
+        { status: n === 1 ? 200 : 400, headers: { 'content-type': 'application/json' } }
+      )
+    },
+  })
+  assert.equal(result.ok, false)
+  assert.match(
+    String(result.error.message),
+    /saving the setup snapshot failed: snapshot unavailable/
+  )
 })
 
 test('non-JSON responses fail with the HTTP status', async () => {

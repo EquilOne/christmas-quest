@@ -125,7 +125,7 @@ Verify:
 
 ## 5. Seed the game and trivia
 
-The seeder is `scripts/seed-game.mjs`. It needs two env vars: `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. It reads the game definition from `config/game.json` unless `GAME_CONFIG_JSON` overrides it. After the game reset succeeds, it seeds trivia from `config/trivia.json` if that file is present.
+The seeder is `scripts/seed-game.mjs`. It needs two env vars: `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. It reads the game definition from `config/game.json` unless `GAME_CONFIG_JSON` overrides it. After the game reset succeeds, it saves the payload as the stored setup (the snapshot the host panel's full reset rebuilds from) and seeds trivia from `config/trivia.json` if that file is present.
 
 1. In the dashboard: **Project Settings → API Keys**, click **reveal/copy** next to the **Secret key** (`sb_secret_...`). Set the two env vars the seeder needs — but never paste a secret value into a shell command, because typed/pasted commands land in your shell history. Inject it from Proton Pass instead, via `pass-cli item view` with the exact vault/item/field:
 
@@ -395,20 +395,19 @@ Earlier revisions of this guide included a copy-paste SQL block that deleted per
 
 ### The supported paths (host panel, not SQL)
 
-**Reset ("New game", clock reset)** — clears the clock to "not started" (`game_start` and `ended_at` null) so the next start begins a fresh timed game and time limits unlock. Setup data (teams, roster, categories, tasks, bonuses, pairs) is never touched. Requires a started or ended game; it fails with a 409 if the clock is already cleared. Old scores stay on the board.
+**Reset game (the single control)** — a FULL reset from the stored seed setup, in one transaction. It clears the clock and start marker, rebuilds teams, categories, tasks, and bonuses from the saved config (team names, mascots, and colors return to their seeded values), reopens trivia, and deletes every score, seat, captain offer, and draft pick. Everyone rejoins by name at the start; the host panel stays unlocked (the host code survives). The P-1526 export guard refuses an ended, unexported game with a 409 until the results are exported (or "Reset anyway" is confirmed).
 
-**Reset with "Also wipe all scores"** — the reset above **plus** deletion of per-game scoring data: `vote_decisions`, `bonus_awards`, `bonus_votes`, `submissions`, and `narrator_posts` (media rows cascade with submissions). This is the pre-game-day cleanup the checklist refers to, and it is done through the host panel's confirmed dialog — the correct code path and FK order are already implemented there. Two caveats:
+The snapshot it rebuilds from is written by the seed scripts: `scripts/seed-game.mjs` stores the game payload and `scripts/seed-trivia.mjs` stores the question set (`public.game_setup`, service-role only). A database seeded before this migration, or one where the scripts were never run, has no snapshot: the reset then fails with "No stored setup — run scripts/seed-game.mjs and scripts/seed-trivia.mjs". Run both seeders once after deploying this migration.
 
-- It is not a single transaction; if a delete fails mid-way, the function stops and reports the error — re-run the reset with wipe after fixing the cause, and verify the scoreboard reads zero.
-- **Storage is not wiped.** Uploaded photo/video blobs in Supabase Storage are orphaned by the wipe and remain until manually removed. They cost nothing on the free tier for this event's volume and are harmless — if you want them gone anyway, delete them from dashboard → **Storage** in the **disposable staging project only**, with the operator's explicit approval. This guide intentionally does not provide a production cleanup command; there is no supported automated Storage purge.
+**Storage is not wiped.** Uploaded photo/video blobs in Supabase Storage are orphaned by a reset and remain until manually removed. They cost nothing on the free tier for this event's volume and are harmless — if you want them gone anyway, delete them from dashboard → **Storage** in the **disposable staging project only**, with the operator's explicit approval. This guide intentionally does not provide a production cleanup command; there is no supported automated Storage purge.
 
 ### Where destructive drills happen
 
-Any drill involving the wipe, data deletion, or Storage removal happens in the **disposable isolated staging project**, with the operator's explicit approval recorded beforehand. The production (game-day) project's only sanctioned cleanup is the host panel wipe, run by the host, after the final rehearsal and before the game — and only because the operator has approved exactly that action in advance.
+Any drill involving the reset, data deletion, or Storage removal happens in the **disposable isolated staging project**, with the operator's explicit approval recorded beforehand. The production (game-day) project's only sanctioned cleanup is the host panel reset, run by the host, after the final rehearsal and before the game — and only because the operator has approved exactly that action in advance.
 
-### Manual verification after a reset-with-wipe
+### Manual verification after a reset
 
-Open the app and confirm: scoreboard reads zero for every team, feed is empty, join screen still shows the roster (people keep their team assignments — that's the point of using the panel path), and starting the clock works with limits editable again.
+Open the app and confirm: the reset landed everyone on the join screen, scoreboard reads zero for every team, feed is empty, teams are back to their seeded names/mascots/colors, trivia reopens, and starting the clock works with limits editable again.
 
 ---
 
@@ -418,7 +417,7 @@ Open the app and confirm: scoreboard reads zero for every team, feed is empty, j
 - [ ] Functions deployed (`host-op`, `frostbyte`) and step 7 curls pass
 - [ ] Bug report rehearsal passes; GitHub issue links work and `BUG_REPORTS_OPEN` is set as intended
 - [ ] Pages live: `https://christmasquest.app` loads with the roster
-- [ ] Rehearsal data cleared (step 11: host panel reset with wipe) — scoreboard zero, roster intact
+- [ ] Rehearsal data cleared (step 11: host panel reset) — scoreboard zero, teams back to their seeded names, everyone rejoined at the start
 - [ ] Host phone has Proton Pass with `christmas-quest-host-code`
 - [ ] Real limits confirmed 60/90 in the host panel before the clock starts (time limits are editable **pre-game only** — they lock once the clock starts; mid-cycle changes go through RESTART, which carries new limits; point values are editable **until a task has submissions** — per-task lock)
 
