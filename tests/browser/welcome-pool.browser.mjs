@@ -1011,11 +1011,7 @@ for (const [type, impl, executablePath] of launchers) {
           // A host action still works after the draft (host code kept).
           await page.getByRole('button', { name: /^Gameplay\b/ }).click()
           await page.getByRole('button', { name: /Start game/ }).click()
-          await page.locator('p.notice').waitFor()
-          check(
-            `${tag}: host action works after the draft`,
-            (await page.locator('p.notice').textContent()).includes('Game on!')
-          )
+          await page.getByRole('button', { name: 'Skip tutorial', exact: true }).click()
           await page.getByRole('button', { name: /Back to game/ }).click()
           await page.locator('header.top-bar').waitFor()
           check(

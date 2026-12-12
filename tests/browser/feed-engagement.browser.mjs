@@ -1152,6 +1152,7 @@ async function openFeed(browserType, browser, width, rootFont, colorScheme) {
     { font: rootFont ?? 16 }
   )
   await page.goto(appUrl)
+  await page.getByRole('button', { name: 'Skip tutorial', exact: true }).click()
   // App boots on the task list; the Feed is one nav tap away.
   try {
     await page.locator('button.nav-item', { hasText: 'Feed' }).click({ timeout: 15000 })

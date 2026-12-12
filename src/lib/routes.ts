@@ -108,6 +108,7 @@ export const PHASE_TITLES = {
   welcome: `Welcome${APP_SUFFIX}`,
   pool: `Player pool${APP_SUFFIX}`,
   trivia: `Trivia${APP_SUFFIX}`,
+  tutorial: `How to play${APP_SUFFIX}`,
   hostSetup: `Host setup${APP_SUFFIX}`,
   loading: `Loading${APP_SUFFIX}`,
   setup: `Setup needed${APP_SUFFIX}`,

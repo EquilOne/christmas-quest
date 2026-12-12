@@ -5,6 +5,7 @@
   import { draftScreen, seatReady, watchDraft, type DraftStore } from './lib/draft.svelte'
   import { session, setSession, clearSession } from './lib/session.svelte'
   import { fetchTeam } from './lib/join'
+  import { getGameState, subscribeGameState, type GameState } from './lib/game'
   import { getOnboardingState, type OnboardingState } from './lib/trivia'
   import { serializeRefresh } from './lib/refresh'
   import {
@@ -31,12 +32,9 @@
   import TrophyLightIcon from './lib/icons/TrophyLightIcon.svelte'
   import WarningDarkIcon from './lib/icons/WarningDarkIcon.svelte'
   import WarningLightIcon from './lib/icons/WarningLightIcon.svelte'
-  // Initial-paint screens stay static: Join (welcome), TaskList (the view a
-  // seated player lands on), Trivia (a phase screen an unseated joiner can
-  // land on), and the always-mounted report dialog. Everything else is
-  // deferred so its code and its icons stay out of the entry chunk (P-1511).
   import Join from './screens/Join.svelte'
   import Trivia from './screens/Trivia.svelte'
+  import Tutorial from './screens/Tutorial.svelte'
   import TaskList from './screens/TaskList.svelte'
   import BugReportDialog from './screens/BugReportDialog.svelte'
   // Permanent shell chrome, not a screen: it mounts and unmounts with the
@@ -120,7 +118,74 @@
       : draftScreen(draft, session.personId, session.teamId)
   )
   const draftSeatReady = $derived(seatReady(draft?.view, session.personId, session.teamId))
-  const showShell = $derived(joined && team !== null && screen !== 'detail' && !draftMode)
+  let gameClock = $state.raw<GameState>()
+  let clockLoadFailed = $state(false)
+  let refreshGameClock: () => void = () => {}
+  type TutorialChoice = 'completed' | 'skipped'
+  let tutorialChoice = $state<{ key: string; value: string }>()
+  const tutorialKey = $derived(
+    session.personId && session.teamId ? `cq:tutorial:${session.personId}` : null
+  )
+  const tutorialRequired = $derived.by(() => {
+    const start = gameClock?.gameStart
+    const key = tutorialKey
+    if (!key || start == null) return false
+    let saved = tutorialChoice?.key === key ? tutorialChoice.value : null
+    if (saved === `${start}:completed` || saved === `${start}:skipped`) return false
+    try {
+      saved = localStorage.getItem(key)
+    } catch {}
+    return saved !== `${start}:completed` && saved !== `${start}:skipped`
+  })
+  const checkingTutorial = $derived(tutorialKey !== null && !gameClock)
+  const tutorialBlocked = $derived(checkingTutorial || tutorialRequired)
+  const shellReady = $derived(joined && team !== null && !draftMode && !tutorialBlocked)
+  const showShell = $derived(shellReady && screen !== 'detail')
+
+  $effect(() => {
+    gameClock = undefined
+    clockLoadFailed = false
+    if (!tutorialKey || !supabase) return
+    const client = supabase
+    let stopped = false
+    const refresh = serializeRefresh(async () => {
+      if (stopped) return
+      const next = await getGameState(client)
+      if (stopped) return
+      clockLoadFailed = next.status === 'error'
+      if (next.status === 'ok') gameClock = next
+    })
+    const unsubscribe = subscribeGameState(client, refresh)
+    const timer = setInterval(refresh, 3000)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refresh()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    refreshGameClock = refresh
+    void refresh()
+    return () => {
+      stopped = true
+      clearInterval(timer)
+      unsubscribe()
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  })
+
+  async function finishTutorial(choice: TutorialChoice) {
+    const key = tutorialKey
+    const start = gameClock?.gameStart
+    if (!key || start == null) return
+    const value = `${start}:${choice}`
+    tutorialChoice = { key, value }
+    try {
+      localStorage.setItem(key, value)
+    } catch {}
+    if (hostSetup) {
+      await tick()
+      exitHostSetupButton?.focus()
+    } else void focusViewHeading()
+  }
+
   let alerts = $state.raw<NotificationStore>()
   let settingsTrigger = $state<HTMLElement>()
   let settingsOpen = $state(false)
@@ -128,6 +193,14 @@
   let signalEnabled = $state(false)
   let audio: AudioContext | undefined
   let lastSignal = ''
+
+  $effect(() => {
+    if (!tutorialRequired) return
+    settingsOpen = false
+    detailActive = false
+    detailCapturing = false
+  })
+
   const recipient = $derived({
     personId: session.personId ?? '',
     teamId: session.teamId,
@@ -884,8 +957,6 @@
     void focusViewHeading()
   }
 
-  const shellReady = $derived(joined && team !== null && !draftMode)
-
   $effect(() => {
     // Canonicalize a bad hash immediately (even before a session exists) so
     // it never becomes a history trap; a good hash simply waits for the
@@ -957,7 +1028,9 @@
   // onto PHASE_TITLES while the shell maps onto routeTitle.
   $effect(() => {
     if (ENV_MISSING) document.title = PHASE_TITLES.setup
+    else if (tutorialRequired) document.title = PHASE_TITLES.tutorial
     else if (hostSetup) document.title = PHASE_TITLES.hostSetup
+    else if (checkingTutorial) document.title = PHASE_TITLES.loading
     else if (!joined) document.title = PHASE_TITLES.welcome
     else if (draftMode && draft) document.title = routeTitle({ name: 'draft' })
     else if (!session.teamId) {
@@ -1184,7 +1257,7 @@
   </header>
 {/if}
 
-{#if alerts}
+{#if alerts && !tutorialBlocked}
   <ToastStack events={alerts.toasts} onopen={openAlert} ondismiss={alerts.dismiss} />
 {/if}
 
@@ -1198,6 +1271,10 @@
         <code>.env.example</code>), then reload.
       </p>
     </div>
+  </main>
+{:else if tutorialRequired && gameClock}
+  <main class="screen">
+    <Tutorial limits={gameClock.limits} onfinish={finishTutorial} />
   </main>
 {:else if hostSetup}
   <header class="setup-bar">
@@ -1233,6 +1310,21 @@
     </button>
     <div class="report-footer">{@render reportButton('join')}</div>
   </div>
+{:else if checkingTutorial}
+  <main class="screen">
+    <div class="card center">
+      {#if clockLoadFailed}
+        <h1><WarningIcon /> Connection trouble</h1>
+        <p class="muted">Couldn't check whether the game has started.</p>
+        <button class="btn btn-secondary" type="button" onclick={() => refreshGameClock()}>
+          Retry
+        </button>
+      {:else}
+        <h1><HourglassIcon /> One moment…</h1>
+        <p class="muted" role="status">Checking the game clock…</p>
+      {/if}
+    </div>
+  </main>
 {:else if draftMode && draft}
   {#await import('./screens/Draft.svelte')}
     <main class="screen">
@@ -1484,11 +1576,11 @@
   </footer>
 {/if}
 
-{#if supabase}
+{#if supabase && !tutorialRequired}
   <BugReportDialog {supabase} bind:this={reportDialog} />
 {/if}
 
-{#if settingsOpen && alerts && session.personId && supabase}
+{#if settingsOpen && alerts && session.personId && supabase && !tutorialRequired}
   {#await import('./lib/NotificationSettings.svelte') then { default: NotificationSettings }}
     <NotificationSettings
       {supabase}

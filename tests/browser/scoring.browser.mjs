@@ -311,7 +311,7 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
 
   const page = await context.newPage()
   await page.addInitScript(
-    ({ person, accuracy }) => {
+    ({ person, accuracy, gameStart }) => {
       localStorage.setItem(
         'csh-session',
         JSON.stringify({
@@ -321,6 +321,9 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
           personName: person.name,
         })
       )
+      if (gameStart !== null) {
+        localStorage.setItem(`cq:tutorial:${person.id}`, `${Date.parse(gameStart)}:completed`)
+      }
       document.addEventListener('DOMContentLoaded', () => {
         document.documentElement.style.fontSize = '32px'
       })
@@ -351,7 +354,7 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
         get: () => geoMock,
       })
     },
-    { person: PERSON, accuracy }
+    { person: PERSON, accuracy, gameStart: gameState.game_start }
   )
   await page.goto(appUrl)
   return { context, page }
@@ -618,6 +621,8 @@ async function scenarioClockStart(env, accuracy) {
         : `no scoring-start call; ops=${JSON.stringify(capturedOps.map((o) => o.action))} text=${(await page.locator('body').innerText()).slice(0, 500)}`
     )
     check(`${tag}: clock start does not overflow horizontally`, await noHorizontalOverflow(page))
+    await page.getByRole('button', { name: 'Skip tutorial', exact: true }).click()
+    await page.getByRole('heading', { name: 'Host controls', exact: true }).waitFor()
   } finally {
     await context.close()
   }

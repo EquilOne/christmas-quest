@@ -339,7 +339,7 @@ async function openFixture(browserType, browser, width, rootFont, colorScheme) {
     else await d.dismiss()
   })
   await page.addInitScript(
-    ({ team, personId, font }) => {
+    ({ team, personId, font, gameStart }) => {
       try {
         localStorage.setItem(
           'csh-session',
@@ -350,12 +350,13 @@ async function openFixture(browserType, browser, width, rootFont, colorScheme) {
             personName: 'Pat',
           })
         )
+        localStorage.setItem(`cq:tutorial:${personId}`, `${gameStart}:completed`)
       } catch {}
       document.addEventListener('DOMContentLoaded', () => {
         document.documentElement.style.fontSize = `${font}px`
       })
     },
-    { team: TEAM, personId: PAT_ID, font: rootFont }
+    { team: TEAM, personId: PAT_ID, font: rootFont, gameStart: Date.parse(gameState.game_start) }
   )
   return { context, page, dialogs }
 }

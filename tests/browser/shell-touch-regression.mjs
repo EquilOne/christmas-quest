@@ -240,6 +240,8 @@ async function openFixture(
   })
   const fixtureTables = {
     ...tables,
+    people: [...tables.people],
+    game_state: tables.game_state.map((row) => ({ ...row })),
     notification_events: [],
     tasks: tables.tasks.map((task) => ({ ...task })),
     ...(failTiles ? { submissions: [checkIn] } : {}),
@@ -275,10 +277,11 @@ async function openFixture(
         }
       }
       const table = u.pathname.split('/').pop()
+      const id = table === 'people' ? u.searchParams.get('id') : null
       const list =
         u.searchParams.has('or') && table !== 'notification_events'
           ? []
-          : (fixtureTables[table] ?? [])
+          : (fixtureTables[table] ?? []).filter((row) => !id || id === `eq.${row.id}`)
       const single = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
       return route.fulfill({
         status: 200,
@@ -294,12 +297,41 @@ async function openFixture(
     return route.abort()
   })
   let emitNotification
+  let emitClock
   await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
+    const clockChannels = new Map()
+    emitClock = (row) => {
+      check('game clock channel joined', clockChannels.size > 0)
+      for (const [topic, joinRef] of clockChannels) {
+        ws.send(
+          JSON.stringify([
+            joinRef,
+            null,
+            topic,
+            'postgres_changes',
+            {
+              ids: [1],
+              data: {
+                type: 'UPDATE',
+                schema: 'public',
+                table: 'game_state',
+                record: row,
+                columns: [],
+              },
+            },
+          ])
+        )
+      }
+    }
     ws.onMessage((raw) => {
       const m = JSON.parse(raw)
       if (Array.isArray(m)) {
         const [j, r, t, event, payload] = m
-        const subscription = event === 'phx_join' && t.startsWith('realtime:notifications:')
+        const notifications = t.startsWith('realtime:notifications:')
+        const clock = t.startsWith('realtime:game-state:')
+        const subscription = event === 'phx_join' && (notifications || clock)
+        if (subscription && clock) clockChannels.set(t, j)
+        if (event === 'phx_leave') clockChannels.delete(t)
         const response = subscription
           ? {
               postgres_changes: payload.config.postgres_changes.map((filter) => ({
@@ -309,7 +341,7 @@ async function openFixture(
             }
           : { postgres_changes: [] }
         ws.send(JSON.stringify([j, r, t, 'phx_reply', { status: 'ok', response }]))
-        if (subscription) {
+        if (subscription && notifications) {
           emitNotification = (row) =>
             ws.send(
               JSON.stringify([
@@ -347,15 +379,18 @@ async function openFixture(
   const page = await context.newPage()
   await page.addInitScript(
     ({ team: t, rootFont }) => {
-      localStorage.setItem(
-        'csh-session',
-        JSON.stringify({
-          teamId: t.id,
-          teamCode: t.join_code,
-          personId: '33333333-3333-4333-8333-333333333333',
-          personName: 'Fixture Player',
-        })
-      )
+      if (!sessionStorage.getItem('shell-fixture-booted')) {
+        sessionStorage.setItem('shell-fixture-booted', '1')
+        localStorage.setItem(
+          'csh-session',
+          JSON.stringify({
+            teamId: t.id,
+            teamCode: t.join_code,
+            personId: '33333333-3333-4333-8333-333333333333',
+            personName: 'Fixture Player',
+          })
+        )
+      }
       document.addEventListener('DOMContentLoaded', () => {
         document.documentElement.style.fontSize = `${rootFont}px`
       })
@@ -369,11 +404,131 @@ async function openFixture(
     context,
     page,
     cdp,
+    setGameStart(game_start) {
+      const row = fixtureTables.game_state[0]
+      row.game_start = game_start
+      emitClock(row)
+    },
+    addPlayer(player) {
+      fixtureTables.people.push(player)
+    },
+    makeDraftReady() {
+      fixtureTables.draft_state = [
+        {
+          cycle: 1,
+          phase: 'draft',
+          started_at: null,
+          turn_seq: 1,
+          version: 1,
+          current_team_id: null,
+          current_pick_index: 0,
+        },
+      ]
+    },
     notify(row) {
       fixtureTables.notification_events.unshift(row)
       check('notification channel joined', emitNotification)
       emitNotification(row)
     },
+  }
+}
+
+async function runTutorial(browserType, browser) {
+  const { context, page, setGameStart, addPlayer, makeDraftReady } = await openFixture(
+    browserType,
+    browser,
+    320,
+    viewportHeight,
+    32,
+    'dark'
+  )
+  try {
+    const heading = page.getByRole('heading', { name: 'How to play', exact: true })
+    const nav = page.getByRole('navigation', { name: 'Main' })
+    const finish = page.getByRole('button', { name: 'Finish tutorial', exact: true })
+    const skip = page.getByRole('button', { name: 'Skip tutorial', exact: true })
+    const draft = page.getByRole('heading', { name: 'Stage 2: Pick teammates' })
+    const assertGate = async () => {
+      await heading.waitFor()
+      check('main navigation is unmounted during tutorial', (await nav.count()) === 0)
+      check(
+        'task cards are unmounted during tutorial',
+        (await page.locator('.task-open').count()) === 0
+      )
+      check('draft is unmounted during tutorial', (await draft.count()) === 0)
+    }
+    const choiceFor = (id) => page.evaluate((key) => localStorage.getItem(`cq:tutorial:${key}`), id)
+    const firstPlayer = tables.people[0]
+    const secondPlayer = {
+      ...firstPlayer,
+      id: '44444444-4444-4444-8444-444444444444',
+      name: 'Late Player',
+      name_key: 'late player',
+    }
+    const start = new Date().toISOString()
+    await nav.getByRole('button', { name: 'Feed', exact: true }).click()
+    await nav.locator('[aria-current="page"]').filter({ hasText: 'Feed' }).waitFor()
+    setGameStart(start)
+    await assertGate()
+    check(
+      'tutorial heading is focused',
+      await heading.evaluate((el) => el === document.activeElement)
+    )
+    check(
+      'tutorial fits at 320px with 200% text',
+      await page.evaluate(
+        () => document.documentElement.scrollWidth === document.documentElement.clientWidth
+      )
+    )
+    await page.touchscreen.tap(1, 1)
+    await page.keyboard.press('Escape')
+    await page.goBack()
+    await assertGate()
+    for (const route of ['tasks', `tasks/${tasks[0].id}`, 'feed', 'scoreboard', 'draft', 'map']) {
+      await page.goto(`${origin}/#/${route}`)
+      await assertGate()
+    }
+    await page.reload()
+    await assertGate()
+    await finish.tap()
+    await nav.locator('[aria-current="page"]').filter({ hasText: 'Map' }).waitFor()
+    await page.reload()
+    await nav.locator('[aria-current="page"]').filter({ hasText: 'Map' }).waitFor()
+    check(
+      'completion persists for first player',
+      (await choiceFor(firstPlayer.id)) === `${Date.parse(start)}:completed`
+    )
+
+    addPlayer(secondPlayer)
+    await page.evaluate(({ id, name }) => {
+      const saved = JSON.parse(localStorage.getItem('csh-session'))
+      localStorage.setItem(
+        'csh-session',
+        JSON.stringify({ ...saved, personId: id, personName: name })
+      )
+    }, secondPlayer)
+    await page.reload()
+    await assertGate()
+    await skip.tap()
+    await nav.waitFor()
+    await page.reload()
+    await nav.waitFor()
+    check(
+      'skip persists separately for late player',
+      (await choiceFor(secondPlayer.id)) === `${Date.parse(start)}:skipped`
+    )
+
+    setGameStart(null)
+    await page.getByRole('timer').filter({ hasText: "Game hasn't started" }).waitFor()
+    makeDraftReady()
+    await page.reload()
+    await draft.waitFor()
+    setGameStart(new Date(Date.parse(start) + 1000).toISOString())
+    await assertGate()
+    await skip.tap()
+    await draft.waitFor()
+  } finally {
+    await context.close()
   }
 }
 
@@ -986,6 +1141,10 @@ try {
           console.log(`PASS ${type} admin navigation, sticky back, and menu focus`)
           await runNotifications(type, browser)
           console.log(`PASS ${type} notification tray, unread persistence, and mute`)
+          await runTutorial(type, browser)
+          console.log(
+            `PASS ${type} mandatory tutorial, navigation, reload, player isolation, and reset`
+          )
         }
       }
       if (mutate) {
