@@ -1549,7 +1549,6 @@
     <TaskList
       supabase={supabase!}
       team={team!}
-      personName={session.personName!}
       savedScroll={savedListScroll}
       savedTaskId={savedListTaskId}
       onrestored={restoreDone}

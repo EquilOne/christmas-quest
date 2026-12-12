@@ -406,10 +406,10 @@ async function navigationFlow(page, tag) {
 
   // Nav click pushes history + hash and focuses the tasks heading.
   await page.getByRole('button', { name: 'Tasks', exact: true }).click()
-  await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor()
   await expectBaseSafe(page, tag, '#/tasks')
   check(`${tag}: tasks title`, (await page.title()) === 'Tasks — Christmas Quest')
-  await focusIsHeading(page, 'Pat')
+  await focusIsHeading(page, 'Tasks')
   check(`${tag}: tasks heading focused after nav click`, true)
   await expectNoOverflow(page, `${tag} tasks`)
 
@@ -418,7 +418,7 @@ async function navigationFlow(page, tag) {
   await page.getByRole('heading', { name: 'Feed', exact: true }).waitFor()
   await expectBaseSafe(page, tag, '#/feed')
   await page.goBack()
-  await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor()
   await expectBaseSafe(page, tag, '#/tasks')
   await page.goForward()
   await page.getByRole('heading', { name: 'Feed', exact: true }).waitFor()
@@ -433,7 +433,7 @@ async function navigationFlow(page, tag) {
 
   // Task list -> detail pushes #/tasks/<id>; Back restores the card focus.
   await page.goto(`${appUrl}#/tasks`)
-  await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor()
   await page.getByRole('button', { name: /Find the Santa/ }).click()
   await page.getByRole('heading', { name: 'Find the Santa', exact: true }).waitFor()
   await expectBaseSafe(page, tag, `#/tasks/${T1}`)
@@ -441,7 +441,7 @@ async function navigationFlow(page, tag) {
   await focusIsHeading(page, 'Find the Santa')
   check(`${tag}: detail heading focused`, true)
   await page.goBack()
-  await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor()
   await expectBaseSafe(page, tag, '#/tasks')
   // TaskList's restore effect focuses the tapped card on return.
   await page.waitForFunction(
@@ -464,7 +464,7 @@ async function navigationFlow(page, tag) {
   // Team route (game menu action) + title + focus; reload restores it.
   // (The shell bar hides on task detail, so go back to the list first.)
   await page.getByRole('button', { name: '← Back to tasks' }).click()
-  await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor()
   const menu = page.getByRole('button', { name: 'Game menu' })
   const myTeam = page.getByRole('button', { name: 'My team', exact: true })
   await menu.press('Enter')
@@ -550,7 +550,7 @@ async function navigationFlow(page, tag) {
 async function invalidFlow(page, tag) {
   // Unknown/deleted task id lands on the list with a live notice.
   await page.goto(`${appUrl}#/tasks/${'deadbeef-0000-0000-0000-000000000000'}`)
-  await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor()
   await page.waitForFunction(() => location.hash === '#/tasks', undefined, { timeout: 10_000 })
   await expectBaseSafe(page, tag, '#/tasks')
   const notice = await page
@@ -564,7 +564,7 @@ async function invalidFlow(page, tag) {
 
   // Invalid hash falls back to the default view without crashing.
   await page.goto(`${appUrl}#/bogus`)
-  await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor()
   await page.waitForFunction(() => location.hash === '#/tasks', undefined, { timeout: 10_000 })
   await expectBaseSafe(page, tag, '#/tasks')
   check(
@@ -575,7 +575,7 @@ async function invalidFlow(page, tag) {
   // A malformed task id is "not found" (list + notice), never a connectivity
   // error with an unwinnable Retry (PostgREST 22P02).
   await page.goto(`${appUrl}#/tasks/not-a-uuid`)
-  await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor()
   await page.waitForFunction(() => location.hash === '#/tasks', undefined, { timeout: 10_000 })
   const malformed = await page.locator('[role="status"]', { hasText: 'not found' }).count()
   check(
@@ -589,7 +589,7 @@ async function invalidFlow(page, tag) {
 
   // #/draft with no live draft is phase-gated: shell view wins, no crash.
   await page.goto(`${appUrl}#/draft`)
-  await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor()
   check(
     `${tag}: draft hash gated to shell view`,
     (await page.title()) === 'Tasks — Christmas Quest'
@@ -630,7 +630,7 @@ async function browserBack(page) {
 }
 
 async function expectList(page) {
-  await page.getByRole('heading', { name: 'Pat', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor()
 }
 
 async function openDetail(page, title) {

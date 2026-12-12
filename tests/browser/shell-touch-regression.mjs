@@ -906,9 +906,9 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
   try {
     const audit = (view, heading, banners) =>
       auditLandmarks(page, cdp, `${view} (${label})`, heading, banners)
-    await audit('Tasks', 'Fixture Player')
+    await audit('Tasks', 'Tasks')
     await auditShellControls(page, label, font === 16)
-    await audit('Tasks with game menu open', 'Fixture Player')
+    await audit('Tasks with game menu open', 'Tasks')
     await page.keyboard.press('Escape')
     await page.locator('.task-open').first().click()
     await audit('Task Detail', 'Task 01')
@@ -1021,7 +1021,7 @@ async function runViewport(browserType, browser, w) {
     32,
     'light'
   )
-  await auditLandmarks(page, cdp, `Tasks (${w})`, 'Fixture Player')
+  await auditLandmarks(page, cdp, `Tasks (${w})`, 'Tasks')
   await page.getByRole('button', { name: 'Map', exact: true }).click()
   await page.locator('.map-canvas.leaflet-container').waitFor({ state: 'attached' })
   await auditMain(page, `Map (${w})`)

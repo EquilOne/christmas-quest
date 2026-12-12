@@ -1238,6 +1238,13 @@
     border-radius: var(--radius) var(--radius) 0 0;
   }
 
+  /* tabindex="-1" marks the title a programmatic focus target only: it is
+     never in the tab order, so the global gold focus ring is not needed on
+     it. Buttons and links keep the global ring. */
+  .header h1 {
+    outline: none;
+  }
+
   /* The title header above scrolls away; the standings ride a floating pill
      that sticks under the shell bars (the setup bar sits above the top bar
      in host setup, where the pill never shows). Like the old pinned header,
