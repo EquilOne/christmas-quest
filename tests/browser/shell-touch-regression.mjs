@@ -710,7 +710,7 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
       'Bug reports',
       'Teams & Rosters',
     ]) {
-      await page.getByRole('button', { name: new RegExp(`^${name}\\b`) }).click()
+      await page.getByRole('button', { name: new RegExp(name) }).click()
       await page
         .getByRole('heading', { name: new RegExp(name), level: 2 })
         .first()

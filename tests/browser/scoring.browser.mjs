@@ -476,10 +476,10 @@ async function scenarioResetControl(env) {
     await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
     await page.getByRole('button', { name: 'Unlock' }).click()
     await page.getByRole('button', { name: /^Gameplay\b/ }).click()
-    await page.getByText(/are WIPED/).waitFor()
+    await page.getByText(/are\s+WIPED/).waitFor()
     check(
       `${tag}: the ended state states the wipe`,
-      (await page.getByText(/are WIPED/).count()) >= 1
+      (await page.getByText(/are\s+WIPED/).count()) >= 1
     )
     // Issue #17: ONE reset control. The restart-as-a-new-game button and its
     // next-game limits are gone.

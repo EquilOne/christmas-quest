@@ -431,6 +431,7 @@ async function open(
       if (url.pathname.endsWith('/rpc/get_onboarding_state')) {
         return send(w.onboarding ? onboardingPayload(w) : null)
       }
+      if (url.searchParams.has('or')) return send([])
       const table = url.pathname.split('/').at(-1)
       if (w.holds.has(table)) await w.holds.get(table).promise
       const filterId = url.searchParams.get('id')?.slice(3)

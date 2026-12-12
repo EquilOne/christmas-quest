@@ -344,7 +344,11 @@ async function openInner(browserType, browser, width, rootFont, colorScheme, cli
     }
     if (u.pathname === '/rest/v1/teams') {
       // maybeSingle() errors on multi-row arrays — object-ify id lookups.
-      const team = u.searchParams.get('id')?.startsWith('eq.') ? TEAM : [TEAM]
+      const team = u.searchParams.get('id')?.startsWith('eq.')
+        ? TEAM
+        : u.searchParams.has('or')
+          ? []
+          : [TEAM]
       return route.fulfill({
         status: 200,
         headers: h,
