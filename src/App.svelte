@@ -122,9 +122,10 @@
   let clockLoadFailed = $state(false)
   let refreshGameClock: () => void = () => {}
   type TutorialChoice = 'completed' | 'skipped'
-  let tutorialChoice = $state<{ key: string; value: string }>()
+  const TUTORIAL_KEY_PREFIX = 'cq:tutorial:'
+  let tutorialChoice = $state.raw<{ key: string; value: string }>()
   const tutorialKey = $derived(
-    session.personId && session.teamId ? `cq:tutorial:${session.personId}` : null
+    session.personId && session.teamId ? `${TUTORIAL_KEY_PREFIX}${session.personId}` : null
   )
   const tutorialRequired = $derived.by(() => {
     const start = gameClock?.gameStart
@@ -142,6 +143,22 @@
   const shellReady = $derived(joined && team !== null && !draftMode && !tutorialBlocked)
   const showShell = $derived(shellReady && screen !== 'detail')
 
+  function clearOldTutorialChoices(start: number | null) {
+    const prefix = start === null ? null : `${start}:`
+    if (tutorialChoice && (prefix === null || !tutorialChoice.value.startsWith(prefix))) {
+      tutorialChoice = undefined
+    }
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i)
+        if (!key?.startsWith(TUTORIAL_KEY_PREFIX)) continue
+        if (prefix === null || !localStorage.getItem(key)?.startsWith(prefix)) {
+          localStorage.removeItem(key)
+        }
+      }
+    } catch {}
+  }
+
   $effect(() => {
     gameClock = undefined
     clockLoadFailed = false
@@ -153,7 +170,10 @@
       const next = await getGameState(client)
       if (stopped) return
       clockLoadFailed = next.status === 'error'
-      if (next.status === 'ok') gameClock = next
+      if (next.status === 'ok') {
+        if (next.gameStart !== gameClock?.gameStart) clearOldTutorialChoices(next.gameStart)
+        gameClock = next
+      }
     })
     const unsubscribe = subscribeGameState(client, refresh)
     const timer = setInterval(refresh, 3000)
@@ -165,6 +185,7 @@
     void refresh()
     return () => {
       stopped = true
+      refreshGameClock = () => {}
       clearInterval(timer)
       unsubscribe()
       document.removeEventListener('visibilitychange', onVisible)
@@ -199,6 +220,7 @@
     settingsOpen = false
     detailActive = false
     detailCapturing = false
+    detailSeq++
   })
 
   const recipient = $derived({
@@ -475,6 +497,7 @@
   // device signs out and lands on the join screen with the notice. The host
   // code survives (#16) — the panel can be reopened and unlocked as before.
   function handleGameReset(message: string) {
+    clearOldTutorialChoices(null)
     signOutWithNotice(message)
   }
 
@@ -850,6 +873,7 @@
     const seq = ++focusSeq
     for (let attempt = 0; attempt < 20; attempt++) {
       await tick()
+      if (seq !== focusSeq || tutorialBlocked) return
       const heading = document.querySelector<HTMLElement>(
         'main h1[tabindex="-1"], main h2[tabindex="-1"]'
       )
@@ -859,7 +883,6 @@
         return
       }
       await new Promise<void>((r) => setTimeout(r, 50))
-      if (seq !== focusSeq) return
     }
   }
 
@@ -1029,8 +1052,8 @@
   $effect(() => {
     if (ENV_MISSING) document.title = PHASE_TITLES.setup
     else if (tutorialRequired) document.title = PHASE_TITLES.tutorial
-    else if (hostSetup) document.title = PHASE_TITLES.hostSetup
     else if (checkingTutorial) document.title = PHASE_TITLES.loading
+    else if (hostSetup) document.title = PHASE_TITLES.hostSetup
     else if (!joined) document.title = PHASE_TITLES.welcome
     else if (draftMode && draft) document.title = routeTitle({ name: 'draft' })
     else if (!session.teamId) {
@@ -1276,6 +1299,21 @@
   <main class="screen">
     <Tutorial limits={gameClock.limits} onfinish={finishTutorial} />
   </main>
+{:else if checkingTutorial}
+  <main class="screen">
+    <div class="card center">
+      {#if clockLoadFailed}
+        <h1><WarningIcon /> Connection trouble</h1>
+        <p class="muted">Couldn't check whether the game has started.</p>
+        <button class="btn btn-secondary" type="button" onclick={() => refreshGameClock()}>
+          Retry
+        </button>
+      {:else}
+        <h1><HourglassIcon /> One moment…</h1>
+        <p class="muted" role="status">Checking the game clock…</p>
+      {/if}
+    </div>
+  </main>
 {:else if hostSetup}
   <header class="setup-bar">
     <button
@@ -1310,21 +1348,6 @@
     </button>
     <div class="report-footer">{@render reportButton('join')}</div>
   </div>
-{:else if checkingTutorial}
-  <main class="screen">
-    <div class="card center">
-      {#if clockLoadFailed}
-        <h1><WarningIcon /> Connection trouble</h1>
-        <p class="muted">Couldn't check whether the game has started.</p>
-        <button class="btn btn-secondary" type="button" onclick={() => refreshGameClock()}>
-          Retry
-        </button>
-      {:else}
-        <h1><HourglassIcon /> One moment…</h1>
-        <p class="muted" role="status">Checking the game clock…</p>
-      {/if}
-    </div>
-  </main>
 {:else if draftMode && draft}
   {#await import('./screens/Draft.svelte')}
     <main class="screen">
@@ -1576,11 +1599,11 @@
   </footer>
 {/if}
 
-{#if supabase && !tutorialRequired}
+{#if supabase && !tutorialBlocked}
   <BugReportDialog {supabase} bind:this={reportDialog} />
 {/if}
 
-{#if settingsOpen && alerts && session.personId && supabase && !tutorialRequired}
+{#if settingsOpen && alerts && session.personId && supabase && !tutorialBlocked}
   {#await import('./lib/NotificationSettings.svelte') then { default: NotificationSettings }}
     <NotificationSettings
       {supabase}
