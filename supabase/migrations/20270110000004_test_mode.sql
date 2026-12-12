@@ -50,11 +50,21 @@ begin
       E'''max_penalty'', gs.max_penalty,\n        ''test_mode'', gs.test_mode,')
   ) as patches(fn, anchor, replacement) loop
     def := pg_get_functiondef(patch.fn::regprocedure);
+    if strpos(def, patch.replacement) > 0 then
+      continue;
+    end if;
     if strpos(def, patch.anchor) = 0 then
       raise exception 'Test mode: % definition drifted (missing %)', patch.fn, patch.anchor;
     end if;
     execute replace(def, patch.anchor, patch.replacement);
   end loop;
+end $$;
+
+do $$
+begin
+  if to_regprocedure('public.host_game_restart(boolean, numeric, numeric, numeric, integer, integer, integer, boolean)') is not null then
+    return;
+  end if;
 end $$;
 
 do $$
