@@ -88,13 +88,17 @@
   <strong>{total}</strong> pts
 {/snippet}
 
-{#snippet preview()}
+{#snippet preview(skipLeader = false)}
   <div class="preview">
-    {#if standings && standings.topThree.length > 0}
+    {#if standings && (!skipLeader || standings.ranked.length > 1)}
       <ol class="ranked" role="list">
-        {#each standings.topThree as score, index (score.teamId)}
+        {#each skipLeader ? standings.ranked.slice(1) : standings.topThree as score, index (score.teamId)}
           <li>
-            <MedalIcon place={index + 1} size={24} />
+            {#if skipLeader && index + 2 > 6}
+              <span class="place-num">{index + 2}</span>
+            {:else}
+              <MedalIcon place={index + (skipLeader ? 2 : 1)} size={24} />
+            {/if}
             <span class="team-name">{@render teamName(score.teamId)}</span>
             <span class="points">{@render points(score.total)}</span>
           </li>
@@ -104,7 +108,9 @@
         <p class="muted viewer-rank">You’re #{standings.viewerRank}</p>
       {/if}
     {:else}
-      <p class="muted">{loaded ? 'No standings yet.' : 'Loading standings…'}</p>
+      <p class="muted">
+        {loaded ? (skipLeader ? 'No other teams yet.' : 'No standings yet.') : 'Loading standings…'}
+      </p>
     {/if}
     <button class="text-link-button" type="button" onclick={onstandings}>View all</button>
   </div>
@@ -132,7 +138,9 @@
     </button>
     <div id={`${id}-standings`} hidden={!open}>
       {#if open}
-        <div class="accordion-preview">{@render preview()}</div>
+        <!-- The leader already headlines the accordion trigger: the open
+             panel lists every place behind it, never first place twice. -->
+        <div class="accordion-preview">{@render preview(true)}</div>
       {/if}
     </div>
   </div>
@@ -163,6 +171,15 @@
 
   .team-name {
     overflow-wrap: anywhere;
+  }
+
+  /* Places beyond the six medal artworks fall back to a number. */
+  .place-num {
+    font-size: 0.8rem;
+    font-weight: 700;
+    text-align: center;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
 
   .own-team {

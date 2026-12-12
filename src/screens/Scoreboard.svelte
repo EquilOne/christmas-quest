@@ -16,6 +16,7 @@
     type ScoreInput,
     type SubmissionRow,
     type TaskRow,
+    type TeamScore,
   } from '../lib/scoring'
   import { getGameState, type GameLimits } from '../lib/game'
   import { pagedAll, tableOrder } from '../lib/paged'
@@ -88,6 +89,26 @@
   const ended = $derived(endedAt !== null)
   const lastBoard = $derived(boardInputs ? computeScoreboard({ ...boardInputs, now }) : null)
   const ranked = $derived(lastBoard ? rankScores(lastBoard.scores) : [])
+
+  // P-1544 (GH #35): a finished game gets a recap — how long it ran and how
+  // much play it produced. Derived from the same board the standings use, so
+  // the numbers always agree with the cards below; the champion profile
+  // carries the winner, so the summary does not repeat it.
+  const finalStats = $derived.by(() => {
+    if (!ended) return null
+    return {
+      teams: ranked.length,
+      tasks: ranked.reduce((n, s) => n + s.taskLines.length, 0),
+      bonuses: ranked.reduce((n, s) => n + s.bonusLines.filter((l) => !l.voided).length, 0),
+      points: ranked.reduce((n, s) => n + s.total, 0),
+    }
+  })
+
+  function summaryDuration(start: number, end: number): string {
+    const mins = Math.max(0, Math.round((end - start) / 60_000))
+    const h = Math.floor(mins / 60)
+    return h > 0 ? `${h} h ${mins % 60} min` : `${mins} min`
+  }
 
   const membersByTeam = $derived.by(() => {
     const map = new Map<string, string[]>()
@@ -384,6 +405,78 @@
   {/await}
 {/snippet}
 
+{#snippet breakdown(score: TeamScore, team: TeamRow | undefined)}
+  <div class="breakdown">
+    {#if team}
+      {@const members = membersByTeam.get(team.id) ?? []}
+      {#if members.length > 0}
+        <p class="members muted">{members.join(', ')}</p>
+      {/if}
+    {/if}
+
+    {#if score.latePenalty > 0}
+      <div class="line late-line">
+        <span class="line-name">Late return penalty</span>
+        <span class="line-detail muted">Stops when return is approved.</span>
+        <span class="line-pts late">−{score.latePenalty}</span>
+      </div>
+    {/if}
+
+    <h3 class="section-label">Tasks — {score.base} pts</h3>
+    {#if score.taskLines.length === 0}
+      <p class="muted line-note">No approved tasks yet.</p>
+    {:else}
+      {#each score.taskLines as line (line.taskId)}
+        <div class="line">
+          <span class="line-name">{line.title}</span>
+          <span class="line-detail muted">{minutesLabel(line.minutes)}</span>
+          <span class="line-pts">{line.points}</span>
+        </div>
+      {/each}
+    {/if}
+
+    <h3 class="section-label">Bonuses — {score.bonusTotal} pts</h3>
+    {#if score.bonusLines.length === 0}
+      <p class="muted line-note">No bonuses yet.</p>
+    {:else}
+      {#each score.bonusLines as line, bi (bi)}
+        <div class="line">
+          <span class="line-name">{line.name}</span>
+          <span class="line-detail muted">{line.detail}</span>
+          <span class="line-pts bonus">+{line.points}</span>
+        </div>
+      {/each}
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet gameSummary()}
+  <section class="card summary" aria-label="Game summary">
+    <h2 class="summary-title">Game summary</h2>
+    {#if gameStart !== null && endedAt !== null}
+      <p class="summary-lede muted">Played {summaryDuration(gameStart, endedAt)}.</p>
+    {/if}
+    <dl class="summary-stats">
+      <div>
+        <dt>Teams</dt>
+        <dd>{finalStats?.teams ?? 0}</dd>
+      </div>
+      <div>
+        <dt>Tasks approved</dt>
+        <dd>{finalStats?.tasks ?? 0}</dd>
+      </div>
+      <div>
+        <dt>Bonuses</dt>
+        <dd>{finalStats?.bonuses ?? 0}</dd>
+      </div>
+      <div>
+        <dt>Points</dt>
+        <dd>{finalStats?.points ?? 0}</dd>
+      </div>
+    </dl>
+  </section>
+{/snippet}
+
 <div class="list" hidden={adminMode}>
   {#if triviaAttempt?.score != null && triviaAttempt.total != null}
     <p class="card">
@@ -401,40 +494,54 @@
   {:else if ranked.length === 0}
     <p class="muted center-note">No teams yet.</p>
   {:else}
+    {#if ended}
+      {@render gameSummary()}
+    {/if}
     {@const champ = ranked[0]}
     {@const champTeam = teamById.get(champ.teamId)}
     <section class="card champ-profile" aria-label="First place">
-      <MedalIcon place={1} size={52} decorative />
-      <span
-        class="champ-avatar"
-        style="border-color: {champTeam ? colorHex(champTeam) : 'var(--border)'}"
+      <button
+        class="champ-row"
+        type="button"
+        onclick={() => toggle(champ.teamId)}
+        aria-expanded={expanded.has(champ.teamId)}
       >
-        {#if MascotIcon}
-          <MascotIcon />
-        {/if}
-      </span>
-      <div class="champ-meta">
-        <span class="champ-kicker">First place</span>
-        <span class="champ-name">{champTeam ? colorName(champTeam) : 'Unknown team'}</span>
-        {#if champTeam}
-          {@const members = membersByTeam.get(champTeam.id) ?? []}
-          {#if members.length > 0}
-            <p class="champ-members muted">{members.join(', ')}</p>
+        <MedalIcon place={1} size={52} decorative />
+        <span
+          class="champ-avatar"
+          style="border-color: {champTeam ? colorHex(champTeam) : 'var(--border)'}"
+        >
+          {#if MascotIcon}
+            <MascotIcon />
           {/if}
-        {/if}
-        {#if champ.latePenalty > 0}
-          <p class="champ-members muted">−{champ.latePenalty} late return</p>
-        {/if}
-      </div>
-      <span class="champ-score">
-        <span class="champ-total">{champScoreLabel(champ.total)}</span>
-        <span class="pts">pts</span>
-      </span>
+        </span>
+        <span class="champ-meta">
+          <span class="champ-kicker">First place</span>
+          <span class="champ-name">{champTeam ? colorName(champTeam) : 'Unknown team'}</span>
+          {#if champTeam}
+            {@const members = membersByTeam.get(champTeam.id) ?? []}
+            {#if members.length > 0}
+              <span class="champ-members muted">{members.join(', ')}</span>
+            {/if}
+          {/if}
+          {#if champ.latePenalty > 0}
+            <span class="champ-members muted">−{champ.latePenalty} late return</span>
+          {/if}
+        </span>
+        <span class="champ-score">
+          <span class="champ-total">{champScoreLabel(champ.total)}</span>
+          <span class="pts">pts</span>
+        </span>
+        <span class="chev" aria-hidden="true">{expanded.has(champ.teamId) ? '▾' : '▸'}</span>
+      </button>
+      {#if expanded.has(champ.teamId)}
+        {@render breakdown(champ, champTeam)}
+      {/if}
     </section>
-    {#each ranked as score, i (score.teamId)}
+    {#each ranked.slice(1) as score, i (score.teamId)}
       {@const team = teamById.get(score.teamId)}
       {@const loadMascot = mascotLoader(mascotKey(score.teamId), darkScheme.current)}
-      <div class="card team-card" class:champ={i === 0}>
+      <div class="card team-card">
         <button
           class="team-row"
           type="button"
@@ -442,10 +549,10 @@
           aria-expanded={expanded.has(score.teamId)}
         >
           <span class="rank">
-            {#if i < 6}
-              <MedalIcon place={i + 1} />
+            {#if i < 5}
+              <MedalIcon place={i + 2} />
             {:else}
-              {i + 1}
+              {i + 2}
             {/if}
           </span>
           <span
@@ -473,48 +580,7 @@
         </button>
 
         {#if expanded.has(score.teamId)}
-          <div class="breakdown">
-            {#if team}
-              {@const members = membersByTeam.get(team.id) ?? []}
-              {#if members.length > 0}
-                <p class="members muted">{members.join(', ')}</p>
-              {/if}
-            {/if}
-
-            {#if score.latePenalty > 0}
-              <div class="line late-line">
-                <span class="line-name">Late return penalty</span>
-                <span class="line-detail muted">Stops when return is approved.</span>
-                <span class="line-pts late">−{score.latePenalty}</span>
-              </div>
-            {/if}
-
-            <h3 class="section-label">Tasks — {score.base} pts</h3>
-            {#if score.taskLines.length === 0}
-              <p class="muted line-note">No approved tasks yet.</p>
-            {:else}
-              {#each score.taskLines as line (line.taskId)}
-                <div class="line">
-                  <span class="line-name">{line.title}</span>
-                  <span class="line-detail muted">{minutesLabel(line.minutes)}</span>
-                  <span class="line-pts">{line.points}</span>
-                </div>
-              {/each}
-            {/if}
-
-            <h3 class="section-label">Bonuses — {score.bonusTotal} pts</h3>
-            {#if score.bonusLines.length === 0}
-              <p class="muted line-note">No bonuses yet.</p>
-            {:else}
-              {#each score.bonusLines as line, bi (bi)}
-                <div class="line">
-                  <span class="line-name">{line.name}</span>
-                  <span class="line-detail muted">{line.detail}</span>
-                  <span class="line-pts bonus">+{line.points}</span>
-                </div>
-              {/each}
-            {/if}
-          </div>
+          {@render breakdown(score, team)}
         {/if}
       </div>
     {/each}
@@ -644,22 +710,84 @@
     padding: 24px 0;
   }
 
+  /* Game summary (P-1544): a finished game gets a compact recap above the
+     standings — how long it ran and how much play it produced. The champion
+     profile right below carries the winner, so no second podium here. */
+  .summary-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 800;
+  }
+
+  .summary-lede {
+    margin: 4px 0 0;
+    font-size: 0.9rem;
+  }
+
+  .summary-stats {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px 16px;
+    margin: 12px 0 0;
+  }
+
+  .summary-stats dt {
+    font-size: 0.8rem;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .summary-stats dd {
+    margin: 2px 0 0;
+    font-size: 1.25rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+
   .team-card {
     padding: 0;
     overflow: hidden;
   }
 
-  /* Champion profile — first place shown without expanding anything. A
-     wrapping flex row: the avatar and score share the first line whenever
-     they fit (score pushed to the edge); the metadata takes the full card
-     width when there isn't room for a 12rem column beside them. An extreme
-     score wraps onto its own line instead of squeezing anything — points are
-     a host-configurable SUM, so no digit count is "too many". */
+  /* Champion profile — first place shown without expanding anything, but it
+     IS the expandable card (P-1544): the standard team-row pattern at the
+     larger profile scale, so the leader never appears twice. The section
+     wraps: the toggle row and (when expanded) the breakdown share the flex
+     context, the breakdown taking a full row. */
   .champ-profile {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 10px 14px;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .champ-profile .breakdown {
+    flex-basis: 100%;
+  }
+
+  .champ-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    width: 100%;
+    min-block-size: var(--target-size);
+    padding: 16px;
+    background: none;
+    border: none;
+    border-radius: var(--radius);
+    color: inherit;
+    text-align: left;
+    transition: background-color 0.15s ease;
+  }
+
+  .champ-row:hover {
+    background: var(--card-soft);
   }
 
   .champ-avatar,
@@ -748,10 +876,6 @@
     font-size: 0.8rem;
     color: var(--muted);
     font-weight: 600;
-  }
-
-  .team-card.champ .total {
-    font-size: 1.65rem;
   }
 
   .team-row {

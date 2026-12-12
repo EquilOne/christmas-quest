@@ -244,6 +244,9 @@ test('feed standings sit inside the header', async () => {
   // And nowhere else (the .feed body no longer opens with them).
   assert.equal([...feed.matchAll(/<StandingsMini/g)].length, 1)
   assert.match(feed, /<StandingsMini [^>]* collapsible flat \/>/)
+  // The open accordion lists the places behind the leader — 1st lives only
+  // in the trigger row (#37).
+  assert.match(standingsSrc, /\{@render preview\(true\)\}/)
 })
 
 // P-1513: the 72rem desktop tier is replaced by a hard 36rem shell cap.
@@ -286,6 +289,8 @@ test('feed posts are Instagram-style with edge-to-edge media', () => {
   assert.doesNotMatch(feed, /min-width:\s*44rem/)
 })
 
+// P-1544: the ranked list starts at 2nd place — the champion profile is
+// itself the expandable first-place card, so the leader never appears twice.
 // P-1513: first place is a profile header — mascot avatar (from the existing
 // icon set), team color, score, members — visible without expanding, with the
 // metadata reflowing under the avatar so a wide score can't squeeze it.
@@ -347,9 +352,26 @@ test('scoreboard shows the champion profile without expansion', () => {
   assert.match(totalBlock[1], /font-variant-numeric: tabular-nums;/)
   // A wide members line wraps instead of overflowing.
   assert.match(scoreboard, /\.champ-members \{[^}]*overflow-wrap: break-word;/)
-  // Ranking + expandable breakdown kept for every team, first place included.
+  // Ranking + expandable breakdown kept for every team behind first place;
+  // the champion profile is the first-place card itself (#36).
   assert.match(scoreboard, /expanded\.has\(score\.teamId\)/)
   assert.doesNotMatch(scoreboard, /min-width:\s*44rem/)
+})
+
+// P-1544: one first-place card (the champion profile carries the standard
+// expandable breakdown) and a finished game gets a summary above the standings.
+test('scoreboard dedupes first place and summarizes a finished game', () => {
+  // The ranked list never repeats the leader: it starts at 2nd place.
+  assert.match(scoreboard, /\{#each ranked\.slice\(1\) as score, i \(score\.teamId\)\}/)
+  assert.match(scoreboard, /MedalIcon place=\{i \+ 2\}/)
+  // The champion profile reuses the standard breakdown through one snippet.
+  assert.match(scoreboard, /aria-expanded=\{expanded\.has\(champ\.teamId\)\}/)
+  assert.match(scoreboard, /\{@render breakdown\(champ, champTeam\)\}/)
+  assert.match(scoreboard, /\{@render breakdown\(score, team\)\}/)
+  // After the host ends the game the summary renders above the standings.
+  assert.match(scoreboard, /\{#if ended\}\s*\{@render gameSummary\(\)\}\s*\{\/if\}/)
+  assert.match(scoreboard, /aria-label="Game summary"/)
+  assert.match(scoreboard, /const finalStats/)
 })
 
 // P-1513: a joined user reaches host setup from the top bar — same setup

@@ -171,8 +171,9 @@ const sub4 = { ...sub(4, otherTeam.id, task(1).id, 'rejected'), lat: 51.5, lng: 
 // survive wide scores at 320px with 200% text; small ones (0) keep the score
 // assertion honest. Only the full-submission variant keeps the four-thread
 // inventory the feed checks count on.
-// extraTeams pads the roster so the standings preview can fill its scroll
-// cap (the preview lists the top three, so three teams are the minimum).
+// extraTeams pads the roster so the expanded panel can fill its scroll
+// cap (the panel lists the top three minus the leader, so four teams
+// are the minimum).
 function buildTables(points, extraTeams = 0) {
   const base = points >= 20 ? 20 : points >= 10 ? 10 : 0
   const submissions = base === 20 ? [sub1, sub2, sub3, sub4] : base === 10 ? [sub1, sub2] : [sub2]
@@ -527,7 +528,7 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
   const region = page.getByRole('region', { name: 'First place' })
   await region.waitFor()
   await page.locator('.champ-avatar svg image').first().waitFor()
-  await page.waitForFunction(() => document.querySelectorAll('.row-avatar svg image').length === 2)
+  await page.waitForFunction(() => document.querySelectorAll('.row-avatar svg image').length === 1)
   const medal = region.locator('img')
   check(
     'champion has the theme-matched medal',
@@ -537,7 +538,7 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
   const ranks = await page
     .locator('.team-row .rank img')
     .evaluateAll((imgs) => imgs.map((img) => img.alt))
-  check('row medals expose the ranks', ranks.join(', ') === '1st place, 2nd place')
+  check('row medals expose the ranks', ranks.join(', ') === '2nd place')
   const cardBorders = await page
     .locator('.champ-profile, .team-card')
     .evaluateAll((cards) =>
@@ -547,7 +548,7 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
     )
   check(
     'leader cards use the standard perimeter',
-    cardBorders.length === 3 && new Set(cardBorders).size === 1
+    cardBorders.length === 2 && new Set(cardBorders).size === 1
   )
   await region.evaluate((el) => el.scrollIntoView({ block: 'nearest' }))
   await page.waitForTimeout(100)
@@ -596,7 +597,7 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
     `${tag}: member names shown`,
     s.text.includes('Fixture Player') && s.text.includes('Second Player')
   )
-  check(`${tag}: ranked list still present`, (await page.locator('.team-card').count()) === 2)
+  check(`${tag}: ranked list still present`, (await page.locator('.team-card').count()) === 1)
   // Reflow: the metadata column must never collapse (a 0px column stacks the
   // names letter-by-letter) and the score must stay inside the card.
   check(
@@ -1103,7 +1104,7 @@ try {
           20,
           { mascots: false },
           350,
-          1
+          2
         )
         try {
           await page.getByRole('button', { name: 'Feed', exact: true }).click()
@@ -1166,7 +1167,7 @@ try {
           check(
             `${probeTag}: last standings row reachable (${m.lastBottom} vs preview ${m.previewBottom}, viewport ${m.viewport})`,
             m.rows === 3 && m.lastBottom <= Math.min(m.previewBottom, m.viewport) + 1
-          ) // top three
+          ) // top three minus the leader
           if (SHOT_DIR)
             await page.screenshot({ path: `${SHOT_DIR}/${type}-320-32-${theme}-feed-expanded.png` })
           console.log(`ok ${probeTag}`)

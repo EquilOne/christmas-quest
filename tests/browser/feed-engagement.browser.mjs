@@ -1505,10 +1505,11 @@ async function stickyChecks(page, tag) {
     })
   )
   check(`${tag}: aria-expanded true`, (await trigger.getAttribute('aria-expanded')) === 'true')
-  // The fixture fields two teams, so the top three is those two.
+  // The fixture fields two teams; the panel lists the places behind the
+  // leader (1st lives in the trigger row only).
   check(
     `${tag}: panel lists the ranked teams`,
-    (await page.locator(`#${panelId} .ranked li`).count()) === 2
+    (await page.locator(`#${panelId} .ranked li`).count()) === 1
   )
   check(
     `${tag}: ranked rows name their place`,
