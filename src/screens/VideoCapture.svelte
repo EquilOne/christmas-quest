@@ -4,7 +4,6 @@
   import {
     MAX_CAPTURE_SECONDS,
     MAX_TRIM_SECONDS,
-    MIN_TRIM_SECONDS,
     captureReviewBounds,
     captureSupported,
     clampTrim,
@@ -22,8 +21,6 @@
     fmtSeconds,
   } from '../lib/media'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
-  import LocationPinDarkIcon from '../lib/icons/LocationPinDarkIcon.svelte'
-  import LocationPinLightIcon from '../lib/icons/LocationPinLightIcon.svelte'
   import MovieCameraDarkIcon from '../lib/icons/MovieCameraDarkIcon.svelte'
   import MovieCameraLightIcon from '../lib/icons/MovieCameraLightIcon.svelte'
   import RecordDarkIcon from '../lib/icons/RecordDarkIcon.svelte'
@@ -42,7 +39,6 @@
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
-  const LocationPinIcon = $derived(darkScheme.current ? LocationPinDarkIcon : LocationPinLightIcon)
   const MovieCameraIcon = $derived(darkScheme.current ? MovieCameraDarkIcon : MovieCameraLightIcon)
   const RecordIcon = $derived(darkScheme.current ? RecordDarkIcon : RecordLightIcon)
   const ScissorsIcon = $derived(darkScheme.current ? ScissorsDarkIcon : ScissorsLightIcon)
@@ -67,13 +63,44 @@
   let camEl = $state<HTMLVideoElement | null>(null)
   let pickInput = $state<HTMLInputElement | null>(null)
 
-  const trimmed = $derived(captureRequiresTrim || trim.start > 0.05 || trim.end < duration - 0.05)
+  // "Trimmed" routes delivery through the re-encode: mandatory takes
+  // (unverified metadata or over the 30s cap) always re-encode — their clamped
+  // window is the structural ≤30s guarantee — and short takes post raw unless
+  // the player moved a handle.
+  const trimmed = $derived(
+    captureRequiresTrim || needsTrim(duration) || trim.start > 0.05 || trim.end < duration - 0.05
+  )
   // Output cap: a take longer than 30s (in-app 60s max, or a camera-app
   // fallback file) cannot post untrimmed.
   const mustTrim = $derived(captureRequiresTrim || needsTrim(duration))
+  // Guard only: the clamped trim state makes this unreachable, but a >30s
+  // window must never post silently if the clamp above ever regresses.
   const blocked = $derived(mustTrim && !trimmed)
   const ringPct = $derived(((MAX_CAPTURE_SECONDS - remaining) / MAX_CAPTURE_SECONDS) * 100)
   const ringColor = $derived(remaining < 5 ? 'var(--red)' : 'var(--green)')
+  // Kept-region highlight on the shared bar: percent offsets inside the drawn
+  // track (width aligns with the thumbs' travel, see the styles below).
+  const kept = $derived(
+    duration > 0
+      ? {
+          left: (trim.start / duration) * 100,
+          width: Math.max(0, ((trim.end - trim.start) / duration) * 100),
+        }
+      : { left: 0, width: 0 }
+  )
+
+  // One bar, two handles: a dragged start handle pins at the end handle, and
+  // a dragged end handle clamps back to the 30s output window (clampTrim) —
+  // nothing the UI does can select a clip longer than the cap.
+  function dragStart(v: number) {
+    const r = clampTrim(Math.min(v, trim.end), trim.end, duration)
+    if (r) trim = r
+  }
+
+  function dragEnd(v: number) {
+    const r = clampTrim(trim.start, Math.max(v, trim.start), duration)
+    if (r) trim = r
+  }
 
   $effect(() => {
     const el = camEl
@@ -296,11 +323,6 @@
     }
   }
 
-  function applyTrim(start: number, end: number) {
-    const r = clampTrim(start, end, duration)
-    if (r) trim = r
-  }
-
   async function useClip() {
     if (!blob || reading || phase !== 'review') return
     // Mandatory trim: a take over 30s can only leave through the trim path.
@@ -397,29 +419,29 @@
     {:else}
       <!-- svelte-ignore a11y_media_has_caption -->
       <video class="preview" src={blobUrl} controls playsinline></video>
-      <div class="trim-row">
-        <label class="trim-label" for="trim-start">Start</label>
+      <div class="trim-bar">
+        <div class="track" aria-hidden="true">
+          <div class="kept" style:left="{kept.left}%" style:width="{kept.width}%"></div>
+        </div>
         <input
-          id="trim-start"
+          class="thumb-start"
           type="range"
           min="0"
-          max={Math.max(0, duration - MIN_TRIM_SECONDS)}
+          max={duration}
           step="0.1"
           value={trim.start}
           aria-label="Clip start time"
-          oninput={(e) => applyTrim(Number((e.currentTarget as HTMLInputElement).value), trim.end)}
+          oninput={(e) => dragStart(Number((e.currentTarget as HTMLInputElement).value))}
         />
-        <label class="trim-label" for="trim-end">End</label>
         <input
-          id="trim-end"
+          class="thumb-end"
           type="range"
-          min={Math.min(MIN_TRIM_SECONDS, duration)}
+          min="0"
           max={duration}
           step="0.1"
           value={trim.end}
           aria-label="Clip end time"
-          oninput={(e) =>
-            applyTrim(trim.start, Number((e.currentTarget as HTMLInputElement).value))}
+          oninput={(e) => dragEnd(Number((e.currentTarget as HTMLInputElement).value))}
         />
       </div>
       <p class="muted tiny trim-note">
@@ -427,7 +449,7 @@
         {fmtSeconds(duration)})
       </p>
       {#if mustTrim}
-        <p class="muted tiny">Drag the sliders to trim your clip.</p>
+        <p class="muted tiny">Drag the handles to keep {MAX_TRIM_SECONDS}s or less.</p>
       {/if}
       {#if blob && blob.size > MAX_VIDEO_BYTES && !trimmed && !blocked}
         <p class="error-box">That video is over 50 MB — trim it shorter and retry.</p>
@@ -466,9 +488,6 @@
   {#if error && phase !== 'error'}
     <p class="error-box">{error}</p>
   {/if}
-  <p class="muted tiny">
-    <LocationPinIcon /> Your location is captured on submit to pin your check-in on the map.
-  </p>
 </div>
 
 <style>
@@ -538,23 +557,98 @@
     font-size: 0.95rem;
   }
 
-  .trim-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+  .trim-bar {
+    position: relative;
+    height: var(--target-size);
   }
 
-  .trim-label {
-    font-size: 0.85rem;
-    font-weight: 700;
-    color: var(--muted);
+  /* Drawn track: inset by half the thumb width so the kept-region percentages
+     line up with the thumb centers on the same geometry. */
+  .track {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    top: 50%;
+    height: 8px;
+    transform: translateY(-50%);
+    border-radius: 999px;
+    background: var(--border);
   }
 
-  .trim-row input[type='range'] {
-    flex: 1 1 8rem;
-    min-height: var(--target-size);
-    accent-color: var(--green);
+  .kept {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-radius: 999px;
+    background: var(--green);
+  }
+
+  /* Both handles share one bar: the inputs span it but only their thumbs
+     accept pointers. Start wins when the handles overlap — drag it away to
+     reach the end handle. */
+  .trim-bar input[type='range'] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    appearance: none;
+    -webkit-appearance: none;
+    background: transparent;
+    pointer-events: none;
+  }
+
+  .trim-bar .thumb-start {
+    z-index: 3;
+  }
+
+  .trim-bar .thumb-end {
+    z-index: 2;
+  }
+
+  .trim-bar input::-webkit-slider-runnable-track {
+    height: 8px;
+    background: transparent;
+  }
+
+  .trim-bar input::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    pointer-events: auto;
+    width: 32px;
+    height: 32px;
+    margin-top: -12px;
+    border-radius: 50%;
+    background: var(--green);
+    border: 3px solid var(--card);
+    box-shadow: var(--shadow-md);
+    cursor: grab;
+  }
+
+  .trim-bar input::-moz-range-track {
+    height: 8px;
+    background: transparent;
+  }
+
+  .trim-bar input::-moz-range-thumb {
+    pointer-events: auto;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: var(--green);
+    border: 3px solid var(--card);
+    box-shadow: var(--shadow-md);
+    cursor: grab;
+  }
+
+  .trim-bar input:disabled::-webkit-slider-thumb {
+    background: var(--disabled-bg);
+    cursor: default;
+  }
+
+  .trim-bar input:disabled::-moz-range-thumb {
+    background: var(--disabled-bg);
+    cursor: default;
   }
 
   .trim-note {
