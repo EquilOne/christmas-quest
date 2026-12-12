@@ -14,21 +14,26 @@
   }: {
     title: string
     icon?: Snippet
-    backLabel: string
-    onback: () => void
+    // Optional: a standalone card (no drill-in, #44) renders without a back
+    // control and never takes the mount focus.
+    backLabel?: string
+    onback?: () => void
     children: Snippet
   } = $props()
 
   let heading = $state<HTMLHeadingElement | null>(null)
 
   $effect(() => {
+    if (!onback) return
     heading?.focus({ preventScroll: true })
   })
 </script>
 
-<div class="hp-nav">
-  <button class="hp-back" type="button" onclick={onback}>‹ {backLabel}</button>
-</div>
+{#if backLabel && onback}
+  <div class="hp-nav">
+    <button class="hp-back" type="button" onclick={onback}>‹ {backLabel}</button>
+  </div>
+{/if}
 <h2 class="hp-title" tabindex="-1" bind:this={heading}>
   {#if icon}{@render icon()}{' '}{/if}{title}
 </h2>

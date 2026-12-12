@@ -228,7 +228,8 @@ async function openFixture(
   height,
   rootFont,
   colorScheme,
-  failTiles = false
+  failTiles = false,
+  captain = false
 ) {
   const context = await browser.newContext({
     viewport: { width, height },
@@ -241,6 +242,14 @@ async function openFixture(
   const fixtureTables = {
     ...tables,
     people: [...tables.people],
+    // #44: the captain variant makes the fixture player the captain of the
+    // team so the captain-only surfaces render for them.
+    teams: captain
+      ? tables.teams.map((t) => ({
+          ...t,
+          captain_person_id: '33333333-3333-4333-8333-333333333333',
+        }))
+      : [...tables.teams],
     game_state: tables.game_state.map((row) => ({ ...row })),
     notification_events: [],
     tasks: tables.tasks.map((task) => ({ ...task })),
@@ -801,7 +810,7 @@ async function runAdminNavigation(browserType, browser) {
     await page.getByRole('region', { name: 'Draft', exact: true }).waitFor()
 
     const back = page.getByRole('button', { name: '‹ Host menu', exact: true })
-    const { x, y, scrolled, hit } = await back.evaluate((button) => {
+    const { x, y, scrolled, hit, atHeaderBottom } = await back.evaluate((button) => {
       const heading = document.querySelector('.host-panel .hp-title')
       const initialScroll = scrollY
       window.scrollTo(0, document.documentElement.scrollHeight)
@@ -809,6 +818,7 @@ async function runAdminNavigation(browserType, browser) {
       const x = box.left + box.width / 2
       const y = box.top + box.height / 2
       const topBar = document.querySelector('.top-bar.pinned')
+      const admin = document.querySelector('header.header')
       return {
         x,
         y,
@@ -817,10 +827,12 @@ async function runAdminNavigation(browserType, browser) {
           box.top >= (topBar?.getBoundingClientRect().bottom ?? 0) &&
           box.bottom <= innerHeight &&
           button.contains(document.elementFromPoint(x, y)),
+        atHeaderBottom: !!admin && Math.abs(box.top - admin.getBoundingClientRect().bottom) <= 1,
       }
     })
     check('submenu scrolled past its title', scrolled)
     check('back button remains fully visible below the shell bar and is clickable', hit)
+    check('back button pins at the admin header bottom (#43)', atHeaderBottom)
     await page.mouse.click(x, y)
     await menu.waitFor()
     check(
@@ -836,6 +848,55 @@ async function runAdminNavigation(browserType, browser) {
     check('the combined page has one back button', (await back.count()) === 1)
   } finally {
     await context.close()
+  }
+}
+
+// #44: captain tools render only for captains, outside the host menu, and a
+// captain who has not unlocked the host code never sees host chrome.
+async function runCaptainGating(browserType, browser) {
+  const locked = await openFixture(browserType, browser, 320, 640, 16, 'light', false, true)
+  try {
+    const page = locked.page
+    await page.getByRole('button', { name: 'Scores', exact: true }).click()
+    await page.getByRole('button', { name: 'Host & captain controls', exact: true }).click()
+    await page.getByRole('heading', { name: /^Captain — /, level: 2 }).waitFor()
+    check(
+      'a captain sees no host gate or host menu',
+      (await page.getByLabel('Host code', { exact: true }).count()) === 0 &&
+        (await page.getByRole('heading', { name: 'Host controls', exact: true }).count()) === 0
+    )
+    check(
+      'the captain card has no back button',
+      (await page.getByRole('button', { name: '‹ Host panel', exact: true }).count()) === 0
+    )
+  } finally {
+    await locked.context.close()
+  }
+
+  const unlocked = await openFixture(browserType, browser, 320, 640, 16, 'light', false, true)
+  try {
+    const page = unlocked.page
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'csh-host-code',
+        JSON.stringify({ code: 'fixture-host-code', expiresAt: Date.now() + 60 * 60 * 1000 })
+      )
+    })
+    await page.reload()
+    await page.getByRole('button', { name: 'Scores', exact: true }).click()
+    await page.getByRole('button', { name: 'Host & captain controls', exact: true }).click()
+    await page.getByRole('heading', { name: 'Host controls', exact: true }).waitFor()
+    check(
+      'the host menu has no captain entry',
+      (await page.getByRole('button', { name: /Captain tools/ }).count()) === 0
+    )
+    await page.getByRole('heading', { name: /^Captain — /, level: 2 }).waitFor()
+    check(
+      'the captain card below the host menu has no back control',
+      (await page.getByRole('button', { name: '‹ Host menu', exact: true }).count()) === 0
+    )
+  } finally {
+    await unlocked.context.close()
   }
 }
 
@@ -1166,6 +1227,8 @@ try {
         if (!mutate) {
           await runAdminNavigation(type, browser)
           console.log(`PASS ${type} admin navigation, sticky back, and menu focus`)
+          await runCaptainGating(type, browser)
+          console.log(`PASS ${type} captain gating and standalone captain card`)
           await runNotifications(type, browser)
           console.log(`PASS ${type} notification tray, unread persistence, and mute`)
           await runTutorial(type, browser)

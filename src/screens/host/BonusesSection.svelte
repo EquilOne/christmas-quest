@@ -265,7 +265,7 @@
     </div>
   {/if}
 
-  <div class="card">
+  <div class="card form-stack">
     <h3 class="sub">Add bonus</h3>
     <input type="text" placeholder="Name (e.g. Best Spirit)" bind:value={newBonusName} />
     <div class="two-col">
@@ -295,7 +295,7 @@
     </button>
   </div>
 
-  <div class="card">
+  <div class="card form-stack">
     <h3 class="sub">Player voting</h3>
     {#if voteBonuses.length === 0}
       <p class="muted">No vote bonuses yet.</p>
@@ -357,7 +357,7 @@
       </select>
     </label>
     <button
-      class="btn btn-sm btn-primary form-action"
+      class="btn btn-sm btn-primary"
       type="button"
       disabled={ctx.busy || !awardReady}
       onclick={doAward}
@@ -366,7 +366,7 @@
     </button>
   </div>
 
-  <div class="card">
+  <div class="card form-stack">
     <h3 class="sub">Proxy vote</h3>
     <p class="muted tiny">Vote for someone without the app.</p>
     <label class="select-field">

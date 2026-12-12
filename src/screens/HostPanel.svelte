@@ -10,8 +10,6 @@
   import { DEFAULT_LIMITS, elapsedMinutes, type GameLimits } from '../lib/game'
   import type { BonusRow, ScoreboardData, SubmissionRow } from '../lib/scoring'
   import { startNarratorWatcher } from '../lib/narrator'
-  import CaptainBadgeDarkIcon from '../lib/icons/CaptainBadgeDarkIcon.svelte'
-  import CaptainBadgeLightIcon from '../lib/icons/CaptainBadgeLightIcon.svelte'
   import ClockDarkIcon from '../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../lib/icons/ClockLightIcon.svelte'
   import FlaggedIcon from '../lib/icons/FlaggedIcon.svelte'
@@ -213,8 +211,9 @@
     loadSetup()
   })
 
-  // Captain tools section is captain-gated, not host-gated: a captain who
-  // isn't the host still reaches their card.
+  // Captain tools are captain-gated, not host-gated (#44): they render as
+  // their own card outside the host gate and host menu, and a captain who
+  // hasn't unlocked the host code never sees host chrome at all.
   const captainTeam = $derived.by(() => {
     if (!session.teamId || !session.personId) return null
     const me = people.find((p) => p.id === session.personId && p.team_id === session.teamId)
@@ -229,7 +228,7 @@
   // Nested menu (issue #7): the panel is a list of sections; each drills into
   // a focused sub-screen with its own header and back control.
   // -------------------------------------------------------------------------
-  type SectionId = 'gameplay' | 'flagged' | 'teams' | 'tasks' | 'bonuses' | 'bugs' | 'captain'
+  type SectionId = 'gameplay' | 'flagged' | 'teams' | 'tasks' | 'bonuses' | 'bugs'
 
   interface MenuEntry {
     id: SectionId
@@ -240,9 +239,6 @@
   }
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
-  const CaptainBadgeIcon = $derived(
-    darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon
-  )
   const ClockIcon = $derived(darkScheme.current ? ClockDarkIcon : ClockLightIcon)
   const LockIcon = $derived(darkScheme.current ? LockDarkIcon : LockLightIcon)
   const LockWithKeyIcon = $derived(darkScheme.current ? LockWithKeyDarkIcon : LockWithKeyLightIcon)
@@ -289,15 +285,6 @@
       },
       { id: 'bugs', icon: '🐞', title: 'Bug reports', blurb: 'Player-submitted bug reports' },
     ]
-    if (captainTeam) {
-      entries.push({
-        id: 'captain',
-        icon: CaptainBadgeIcon,
-        title: 'Captain tools',
-        blurb: 'Rename team, submit for teammates',
-        chip: captainTeam.name || teamLabel(captainTeam.id),
-      })
-    }
     return entries
   })
 
@@ -305,9 +292,10 @@
   let rootEl = $state<HTMLElement | null>(null)
   let menuTitleEl = $state<HTMLHeadingElement | null>(null)
 
-  // The back label names the view behind the section: the menu, or the gate
-  // when a non-host captain drilled in.
-  const backLabel = $derived(unlocked ? 'Host menu' : 'Host panel')
+  // The back label names the view behind the section: sections only render
+  // unlocked, so it is always the host menu (#44 moved the captain drill-in
+  // out of the host flow).
+  const backLabel = 'Host menu'
 
   async function openSection(id: SectionId) {
     section = id
@@ -330,7 +318,7 @@
   {#if error}<p class="error-box">{error}</p>{/if}
   {#if notice}<p class="notice">{notice}</p>{/if}
 
-  {#if !unlocked}
+  {#if !unlocked && !captainTeam}
     <div class="card gate">
       <h2><LockWithKeyIcon /> Host panel</h2>
       <p class="muted">Enter the host code to unlock game controls.</p>
@@ -370,33 +358,19 @@
         {checking ? 'Checking…' : 'Unlock'}
       </button>
     </div>
-    {#if captainTeam}
-      {#if section === 'captain'}
-        <CaptainSection
-          {supabase}
-          {teams}
-          {people}
-          {tasks}
-          {gameStart}
-          {clockError}
-          {ended}
-          {...sectionProps}
-        />
-      {:else}
-        <ul class="menu">
-          <li>
-            <button class="menu-row" type="button" onclick={() => void openSection('captain')}>
-              <CaptainBadgeIcon class="menu-icon" />
-              <span class="menu-text">
-                <span class="menu-title">Captain tools</span>
-                <span class="menu-blurb">Rename team, submit for teammates</span>
-              </span>
-              <span class="menu-chevron" aria-hidden="true">›</span>
-            </button>
-          </li>
-        </ul>
-      {/if}
-    {/if}
+  {:else if !unlocked && captainTeam}
+    <!-- #44: a captain who is not the host gets their card alone — no gate,
+         no host menu. -->
+    <CaptainSection
+      {supabase}
+      {teams}
+      {people}
+      {tasks}
+      {gameStart}
+      {clockError}
+      {ended}
+      {...hostProps}
+    />
   {:else if section === null}
     <h2 class="hp-menu-title" tabindex="-1" bind:this={menuTitleEl}>Host controls</h2>
     <ul class="menu">
@@ -421,6 +395,20 @@
     <button class="btn btn-sm btn-secondary lock" type="button" onclick={lock}>
       <LockIcon /> Lock host panel
     </button>
+    {#if captainTeam}
+      <!-- #44: the host menu no longer contains captain tools; the captain
+           card renders beside it, only for captains. -->
+      <CaptainSection
+        {supabase}
+        {teams}
+        {people}
+        {tasks}
+        {gameStart}
+        {clockError}
+        {ended}
+        {...hostProps}
+      />
+    {/if}
   {:else if section === 'gameplay'}
     <SectionShell title="Gameplay" {backLabel} onback={goBack}>
       {#snippet icon()}
@@ -452,17 +440,6 @@
         taskLabel={(id) => taskTitle(id)}
       />
     </SectionShell>
-  {:else if section === 'captain' && captainTeam}
-    <CaptainSection
-      {supabase}
-      {teams}
-      {people}
-      {tasks}
-      {gameStart}
-      {clockError}
-      {ended}
-      {...sectionProps}
-    />
   {/if}
 </section>
 
