@@ -1266,6 +1266,12 @@
     overscroll-behavior: contain;
   }
 
+  /* Collapsed the pill hugs the leader row; expanded it holds a full list, so
+     it takes the card radius instead of a capsule. */
+  .standings-pill:has(:global(.leader[aria-expanded='true'])) {
+    border-radius: var(--radius);
+  }
+
   /* In the old header the flat accordion's top border separated the title row
      from the standings; alone in the pill it would read as a second edge, so
      the pill is the only chrome. */
