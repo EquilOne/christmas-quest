@@ -33,7 +33,7 @@ if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) 
   process.exit(1)
 }
 
-const distDir = join(repoRoot, 'dist')
+const distDir = process.env.QUEST_TEST_DIST ?? join(repoRoot, 'dist')
 if (!existsSync(join(distDir, 'index.html'))) {
   console.error('dist/index.html missing: run the fixture-env pnpm build first (see file header)')
   process.exit(1)
@@ -118,6 +118,8 @@ const QUESTIONS = Array.from({ length: 8 }, (_, i) => ({
   options: ['Red', 'Green', 'Blue'],
 }))
 const QUESTION_IDS = QUESTIONS.map((q) => q.id)
+const CHASE_DRAFT_KEY = `cq:trivia-draft:${CHASE_ID}`
+const readDraft = (page) => page.evaluate((key) => localStorage.getItem(key), CHASE_DRAFT_KEY)
 
 // Mutable mock state, reset before every run.
 let peopleRows = new Map()
@@ -131,6 +133,7 @@ function blankOnboarding() {
     cycle: 1,
     phase: 'none',
     attempt: null,
+    questions: QUESTIONS,
     offer: null,
     candidatesExhausted: false,
     clockRunning: false,
@@ -231,7 +234,8 @@ async function hostOp(body, fulfill) {
         action: body.action,
         personId: body.personId,
         cycle: ob.cycle,
-        questions: QUESTIONS,
+        startedAt: ob.attempt?.startedAt,
+        questions: ob.questions,
       })
     }
     case 'submit-trivia': {
@@ -664,11 +668,32 @@ async function scenarioTrivia(env) {
         (t) => document.querySelector('.sr-only')?.textContent === t,
         `Answer ${n} saved.`
       )
+      if (n === 3) {
+        await waitQuestion(page, 4)
+        await page.reload()
+        await waitQuestion(page, 4)
+        await page.getByRole('button', { name: /Back/ }).click()
+        await waitQuestion(page, 3)
+        await page.reload()
+        await waitQuestion(page, 3)
+        check(
+          `${tag}: reload preserves the previously selected answer`,
+          (await page
+            .getByRole('button', { name: 'Green', exact: true })
+            .getAttribute('aria-pressed')) === 'true'
+        )
+        await page.getByRole('button', { name: 'Green', exact: true }).click()
+      }
     }
     await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
+    await page.reload()
+    await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
+    await page.getByText('8 of 8 answered.').waitFor()
     check(`${tag}: review lists eight rows`, (await page.locator('.review-row').count()) === 8)
     await fits(page, `${tag}: review`)
     await page.getByRole('button', { name: /Fixture question 3\?/ }).click()
+    await waitQuestion(page, 3)
+    await page.reload()
     await waitQuestion(page, 3)
     await page.getByRole('button', { name: 'Blue', exact: true }).click()
     await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
@@ -676,9 +701,12 @@ async function scenarioTrivia(env) {
     check(`${tag}: no score before submit`, (await page.getByText(/^Score:/).count()) === 0)
     const score = page.getByRole('status').filter({ hasText: /^Score: 6\/8$/ })
     faults.state = Infinity
+    const draftBeforeSubmit = await readDraft(page)
+    check(`${tag}: draft exists before submission`, draftBeforeSubmit !== null)
     await page.getByRole('button', { name: 'Send my answers' }).click()
     await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
     await score.waitFor()
+    check(`${tag}: successful submission clears the draft`, (await readDraft(page)) === null)
     await page.getByText('Waiting for others.', { exact: true }).waitFor()
     await fits(page, `${tag}: waiting`)
     const subs = captured('submit-trivia')
@@ -694,12 +722,21 @@ async function scenarioTrivia(env) {
       QUESTIONS.every((q, i) => i === 2 || answers[q.id] === 'Red')
     )
     faults.state = 0
+    await page.evaluate(
+      ([key, draft]) => localStorage.setItem(key, draft),
+      [CHASE_DRAFT_KEY, draftBeforeSubmit]
+    )
+    const questionFetches = captured('trivia-questions').length
     await page.reload()
     await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
     await score.waitFor()
     check(
       `${tag}: resume lands on waiting without refetching`,
-      captured('trivia-questions').length === 1
+      captured('trivia-questions').length === questionFetches
+    )
+    check(
+      `${tag}: a submitted server attempt clears a leftover draft`,
+      (await readDraft(page)) === null
     )
     ob = { ...ob, phase: 'offers' }
     await page.getByRole('heading', { name: 'Stage 1: Choose captains' }).waitFor()
@@ -748,8 +785,14 @@ async function scenarioTriviaRetry(env) {
       `${tag}: rows stay locked after a failed send`,
       await page.$$eval('.review-row', (els) => els.every((el) => el.disabled))
     )
+    await page.reload()
+    await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
+    check(
+      `${tag}: reload keeps the sent answers locked for retry`,
+      await page.$$eval('.review-row', (els) => els.every((el) => el.disabled))
+    )
     faults.submitDelayMs = 0
-    await page.getByRole('button', { name: 'Try again', exact: true }).click()
+    await page.getByRole('button', { name: 'Send my answers' }).click()
     await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
     const subs = captured('submit-trivia')
     check(`${tag}: the retry is a second request`, subs.length === 2)
@@ -812,6 +855,10 @@ async function scenarioTriviaConflicts(env) {
     await page.getByRole('button', { name: 'Send my answers' }).click()
     await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
     check(
+      `${tag}: an already-submitted conflict clears the draft`,
+      (await readDraft(page)) === null
+    )
+    check(
       `${tag} submit conflict: answers in, not closed`,
       (await page.getByRole('heading', { name: 'Trivia is closed' }).count()) === 0
     )
@@ -860,6 +907,16 @@ async function scenarioRoundReset(env) {
   try {
     ob = { ...ob, phase: 'idle' }
     await joinChase(page, tag)
+    await waitQuestion(page, 1)
+    await page.getByRole('button', { name: 'Blue', exact: true }).click()
+    await waitQuestion(page, 2)
+    ob = { ...ob, attempt: null }
+    await page.reload()
+    await waitQuestion(page, 1)
+    check(
+      `${tag}: a restart with the same cycle and questions clears the draft`,
+      (await readDraft(page)) === null
+    )
     await sendAll(page)
     await sleep(3500)
     ob = { ...blankOnboarding(), phase: 'idle' }
@@ -869,6 +926,67 @@ async function scenarioRoundReset(env) {
     ob = { ...blankOnboarding(), phase: 'idle' }
     await waitQuestion(page, 1)
     check(`${tag}: an immediate restart after submit returns to question 1`, true)
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioDraftInvalidation(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    ob = { ...ob, phase: 'idle' }
+    await joinChase(page, tag)
+    await waitQuestion(page, 1)
+    await page.getByRole('button', { name: 'Blue', exact: true }).click()
+    await waitQuestion(page, 2)
+    const draft = await readDraft(page)
+    check(`${tag}: original player has a saved draft`, draft !== null)
+    const session = await page.evaluate(() => JSON.parse(localStorage.getItem('csh-session')))
+    peopleRows.set(PAT_ID, mkPerson(PAT_ID, 'Pat M.'))
+    await page.evaluate((next) => localStorage.setItem('csh-session', JSON.stringify(next)), {
+      ...session,
+      personId: PAT_ID,
+      personName: 'Pat M.',
+    })
+    await page.reload()
+    await waitQuestion(page, 1)
+    check(
+      `${tag}: another player neither restores nor removes Chase's draft`,
+      (await readDraft(page)) === draft
+    )
+    await page.evaluate(
+      (next) => localStorage.setItem('csh-session', JSON.stringify(next)),
+      session
+    )
+    await page.reload()
+    await waitQuestion(page, 2)
+
+    const original = ob
+    const invalidDraft = JSON.parse(draft)
+    invalidDraft.answers[QUESTIONS[0].id] = 'Not an option'
+    for (const [label, round, stored] of [
+      ['changed cycle', { ...original, cycle: original.cycle + 1 }, draft],
+      [
+        'changed question IDs',
+        {
+          ...original,
+          questions: [...QUESTIONS.slice(0, -1), { ...QUESTIONS.at(-1), id: OFFER_ROW_ID }],
+        },
+        draft,
+      ],
+      ['invalid answer', original, JSON.stringify(invalidDraft)],
+      ['malformed JSON', original, '{'],
+    ]) {
+      ob = round
+      await page.evaluate(
+        ([key, value]) => localStorage.setItem(key, value),
+        [CHASE_DRAFT_KEY, stored]
+      )
+      await page.reload()
+      await waitQuestion(page, 1)
+      check(`${tag}: ${label} discards the draft`, (await readDraft(page)) === null)
+    }
   } finally {
     await context.close()
   }
@@ -1161,6 +1279,7 @@ const SCENARIOS = [
   ['trivia-conflicts', scenarioTriviaConflicts],
   ['trivia-poll-failure', scenarioPollFailure],
   ['trivia-round-reset', scenarioRoundReset],
+  ['trivia-draft-invalidation', scenarioDraftInvalidation],
   ['trivia-keyboard', scenarioKeyboard],
   ['offer-accept-realtime', (env) => scenarioAccept(env, true)],
   ['offer-accept-poll', (env) => scenarioAccept(env, false)],

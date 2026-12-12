@@ -184,6 +184,11 @@ select public.get_trivia_questions('aaaaaaaa-0000-0000-0000-000000000001'::uuid)
 select p1517_assert((select count(*) from public.trivia_attempts
     where person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 1,
   'repeated fetches converge on one attempt');
+select p1517_assert(
+  (public.get_trivia_questions('aaaaaaaa-0000-0000-0000-000000000001')->>'startedAt')::timestamptz =
+  (select started_at from public.trivia_attempts
+    where person_id = 'aaaaaaaa-0000-0000-0000-000000000001'),
+  'question fetch returns the persisted attempt timestamp');
 select p1517_assert(not exists (
   select 1 from public.get_trivia_questions('aaaaaaaa-0000-0000-0000-000000000001'::uuid) as g,
     jsonb_array_elements(g->'questions') q

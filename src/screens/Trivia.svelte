@@ -30,6 +30,8 @@
 
   type Answers = Record<string, string | number>
   type View = 'loading' | 'quiz' | 'review' | 'submitting' | 'waiting' | 'retry' | 'closed'
+  type DraftMode = 'quiz' | 'review' | 'edit' | 'sent'
+  type Draft = { round: string; step: number; answers: Answers; mode: DraftMode }
 
   let view = $state<View>('loading')
   let loadError = $state<string | null>(null)
@@ -45,7 +47,9 @@
   let announcement = $state('')
   let heading = $state<HTMLHeadingElement>()
   let booted = false
+  let draftRound: string | null = null
 
+  const draftKey = $derived(`cq:trivia-draft:${personId}`)
   const question = $derived(questions[step] ?? null)
   const total = $derived(questions.length)
   const answerCount = $derived(Object.keys(answers).length)
@@ -55,6 +59,7 @@
 
   $effect(() => {
     if (submitted) {
+      clearDraft()
       view = 'waiting'
       return
     }
@@ -70,13 +75,54 @@
     if (view !== 'loading') heading?.focus({ preventScroll: true })
   })
 
+  function clearDraft() {
+    try {
+      localStorage.removeItem(draftKey)
+    } catch {
+      return
+    }
+  }
+
+  function saveDraft(mode: DraftMode) {
+    if (draftRound === null) return
+    try {
+      localStorage.setItem(draftKey, JSON.stringify({ round: draftRound, step, answers, mode }))
+    } catch {
+      return
+    }
+  }
+
+  function readDraft(): Draft | null {
+    if (draftRound === null) return null
+    try {
+      const draft = JSON.parse(localStorage.getItem(draftKey) ?? 'null') as Draft | null
+      if (!draft || draft.round !== draftRound) return null
+      const { step, answers, mode } = draft
+      if (!Number.isInteger(step) || step < 0 || step >= total) return null
+      if (mode !== 'quiz' && mode !== 'review' && mode !== 'edit' && mode !== 'sent') return null
+      if (!answers || typeof answers !== 'object' || Array.isArray(answers)) return null
+      const entries = Object.entries(answers)
+      if (
+        !entries.every(([id, value]) => questions.find((q) => q.id === id)?.options.includes(value))
+      )
+        return null
+      if (mode !== 'quiz' && entries.length !== total) return null
+      if (questions.slice(0, step).some((q) => !Object.hasOwn(answers, q.id))) return null
+      return draft
+    } catch {
+      return null
+    }
+  }
+
   function showConflict(error: unknown): boolean {
     if (!(error instanceof HostOpError) || error.status !== 409) return false
     if (/already submitted/i.test(error.message)) {
+      clearDraft()
       view = 'waiting'
       return true
     }
     if (/trivia is closed|has not started/i.test(error.message)) {
+      clearDraft()
       view = 'closed'
       return true
     }
@@ -90,13 +136,22 @@
       const round = await fetchTriviaQuestions(supabase, personId)
       if (submitted) return
       if (round.questions.length === 0) {
+        clearDraft()
         loadError = 'No trivia questions are set up yet. Ask the host to check trivia.'
         view = 'retry'
         return
       }
       questions = round.questions
-      step = 0
-      view = 'quiz'
+      draftRound = round.startedAt
+        ? JSON.stringify([round.cycle, round.startedAt, round.questions.map((q) => q.id)])
+        : null
+      const draft = readDraft()
+      if (!draft) clearDraft()
+      step = draft?.step ?? 0
+      answers = draft?.answers ?? {}
+      sent = draft?.mode === 'sent' ? draft.answers : null
+      editingFromReview = draft?.mode === 'edit'
+      view = draft?.mode === 'review' || draft?.mode === 'sent' ? 'review' : 'quiz'
     } catch (e) {
       if (submitted || showConflict(e)) return
       loadError = e instanceof Error ? e.message : "Couldn't load trivia."
@@ -116,10 +171,13 @@
     } else {
       view = 'review'
     }
+    saveDraft(view)
   }
 
   function back() {
-    if (view === 'quiz' && step > 0) step -= 1
+    if (view !== 'quiz' || step === 0) return
+    step -= 1
+    saveDraft(editingFromReview ? 'edit' : 'quiz')
   }
 
   function edit(index: number) {
@@ -127,6 +185,7 @@
     step = index
     editingFromReview = true
     view = 'quiz'
+    saveDraft('edit')
   }
 
   async function submit() {
@@ -135,8 +194,10 @@
     sent = payload
     submitError = null
     view = 'submitting'
+    saveDraft('sent')
     try {
       submission = await submitTriviaAnswers(supabase, personId, payload)
+      clearDraft()
       view = 'waiting'
       onsubmitted()
     } catch (e) {

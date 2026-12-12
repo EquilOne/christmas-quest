@@ -81,6 +81,7 @@ export async function getOnboardingState(
 
 export interface TriviaRound {
   cycle: number
+  startedAt: string | null
   questions: TriviaQuestion[]
 }
 
@@ -100,6 +101,7 @@ export async function fetchTriviaQuestions(
   const rawQuestions = Array.isArray(res.questions) ? res.questions : []
   return {
     cycle: typeof res.cycle === 'number' ? res.cycle : 1,
+    startedAt: typeof res.startedAt === 'string' ? res.startedAt : null,
     questions: rawQuestions.filter(
       (q): q is TriviaQuestion =>
         !!q && typeof q === 'object' && typeof (q as TriviaQuestion).id === 'string'
