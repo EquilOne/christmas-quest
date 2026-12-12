@@ -475,7 +475,7 @@ async function scenarioResetControl(env) {
     await page.getByRole('button', { name: 'Host setup' }).first().click()
     await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
     await page.getByRole('button', { name: 'Unlock' }).click()
-    await page.getByRole('button', { name: /Game clock/ }).click()
+    await page.getByRole('button', { name: /^Gameplay\b/ }).click()
     await page.getByText(/are WIPED/).waitFor()
     check(
       `${tag}: the ended state states the wipe`,
@@ -558,7 +558,7 @@ async function scenarioClockStart(env, accuracy) {
     await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
     await page.getByRole('button', { name: 'Unlock' }).click()
     await page
-      .getByRole('button', { name: /Game clock/ })
+      .getByRole('button', { name: /^Gameplay\b/ })
       .click()
       .catch(async (e) => {
         console.log('PAGE TEXT:', (await page.locator('body').innerText()).slice(0, 1200))

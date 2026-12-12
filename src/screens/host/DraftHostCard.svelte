@@ -45,7 +45,7 @@
     if (!store.loaded) return 'Loading draft…'
     if (!board || !turn) return 'No draft yet.'
     if (choosingCaptains)
-      return `${captains}/${board.teams.length} captains accepted. Manage offers in Trivia & captains.`
+      return `${captains}/${board.teams.length} captains accepted. Manage offers under Trivia & captains.`
     if (!started) return `${waiting} waiting · ${board.teams.length} teams`
     if (complete) return 'Draft complete.'
     if (!picking) return 'Draft paused.'

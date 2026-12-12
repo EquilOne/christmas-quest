@@ -755,7 +755,7 @@ const SCENARIOS = {
     await page.getByRole('button', { name: 'Host setup' }).click()
     await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
     await page.getByRole('button', { name: 'Unlock' }).click()
-    await page.getByRole('button', { name: /Teams & captains/ }).click()
+    await page.getByRole('button', { name: /^Teams & Rosters\b/ }).click()
     const team = page.getByRole('region', { name: 'Red Team' })
     const mascots = team.getByRole('group', { name: 'Mascot', exact: true })
     await mascots.waitFor()

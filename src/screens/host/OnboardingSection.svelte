@@ -14,10 +14,6 @@
     type OnboardingState,
   } from '../../lib/trivia'
   import type { HostCtx, HostOps } from './context'
-  import { MediaQuery } from 'svelte/reactivity'
-  import ElfDarkIcon from '../../lib/icons/ElfDarkIcon.svelte'
-  import ElfLightIcon from '../../lib/icons/ElfLightIcon.svelte'
-  import SectionShell from './SectionShell.svelte'
 
   let {
     supabase,
@@ -27,8 +23,6 @@
     wrap,
     fail,
     done,
-    backLabel,
-    onback,
     onChanged,
   }: {
     supabase: Supabase
@@ -38,13 +32,8 @@
     wrap: HostOps['wrap']
     fail: HostOps['fail']
     done: HostOps['done']
-    backLabel: string
-    onback: () => void
     onChanged: () => void | Promise<void>
   } = $props()
-
-  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
-  const ElfIcon = $derived(darkScheme.current ? ElfDarkIcon : ElfLightIcon)
 
   interface PlayerRow {
     id: string
@@ -278,147 +267,142 @@
   </label>
 {/snippet}
 
-<SectionShell title="Trivia & captains" {backLabel} {onback}>
-  {#snippet icon()}
-    <ElfIcon />
-  {/snippet}
-  <div class="card onboarding-card">
-    <h3 class="sub">Status</h3>
-    <p class="muted tiny">
-      Phase: <strong>{phaseLabel}</strong>
-      {#if onboarding?.cycle != null}
-        · round {onboarding.cycle}{/if}
-      · {liveTeams} team{liveTeams === 1 ? '' : 's'}
-      · {captainless} without a captain
+<div class="card onboarding-card">
+  <h3 class="sub">Trivia &amp; captains</h3>
+  <p class="muted tiny">
+    Phase: <strong>{phaseLabel}</strong>
+    {#if onboarding?.cycle != null}
+      · round {onboarding.cycle}{/if}
+    · {liveTeams} team{liveTeams === 1 ? '' : 's'}
+    · {captainless} without a captain
+  </p>
+  {#if onboarding?.candidatesExhausted}
+    <p class="warn-box" role="status">
+      No eligible ranked candidates remain. Restart captain selection (everyone replays trivia) or
+      resize teams with force.
     </p>
-    {#if onboarding?.candidatesExhausted}
-      <p class="warn-box" role="status">
-        No eligible ranked candidates remain. Restart captain selection (everyone replays trivia) or
-        resize teams with force.
-      </p>
-    {/if}
-    {#if onboarding?.clockRunning}
-      <p class="muted tiny">Game clock running.</p>
-    {/if}
-    {#if loadError}<p class="error-box" role="alert">{loadError}</p>{/if}
+  {/if}
+  {#if onboarding?.clockRunning}
+    <p class="muted tiny">Game clock running.</p>
+  {/if}
+  {#if loadError}<p class="error-box" role="alert">{loadError}</p>{/if}
 
-    <h3 class="sub">Trivia round</h3>
-    <div class="round-actions">
-      <button
-        class="btn btn-sm btn-primary"
-        type="button"
-        disabled={ctx.busy || onboarding?.phase !== 'none'}
-        onclick={doStart}
-      >
-        Open trivia
+  <h4 class="sub">Trivia round</h4>
+  <div class="round-actions">
+    <button
+      class="btn btn-sm btn-primary"
+      type="button"
+      disabled={ctx.busy || onboarding?.phase !== 'none'}
+      onclick={doStart}
+    >
+      Open trivia
+    </button>
+    <button
+      class="btn btn-sm btn-secondary"
+      type="button"
+      disabled={ctx.busy || onboarding?.phase !== 'idle'}
+      onclick={doClose}
+    >
+      Close trivia & choose captains
+    </button>
+    <button
+      class="btn btn-sm btn-danger"
+      type="button"
+      disabled={ctx.busy ||
+        !onboarding ||
+        onboarding.phase === 'none' ||
+        onboarding.phase === 'idle'}
+      onclick={doRestart}
+    >
+      Restart captains
+    </button>
+  </div>
+
+  {#if ranked}
+    <h4 class="sub">Top trivia scores</h4>
+    {#if scoresError}
+      <p class="error-box" role="alert">{scoresError}</p>
+      <button class="btn btn-sm btn-secondary" type="button" onclick={() => (scoresRetry += 1)}>
+        Retry scores
       </button>
-      <button
-        class="btn btn-sm btn-secondary"
-        type="button"
-        disabled={ctx.busy || onboarding?.phase !== 'idle'}
-        onclick={doClose}
-      >
-        Close trivia & choose captains
-      </button>
-      <button
-        class="btn btn-sm btn-danger"
-        type="button"
-        disabled={ctx.busy ||
-          !onboarding ||
-          onboarding.phase === 'none' ||
-          onboarding.phase === 'idle'}
-        onclick={doRestart}
-      >
-        Restart captains
-      </button>
-    </div>
-
-    {#if ranked}
-      <h3 class="sub">Top trivia scores</h3>
-      {#if scoresError}
-        <p class="error-box" role="alert">{scoresError}</p>
-        <button class="btn btn-sm btn-secondary" type="button" onclick={() => (scoresRetry += 1)}>
-          Retry scores
-        </button>
-      {:else if scores == null}
-        <p class="muted tiny" role="status">Loading trivia scores…</p>
-      {:else if scores.length === 0}
-        <p class="muted tiny">No one submitted trivia.</p>
-      {:else}
-        <ol class="trivia-scores" aria-label="Top trivia scores">
-          {#each scores as row (row.personId)}
-            <li value={row.rank}>{row.name}: {row.score}/{row.total}</li>
-          {/each}
-        </ol>
-      {/if}
+    {:else if scores == null}
+      <p class="muted tiny" role="status">Loading trivia scores…</p>
+    {:else if scores.length === 0}
+      <p class="muted tiny">No one submitted trivia.</p>
+    {:else}
+      <ol class="trivia-scores" aria-label="Top trivia scores">
+        {#each scores as row (row.personId)}
+          <li value={row.rank}>{row.name}: {row.score}/{row.total}</li>
+        {/each}
+      </ol>
     {/if}
+  {/if}
 
-    {#if onboarding?.phase === 'offers' && pendingOffers.length > 0}
-      <h3 class="sub">Stage 1: Pending captain offers</h3>
-      {#each pendingOffers as offer (offer.id)}
-        {@const name = nameOf(offer.person_id) ?? 'Player'}
-        <div class="setup-row">
-          <span class="row-label">{name}, rank {offer.rank}</span>
-          <button
-            class="btn btn-sm btn-secondary"
-            type="button"
-            disabled={ctx.busy}
-            aria-label={`Skip the offer to ${name}`}
-            onclick={doSkip(offer.person_id, name)}
-          >
-            Skip
-          </button>
-        </div>
-      {/each}
-    {/if}
-
-    <h3 class="sub">Team count</h3>
-    <div class="setup-row count-row">
-      <input
-        type="number"
-        min="1"
-        max={MAX_TEAMS}
-        aria-label="Team count"
-        bind:value={teamCountInput}
-        oninput={() => (countTouched = true)}
-      />
-      <button
-        class="btn btn-sm btn-secondary"
-        type="button"
-        disabled={ctx.busy}
-        onclick={doSetTeamCount}
-      >
-        Apply
-      </button>
-      <span class="muted tiny">Live: {liveTeams}</span>
-    </div>
-    <p class="muted tiny">Force required during offers, draft, or play.</p>
-
-    <h3 class="sub">Captains</h3>
-    {#each teams as team (team.id)}
+  {#if onboarding?.phase === 'offers' && pendingOffers.length > 0}
+    <h4 class="sub">Stage 1: Pending captain offers</h4>
+    {#each pendingOffers as offer (offer.id)}
+      {@const name = nameOf(offer.person_id) ?? 'Player'}
       <div class="setup-row">
-        <span class="row-label">{colorName(team)}{team.name ? ` · ${team.name}` : ''}</span>
-        <span class="muted tiny">
-          {team.captain_person_id
-            ? (nameOf(team.captain_person_id) ?? 'Captain set')
-            : 'No captain yet'}
-        </span>
+        <span class="row-label">{name}, rank {offer.rank}</span>
+        <button
+          class="btn btn-sm btn-secondary"
+          type="button"
+          disabled={ctx.busy}
+          aria-label={`Skip the offer to ${name}`}
+          onclick={doSkip(offer.person_id, name)}
+        >
+          Skip
+        </button>
       </div>
     {/each}
+  {/if}
 
-    <h3 class="sub">Pool and seats</h3>
-    {#if players.length === 0}
-      <p class="muted tiny">No players yet.</p>
-    {/if}
-    {#each pool as person (person.id)}
-      {@render playerRow(person)}
-    {/each}
-    {#each seated as person (person.id)}
-      {@render playerRow(person)}
-    {/each}
-    <p class="muted tiny">Small-team flags lock when the draft starts.</p>
+  <h4 class="sub">Team count</h4>
+  <div class="setup-row count-row">
+    <input
+      type="number"
+      min="1"
+      max={MAX_TEAMS}
+      aria-label="Team count"
+      bind:value={teamCountInput}
+      oninput={() => (countTouched = true)}
+    />
+    <button
+      class="btn btn-sm btn-secondary"
+      type="button"
+      disabled={ctx.busy}
+      onclick={doSetTeamCount}
+    >
+      Apply
+    </button>
+    <span class="muted tiny">Live: {liveTeams}</span>
   </div>
-</SectionShell>
+  <p class="muted tiny">Force required during offers, draft, or play.</p>
+
+  <h4 class="sub">Captains</h4>
+  {#each teams as team (team.id)}
+    <div class="setup-row">
+      <span class="row-label">{colorName(team)}{team.name ? ` · ${team.name}` : ''}</span>
+      <span class="muted tiny">
+        {team.captain_person_id
+          ? (nameOf(team.captain_person_id) ?? 'Captain set')
+          : 'No captain yet'}
+      </span>
+    </div>
+  {/each}
+
+  <h4 class="sub">Pool and seats</h4>
+  {#if players.length === 0}
+    <p class="muted tiny">No players yet.</p>
+  {/if}
+  {#each pool as person (person.id)}
+    {@render playerRow(person)}
+  {/each}
+  {#each seated as person (person.id)}
+    {@render playerRow(person)}
+  {/each}
+  <p class="muted tiny">Small-team flags lock when the draft starts.</p>
+</div>
 
 <style>
   .onboarding-card {

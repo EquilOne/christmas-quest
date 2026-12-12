@@ -21,10 +21,6 @@
   import LockWithKeyLightIcon from '../lib/icons/LockWithKeyLightIcon.svelte'
   import MedalDarkIcon from '../lib/icons/MedalDarkIcon.svelte'
   import MedalLightIcon from '../lib/icons/MedalLightIcon.svelte'
-  import RosterDarkIcon from '../lib/icons/RosterDarkIcon.svelte'
-  import RosterLightIcon from '../lib/icons/RosterLightIcon.svelte'
-  import ElfDarkIcon from '../lib/icons/ElfDarkIcon.svelte'
-  import ElfLightIcon from '../lib/icons/ElfLightIcon.svelte'
   import StarDarkIcon from '../lib/icons/StarDarkIcon.svelte'
   import StarLightIcon from '../lib/icons/StarLightIcon.svelte'
   import TasksDarkIcon from '../lib/icons/TasksDarkIcon.svelte'
@@ -233,16 +229,7 @@
   // Nested menu (issue #7): the panel is a list of sections; each drills into
   // a focused sub-screen with its own header and back control.
   // -------------------------------------------------------------------------
-  type SectionId =
-    | 'clock'
-    | 'flagged'
-    | 'teams'
-    | 'roster'
-    | 'onboarding'
-    | 'tasks'
-    | 'bonuses'
-    | 'bugs'
-    | 'captain'
+  type SectionId = 'gameplay' | 'flagged' | 'teams' | 'tasks' | 'bonuses' | 'bugs' | 'captain'
 
   interface MenuEntry {
     id: SectionId
@@ -260,8 +247,6 @@
   const LockIcon = $derived(darkScheme.current ? LockDarkIcon : LockLightIcon)
   const LockWithKeyIcon = $derived(darkScheme.current ? LockWithKeyDarkIcon : LockWithKeyLightIcon)
   const MedalIcon = $derived(darkScheme.current ? MedalDarkIcon : MedalLightIcon)
-  const RosterIcon = $derived(darkScheme.current ? RosterDarkIcon : RosterLightIcon)
-  const ElfIcon = $derived(darkScheme.current ? ElfDarkIcon : ElfLightIcon)
   const StarIcon = $derived(darkScheme.current ? StarDarkIcon : StarLightIcon)
 
   const clockChip = $derived(
@@ -271,10 +256,10 @@
   const menuEntries = $derived.by(() => {
     const entries: MenuEntry[] = [
       {
-        id: 'clock',
+        id: 'gameplay',
         icon: ClockIcon,
-        title: 'Game clock',
-        blurb: 'Start & stop, time limits, new game',
+        title: 'Gameplay',
+        blurb: 'Game clock, scoring settings, trivia, and draft',
         chip: clockChip,
       },
       {
@@ -284,13 +269,11 @@
         blurb: 'Approve or reject flagged submissions',
         ...(flaggedCount > 0 ? { chip: `${flaggedCount} flagged` } : {}),
       },
-      { id: 'teams', icon: MedalIcon, title: 'Teams & captains', blurb: 'Teams and captains' },
-      { id: 'roster', icon: RosterIcon, title: 'Roster', blurb: 'Join names' },
       {
-        id: 'onboarding',
-        icon: ElfIcon,
-        title: 'Trivia & captains',
-        blurb: 'Trivia scores, captain selection, pool, small-team flags',
+        id: 'teams',
+        icon: MedalIcon,
+        title: 'Teams & Rosters',
+        blurb: 'Team setup, captains, and player names',
       },
       {
         id: 'tasks',
@@ -339,7 +322,8 @@
     rootEl?.scrollIntoView({ block: 'start', behavior: 'auto' })
   }
 
-  const sectionProps = $derived({ onChanged, ctx, wrap, fail, done, backLabel, onback: goBack })
+  const hostProps = $derived({ onChanged, ctx, wrap, fail, done })
+  const sectionProps = $derived({ ...hostProps, backLabel, onback: goBack })
 </script>
 
 <section class="host-panel" aria-label="Host panel" bind:this={rootEl}>
@@ -415,7 +399,6 @@
     {/if}
   {:else if section === null}
     <h2 class="hp-menu-title" tabindex="-1" bind:this={menuTitleEl}>Host controls</h2>
-    <DraftHostCard {supabase} />
     <ul class="menu">
       {#each menuEntries as entry (entry.id)}
         <li>
@@ -438,24 +421,25 @@
     <button class="btn btn-sm btn-secondary lock" type="button" onclick={lock}>
       <LockIcon /> Lock host panel
     </button>
-  {:else if section === 'clock'}
-    <ClockSection
-      {supabase}
-      {gameStart}
-      {clockError}
-      {ended}
-      {limits}
-      {onreset}
-      {...sectionProps}
-    />
+  {:else if section === 'gameplay'}
+    <SectionShell title="Gameplay" {backLabel} onback={goBack}>
+      {#snippet icon()}
+        <ClockIcon />
+      {/snippet}
+      <ClockSection {supabase} {gameStart} {clockError} {ended} {limits} {onreset} {...hostProps} />
+      <DraftHostCard {supabase} />
+      <OnboardingSection {supabase} {teams} {people} {...hostProps} />
+    </SectionShell>
   {:else if section === 'flagged'}
     <FlaggedSection {supabase} {submissions} {...sectionProps} />
   {:else if section === 'teams'}
-    <TeamsSection {supabase} {teams} {people} {...sectionProps} />
-  {:else if section === 'roster'}
-    <RosterSection {supabase} {people} reloadSetup={loadSetup} {...sectionProps} />
-  {:else if section === 'onboarding'}
-    <OnboardingSection {supabase} {teams} {people} {...sectionProps} />
+    <SectionShell title="Teams & Rosters" {backLabel} onback={goBack}>
+      {#snippet icon()}
+        <MedalIcon />
+      {/snippet}
+      <TeamsSection {supabase} {teams} {people} {...hostProps} />
+      <RosterSection {supabase} {people} {...hostProps} />
+    </SectionShell>
   {:else if section === 'tasks'}
     <TasksSection {supabase} {tasks} {categories} reloadSetup={loadSetup} {...sectionProps} />
   {:else if section === 'bonuses'}

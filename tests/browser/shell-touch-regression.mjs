@@ -593,6 +593,70 @@ async function auditAdminChrome(page, label) {
   )
 }
 
+async function runAdminNavigation(browserType, browser) {
+  const { context, page } = await openFixture(browserType, browser, 320, 640, 16, 'light')
+  try {
+    await page.getByRole('button', { name: 'Scores', exact: true }).click()
+    await page.getByRole('button', { name: 'Host & captain controls', exact: true }).click()
+    await page.getByLabel('Host code', { exact: true }).fill('fixture-host-code')
+    await page.getByRole('button', { name: 'Unlock', exact: true }).click()
+    const menu = page.getByRole('heading', { name: 'Host controls', exact: true })
+    await menu.waitFor()
+    const oldEntries = page.getByRole('button', {
+      name: /^(Game clock|Teams & captains|Roster|Trivia & captains)\b/,
+    })
+    check('admin menu has no superseded entries', (await oldEntries.count()) === 0)
+    check(
+      'draft is not on the admin menu',
+      (await page.getByRole('region', { name: 'Draft' }).count()) === 0
+    )
+
+    await page.getByRole('button', { name: /^Gameplay\b/ }).click()
+    const heading = page.getByRole('heading', { name: 'Gameplay', level: 2, exact: true })
+    await heading.waitFor()
+    await page.getByRole('heading', { name: 'Game clock', level: 3, exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Trivia & captains', level: 3, exact: true }).waitFor()
+    await page.getByRole('region', { name: 'Draft', exact: true }).waitFor()
+
+    const back = page.getByRole('button', { name: '‹ Host menu', exact: true })
+    const { x, y, scrolled, hit } = await back.evaluate((button) => {
+      const heading = document.querySelector('.host-panel .hp-title')
+      const initialScroll = scrollY
+      window.scrollTo(0, document.documentElement.scrollHeight)
+      const box = button.getBoundingClientRect()
+      const x = box.left + box.width / 2
+      const y = box.top + box.height / 2
+      const topBar = document.querySelector('.top-bar.pinned')
+      return {
+        x,
+        y,
+        scrolled: scrollY > initialScroll && heading.getBoundingClientRect().bottom < box.top,
+        hit:
+          box.top >= (topBar?.getBoundingClientRect().bottom ?? 0) &&
+          box.bottom <= innerHeight &&
+          button.contains(document.elementFromPoint(x, y)),
+      }
+    })
+    check('submenu scrolled past its title', scrolled)
+    check('back button remains fully visible below the shell bar and is clickable', hit)
+    await page.mouse.click(x, y)
+    await menu.waitFor()
+    check(
+      'back restores focus to the host menu',
+      await menu.evaluate((el) => el === document.activeElement)
+    )
+
+    await page.getByRole('button', { name: /^Teams & Rosters\b/ }).click()
+    await page.getByRole('heading', { name: 'Teams & Rosters', level: 2, exact: true }).waitFor()
+    for (const name of ['Teams', 'Captains', 'Join names']) {
+      await page.getByRole('heading', { name, level: 3, exact: true }).waitFor()
+    }
+    check('the combined page has one back button', (await back.count()) === 1)
+  } finally {
+    await context.close()
+  }
+}
+
 async function runLandmarks(browserType, browser, w, h, font, theme) {
   const { context, page, cdp } = await openFixture(browserType, browser, w, h, font, theme)
   const label = `${w}x${h} ${font}px ${theme}`
@@ -639,21 +703,19 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
     const teamsHeading = page.getByRole('heading', { name: 'Teams', exact: true, level: 3 })
     check(`${label}: no Teams strip on the admin menu`, (await teamsHeading.count()) === 0)
     for (const name of [
-      'Game clock',
+      'Gameplay',
       'Flagged for review',
-      'Roster',
-      'Trivia & captains',
       'Tasks & categories',
       'Bonuses & awards',
       'Bug reports',
-      'Teams & captains',
+      'Teams & Rosters',
     ]) {
-      await page.getByRole('button', { name: new RegExp(name) }).click()
+      await page.getByRole('button', { name: new RegExp(`^${name}\\b`) }).click()
       await page
         .getByRole('heading', { name: new RegExp(name), level: 2 })
         .first()
         .waitFor()
-      if (name === 'Teams & captains') {
+      if (name === 'Teams & Rosters') {
         await teamsHeading.waitFor()
         await page.getByRole('heading', { name: team.name, exact: true, level: 4 }).waitFor()
       } else {
@@ -920,6 +982,8 @@ try {
           console.log(`PASS ${type} ${await runViewport(type, browser, w)}`)
         }
         if (!mutate) {
+          await runAdminNavigation(type, browser)
+          console.log(`PASS ${type} admin navigation, sticky back, and menu focus`)
           await runNotifications(type, browser)
           console.log(`PASS ${type} notification tray, unread persistence, and mute`)
         }

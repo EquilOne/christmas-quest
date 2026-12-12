@@ -26,10 +26,10 @@
   })
 </script>
 
-<header class="hp-head">
+<div class="hp-nav">
   <button class="hp-back" type="button" onclick={onback}>‹ {backLabel}</button>
-  <h2 class="hp-title" tabindex="-1" bind:this={heading}>
-    {#if icon}{@render icon()}{' '}{/if}{title}
-  </h2>
-</header>
+</div>
+<h2 class="hp-title" tabindex="-1" bind:this={heading}>
+  {#if icon}{@render icon()}{' '}{/if}{title}
+</h2>
 {@render children()}

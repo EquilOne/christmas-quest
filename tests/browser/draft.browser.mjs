@@ -544,6 +544,7 @@ async function openHostSetup(page) {
   await button(page, 'Host setup').click()
   await page.getByLabel('Host code', { exact: true }).fill(hostCode)
   await button(page, 'Unlock').click()
+  await page.getByRole('button', { name: /^Gameplay\b/ }).click()
   await page.getByRole('region', { name: 'Draft', exact: true }).waitFor()
 }
 

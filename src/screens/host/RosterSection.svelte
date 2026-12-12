@@ -8,30 +8,21 @@
   import RosterDarkIcon from '../../lib/icons/RosterDarkIcon.svelte'
   import RosterLightIcon from '../../lib/icons/RosterLightIcon.svelte'
   import type { HostCtx, HostOps } from './context'
-  import SectionShell from './SectionShell.svelte'
 
   let {
     supabase,
     people,
-    reloadSetup,
     onChanged,
     ctx,
     wrap,
-    fail,
     done,
-    backLabel,
-    onback,
   }: {
     supabase: Supabase
     people: { id: string; name: string; team_id: string | null }[]
-    reloadSetup: () => Promise<void>
     onChanged: () => void | Promise<void>
     ctx: HostCtx
     wrap: HostOps['wrap']
-    fail: HostOps['fail']
     done: HostOps['done']
-    backLabel: string
-    onback: () => void
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
@@ -97,51 +88,41 @@
     })
 </script>
 
-<SectionShell title="Roster" {backLabel} {onback}>
-  {#snippet icon()}
-    <RosterIcon />
-  {/snippet}
-  <div class="card">
-    <h3 class="sub">Join names</h3>
-    <p class="muted tiny">Rename players before the game starts.</p>
-    {#each people as p (p.id)}
-      <div class="setup-row">
-        <input type="text" maxlength="40" bind:value={personEdits[p.id]} aria-label="Person name" />
-        <span class="muted tiny">{p.team_id ? ctx.teamLabel(p.team_id) : 'unassigned'}</span>
-        <button
-          class="btn btn-sm btn-secondary"
-          type="button"
-          disabled={ctx.busy}
-          onclick={doSavePerson(p.id)}
-        >
-          Save
-        </button>
-        <button
-          class="btn btn-sm btn-danger"
-          type="button"
-          disabled={ctx.busy}
-          aria-label={`Delete ${p.name}`}
-          onclick={doDeletePerson(p.id)}
-        >
-          <CloseIcon />
-        </button>
-      </div>
-    {/each}
+<div class="card">
+  <h3 class="sub"><RosterIcon /> Join names</h3>
+  <p class="muted tiny">Rename players before the game starts.</p>
+  {#each people as p (p.id)}
     <div class="setup-row">
-      <input
-        type="text"
-        placeholder="New person's name"
-        maxlength="40"
-        bind:value={newPersonName}
-      />
+      <input type="text" maxlength="40" bind:value={personEdits[p.id]} aria-label="Person name" />
+      <span class="muted tiny">{p.team_id ? ctx.teamLabel(p.team_id) : 'unassigned'}</span>
       <button
         class="btn btn-sm btn-secondary"
         type="button"
-        disabled={ctx.busy || !newPersonName.trim()}
-        onclick={doCreatePerson}
+        disabled={ctx.busy}
+        onclick={doSavePerson(p.id)}
       >
-        Add person
+        Save
+      </button>
+      <button
+        class="btn btn-sm btn-danger"
+        type="button"
+        disabled={ctx.busy}
+        aria-label={`Delete ${p.name}`}
+        onclick={doDeletePerson(p.id)}
+      >
+        <CloseIcon />
       </button>
     </div>
+  {/each}
+  <div class="setup-row">
+    <input type="text" placeholder="New person's name" maxlength="40" bind:value={newPersonName} />
+    <button
+      class="btn btn-sm btn-secondary"
+      type="button"
+      disabled={ctx.busy || !newPersonName.trim()}
+      onclick={doCreatePerson}
+    >
+      Add person
+    </button>
   </div>
-</SectionShell>
+</div>

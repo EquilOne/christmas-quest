@@ -1061,8 +1061,8 @@ async function scenarioHost(env) {
     await fits(page, `${tag}: host gate`)
     await page.fill('input[placeholder="Host code"]', HOST_CODE)
     await page.getByRole('button', { name: 'Unlock' }).click()
-    await page.getByRole('button', { name: /Trivia & captains/ }).click()
-    await page.getByRole('heading', { name: 'Trivia & captains' }).waitFor()
+    await page.getByRole('button', { name: /^Gameplay\b/ }).click()
+    await page.getByRole('heading', { name: 'Trivia & captains', level: 3 }).waitFor()
     await fits(page, `${tag}: section`)
 
     const patRow = page.locator('label.player-row', { hasText: 'Pat M.' })

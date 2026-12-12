@@ -24,7 +24,6 @@
   import StopDarkIcon from '../../lib/icons/StopDarkIcon.svelte'
   import StopLightIcon from '../../lib/icons/StopLightIcon.svelte'
   import type { HostCtx, HostOps } from './context'
-  import SectionShell from './SectionShell.svelte'
 
   let {
     supabase,
@@ -37,8 +36,6 @@
     wrap,
     fail,
     done,
-    backLabel,
-    onback,
     onreset,
   }: {
     supabase: Supabase
@@ -51,8 +48,6 @@
     wrap: HostOps['wrap']
     fail: HostOps['fail']
     done: HostOps['done']
-    backLabel: string
-    onback: () => void
     onreset?: ((message: string) => void) | null
   } = $props()
 
@@ -278,121 +273,112 @@
   }
 </script>
 
-<SectionShell title="Game clock" {backLabel} {onback}>
-  {#snippet icon()}
-    <ClockIcon />
-  {/snippet}
-  <div class="card">
-    {#if clockError}
-      <p class="error-box">Clock unavailable — clock controls and evidence uploads are paused.</p>
-    {:else if ended}
-      <p class="muted"><FinishFlagIcon /> Ended.</p>
-      <!-- P-1527 H1 (owner decision): a restart is a NEW game and wipes the
+<div class="card">
+  <h3 class="sub">Game clock</h3>
+  {#if clockError}
+    <p class="error-box">Clock unavailable — clock controls and evidence uploads are paused.</p>
+  {:else if ended}
+    <p class="muted"><FinishFlagIcon /> Ended.</p>
+    <!-- P-1527 H1 (owner decision): a restart is a NEW game and wipes the
            previous one; the export archive is the only record. -->
-      <p class="error-box">
-        A restart is a new game: submissions, votes, bonuses, and penalties from the previous game
-        are WIPED. Reset only after exporting the results.
-      </p>
-    {:else if gameStart == null}
-      <p class="muted">Game hasn't started.</p>
-      <p class="muted tiny">Starting captures this phone's location as the start marker.</p>
-      <button
-        class="btn btn-sm btn-primary"
-        type="button"
-        disabled={ctx.busy}
-        onclick={doStartClock}
-      >
-        ▶ Start game
-      </button>
-    {:else if minutes >= activeLimits.hard}
-      <p class="muted"><ClockIcon /> Submissions closed.</p>
-      <button
-        class="btn btn-sm btn-secondary"
-        type="button"
-        disabled={ctx.busy}
-        onclick={doStopClock}
-      >
-        End game
-      </button>
-    {:else}
-      <p class="muted">{Math.floor(minutes)} min elapsed</p>
-      <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={doStopClock}>
-        <StopIcon /> End game
-      </button>
-    {/if}
-    {#if coarseStartLocation}
-      <p class="muted tiny" role="status">Location is coarse — the start marker may be off</p>
-    {/if}
-
-    <!-- Time limits + max penalty: host-configurable until the clock starts;
-         locked for the rest of the game (P-1503, P-1527). -->
-    <h3 class="sub">Scoring settings (minutes)</h3>
-    {#if limitsLocked}
-      <p class="muted tiny"><LockIcon /> Scoring settings locked.</p>
-    {/if}
-    <div class="two-col">
-      <label class="limit-field">
-        <span class="muted tiny">Soft (deadline)</span>
-        <input
-          type="number"
-          min="1"
-          max="599"
-          bind:value={limitsSoft}
-          oninput={() => (limitsDirty = true)}
-          disabled={limitsLocked}
-        />
-      </label>
-      <label class="limit-field">
-        <span class="muted tiny">Hard (submissions close)</span>
-        <input
-          type="number"
-          min="2"
-          max="600"
-          bind:value={limitsHard}
-          oninput={() => (limitsDirty = true)}
-          disabled={limitsLocked}
-        />
-      </label>
-    </div>
-    <div class="two-col">
-      <label class="limit-field">
-        <span class="muted tiny">Max late-return penalty</span>
-        <input
-          type="number"
-          min="0"
-          max="1000"
-          bind:value={limitsPenalty}
-          oninput={() => (limitsDirty = true)}
-          disabled={limitsLocked}
-        />
-      </label>
-    </div>
+    <p class="error-box">
+      A restart is a new game: submissions, votes, bonuses, and penalties from the previous game are
+      WIPED. Reset only after exporting the results.
+    </p>
+  {:else if gameStart == null}
+    <p class="muted">Game hasn't started.</p>
+    <p class="muted tiny">Starting captures this phone's location as the start marker.</p>
+    <button class="btn btn-sm btn-primary" type="button" disabled={ctx.busy} onclick={doStartClock}>
+      ▶ Start game
+    </button>
+  {:else if minutes >= activeLimits.hard}
+    <p class="muted"><ClockIcon /> Submissions closed.</p>
     <button
-      class="btn btn-sm btn-secondary form-action"
+      class="btn btn-sm btn-secondary"
       type="button"
-      disabled={ctx.busy || limitsLocked}
-      onclick={doSetLimits}
+      disabled={ctx.busy}
+      onclick={doStopClock}
     >
-      Save settings
+      End game
+    </button>
+  {:else}
+    <p class="muted">{Math.floor(minutes)} min elapsed</p>
+    <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={doStopClock}>
+      <StopIcon /> End game
+    </button>
+  {/if}
+  {#if coarseStartLocation}
+    <p class="muted tiny" role="status">Location is coarse — the start marker may be off</p>
+  {/if}
+
+  <!-- Time limits + max penalty: host-configurable until the clock starts;
+         locked for the rest of the game (P-1503, P-1527). -->
+  <h4 class="sub">Scoring settings (minutes)</h4>
+  {#if limitsLocked}
+    <p class="muted tiny"><LockIcon /> Scoring settings locked.</p>
+  {/if}
+  <div class="two-col">
+    <label class="limit-field">
+      <span class="muted tiny">Soft (deadline)</span>
+      <input
+        type="number"
+        min="1"
+        max="599"
+        bind:value={limitsSoft}
+        oninput={() => (limitsDirty = true)}
+        disabled={limitsLocked}
+      />
+    </label>
+    <label class="limit-field">
+      <span class="muted tiny">Hard (submissions close)</span>
+      <input
+        type="number"
+        min="2"
+        max="600"
+        bind:value={limitsHard}
+        oninput={() => (limitsDirty = true)}
+        disabled={limitsLocked}
+      />
+    </label>
+  </div>
+  <div class="two-col">
+    <label class="limit-field">
+      <span class="muted tiny">Max late-return penalty</span>
+      <input
+        type="number"
+        min="0"
+        max="1000"
+        bind:value={limitsPenalty}
+        oninput={() => (limitsDirty = true)}
+        disabled={limitsLocked}
+      />
+    </label>
+  </div>
+  <button
+    class="btn btn-sm btn-secondary form-action"
+    type="button"
+    disabled={ctx.busy || limitsLocked}
+    onclick={doSetLimits}
+  >
+    Save settings
+  </button>
+</div>
+
+{#if !clockError && gameStart != null}
+  <div class="card">
+    <h3 class="sub">Results</h3>
+    <p class="muted tiny">Export JSON before resetting an ended game.</p>
+    <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doExport}>
+      Export results
     </button>
   </div>
-
-  {#if !clockError && gameStart != null}
-    <div class="card">
-      <h3 class="sub">Results</h3>
-      <p class="muted tiny">Export JSON before resetting an ended game.</p>
-      <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doExport}>
-        Export results
-      </button>
-    </div>
-    <div class="card reset-card">
-      <h3 class="sub">New game</h3>
-      <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={openReset}>
-        <ResetIcon /> Reset game…
-      </button>
-    </div>
-  {/if}
-</SectionShell>
+  <div class="card reset-card">
+    <h3 class="sub">New game</h3>
+    <button class="btn btn-sm btn-danger" type="button" disabled={ctx.busy} onclick={openReset}>
+      <ResetIcon /> Reset game…
+    </button>
+  </div>
+{/if}
 
 <dialog bind:this={resetDialog} aria-labelledby="reset-title" onclose={onResetClose}>
   <h3 id="reset-title">Reset for a new game?</h3>

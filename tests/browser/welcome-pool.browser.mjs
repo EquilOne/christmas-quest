@@ -991,7 +991,7 @@ for (const [type, impl, executablePath] of launchers) {
           await page.getByRole('button', { name: 'Host setup' }).click()
           await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
           await page.getByRole('button', { name: 'Unlock' }).click()
-          await page.getByRole('button', { name: /Game clock/ }).waitFor()
+          await page.getByRole('button', { name: /^Gameplay\b/ }).waitFor()
           const chase = peopleRows.get(CHASE_ID)
           chase.team_id = TEAM.id
           await getDeliver()(CHASE_ID, 'UPDATE', chase)
@@ -1002,10 +1002,10 @@ for (const [type, impl, executablePath] of launchers) {
           )
           check(
             `${tag}: host panel still shows controls`,
-            (await page.getByRole('button', { name: /Game clock/ }).count()) === 1
+            (await page.getByRole('button', { name: /^Gameplay\b/ }).count()) === 1
           )
           // A host action still works after the draft (host code kept).
-          await page.getByRole('button', { name: /Game clock/ }).click()
+          await page.getByRole('button', { name: /^Gameplay\b/ }).click()
           await page.getByRole('button', { name: /Start game/ }).click()
           await page.locator('p.notice').waitFor()
           check(

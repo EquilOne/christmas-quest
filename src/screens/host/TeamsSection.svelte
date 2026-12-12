@@ -8,10 +8,6 @@
   import TeamIdentityForm from '../TeamIdentityForm.svelte'
   import { setCaptain, createTeam, deleteTeam, setTeamCount } from '../../lib/host'
   import type { HostCtx, HostOps } from './context'
-  import { MediaQuery } from 'svelte/reactivity'
-  import CaptainBadgeDarkIcon from '../../lib/icons/CaptainBadgeDarkIcon.svelte'
-  import CaptainBadgeLightIcon from '../../lib/icons/CaptainBadgeLightIcon.svelte'
-  import SectionShell from './SectionShell.svelte'
 
   let {
     supabase,
@@ -22,8 +18,6 @@
     wrap,
     fail,
     done,
-    backLabel,
-    onback,
   }: {
     supabase: Supabase
     teams: TeamRow[]
@@ -33,14 +27,7 @@
     wrap: HostOps['wrap']
     fail: HostOps['fail']
     done: HostOps['done']
-    backLabel: string
-    onback: () => void
   } = $props()
-
-  const darkScheme = new MediaQuery('prefers-color-scheme: dark')
-  const CaptainBadgeIcon = $derived(
-    darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon
-  )
 
   function wrapOp(fn: () => Promise<void>): () => void {
     // Read the wrap prop at call time, not at component init.
@@ -164,137 +151,132 @@
   })
 </script>
 
-<SectionShell title="Teams & captains" {backLabel} {onback}>
-  {#snippet icon()}
-    <CaptainBadgeIcon />
-  {/snippet}
-  <div class="card">
-    <h3 class="sub">Number of teams</h3>
-    <div class="setup-row">
+<div class="card">
+  <h3 class="sub">Number of teams</h3>
+  <div class="setup-row">
+    <button
+      class="btn btn-sm btn-secondary"
+      type="button"
+      disabled={ctx.busy || teams.length <= MIN_TEAMS}
+      aria-label="Remove a team"
+      onclick={doShrinkTeams}
+    >
+      −
+    </button>
+    <span class="muted tiny team-count">{teams.length}</span>
+    <button
+      class="btn btn-sm btn-secondary"
+      type="button"
+      disabled={ctx.busy || teams.length >= MAX_TEAMS}
+      aria-label="Add a team"
+      onclick={doGrowTeams}
+    >
+      +
+    </button>
+  </div>
+
+  <h3 class="sub">Teams</h3>
+  {#each teams as team (team.id)}
+    <section class="team-identity" aria-labelledby={`team-identity-${team.id}`}>
+      <h4 class="team-heading" id={`team-identity-${team.id}`}>
+        <span class="dot" style="background: {colorHex(team)}"></span>
+        <span class="team-name">{colorName(team)}</span>
+      </h4>
+      <TeamIdentityForm {supabase} {team} onsaved={() => onChanged()} />
       <button
-        class="btn btn-sm btn-secondary"
+        class="btn btn-sm btn-danger delete-team"
         type="button"
-        disabled={ctx.busy || teams.length <= MIN_TEAMS}
-        aria-label="Remove a team"
-        onclick={doShrinkTeams}
+        disabled={ctx.busy}
+        aria-label={`Delete team ${colorName(team)}`}
+        onclick={doDeleteTeam(team.id)}
       >
-        −
+        Delete team
       </button>
-      <span class="muted tiny team-count">{teams.length}</span>
+    </section>
+  {/each}
+  <div class="team-edit">
+    <ColorSwatches
+      value={newTeamColor}
+      label="New team color"
+      onpick={(hex) => (newTeamColor = hex)}
+    />
+    <div class="setup-row">
+      <input
+        type="text"
+        placeholder="New team name (optional)"
+        maxlength="40"
+        bind:value={newTeamName}
+      />
       <button
         class="btn btn-sm btn-secondary"
         type="button"
-        disabled={ctx.busy || teams.length >= MAX_TEAMS}
-        aria-label="Add a team"
-        onclick={doGrowTeams}
+        disabled={ctx.busy}
+        onclick={doCreateTeam}
       >
-        +
+        Add team
       </button>
     </div>
+  </div>
 
-    <h3 class="sub">Teams</h3>
-    {#each teams as team (team.id)}
-      <section class="team-identity" aria-labelledby={`team-identity-${team.id}`}>
-        <h4 class="team-heading" id={`team-identity-${team.id}`}>
-          <span class="dot" style="background: {colorHex(team)}"></span>
-          <span class="team-name">{colorName(team)}</span>
-        </h4>
-        <TeamIdentityForm {supabase} {team} onsaved={() => onChanged()} />
-        <button
-          class="btn btn-sm btn-danger delete-team"
-          type="button"
-          disabled={ctx.busy}
-          aria-label={`Delete team ${colorName(team)}`}
-          onclick={doDeleteTeam(team.id)}
-        >
-          Delete team
-        </button>
-      </section>
-    {/each}
-    <div class="team-edit">
-      <ColorSwatches
-        value={newTeamColor}
-        label="New team color"
-        onpick={(hex) => (newTeamColor = hex)}
-      />
-      <div class="setup-row">
-        <input
-          type="text"
-          placeholder="New team name (optional)"
-          maxlength="40"
-          bind:value={newTeamName}
-        />
+  <h3 class="sub">Captains</h3>
+  {#each teams as team (team.id)}
+    {@const members = membersByTeam.get(team.id) ?? []}
+    <div class="captain-row">
+      <span class="dot" style="background: {colorHex(team)}"></span>
+      <span class="team-name">{colorName(team)}</span>
+      {#if members.length === 0}
+        <span class="muted tiny">no members yet</span>
+      {:else}
+        <label class="select-field">
+          <span>Captain for {colorName(team)}</span>
+          <select bind:value={captainPick[team.id]}>
+            <option value="">
+              {team.captain_person_id
+                ? (people.find((p) => p.id === team.captain_person_id)?.name ?? 'Current captain')
+                : 'Pick captain…'}
+            </option>
+            {#each members as m (m.id)}
+              <option value={m.id}>{m.name}</option>
+            {/each}
+          </select>
+        </label>
         <button
           class="btn btn-sm btn-secondary"
           type="button"
-          disabled={ctx.busy}
-          onclick={doCreateTeam}
+          disabled={ctx.busy || !captainPick[team.id]}
+          onclick={doSetCaptain(team.id)}
         >
-          Add team
+          Set
+        </button>
+      {/if}
+    </div>
+  {/each}
+  {#if phase === 'complete' && freeAgents.length > 0}
+    <h3 class="sub">Free agents</h3>
+    {#each freeAgents as agent (agent.id)}
+      <div class="setup-row">
+        <span class="team-name">{agent.name}</span>
+        <label class="select-field">
+          <span>Team for {agent.name}</span>
+          <select bind:value={freeAgentTeam[agent.id]}>
+            <option value="">Pick team…</option>
+            {#each teams as t (t.id)}
+              <option value={t.id}>{colorName(t)}</option>
+            {/each}
+          </select>
+        </label>
+        <button
+          class="btn btn-sm btn-secondary"
+          type="button"
+          disabled={ctx.busy || !freeAgentTeam[agent.id]}
+          onclick={doAssignFreeAgent(agent.id)}
+        >
+          Assign
         </button>
       </div>
-    </div>
-
-    <h3 class="sub">Captains</h3>
-    {#each teams as team (team.id)}
-      {@const members = membersByTeam.get(team.id) ?? []}
-      <div class="captain-row">
-        <span class="dot" style="background: {colorHex(team)}"></span>
-        <span class="team-name">{colorName(team)}</span>
-        {#if members.length === 0}
-          <span class="muted tiny">no members yet</span>
-        {:else}
-          <label class="select-field">
-            <span>Captain for {colorName(team)}</span>
-            <select bind:value={captainPick[team.id]}>
-              <option value="">
-                {team.captain_person_id
-                  ? (people.find((p) => p.id === team.captain_person_id)?.name ?? 'Current captain')
-                  : 'Pick captain…'}
-              </option>
-              {#each members as m (m.id)}
-                <option value={m.id}>{m.name}</option>
-              {/each}
-            </select>
-          </label>
-          <button
-            class="btn btn-sm btn-secondary"
-            type="button"
-            disabled={ctx.busy || !captainPick[team.id]}
-            onclick={doSetCaptain(team.id)}
-          >
-            Set
-          </button>
-        {/if}
-      </div>
     {/each}
-    {#if phase === 'complete' && freeAgents.length > 0}
-      <h3 class="sub">Free agents</h3>
-      {#each freeAgents as agent (agent.id)}
-        <div class="setup-row">
-          <span class="team-name">{agent.name}</span>
-          <label class="select-field">
-            <span>Team for {agent.name}</span>
-            <select bind:value={freeAgentTeam[agent.id]}>
-              <option value="">Pick team…</option>
-              {#each teams as t (t.id)}
-                <option value={t.id}>{colorName(t)}</option>
-              {/each}
-            </select>
-          </label>
-          <button
-            class="btn btn-sm btn-secondary"
-            type="button"
-            disabled={ctx.busy || !freeAgentTeam[agent.id]}
-            onclick={doAssignFreeAgent(agent.id)}
-          >
-            Assign
-          </button>
-        </div>
-      {/each}
-    {/if}
-  </div>
-</SectionShell>
+  {/if}
+</div>
 
 <style>
   .team-edit {

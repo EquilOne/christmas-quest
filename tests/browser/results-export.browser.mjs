@@ -308,8 +308,8 @@ async function joinAndOpenClock(page) {
   await page.locator('input[placeholder="Host code"]').waitFor()
   await page.fill('input[placeholder="Host code"]', HOST_CODE)
   await page.getByRole('button', { name: 'Unlock' }).click()
-  await page.getByRole('button', { name: /Game clock/ }).click()
-  await page.getByRole('heading', { name: /Game clock/ }).waitFor()
+  await page.getByRole('button', { name: /^Gameplay\b/ }).click()
+  await page.getByRole('heading', { name: 'Game clock', level: 3 }).waitFor()
 }
 
 async function saveDownload(download) {
