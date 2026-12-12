@@ -23,6 +23,9 @@ declare
   bare text;
 begin
   foreach fn in array fns loop
+    if to_regprocedure(fn) is null then
+      continue;
+    end if;
     def := pg_get_functiondef(fn::regprocedure);
     foreach t in array tables loop
       bare := format('delete from public.%s;', t);
