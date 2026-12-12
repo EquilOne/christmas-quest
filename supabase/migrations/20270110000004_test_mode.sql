@@ -68,6 +68,9 @@ begin
   if to_regprocedure('public.host_game_restart(boolean, numeric, numeric, numeric, integer, integer, integer, boolean)') is not null then
     return;
   end if;
+  if to_regprocedure('public.host_game_restart(boolean, numeric, numeric, numeric, integer, integer, integer)') is null then
+    return;
+  end if;
 end $$;
 
 do $$
