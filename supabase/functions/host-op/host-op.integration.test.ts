@@ -79,6 +79,10 @@ let commentDeleteError: { message: string; code: string } | null = null
 let voteError: { message: string; code: string } | null = null
 let deniedLimitKey: string | null = null
 let personArtifact: 'reactions' | 'comments' | null = null
+// P-1550: frostbyte-test fixture state — the clock (null = not started) and
+// the ticks already posted for this game.
+let frostbyteClock: string | null = null
+let narratorTicks: number[] = []
 const COMMENT_ID = '44444444-4444-4444-4444-444444444444'
 // Sentinel the mock answers with P0002 so edge → 404 mapping is exercised.
 const UNKNOWN = '00000000-0000-0000-0000-000000000000'
@@ -95,10 +99,13 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   const prefer = req.headers.get('prefer') ?? ''
   const record = (kind: string, body: unknown) => captured.push({ kind, body })
   if (url.pathname === '/rest/v1/push_subscriptions') {
-    record(
-      `push_${req.method}`,
-      req.method === 'POST' ? await req.json() : Object.fromEntries(url.searchParams)
-    )
+    // A DELETE carries no body; everything else does.
+    let pushBody: unknown = null
+    if (req.method !== 'GET') {
+      const text = await req.text()
+      if (text) pushBody = JSON.parse(text)
+    }
+    record(`push_${req.method}`, pushBody ?? Object.fromEntries(url.searchParams))
     return new Response(null, { status: 204 })
   }
   if (url.pathname === '/rest/v1/rpc/consume_rate_limit') {
@@ -183,6 +190,24 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     const patch = await req.json()
     record('game_state.update', patch)
     return json([{ id: 1, ...patch }])
+  }
+  // P-1550: frostbyte-test reads the clock and takes the lowest free tick.
+  if (url.pathname === '/rest/v1/game_state' && req.method === 'GET') {
+    const object = (req.headers.get('accept') ?? '').includes('vnd.pgrst.object')
+    const row = frostbyteClock == null ? null : { game_start: frostbyteClock }
+    return object ? json(row) : json(row ? [row] : [])
+  }
+  if (url.pathname === '/rest/v1/narrator_posts' && req.method === 'GET') {
+    const object = (req.headers.get('accept') ?? '').includes('vnd.pgrst.object')
+    const rows = [...narratorTicks].sort((a, b) => a - b).map((tick) => ({ tick, body: 'posted' }))
+    const limit = Number(url.searchParams.get('limit') ?? '0')
+    const page = limit > 0 ? rows.slice(0, limit) : rows
+    return object ? json(page[0] ?? null) : json(page)
+  }
+  if (url.pathname === '/rest/v1/narrator_posts' && req.method === 'POST') {
+    const row = await req.json()
+    record('narrator_posts.insert', row)
+    return json(row, 201)
   }
   if (url.pathname === '/rest/v1/rpc/host_game_restart') {
     const payload = await req.json()
@@ -514,10 +539,132 @@ Deno.test(
       eq((await post(JSON.stringify(push))).status, 200)
       eq((captured[0].body as { is_host: boolean }).is_host, false)
       eq(
-        (await post(JSON.stringify({ ...push, host: true }), { 'x-host-code': HOST_CODE })).status,
+        (captured[0].body as { host_until: string | null }).host_until,
+        null,
+        'a save without the code also clears the deadline'
+      )
+      eq(
+        (
+          await post(JSON.stringify({ ...push, host: true, ttlMs: 3_600_000 }), {
+            'x-host-code': HOST_CODE,
+          })
+        ).status,
         200
       )
       eq((captured[1].body as { is_host: boolean }).is_host, true)
+      const until = new Date((captured[1].body as { host_until: string }).host_until)
+      ok(
+        until.getTime() > Date.now() + 59 * 60_000 && until.getTime() <= Date.now() + 60 * 60_000,
+        'a host save caps at the one-hour ceiling minus the transit allowance'
+      )
+      // #40 (hole 1): the deadline is capped at the client's REMAINING login
+      // time — enabling push 50 minutes into the login (~10 min left) can
+      // never buy a fresh hour, and the stamp must not exceed the client
+      // expiry even though it lands at server arrival time.
+      eq(
+        (
+          await post(JSON.stringify({ ...push, host: true, ttlMs: 10 * 60_000 }), {
+            'x-host-code': HOST_CODE,
+          })
+        ).status,
+        200
+      )
+      const late = new Date((captured[2].body as { host_until: string }).host_until)
+      ok(
+        late.getTime() > Date.now() + 9.5 * 60_000 && late.getTime() <= Date.now() + 10 * 60_000,
+        'a save 50 minutes into the login gets ~10 minutes minus the allowance'
+      )
+      // A missing or invalid report is immediately expired (fail-closed).
+      eq(
+        (await post(JSON.stringify({ ...push, host: true }), { 'x-host-code': HOST_CODE })).status,
+        200
+      )
+      ok(
+        new Date((captured[3].body as { host_until: string }).host_until).getTime() <=
+          Date.now() + 2_000,
+        'a save without a TTL report is immediately expired'
+      )
+      eq(
+        (
+          await post(
+            JSON.stringify({
+              action: 'touch-host-push',
+              personId: UUID,
+              endpoint,
+            })
+          )
+        ).status,
+        401,
+        'the deadline slide needs the host code'
+      )
+      eq(
+        (
+          await post(
+            JSON.stringify({
+              action: 'touch-host-push',
+              personId: UUID,
+              endpoint,
+              ttlMs: 10 * 60_000,
+            }),
+            { 'x-host-code': HOST_CODE }
+          )
+        ).status,
+        200
+      )
+      eq(
+        (
+          await post(
+            JSON.stringify({
+              action: 'touch-host-push',
+              personId: UUID,
+              endpoint,
+              ttlMs: 10 * 3_600_000,
+            }),
+            { 'x-host-code': HOST_CODE }
+          )
+        ).status,
+        200
+      )
+      eq(
+        (
+          await post(JSON.stringify({ action: 'touch-host-push', personId: UUID, endpoint }), {
+            'x-host-code': HOST_CODE,
+          })
+        ).status,
+        200
+      )
+      eq(captured.length, 7, 'the 401 touch and bad-endpoint touch never reach the REST mock')
+      eq(captured[4].kind, 'push_PATCH', 'the deadline slide updates the device row')
+      const touchedLate = new Date((captured[4].body as { host_until: string }).host_until)
+      ok(
+        touchedLate.getTime() > Date.now() + 9.5 * 60_000 &&
+          touchedLate.getTime() <= Date.now() + 10 * 60_000,
+        'a delayed touch is capped at the remaining login time minus the allowance'
+      )
+      const touchedHuge = new Date((captured[5].body as { host_until: string }).host_until)
+      ok(
+        touchedHuge.getTime() > Date.now() + 59 * 60_000 &&
+          touchedHuge.getTime() <= Date.now() + 60 * 60_000,
+        'an inflated touch report is capped at the one-hour ceiling'
+      )
+      ok(
+        new Date((captured[6].body as { host_until: string }).host_until).getTime() <=
+          Date.now() + 2_000,
+        'a touch without a TTL report is immediately expired'
+      )
+      eq(
+        (
+          await post(
+            JSON.stringify({
+              action: 'touch-host-push',
+              personId: UUID,
+              endpoint: 'https://example.org/bad-endpoint',
+            }),
+            { 'x-host-code': HOST_CODE }
+          )
+        ).status,
+        400
+      )
       eq(
         (
           await post(
@@ -530,7 +677,7 @@ Deno.test(
         ).status,
         200
       )
-      deq(captured[2], {
+      deq(captured[7], {
         kind: 'push_DELETE',
         body: { endpoint: `eq.${endpoint}`, person_id: `eq.${UUID}` },
       })
@@ -2569,6 +2716,47 @@ Deno.test(
     )
   }
 )
+
+Deno.test('host-op edge routing: P-1550 frostbyte-test', async (t) => {
+  await waitForEdge()
+  const host = { 'x-host-code': HOST_CODE }
+
+  await t.step('requires the host code', async () => {
+    frostbyteClock = null
+    eq((await post(JSON.stringify({ action: 'frostbyte-test' }))).status, 401)
+  })
+
+  await t.step('refuses before the clock starts', async () => {
+    frostbyteClock = null
+    narratorTicks = []
+    const { status, body } = await post(JSON.stringify({ action: 'frostbyte-test' }), host)
+    eq(status, 409)
+    eq(body.error, 'Start the game clock first. Frostbyte only posts while the game runs.')
+  })
+
+  await t.step('posts a narrator row below the lowest real tick', async () => {
+    frostbyteClock = '2026-12-24T12:00:00Z'
+    narratorTicks = [15, 30]
+    captured.length = 0
+    const { status, body } = await post(JSON.stringify({ action: 'frostbyte-test' }), host)
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.tick, 14, 'the lowest existing tick minus one')
+    eq(captured.length, 1)
+    eq(captured[0].kind, 'narrator_posts.insert')
+    const row = captured[0].body as { tick: number; body: string; game_start: string }
+    eq(row.tick, 14)
+    ok(row.body.startsWith('Frostbyte test'), 'the body names itself a test')
+    eq(row.game_start, frostbyteClock)
+  })
+
+  await t.step('an empty narrator table takes the first test tick', async () => {
+    narratorTicks = []
+    const { status, body } = await post(JSON.stringify({ action: 'frostbyte-test' }), host)
+    eq(status, 200)
+    eq(body.tick, -1)
+  })
+})
 
 // Stop servers after tests settle.
 globalThis.addEventListener('unload', () => {

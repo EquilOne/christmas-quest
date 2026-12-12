@@ -27,7 +27,7 @@ GitHub Pages can serve `manifest.webmanifest` and `sw.js` from the same HTTPS or
    ```
 
    Inspect Edge Function logs and HTTP results during the dry run; a 502 includes the count the provider rejected or timed out on. Delivery is best effort, not retried after a claim; 404/410 removes stale devices. Stop the schedule after the event with `select cron.unschedule('quest-push');`.
-4. Join and open **Notifications** (in the Game menu, pool, or draft). On Android Chrome tap **Enable background alerts**. On iOS/iPadOS 16.4+, tap Safari **Share → Add to Home Screen**, then join from that icon and enable alerts there. **Important only** is the default; **All** also sends ordinary feed entries. Host alerts require joining, unlocking Host setup and opting in from Notifications.
+4. Join and open **Notifications** (in the Game menu, pool, or draft). On Android Chrome tap **Enable background alerts**. On iOS/iPadOS 16.4+, tap Safari **Share → Add to Home Screen**, then join from that icon and enable alerts there. **Important only** is the default; **All** also sends ordinary feed entries. Host push is authorized server-side by a deadline capped at the client's REMAINING login time (P-1550): every successful host op renews it, Lock stays logged in until the server confirms the demotion (offline Lock keeps the panel unlocked with a retry, and the deadline backstop ends delivery within the remaining login window), an expired deadline stops delivery even if the browser never wakes, and a stale-code re-gate clears the code with its own surfaced residual.
 
 ## Phone dry run
 

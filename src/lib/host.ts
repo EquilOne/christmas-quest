@@ -104,6 +104,13 @@ export function getHostCode(now: number = Date.now()): string | null {
   return liveHostCode(now)?.code ?? null
 }
 
+// #40: how long the live code still has, for surfaces that must never
+// outlast the login. The server caps its host-push deadline at this.
+export function hostCodeRemainingMs(now: number = Date.now()): number | null {
+  const live = liveHostCode(now)
+  return live == null ? null : Math.max(0, live.expiresAt - now)
+}
+
 export function setHostCode(code: string, now: number = Date.now()): void {
   const record = { code, expiresAt: now + HOST_CODE_TTL_MS }
   memoryHostCode = record

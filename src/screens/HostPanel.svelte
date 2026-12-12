@@ -92,6 +92,8 @@
       setHostCode(candidate)
       codeInput = ''
       unlocked = true
+      // #40: host push follows the live code; a re-login arms it again.
+      syncPushHostState(true)
     } catch (e) {
       gateError =
         e instanceof HostOpError || e instanceof Error
@@ -102,10 +104,38 @@
     }
   }
 
-  function lock() {
-    clearHostCode()
-    showCode = false
-    unlocked = false
+  // #40: Lock is confirmed-first — the code survives until the server
+  // confirms the demotion, so a failed or offline Lock keeps the panel
+  // unlocked with an actionable retry instead of logging the host out while
+  // the device may still receive host alerts.
+  let locking = $state(false)
+
+  async function lock() {
+    if (locking) return
+    locking = true
+    try {
+      const personId = session.personId
+      if (!supabase || !personId) {
+        // No session: no push lifecycle to confirm — clear and lock.
+        clearHostCode()
+        showCode = false
+        unlocked = false
+        return
+      }
+      const confirmed = await import('../lib/web-push').then(({ confirmHostLogout }) =>
+        confirmHostLogout(supabase, personId)
+      )
+      if (!confirmed) {
+        fail(
+          'Could not end host alerts on this device. Check the connection and lock again; the panel stays unlocked until they are off.'
+        )
+        return
+      }
+      showCode = false
+      unlocked = false
+    } finally {
+      locking = false
+    }
   }
 
   // A host op answered 401 (host.ts already dropped the stale code): re-gate
@@ -116,6 +146,27 @@
     codeInput = ''
     gateError = 'Host session expired. Enter the host code again.'
     unlocked = false
+    // #40: the code is server-invalid, so ending host push through the
+    // player path is the best available confirmation; offline it fails and
+    // the server-side deadline expires within the hour (the aligned TTL
+    // enforcement) — that residual is unavoidable without a live code.
+    void syncPushHostState(false).then((confirmed) => {
+      if (!confirmed)
+        fail(
+          'Could not end host alerts on this device. Check the connection and try again; delivery also stops within an hour.'
+        )
+    })
+  }
+
+  // Host push delivery follows the live host code (#40): imported on demand
+  // so the alert module stays out of the entry bundle. No session means the
+  // lifecycle has nothing to flip yet.
+  function syncPushHostState(host: boolean): Promise<boolean> {
+    const personId = session.personId
+    if (!supabase || !personId) return Promise.resolve(true)
+    return import('../lib/web-push').then(({ syncHostPush }) =>
+      syncHostPush(supabase, personId, host)
+    )
   }
 
   $effect(() => {
@@ -150,6 +201,14 @@
       notice = null
       try {
         await fn()
+        // #40: a successful host op slides the server-side host-push
+        // deadline with the code. Silent on failure — the deadline simply
+        // expires within the hour, which is the fail-closed behavior.
+        const personId = session.personId
+        if (supabase && personId)
+          void import('../lib/web-push')
+            .then(({ touchHostPush }) => touchHostPush(supabase, personId))
+            .catch(() => {})
       } catch (e) {
         if (e instanceof HostOpError && e.status === 401) regate()
         error = e instanceof HostOpError || e instanceof Error ? e.message : 'Something went wrong.'
@@ -393,8 +452,8 @@
         </li>
       {/each}
     </ul>
-    <button class="btn btn-sm btn-secondary lock" type="button" onclick={lock}>
-      <LockIcon /> Lock host panel
+    <button class="btn btn-sm btn-secondary lock" type="button" disabled={locking} onclick={lock}>
+      {locking ? 'Locking…' : 'Lock host panel'}
     </button>
     {#if captainTeam}
       <!-- #44: the host menu no longer contains captain tools; the captain

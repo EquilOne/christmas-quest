@@ -245,6 +245,20 @@
   })
 
   $effect(() => {
+    // Host push delivery follows the live host code (#40): the panel's Lock
+    // button and the one-hour TTL end it, and a re-login arms it again.
+    // Session and visibility changes re-evaluate; the panel's own unlock,
+    // lock, and stale-code paths call it directly for those transitions.
+    void alertsVisible
+    const personId = session.personId
+    const client = supabase
+    if (!client || !personId) return
+    void import('./lib/web-push').then(({ syncHostPush }) =>
+      syncHostPush(client, personId, Boolean(getHostCode()))
+    )
+  })
+
+  $effect(() => {
     const onVisible = () => (alertsVisible = !document.hidden)
     onVisible()
     document.addEventListener('visibilitychange', onVisible)

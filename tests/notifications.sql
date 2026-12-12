@@ -9,6 +9,14 @@ select p1517_assert(has_table_privilege('anon', 'public.notification_events', 's
   and not has_function_privilege('anon', 'public.claim_push_notifications()', 'execute'),
   'notification feed is read-only and the push endpoints and drain are private');
 
+-- P-1550 (GH #40): host push authorization carries a server-side deadline
+-- the dispatcher checks at send time (fail-closed when null).
+select p1517_assert(exists (
+  select 1 from information_schema.columns
+  where table_schema = 'public' and table_name = 'push_subscriptions'
+    and column_name = 'host_until'
+    and is_nullable = 'YES'), 'host push carries a server-side deadline');
+
 insert into public.teams (id, join_code, color) values
   ('b1531000-0000-0000-0000-000000000001', 'NT01', '#aa0000'),
   ('b1531000-0000-0000-0000-000000000002', 'NT02', '#00aa00');

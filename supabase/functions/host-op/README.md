@@ -51,6 +51,26 @@ captain's `personId` (identity) or `captainPersonId` (free agents). With a valid
 host code they take the host path (no captain check; `pickup-free-agent` takes an
 optional `teamId`, else the team with the fewest members that has a seat).
 
+Push subscription saving follows the same gate: `save-push-subscription`
+with `host: true` needs the code; `host: false` is a player action. #40 adds
+a server-side deadline aligned with the client's REMAINING login time: the
+client reports the code's remaining time on save and touch, the server caps
+it at one hour and stamps it conservatively early by a fixed transit
+allowance (10s, the client's own call timeout) so arrival delay can never
+extend delivery past the login. `touch-host-push { personId, endpoint,
+ttlMs }` (host code required) slides it on every successful host op, and
+`push-notify` drops host-only events whose deadline has passed — so a device
+whose host login ended (Lock, code TTL, or a stale-code re-gate) stops
+receiving host-only alerts even if the browser never wakes to demote itself.
+A missing or invalid report is immediately expired (fail-closed). Lock is
+confirmed-first and forced: the panel keeps the host code (and stays
+unlocked) until the server confirms the demotion, and the demotion always
+round-trips the server while a subscription exists — neither the opt-in nor
+the flag cache can stand in for the server's answer. The stale-code path
+clears the code anyway (it is server-invalid) and ends push through the
+player path; offline that demotion fails and the deadline lapses — that
+residual is the aligned TTL enforcement and is surfaced to the host.
+
 Host actions (host code required): `ping`, `reject-submission`,
 `set-captain`, `rename-team`, `clock-start` (marker-less first start only —
 `force` is refused because a restart WIPES and must go through

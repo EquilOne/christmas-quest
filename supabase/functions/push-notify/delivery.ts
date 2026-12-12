@@ -15,6 +15,8 @@ export interface Device {
   auth: string
   person_id: string
   is_host: boolean
+  // #40: the sliding host-push authorization deadline. NULL is fail-closed.
+  host_until: string | null
   level: AlertLevel
   people: { team_id: string | null }
 }
@@ -35,10 +37,17 @@ export async function deliver(
   const now = Date.now()
   const jobs = devices.flatMap((device) => {
     if (!pushEndpoint(device.endpoint)) return []
+    // #40: host-audience delivery requires a LIVE host code on the server
+    // side too — the sliding deadline is renewed on every successful host
+    // op and checked here, at send time. A NULL deadline (a row saved
+    // without the code) is never authorized, and an expired one drops the
+    // event even when the browser never woke to demote itself.
+    const isHost =
+      device.is_host === true && device.host_until != null && Date.parse(device.host_until) > now
     const recipient = {
       personId: device.person_id,
       teamId: device.people.team_id,
-      isHost: device.is_host,
+      isHost,
     }
     const byTag = new Map<string, NotificationEvent>()
     for (const event of events) {

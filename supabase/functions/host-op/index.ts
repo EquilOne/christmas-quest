@@ -20,6 +20,36 @@ const HOST_CODE = Deno.env.get('HOST_CODE') ?? ''
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 
+// #40: server-side host-push authorization deadline, aligned with the
+// client's one-hour sliding host code: the client reports its REMAINING
+// login time on save and touch, the server caps it at this ceiling, and
+// delivery drops host-only events past the deadline — fail-closed for the
+// expiry and offline-Lock cases where the device cannot demote itself.
+const HOST_PUSH_TTL_MS = 60 * 60 * 1000
+
+// The deadline is stamped from the client's remaining time at SERVER arrival,
+// so network transit would otherwise extend it past the original client
+// expiry by the transit time. A fixed conservative allowance is subtracted —
+// it matches the client's own 10s call timeout, so every request that could
+// complete reports a remaining time that still bounds the deadline, and a
+// slower one is aborted and retried by the client anyway. The allowance is
+// deliberately conservative-early: the deadline may expire up to this much
+// before the client login, never after it.
+const HOST_PUSH_TRANSIT_MARGIN_MS = 10_000
+
+// The client reports the code's remaining time on its own clock (skew-free
+// as a duration). The server caps it: never above the one-hour ceiling, never
+// below zero minus the transit allowance, and a missing or invalid report is
+// immediately expired (fail-closed).
+function hostPushDeadline(ttlMs: unknown): string {
+  const reported =
+    typeof ttlMs === 'number' && Number.isFinite(ttlMs)
+      ? Math.max(0, Math.min(ttlMs, HOST_PUSH_TTL_MS))
+      : 0
+  const remaining = Math.max(0, reported - HOST_PUSH_TRANSIT_MARGIN_MS)
+  return new Date(Date.now() + remaining).toISOString()
+}
+
 const RULE_TYPES = ['sweep_category', 'manual', 'vote'] as const
 
 const corsHeaders = {
@@ -417,12 +447,21 @@ Deno.serve(async (req) => {
         const values = parsePushSubscription(subscription)
         if (!isUuid(personId) || !values || (level !== 'all' && level !== 'important'))
           return fail('Invalid push subscription')
-        const { error } = await admin
-          .from('push_subscriptions')
-          .upsert(
-            { ...values, person_id: personId, level, is_host: host === true },
-            { onConflict: 'endpoint' }
-          )
+        // #40: the host deadline is server-side and capped at the client's
+        // REMAINING login time (reported on the save), so a late enable or a
+        // delayed touch can never outlive the login. No code, no deadline.
+        const hostUntil =
+          host === true ? hostPushDeadline((body as { ttlMs?: unknown }).ttlMs) : null
+        const { error } = await admin.from('push_subscriptions').upsert(
+          {
+            ...values,
+            person_id: personId,
+            level,
+            is_host: host === true,
+            host_until: hostUntil,
+          },
+          { onConflict: 'endpoint' }
+        )
         if (error) return fail('Could not save the push subscription', 400)
         return json({ ok: true })
       }
@@ -435,6 +474,21 @@ Deno.serve(async (req) => {
           .eq('endpoint', endpoint)
           .eq('person_id', personId)
         if (error) return fail('Could not remove the push subscription', 400)
+        return json({ ok: true })
+      }
+      // #40: every successful host op slides the host-push deadline for THIS
+      // device, so the server-side authorization expires exactly when the
+      // client code does — and other devices still expire on their own.
+      case 'touch-host-push': {
+        const { personId, endpoint } = body as { personId?: unknown; endpoint?: unknown }
+        if (!isUuid(personId) || !pushEndpoint(endpoint)) return fail('Invalid push subscription')
+        const { error } = await admin
+          .from('push_subscriptions')
+          .update({ host_until: hostPushDeadline((body as { ttlMs?: unknown }).ttlMs) })
+          .eq('person_id', personId)
+          .eq('endpoint', endpoint)
+          .eq('is_host', true)
+        if (error) return fail('Could not renew host push', 500)
         return json({ ok: true })
       }
       case 'submit-bug-report':

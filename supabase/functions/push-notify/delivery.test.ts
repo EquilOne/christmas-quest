@@ -19,6 +19,7 @@ function device(id: string, level: Device['level'] = 'important', team = 'red'):
     p256dh,
     auth,
     is_host: false,
+    host_until: null,
     level,
     people: { team_id: team },
   }
@@ -104,3 +105,36 @@ Deno.test(
     deepEqual(result, { sent: 6, stale: 2, failed: 0 })
   }
 )
+
+Deno.test('host-only events follow the server-side host deadline (#40)', async () => {
+  const sent: string[] = []
+  const fake: typeof fetch = async (url) => {
+    sent.push(String(url).slice(base.length))
+    return new Response(null, { status: 201 })
+  }
+  const host = (id: string, hostUntil: string | null): Device => ({
+    ...device(id),
+    is_host: true,
+    host_until: hostUntil,
+  })
+  const alert = event('host-alert', { audience: 'host', route: 'scoreboard' })
+  const result = await deliver(
+    [alert],
+    [
+      // Live authorization: renewed on the last successful host op.
+      host('live', new Date(Date.now() + 60_000).toISOString()),
+      // Expired: the sliding deadline lapsed, the browser never woke.
+      host('expired', new Date(Date.now() - 60_000).toISOString()),
+      // Legacy/saved-without-code row: fail closed, never authorized.
+      host('null-until', null),
+      // is_host without the deadline is the only combination dropped here;
+      // a live deadline delivers the bug report alert.
+      device('player'),
+    ],
+    vapid,
+    async () => {},
+    fake
+  )
+  deepEqual(sent, ['live'])
+  deepEqual(result, { sent: 1, stale: 0, failed: 0 })
+})
