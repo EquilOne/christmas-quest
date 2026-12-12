@@ -64,7 +64,7 @@
   let listEl = $state<HTMLElement | null>(null)
   let headerHeight = $state(0)
 
-  // The header sticks under the shell bar: publish its height so
+  // The tasks pill sticks under the shell bars: publish its height so
   // scroll-padding-top (app.css) keeps focused elements clear of it.
   $effect(() => {
     const root = document.documentElement.style
@@ -193,6 +193,23 @@
       .filter((g) => g.tasks.length > 0)
   })
 
+  // The sticky pill summarizes the same data the list renders — no new
+  // fetches: collapsed it counts the team's completed tasks, expanded it
+  // breaks the count down per category with the list's own labels.
+  const pillStats = $derived.by(() => {
+    return {
+      done: tasks.filter((t) => taskDone(t)).length,
+      total: tasks.length,
+      byCategory: grouped.map((g) => ({
+        label: g.label,
+        done: g.tasks.filter((t) => taskDone(t)).length,
+        total: g.tasks.length,
+      })),
+    }
+  })
+
+  let pillOpen = $state(false)
+
   function currentPoints(task: TaskRow): number {
     return decayedPoints(task.points, minutes, limits)
   }
@@ -202,12 +219,39 @@
   }
 </script>
 
-<header class="header" bind:offsetHeight={headerHeight}>
+<header class="header">
   <div class="team-line">
     <span class="dot" style="background: {colorHex(team)}"></span>
     <h1 tabindex="-1">{personName}</h1>
   </div>
 </header>
+
+<div class="tasks-pill" bind:offsetHeight={headerHeight}>
+  {#if loading}
+    <p class="pill-line muted">Loading tasks…</p>
+  {:else if tasks.length === 0}
+    <p class="pill-line muted">No tasks yet.</p>
+  {:else}
+    <button
+      class="pill-toggle"
+      type="button"
+      aria-expanded={pillOpen}
+      aria-controls="tasks-pill-body"
+      onclick={() => (pillOpen = !pillOpen)}
+    >
+      <span class="pill-line">
+        {colorName(team)}: {pillStats.done} of {pillStats.total} tasks done
+      </span>
+      <span class="chevron" class:open={pillOpen} aria-hidden="true"></span>
+    </button>
+    <p class="pill-breakdown" id="tasks-pill-body" hidden={!pillOpen}>
+      {#each pillStats.byCategory as part, i (part.label)}
+        {#if i > 0}<span class="sep" aria-hidden="true">·</span>{/if}
+        <span class="part">{part.label} {part.done}/{part.total}</span>
+      {/each}
+    </p>
+  {/if}
+</div>
 
 <div class="list" bind:this={listEl}>
   {#if loading}
@@ -267,8 +311,7 @@
        The inset flows through the :root --inset-top token, which the browser
        tests override to fake a notch. When the bar is NOT pinned (200% text)
        --top-bar-height is unset, so the notch is counted here at scroll 0 as
-       well as on the bar: an accepted edge (the bar has scrolled away by the
-       time the header pins). */
+       well as on the bar. */
     padding: 12px 16px 14px;
     padding-block-start: max(
       12px,
@@ -279,9 +322,71 @@
     margin-inline: 16px;
     border-bottom: 1px solid var(--border);
     border-radius: var(--radius) var(--radius) 0 0;
+  }
+
+  /* The team header above scrolls away; the progress summary rides a floating
+     pill that sticks under the shell bars. It expands in place and never
+     grows past the space under the bars: past that it scrolls inside itself
+     (200% text). */
+  .tasks-pill {
     position: sticky;
-    top: var(--top-bar-height, 0px);
+    top: calc(var(--top-bar-height, 0px) + var(--setup-bar-height, 0px));
     z-index: 5;
+    margin-block-start: 10px;
+    margin-inline: 16px;
+    padding: 6px 14px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    box-shadow: var(--shadow-md);
+    max-block-size: calc(100dvh - var(--top-bar-height, 0px) - var(--setup-bar-height, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .pill-line {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .pill-toggle {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-height: var(--target-size);
+    padding: 0;
+    background: none;
+    border: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+  }
+
+  .chevron {
+    flex-shrink: 0;
+    width: 0.4rem;
+    height: 0.4rem;
+    border: solid var(--muted);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+
+  .chevron.open {
+    transform: translateY(2px) rotate(225deg);
+  }
+
+  .pill-breakdown {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    margin: 0;
+    padding-block: 2px 4px;
+    color: var(--muted);
+    border-top: 1px solid var(--border);
   }
 
   .team-line {

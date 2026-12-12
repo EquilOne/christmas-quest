@@ -2,10 +2,9 @@
 // patterns (tests/browser/welcome-pool.browser.mjs, read-only): fixture build
 // + mocked Supabase REST/functions/realtime. Checks what the static suite
 // cannot:
-//   - the pinned page header: the title row and the standings accordion stay
-//     stuck under the app top bar while only the threads scroll, expand in
-//     place without moving the pinned edge, and expose the top three + a
-//     centred "View all";
+//   - the sticky standings pill: it pins under the app top bar while the
+//     title header and the threads scroll, expands in place without moving
+//     the pinned edge, and exposes the top three + a centred "View all";
 //   - the redesigned card: Like/Comments/Flag on one line in that order, the
 //     review-state badge inline with the poster name and pushed to the card
 //     edge, and 44px targets throughout;
@@ -1407,65 +1406,71 @@ async function voteCardChecks(page, tag) {
   check(`${tag}: tapping the candidate image still opens the viewer`, true)
 }
 
-// The page header pins under the app top bar and carries the standings
-// accordion (P-1529: one header surface, one standings surface). Collapsed it
-// names the leader; expanded it lists the top three inside a capped box plus a
-// centred "View all". Only the threads scroll past it.
+// The title header scrolls away with the page; the standings ride a floating
+// pill that pins under the app top bar (one standings surface, P-1529).
+// Collapsed it names the leader; expanded it lists the top three inside a
+// capped box plus a centred "View all". Threads scroll under the pill.
 async function stickyChecks(page, tag) {
   const info = await page.evaluate(() => {
     const header = document.querySelector('header.header')
+    const pill = document.querySelector('.standings-pill')
     const bar = document.querySelector('.top-bar')
-    const cs = getComputedStyle(header)
+    const cs = getComputedStyle(pill)
     return {
+      headerPosition: getComputedStyle(header).position,
       sticky: cs.position,
       top: parseFloat(cs.top),
       z: Number(cs.zIndex),
       bg: cs.backgroundColor,
+      radius: parseFloat(cs.borderTopLeftRadius),
       barHeight: bar?.offsetHeight ?? 0,
       barZ: Number(bar ? getComputedStyle(bar).zIndex : 0),
       barPinnedVar: document.documentElement.style.getPropertyValue('--top-bar-height'),
       publishedVar: document.documentElement.style.getPropertyValue('--screen-header-height'),
-      headerHeight: header.offsetHeight,
+      pillHeight: pill.offsetHeight,
       hasTitle: Boolean(header.querySelector('h1')),
-      hasStandings: Boolean(header.querySelector('.accordion .leader')),
-      threadsInside: Boolean(header.querySelector('.thread')),
+      hasStandings: Boolean(pill.querySelector('.accordion .leader')),
+      standingsInHeader: Boolean(header.querySelector('.accordion .leader')),
+      threadsInside: Boolean(pill.querySelector('.thread')),
       threadsOutside: Boolean(document.querySelector('.feed .thread')),
       fitsViewport:
-        header.getBoundingClientRect().height <=
+        pill.getBoundingClientRect().height <=
         window.innerHeight - (bar?.getBoundingClientRect().bottom ?? 0),
       scrollHeight: document.documentElement.scrollHeight - window.innerHeight,
     }
   })
   const pinnedTop = info.barPinnedVar ? parseFloat(info.barPinnedVar) : 0
   check(
-    `${tag}: the page header is the sticky block`,
-    info.sticky === 'sticky' && info.hasTitle && info.hasStandings
+    `${tag}: the title header is plain flow and keeps the h1`,
+    info.headerPosition === 'static' && info.hasTitle && !info.standingsInHeader
   )
   check(
-    `${tag}: threads live outside the pinned header`,
-    info.threadsOutside && !info.threadsInside
+    `${tag}: the standings pill is the sticky block`,
+    info.sticky === 'sticky' && info.hasStandings
   )
+  check(`${tag}: threads live outside the pinned pill`, info.threadsOutside && !info.threadsInside)
   check(
     `${tag}: pins exactly under the top bar (${info.top} vs ${pinnedTop})`,
     Math.abs(info.top - pinnedTop) <= 1
   )
-  check(`${tag}: the header is opaque`, !['transparent', 'rgba(0, 0, 0, 0)'].includes(info.bg))
+  check(`${tag}: the pill is opaque`, !['transparent', 'rgba(0, 0, 0, 0)'].includes(info.bg))
+  check(`${tag}: the pill is a wide capsule (r${info.radius})`, info.radius >= 50)
   check(
     `${tag}: pins below the top bar, above the content (z ${info.z} < ${info.barZ})`,
     info.z > 0 && info.z < info.barZ
   )
   check(
-    `${tag}: publishes --screen-header-height (${info.publishedVar} vs ${info.headerHeight})`,
-    info.publishedVar !== '' && Math.abs(parseFloat(info.publishedVar) - info.headerHeight) <= 1
+    `${tag}: publishes --screen-header-height (${info.publishedVar} vs ${info.pillHeight})`,
+    info.publishedVar !== '' && Math.abs(parseFloat(info.publishedVar) - info.pillHeight) <= 1
   )
   check(
-    `${tag}: the header never grows past the space under the bar (${info.headerHeight}px header, ${info.barHeight}px bar)`,
+    `${tag}: the pill never grows past the space under the bar (${info.pillHeight}px pill, ${info.barHeight}px bar)`,
     info.fitsViewport
   )
   check(`${tag}: the feed scrolls with the document`, info.scrollHeight > 300)
 
   // Collapsed by default: first place only.
-  const trigger = page.locator('header.header .accordion .leader')
+  const trigger = page.locator('.standings-pill .accordion .leader')
   const panelId = await trigger.getAttribute('aria-controls')
   check(
     `${tag}: standings start collapsed`,
@@ -1477,31 +1482,35 @@ async function stickyChecks(page, tag) {
   )
   check(
     `${tag}: collapsed standings keep a 44px target`,
-    await targetOk(page, 'header.header .accordion .leader')
+    await targetOk(page, '.standings-pill .accordion .leader')
   )
 
-  // Scroll: the pin holds its place while a thread passes under it.
+  // Scroll: the pill holds its place while the title header and a thread
+  // scroll away.
   await page.evaluate(() => window.scrollTo(0, 320))
   await page.waitForTimeout(150)
   const probe = await page.evaluate(() => {
     const bar = document.querySelector('.top-bar').getBoundingClientRect()
+    const pill = document.querySelector('.standings-pill').getBoundingClientRect()
     const header = document.querySelector('header.header').getBoundingClientRect()
     const card = document.querySelector('.feed .thread').getBoundingClientRect()
     return {
       y: window.scrollY,
       barBottom: bar.bottom,
+      pillTop: pill.top,
+      pillBottom: pill.bottom,
       headerTop: header.top,
-      headerBottom: header.bottom,
       cardTop: card.top,
     }
   })
+  check(`${tag}: the title header scrolls away (${probe.headerTop})`, probe.headerTop < 0)
   check(
-    `${tag}: scrolled ${Math.round(probe.y)}px — the header stays put (${probe.headerTop} vs ${probe.barBottom})`,
-    Math.abs(probe.headerTop - probe.barBottom) <= 1
+    `${tag}: scrolled ${Math.round(probe.y)}px — the pill stays put (${probe.pillTop} vs ${probe.barBottom})`,
+    Math.abs(probe.pillTop - probe.barBottom) <= 1
   )
-  check(`${tag}: a thread scrolls under the pinned header`, probe.cardTop < probe.headerBottom)
+  check(`${tag}: a thread scrolls under the pinned pill`, probe.cardTop < probe.pillBottom)
 
-  // Expand in place: the header grows, the pinned edge does not move.
+  // Expand in place: the pill grows, the pinned edge does not move.
   await trigger.click()
   await page.waitForFunction(
     (id) => {
@@ -1512,41 +1521,41 @@ async function stickyChecks(page, tag) {
     { timeout: 5000 }
   )
   const expanded = await page.evaluate(() => {
-    const header = document.querySelector('header.header').getBoundingClientRect()
+    const pill = document.querySelector('.standings-pill').getBoundingClientRect()
     const bar = document.querySelector('.top-bar').getBoundingClientRect()
-    return { headerTop: header.top, headerBottom: header.bottom, barBottom: bar.bottom }
+    return { pillTop: pill.top, pillBottom: pill.bottom, barBottom: bar.bottom }
   })
   check(
-    `${tag}: expanding keeps the pinned edge (${expanded.headerTop} vs ${expanded.barBottom})`,
-    Math.abs(expanded.headerTop - expanded.barBottom) <= 1
+    `${tag}: expanding keeps the pinned edge (${expanded.pillTop} vs ${expanded.barBottom})`,
+    Math.abs(expanded.pillTop - expanded.barBottom) <= 1
   )
   check(
     `${tag}: expanding pushes the content down instead of clipping`,
-    expanded.headerBottom > probe.headerBottom
+    expanded.pillBottom > probe.pillBottom
   )
-  // The published height follows the resized header (resize observer → effect).
+  // The published height follows the resized pill (resize observer → effect).
   await page
     .waitForFunction(
       () => {
-        const header = document.querySelector('header.header')
+        const pill = document.querySelector('.standings-pill')
         const published = parseFloat(
           getComputedStyle(document.documentElement).getPropertyValue('--screen-header-height')
         )
-        return Math.abs(published - header.getBoundingClientRect().height) <= 1
+        return Math.abs(published - pill.getBoundingClientRect().height) <= 1
       },
       null,
       { timeout: 5000 }
     )
     .catch(() => {})
   check(
-    `${tag}: the expanded header republishes its height`,
+    `${tag}: the expanded pill republishes its height`,
     await page.evaluate(() => {
-      const header = document.querySelector('header.header')
+      const pill = document.querySelector('.standings-pill')
       return (
         Math.abs(
           parseFloat(
             getComputedStyle(document.documentElement).getPropertyValue('--screen-header-height')
-          ) - header.getBoundingClientRect().height
+          ) - pill.getBoundingClientRect().height
         ) <= 1
       )
     })
@@ -1575,9 +1584,9 @@ async function stickyChecks(page, tag) {
     await viewAll.evaluate((el) => el.getBoundingClientRect().height >= 44)
   )
 
-  // The flat accordion reads as part of the header, not a card inside a card.
+  // The flat accordion reads as part of the pill, not a card inside a card.
   const chrome = await page.evaluate(() => {
-    const accordion = document.querySelector('header.header .accordion')
+    const accordion = document.querySelector('.standings-pill .accordion')
     const cs = getComputedStyle(accordion)
     return {
       bg: cs.backgroundColor,
@@ -1587,7 +1596,7 @@ async function stickyChecks(page, tag) {
     }
   })
   check(
-    `${tag}: the standings accordion is flat inside the header (${chrome.bg}, r${chrome.radius})`,
+    `${tag}: the standings accordion is flat inside the pill (${chrome.bg}, r${chrome.radius})`,
     ['transparent', 'rgba(0, 0, 0, 0)'].includes(chrome.bg) &&
       chrome.radius === 0 &&
       chrome.shadow === 'none' &&
@@ -2401,20 +2410,20 @@ async function screenshotShots(page, dir) {
     await page.waitForTimeout(250)
     await card.screenshot({ path: join(dir, `${name}-390-dark.png`) })
   }
-  // Pinned header (title + standings): at the top, and scrolled with a thread
-  // under it.
+  // Title header (scrolls) + sticky standings pill: the pill at the top, and
+  // scrolled with a thread under it.
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.waitForTimeout(150)
   await page.screenshot({ path: join(dir, 'feed-sticky-top-390-dark.png') })
-  const header = page.locator('header.header')
-  await header.screenshot({ path: join(dir, 'feed-strip-collapsed-390-dark.png') })
-  await page.locator('header.header .accordion .leader').click()
+  const pill = page.locator('.standings-pill')
+  await pill.screenshot({ path: join(dir, 'feed-strip-collapsed-390-dark.png') })
+  await page.locator('.standings-pill .accordion .leader').click()
   await page
-    .locator('header.header .accordion .accordion-preview .ranked')
+    .locator('.standings-pill .accordion .accordion-preview .ranked')
     .waitFor({ timeout: 5000 })
   await page.waitForTimeout(150)
-  await header.screenshot({ path: join(dir, 'feed-strip-expanded-390-dark.png') })
-  await page.locator('header.header .accordion .leader').click()
+  await pill.screenshot({ path: join(dir, 'feed-strip-expanded-390-dark.png') })
+  await page.locator('.standings-pill .accordion .leader').click()
   await page.evaluate(() => window.scrollTo(0, 340))
   await page.waitForTimeout(200)
   await page.screenshot({ path: join(dir, 'feed-sticky-scrolled-390-dark.png') })
