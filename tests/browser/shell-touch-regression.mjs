@@ -252,6 +252,7 @@ async function openFixture(
       : [...tables.teams],
     game_state: tables.game_state.map((row) => ({ ...row })),
     notification_events: [],
+    narrator_posts: [],
     tasks: tables.tasks.map((task) => ({ ...task })),
     ...(failTiles ? { submissions: [checkIn] } : {}),
   }
@@ -306,6 +307,10 @@ async function openFixture(
     return route.abort()
   })
   let emitChange
+  // The feed channel joins when the Feed screen mounts; narrator emits in
+  // the notification lane wait for it so no event races the subscription.
+  let resolveFeedJoined
+  const feedJoined = new Promise((resolve) => (resolveFeedJoined = resolve))
   await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
     const subscriptions = new Map()
     emitChange = (table, type, row) => {
@@ -342,10 +347,14 @@ async function openFixture(
       if (Array.isArray(m)) {
         const [j, r, t, event, payload] = m
         const filters =
-          event === 'phx_join' && /^realtime:(notifications|game-state|pool):/.test(t)
+          event === 'phx_join' &&
+          (/^realtime:(notifications|game-state|pool):/.test(t) || t === 'realtime:feed')
             ? payload.config.postgres_changes.map((filter, i) => ({ ...filter, id: i + 1 }))
             : []
-        if (filters.length) subscriptions.set(t, { joinRef: j, filters })
+        if (filters.length) {
+          subscriptions.set(t, { joinRef: j, filters })
+          if (t === 'realtime:feed') resolveFeedJoined()
+        }
         if (event === 'phx_leave') subscriptions.delete(t)
         const response = { postgres_changes: filters }
         ws.send(JSON.stringify([j, r, t, 'phx_reply', { status: 'ok', response }]))
@@ -405,6 +414,7 @@ async function openFixture(
       row.test_mode = testMode
       emitChange('game_state', 'UPDATE', row)
     },
+    feedJoined,
     addPlayer(player) {
       fixtureTables.people.push(player)
     },
@@ -429,6 +439,15 @@ async function openFixture(
     notify(row) {
       fixtureTables.notification_events.unshift(row)
       emitChange('notification_events', 'INSERT', row)
+    },
+    // P-1550 (GH #38): narrator rows follow the frostbyte shape — an empty
+    // claim insert, then an update that fills the body on the same row.
+    narrator(row, type = 'UPDATE') {
+      const table = fixtureTables.narrator_posts
+      const at = table.findIndex((r) => r.id === row.id)
+      if (type === 'INSERT' || at === -1) table.unshift(row)
+      else table[at] = row
+      emitChange('narrator_posts', type, row)
     },
   }
 }
@@ -569,7 +588,14 @@ async function runTutorial(browserType, browser) {
 }
 
 async function runNotifications(browserType, browser) {
-  const { context, page, notify } = await openFixture(browserType, browser, 320, 720, 32, 'light')
+  const { context, page, notify, setGameStart, narrator, feedJoined } = await openFixture(
+    browserType,
+    browser,
+    320,
+    720,
+    32,
+    'light'
+  )
   try {
     const refresh = () =>
       page.waitForResponse((r) => r.url().includes('/rest/v1/notification_events'))
@@ -641,16 +667,61 @@ async function runNotifications(browserType, browser) {
     await page.getByRole('button', { name: 'Feed', exact: true }).waitFor()
     check('feed badge clears by visiting Feed', (await badge.count()) === 0)
 
-    // P-1550 (GH #38): a toast's Open button routes to the alert's screen.
-    const openRefetch = refresh()
-    notify({ ...clock, id: 5, title: 'Routed warning' })
-    await openRefetch
-    await page.getByRole('button', { name: 'Open Routed warning' }).click()
-    await page.getByRole('heading', { level: 1, name: 'Tasks', exact: true }).waitFor()
-    check(
-      'toast open routes to the alert screen',
-      (await page.evaluate(() => location.hash)) === '#/tasks'
+    // P-1550 (GH #38): the Frostbyte toast opens the feed FROM host setup,
+    // and the narrator post it announces is on the feed when it lands. The
+    // clock runs so the feed's narrator gate matches the post's game_start;
+    // the tutorial choice is pre-written for that run. Narrator emits wait
+    // for the feed's realtime join so no event races the subscription.
+    await feedJoined
+    const start = new Date().toISOString()
+    await page.evaluate(
+      ([person, at]) =>
+        localStorage.setItem(`cq:tutorial:${person}`, `${Date.parse(at)}:completed`),
+      ['33333333-3333-4333-8333-333333333333', start]
     )
+    setGameStart(start)
+    const claim = {
+      id: 'narrator-1',
+      tick: 15,
+      body: '',
+      game_start: start,
+      created_at: new Date().toISOString(),
+    }
+    narrator(claim, 'INSERT')
+    check(
+      'an empty narrator claim renders no card',
+      (await page.locator('.narrator-card').count()) === 0
+    )
+    const filled = { ...claim, body: 'Frozen news: the hunt is on.' }
+    narrator(filled, 'UPDATE')
+    await page.getByText('Frozen news: the hunt is on.').waitFor()
+    check('the filled narrator post lands on the live feed', true)
+
+    await page.getByRole('button', { name: 'Game menu' }).click()
+    await page.getByRole('button', { name: 'Host setup' }).click()
+    const adminPanel = page.getByRole('heading', { name: 'Admin panel', level: 1, exact: true })
+    await adminPanel.waitFor()
+    const frostRefetch = refresh()
+    notify({
+      ...clock,
+      id: 6,
+      kind: 'frostbyte',
+      title: 'Frostbyte has an update',
+      body: 'Open the feed for the latest.',
+      route: 'feed',
+      team_id: null,
+      important: true,
+      sticky: false,
+      created_at: new Date().toISOString(),
+    })
+    await frostRefetch
+    const frostToast = page.getByRole('status').filter({ hasText: 'Frostbyte has an update' })
+    await frostToast.waitFor()
+    await page.getByRole('button', { name: 'Open Frostbyte has an update' }).click()
+    await page.getByRole('heading', { level: 1, name: 'Feed', exact: true }).waitFor()
+    check('the Frostbyte toast leaves host setup for the feed', (await adminPanel.count()) === 0)
+    await page.getByText('Frozen news: the hunt is on.').waitFor()
+    check('the narrator post is on the feed the toast opened', true)
 
     await page.getByRole('button', { name: 'Game menu' }).click()
     await page.getByRole('button', { name: 'Notifications' }).click()
