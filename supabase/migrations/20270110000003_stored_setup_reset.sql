@@ -28,7 +28,7 @@
 -- The snapshot is populated by the seed scripts (scripts/seed-game.mjs and
 -- scripts/seed-trivia.mjs call store_setup through PostgREST).
 
-create table public.game_setup (
+create table if not exists public.game_setup (
   id int primary key default 1 check (id = 1),
   game jsonb not null,
   trivia jsonb,
