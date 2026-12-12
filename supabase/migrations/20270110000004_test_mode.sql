@@ -53,6 +53,9 @@ begin
     if strpos(def, patch.replacement) > 0 then
       continue;
     end if;
+    if strpos(def, 'test_mode') > 0 and strpos(def, patch.anchor) = 0 then
+      continue;
+    end if;
     if strpos(def, patch.anchor) = 0 then
       raise exception 'Test mode: % definition drifted (missing %)', patch.fn, patch.anchor;
     end if;
