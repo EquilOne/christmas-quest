@@ -14,6 +14,7 @@ import {
 } from '../_shared/team-identity.ts'
 import { withScoreboard, type ResultsDocument } from '../_shared/results.ts'
 import { parsePushSubscription, pushEndpoint } from '../_shared/push-subscription.ts'
+import { isReactionEmoji } from '../_shared/reaction-emoji.ts'
 
 // Service-role key lives ONLY here (function env), never in the static bundle.
 const HOST_CODE = Deno.env.get('HOST_CODE') ?? ''
@@ -400,6 +401,7 @@ Deno.serve(async (req) => {
       body.action === 'add-comment' ||
       body.action === 'delete-comment' ||
       body.action === 'toggle-comment-like' ||
+      body.action === 'toggle-emoji-reaction' ||
       (body.action === 'save-push-subscription' && (body as { host?: unknown }).host !== true) ||
       body.action === 'remove-push-subscription' ||
       (captainOrHost && presentedCode === '')
@@ -2013,6 +2015,36 @@ Deno.serve(async (req) => {
         })
         if (error) return rpcFail(error)
         return json({ ok: true, action: 'toggle-comment-like', commentId, ...(data as object) })
+      }
+
+      // P-1551: post emoji reactions. One reaction per person per post, toggled
+      // against a fixed set: the emoji is validated here (400, never a round
+      // trip) and again by the SQL CHECK. The RPC returns the resulting emoji
+      // (null when toggled off) plus the per-emoji counts in display order.
+      case 'toggle-emoji-reaction': {
+        const { personId, submissionId, emoji } = body as {
+          personId?: unknown
+          submissionId?: unknown
+          emoji?: unknown
+        }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!isUuid(submissionId)) return fail('submissionId must be a uuid')
+        if (!isReactionEmoji(emoji)) return fail('Unknown reaction emoji')
+        if (!(await consumeLimit(admin, `toggle-emoji-reaction:${personId}`, 60, 60))) {
+          return fail('Too many reactions — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('toggle_submission_emoji_reaction', {
+          p_person: personId,
+          p_submission: submissionId,
+          p_emoji: emoji,
+        })
+        if (error) return rpcFail(error)
+        return json({
+          ok: true,
+          action: 'toggle-emoji-reaction',
+          submissionId,
+          ...(data as object),
+        })
       }
 
       default:

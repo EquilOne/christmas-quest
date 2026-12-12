@@ -43,7 +43,8 @@ submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
 `join-person`, `submit-bug-report`, and the P-1519 trivia actions
 `trivia-questions`, `submit-trivia`, and `respond-captain-offer`, plus the
 P-1521 draft action `draft-pick`, and the P-1514 feed actions `toggle-like`,
-`add-comment`, and `delete-comment` (see below).
+`toggle-comment-like`, `toggle-emoji-reaction`, `add-comment`, and
+`delete-comment` (see below).
 
 Captain-or-host actions (P-1523): `update-team-identity` and `pickup-free-agent`.
 Without an `x-host-code` header they are player actions authorized by the
@@ -247,9 +248,17 @@ created }` — `teamId` is the person's current team (null for a fresh
   `add-comment { personId, submissionId, body }` trims the body, requires
   1–500 characters, and returns the stored comment row.
   `delete-comment { personId, commentId }` deletes only the caller's own
-  comment (`403` otherwise; `404` when missing). Likes and comments bind to
-  `person_id`, never a name, and never affect scoring. Limits are per person:
-  60 likes/min, 20 comments/min, 60 comment deletes/min.
+  comment (`403` otherwise; `404` when missing). `toggle-comment-like
+{ personId, commentId }` is the same flip contract for a comment like.
+  P-1551 adds post emoji reactions: `toggle-emoji-reaction
+{ personId, submissionId, emoji }` returns `{ emoji, counts }` where `emoji`
+  is the caller's resulting emoji (`null` when toggled off) and `counts` is
+  the post's per-emoji tally ordered count desc then first-created. One
+  reaction per person per post; the same emoji deletes it, a different one
+  replaces it, and an emoji outside the fixed set is a `400` before any SQL
+  runs. Likes, comments, and reactions bind to `person_id`, never a name, and
+  never affect scoring. Limits are per person: 60 likes/min, 60 reactions/min,
+  20 comments/min, 60 comment deletes/min.
 
 ### Host validation contracts
 

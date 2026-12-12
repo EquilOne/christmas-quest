@@ -74,6 +74,8 @@ let shrinkArtifact: 'submissions' | 'bonus_awards' | null = null
 const reactions = new Set<string>()
 // P-1545 comment likes: one like per (comment, person).
 const commentLikes = new Set<string>()
+// P-1551 emoji reactions: one emoji per (submission, person).
+const emojiReactions = new Map<string, string>()
 let commentDeleteError: { message: string; code: string } | null = null
 // Switchable ballot failure (P17VG vote gate -> code passthrough).
 let voteError: { message: string; code: string } | null = null
@@ -139,6 +141,32 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     else commentLikes.delete(key)
     const count = [...commentLikes].filter((k) => k.startsWith(`${payload.p_comment}:`)).length
     return json({ liked, count })
+  }
+  // P-1551: the emoji toggle mirrors toggle_submission_emoji_reaction — one
+  // emoji per (submission, person), same emoji toggles off, counts ordered
+  // count desc then first-created.
+  if (url.pathname === '/rest/v1/rpc/toggle_submission_emoji_reaction') {
+    const payload = req.body ? await req.json() : {}
+    record('toggle_submission_emoji_reaction', payload)
+    if (payload.p_person === UNKNOWN)
+      return json({ message: 'Person not found', code: 'P0002' }, 400)
+    if (payload.p_submission === UNKNOWN)
+      return json({ message: 'Submission not found', code: 'P0002' }, 400)
+    const key = `${payload.p_submission}:${payload.p_person}`
+    let resulting: string | null = payload.p_emoji
+    if (emojiReactions.get(key) === payload.p_emoji) {
+      emojiReactions.delete(key)
+      resulting = null
+    } else emojiReactions.set(key, payload.p_emoji)
+    const totals = new Map<string, number>()
+    for (const [k, emoji] of emojiReactions) {
+      if (!k.startsWith(`${payload.p_submission}:`)) continue
+      totals.set(emoji, (totals.get(emoji) ?? 0) + 1)
+    }
+    const counts = [...totals]
+      .sort((a, b) => b[1] - a[1])
+      .map(([emoji, count]) => ({ emoji, count }))
+    return json({ emoji: resulting, counts })
   }
   if (url.pathname === '/rest/v1/rpc/add_submission_comment') {
     const payload = req.body ? await req.json() : {}
@@ -2528,6 +2556,114 @@ Deno.test(
         ok(String(body.error).includes('uuid'))
       }
       eq(captured.length, 0)
+    })
+
+    await t.step(
+      'toggle-emoji-reaction: no host code, toggles off on the same emoji, counts follow',
+      async () => {
+        captured.length = 0
+        emojiReactions.clear()
+        const first = await post(
+          JSON.stringify({
+            action: 'toggle-emoji-reaction',
+            personId: UUID,
+            submissionId: UUID,
+            emoji: '🔥',
+          })
+        )
+        eq(first.status, 200)
+        eq(first.body.ok, true)
+        eq(first.body.action, 'toggle-emoji-reaction')
+        eq(first.body.submissionId, UUID)
+        eq(first.body.emoji, '🔥')
+        deq(first.body.counts, [{ emoji: '🔥', count: 1 }])
+        deq(captured.find((c) => c.kind === 'toggle_submission_emoji_reaction')?.body, {
+          p_person: UUID,
+          p_submission: UUID,
+          p_emoji: '🔥',
+        })
+
+        // A different allowed emoji switches in place: still one reaction.
+        const switched = await post(
+          JSON.stringify({
+            action: 'toggle-emoji-reaction',
+            personId: UUID,
+            submissionId: UUID,
+            emoji: '🎉',
+          })
+        )
+        eq(switched.status, 200)
+        eq(switched.body.emoji, '🎉')
+        deq(switched.body.counts, [{ emoji: '🎉', count: 1 }])
+
+        // The same emoji again toggles off and reports the empty tally.
+        const off = await post(
+          JSON.stringify({
+            action: 'toggle-emoji-reaction',
+            personId: UUID,
+            submissionId: UUID,
+            emoji: '🎉',
+          })
+        )
+        eq(off.status, 200)
+        eq(off.body.emoji, null)
+        deq(off.body.counts, [])
+      }
+    )
+
+    await t.step('toggle-emoji-reaction: unknown emoji is a 400 before the RPC', async () => {
+      captured.length = 0
+      for (const emoji of ['🚀', 'heart', '', '❤']) {
+        const { status, body } = await post(
+          JSON.stringify({
+            action: 'toggle-emoji-reaction',
+            personId: UUID,
+            submissionId: UUID,
+            emoji,
+          })
+        )
+        eq(status, 400, emoji)
+        ok(String(body.error).includes('reaction emoji'), emoji)
+      }
+      eq(captured.length, 0)
+    })
+
+    await t.step('toggle-emoji-reaction: malformed ids never reach the RPC', async () => {
+      captured.length = 0
+      const { status, body } = await post(
+        JSON.stringify({
+          action: 'toggle-emoji-reaction',
+          personId: 'nope',
+          submissionId: UUID,
+          emoji: '🔥',
+        })
+      )
+      eq(status, 400)
+      ok(String(body.error).includes('uuid'))
+      eq(captured.length, 0)
+    })
+
+    await t.step('toggle-emoji-reaction: unknown person/submission is a 404', async () => {
+      const badPerson = await post(
+        JSON.stringify({
+          action: 'toggle-emoji-reaction',
+          personId: UNKNOWN,
+          submissionId: UUID,
+          emoji: '🔥',
+        })
+      )
+      eq(badPerson.status, 404)
+      ok(String(badPerson.body.error).includes('Person not found'))
+      const badSubmission = await post(
+        JSON.stringify({
+          action: 'toggle-emoji-reaction',
+          personId: UUID,
+          submissionId: UNKNOWN,
+          emoji: '🔥',
+        })
+      )
+      eq(badSubmission.status, 404)
+      ok(String(badSubmission.body.error).includes('Submission not found'))
     })
 
     await t.step('toggle-like/add-comment: malformed ids never reach the RPC', async () => {

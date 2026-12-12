@@ -1095,6 +1095,46 @@ export type Database = {
           },
         ];
       };
+      submission_emoji_reactions: {
+        Row: {
+          created_at: string;
+          emoji: string;
+          id: string;
+          person_id: string;
+          submission_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          emoji: string;
+          id?: string;
+          person_id: string;
+          submission_id: string;
+        };
+        Update: {
+          created_at?: string;
+          emoji?: string;
+          id?: string;
+          person_id?: string;
+          submission_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "submission_emoji_reactions_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "submission_emoji_reactions_submission_id_fkey";
+            columns: ["submission_id"];
+            isOneToOne: false;
+            referencedRelation: "submissions";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -1235,6 +1275,10 @@ export type Database = {
       };
       toggle_comment_like: {
         Args: { p_person: string; p_comment: string };
+        Returns: Json;
+      };
+      toggle_submission_emoji_reaction: {
+        Args: { p_person: string; p_submission: string; p_emoji: string };
         Returns: Json;
       };
     };
