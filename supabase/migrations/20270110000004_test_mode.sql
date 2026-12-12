@@ -1,5 +1,5 @@
 alter table public.game_state
-  add column test_mode boolean not null default false;
+  add column if not exists test_mode boolean not null default false;
 
 comment on column public.game_state.test_mode is
   'Opt in before start; locked with the scoring settings. No time limit, point decay, or late-return penalty. Submissions and votes on approved entries count through the host-set ended_at, which freezes elapsed time. Return GPS and first-mover rules are unchanged. Clock and setup resets clear the flag; a restart defaults to timed play.';
