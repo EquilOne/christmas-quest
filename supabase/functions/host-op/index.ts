@@ -257,6 +257,12 @@ async function consumeLimit(
   return data === true
 }
 
+// P-1550 (#41): deterministic narrator post content for the admin test
+// trigger — no LLM call and no claim dance, so it works before the API key
+// is configured.
+const FROSTBYTE_TEST_BODY =
+  'Frostbyte test: the narrator pipeline is live. Real updates will land here while the hunt runs.'
+
 // #13: host-code lockout — per-instance buckets with exempt-success and
 // exponential backoff, backed by the host_lockout table (migration
 // 20261221000001). The bucket key is the caller's untrusted x-host-instance
@@ -567,6 +573,37 @@ Deno.serve(async (req) => {
 
       case 'ping':
         return json({ ok: true, action: 'ping' })
+
+      // P-1550 (#41): post one narrator row with known-good content so the
+      // admin panel can check the whole Frostbyte pipeline (feed card, in-app
+      // alert, push) without an LLM call. The lowest tick keeps every test
+      // insert unique per game without colliding with real ticks
+      // (0/15/30/45/60/75) or confusing the scheduler's due-tick check.
+      case 'frostbyte-test': {
+        const { data: gs, error } = await admin
+          .from('game_state')
+          .select('game_start')
+          .eq('id', 1)
+          .maybeSingle()
+        if (error) return fail('Could not read the game clock', 400)
+        if (!gs?.game_start)
+          return fail('Start the game clock first. Frostbyte only posts while the game runs.', 409)
+        const { data: lo } = await admin
+          .from('narrator_posts')
+          .select('tick')
+          .eq('game_start', gs.game_start)
+          .order('tick', { ascending: true })
+          .limit(1)
+          .maybeSingle()
+        const tick = (lo?.tick ?? 0) - 1
+        const { error: insertError } = await admin.from('narrator_posts').insert({
+          tick,
+          body: FROSTBYTE_TEST_BODY,
+          game_start: gs.game_start,
+        })
+        if (insertError) return fail('Could not post the Frostbyte test message', 500)
+        return json({ ok: true, action: body.action, tick })
+      }
 
       case 'reject-submission': {
         // Also used to approve a flagged submission (set-status semantics).

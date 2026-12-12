@@ -74,9 +74,12 @@ person's `people.small_team` flag — shapes the draft's 4-max/5-max sizing),
 `scoring-start`, `set-scoring-settings`, `set-task-flags`, the P-1519 trivia actions
 `start-trivia`, `close-trivia`, `get-trivia-scores`, `restart-captains`,
 `skip-current-offer` (`personId`, passes that pending offer and advances the queue), the draft actions
-`start-draft`, `draft-skip`, `draft-auto-pick`, and the bug-report triage
-actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and
-`retry-bug-report-github`.
+`start-draft`, `draft-skip`, `draft-auto-pick`, the bug-report triage
+actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`,
+`retry-bug-report-github`, and `frostbyte-test` (P-1550: inserts one narrator
+post with known-good content for the current `game_start`, so the admin panel
+can check the whole Frostbyte pipeline without an LLM call; each test takes
+the lowest free tick so repeated tests never collide).
 
 ### Trivia and draft stage 1: Choose captains
 

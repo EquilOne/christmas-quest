@@ -30,6 +30,7 @@
   import FlaggedSection from './host/FlaggedSection.svelte'
   import TeamsSection from './host/TeamsSection.svelte'
   import DraftHostCard from './host/DraftHostCard.svelte'
+  import FrostbyteCard from './host/FrostbyteCard.svelte'
   import RosterSection from './host/RosterSection.svelte'
   import TasksSection from './host/TasksSection.svelte'
   import BonusesSection from './host/BonusesSection.svelte'
@@ -415,6 +416,7 @@
         <ClockIcon />
       {/snippet}
       <ClockSection {supabase} {gameStart} {clockError} {ended} {limits} {onreset} {...hostProps} />
+      <FrostbyteCard {supabase} {gameStart} {...hostProps} />
       <DraftHostCard {supabase} />
       <OnboardingSection {supabase} {teams} {people} {...hostProps} />
     </SectionShell>

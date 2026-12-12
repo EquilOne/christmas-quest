@@ -180,7 +180,10 @@ async function runSeedCli(t, replies) {
       SUPABASE_URL: `http://127.0.0.1:${server.address().port}`,
       SUPABASE_SERVICE_ROLE_KEY: 'k',
     },
-    timeout: 5000,
+    // Generous but bounded: under a parallel verify this CLI competes with
+    // every other test file's processes. A kill mid-request leaves the mock
+    // parsing an empty body (5s previously flaked on this box).
+    timeout: 15_000,
   }).catch((error) => {
     if (typeof error.code !== 'number') throw error
     return error

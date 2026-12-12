@@ -641,6 +641,17 @@ async function runNotifications(browserType, browser) {
     await page.getByRole('button', { name: 'Feed', exact: true }).waitFor()
     check('feed badge clears by visiting Feed', (await badge.count()) === 0)
 
+    // P-1550 (GH #38): a toast's Open button routes to the alert's screen.
+    const openRefetch = refresh()
+    notify({ ...clock, id: 5, title: 'Routed warning' })
+    await openRefetch
+    await page.getByRole('button', { name: 'Open Routed warning' }).click()
+    await page.getByRole('heading', { level: 1, name: 'Tasks', exact: true }).waitFor()
+    check(
+      'toast open routes to the alert screen',
+      (await page.evaluate(() => location.hash)) === '#/tasks'
+    )
+
     await page.getByRole('button', { name: 'Game menu' }).click()
     await page.getByRole('button', { name: 'Notifications' }).click()
     const settings = page.getByRole('dialog', { name: 'Notifications' })

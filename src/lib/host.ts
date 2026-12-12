@@ -598,3 +598,10 @@ export async function setTaskFlags(
 ): Promise<void> {
   await invoke(supabase, 'set-task-flags', { taskId, ...flags })
 }
+
+// Frostbyte test post (P-1550, GH #41): one narrator post with known-good
+// content so the admin panel can check the feed card, the in-app alert, and
+// push without an LLM call. Server contract: `frostbyte-test`.
+export async function sendFrostbyteTest(supabase: Supabase): Promise<void> {
+  await invoke(supabase, 'frostbyte-test', {})
+}

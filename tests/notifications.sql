@@ -97,6 +97,29 @@ select p1517_assert(
   and not exists (select 1 from public.notification_events where kind = 'clock-warning' and expires_at > clock_timestamp()),
   'narration reaches Feed, bonuses and game end reach Scores, and warnings retire at end');
 
+-- P-1550 (GH #38): the Frostbyte alert waits for content — an empty claim
+-- announces nothing, filling it announces once, and editing content never
+-- re-alerts.
+delete from public.notification_events where kind = 'frostbyte';
+insert into public.narrator_posts (tick, body) values (14, '');
+select p1517_assert((select count(*) = 0 from public.notification_events
+  where kind = 'frostbyte'), 'an empty narrator claim alerts no one');
+update public.narrator_posts set body = 'Frozen news.' where tick = 14;
+select p1517_assert((select count(*) = 1 from public.notification_events
+  where kind = 'frostbyte'), 'a filled narrator body is announced once');
+update public.narrator_posts set body = 'Frozen news. Still frosty.' where tick = 14;
+select p1517_assert((select count(*) = 1 from public.notification_events
+  where kind = 'frostbyte'), 'editing narrator content does not alert again');
+
+-- P-1550 (GH #40): a new bug report alerts the host only.
+insert into public.bug_reports (id, description, screen, request_hash)
+values ('f1531000-0000-0000-0000-000000000001', 'Feed will not load', 'feed',
+  decode(repeat('aa', 32), 'hex'));
+select p1517_assert(exists (select 1 from public.notification_events
+  where kind = 'host-alert' and title = 'New bug report'
+    and route = 'scoreboard' and audience = 'host'),
+  'a new bug report alerts the host');
+
 set local role service_role;
 select p1517_assert((select count(*) > 0 from public.claim_push_notifications()),
   'sender claims current events');
