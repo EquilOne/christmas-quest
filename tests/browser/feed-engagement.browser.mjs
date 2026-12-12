@@ -1454,7 +1454,7 @@ async function stickyChecks(page, tag) {
     Math.abs(info.top - pinnedTop) <= 1
   )
   check(`${tag}: the pill is opaque`, !['transparent', 'rgba(0, 0, 0, 0)'].includes(info.bg))
-  check(`${tag}: the pill is a wide capsule (r${info.radius})`, info.radius >= 50)
+  check(`${tag}: the collapsed pill is a 999px capsule (r${info.radius})`, info.radius === 999)
   check(
     `${tag}: pins below the top bar, above the content (z ${info.z} < ${info.barZ})`,
     info.z > 0 && info.z < info.barZ
@@ -1521,13 +1521,28 @@ async function stickyChecks(page, tag) {
     { timeout: 5000 }
   )
   const expanded = await page.evaluate(() => {
-    const pill = document.querySelector('.standings-pill').getBoundingClientRect()
+    const pillEl = document.querySelector('.standings-pill')
+    const pill = pillEl.getBoundingClientRect()
     const bar = document.querySelector('.top-bar').getBoundingClientRect()
-    return { pillTop: pill.top, pillBottom: pill.bottom, barBottom: bar.bottom }
+    const radius = parseFloat(getComputedStyle(pillEl).borderTopLeftRadius)
+    const cardRadius = parseFloat(
+      getComputedStyle(document.querySelector('.feed .thread')).borderTopLeftRadius
+    )
+    return {
+      pillTop: pill.top,
+      pillBottom: pill.bottom,
+      barBottom: bar.bottom,
+      radius,
+      cardRadius,
+    }
   })
   check(
     `${tag}: expanding keeps the pinned edge (${expanded.pillTop} vs ${expanded.barBottom})`,
     Math.abs(expanded.pillTop - expanded.barBottom) <= 1
+  )
+  check(
+    `${tag}: the expanded pill takes the card radius (r${expanded.radius} vs card r${expanded.cardRadius})`,
+    expanded.radius === expanded.cardRadius && expanded.radius < 50
   )
   check(
     `${tag}: expanding pushes the content down instead of clipping`,
@@ -1612,6 +1627,15 @@ async function stickyChecks(page, tag) {
   check(
     `${tag}: keyboard collapses the standings`,
     (await trigger.getAttribute('aria-expanded')) === 'false'
+  )
+  check(
+    `${tag}: collapsing restores the capsule`,
+    await page.evaluate(
+      () =>
+        parseFloat(
+          getComputedStyle(document.querySelector('.standings-pill')).borderTopLeftRadius
+        ) === 999
+    )
   )
   check(
     `${tag}: focus stays on the standings trigger`,
