@@ -4,7 +4,7 @@ A mobile-first web app for a live, team-vs-team Christmas Quest: real-time feed,
 
 ## What It Does
 
-Teams join with 4-letter codes (no accounts) and pick player names from a configurable roster. They complete tasks across configurable categories (the checked-in `config/game.json` currently carries a test seed with four categories; event categories are runtime-editable via the host panel) with default point values of 10/25/50 by difficulty, submitting photo or video evidence. During the timed game — a configurable soft window with linear point decay to a configurable hard stop (defaults 60/90 minutes) — everyone watches a live submission feed, a map of team check-ins, and a scoreboard that updates in real time. A host approves, flags, and rejects submissions, awards bonuses, and controls the game clock. Players can flag questionable submissions for host review from the feed.
+Players join by name without accounts and wait in a player pool until seated by the host. They complete configurable tasks and trivia, submit photo or video evidence, and follow a live feed, map, and scoreboard. Hosts manage teams, roster, tasks, draft and captain offers, submissions, bonuses, votes, and the game clock. Players can flag questionable submissions for host review.
 
 ## How It Works
 
@@ -16,18 +16,18 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 
 ### Identity model
 
-- No auth: a player enters a 4-letter team code and picks their name from the roster — runtime data in the `people` table, seeded from `config/game.json` and managed via the host panel
-- The host can optionally enable a rate-limited free-name path so players can create their own names mid-game
-- The session (team code + person) persists in localStorage, so refresh resumes where you left off
-- Hard constraints — e.g. paired players must share a team — are enforced by a DB trigger, not just the UI
+- No auth: players join by name; joining creates a person record. The host seats players from the pool using the draft/seating surfaces.
+- The person identity and session persist locally, so refresh resumes where the player left off.
+- Team membership is host-managed; paired-player setup is retired.
 
 ### Scoring model
 
 - Scores are never stored; every client computes them live from submissions
 - The earliest approved submission per (team, task) scores once, even with multiple submitters
-- Points decay linearly after 60 minutes to a 90-minute hard stop; submissions at or past the stop are rejected
-- Sweep bonuses derive from a formula over task counts: a base bonus for any team that sweeps a category, 2× for the first to sweep
-- Host-inserted `bonus_awards` rows (and votes) are authoritative overrides
+- Points decay linearly from the configurable soft limit to the hard limit; submissions at or past the stop are rejected
+- Teams that have not completed the return task accrue the configured, capped late-return penalty; GPS otherwise remains display-only
+- Bonus types are data-driven; first-team bonuses are configured per task
+- Player vote bonuses are available for tasks enabled as votable
 
 ### Realtime
 
@@ -46,7 +46,7 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 ### Trust model
 
 - RLS: anon roles can read everything and write only player actions (submissions, joins, votes)
-- Host-only operations — rejecting submissions, awarding bonuses, controlling the game clock, designating captains — go through the Edge Function, which holds the service-role key and checks a host code
+- Host-only operations — including clock, draft, seating, moderation, and bonus controls — go through the Edge Function, which holds the service-role key and checks a host code
 - Host-code failures lock out per browser instance with exponential backoff; a correct code always succeeds (exempt-success). The bucket key is client-supplied, so a determined flood can still delay host actions for up to a minute at a time (global request cap) — accepted for a family game day, details in `supabase/functions/host-op/README.md`
 - GPS is captured for map check-in markers only — never used to validate or reject submissions (no geo-fence)
 
@@ -54,6 +54,11 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 
 - Players can flag a submission from the feed; flagged entries show a ⚑ badge in the feed with status `flagged`
 - The host panel has a dedicated Flagged section (`src/screens/host/FlaggedSection.svelte`) to review flagged submissions and approve or reject them
+
+### Notifications
+
+- An in-app notification tray and unread indicators work without notification permission; optional Web Push supports background alerts.
+- Push delivery uses Supabase Edge Functions, private subscriptions, VAPID keys, and Supabase Cron. Setup and phone testing are documented in `docs/NOTIFICATIONS.md`.
 
 ### Bug reports
 
@@ -74,9 +79,9 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 
 ### Config
 
-- `config/game.json` is the event data file — roster, mom/kid pairs, teams, categories, and optionally tasks — seeded idempotently as data by `scripts/seed-game.mjs` (override with a `GAME_CONFIG_JSON` env var: JSON string or file path). The `teams` array length is the seeded team count: add or remove entries for a different-sized event
-- Teams, roster, pairs, categories, and tasks are also editable at runtime via the host panel, including the **number of teams** (⚙️ Setup stepper, 1–8: growing adds teams with fresh 4-letter codes; shrinking removes the newest teams and is blocked while a team has members, submissions, or bonus awards)
-- Point values are configurable game settings (defaults: 10/25/50 pts), editable via the host panel **until a task has submissions** (that task is then frozen); time limits (defaults: 60 min full / 90 min stop) are editable **pre-game only**, or carried onto a restart via the host panel's restart controls
+- `config/game.json` is the event setup seed, including teams, categories, tasks, and bonuses; `scripts/seed-game.mjs` resets setup from it. Trivia is seeded from `config/trivia.json` when present. Override game config with `GAME_CONFIG_JSON` (JSON string or file path).
+- Teams, players, categories, and tasks are editable at runtime in the host panel. Fresh players join by name and are seated by the host.
+- Point values are editable until a task has submissions; scoring limits are editable before the game starts. Return penalty settings and task voting/first-team options are configured in game data/host controls.
 - Tasks carry optional coordinates so they can appear on the map
 - Adding a bonus type means inserting a row in the extensible `bonuses` table — it works mid-game
 
@@ -91,8 +96,8 @@ Teams join with 4-letter codes (no accounts) and pick player names from a config
 ## Setup
 
 ```sh
-mise install          # node 24 via mise.toml
-pnpm install
+mise install          # Node, Deno, and PostgreSQL versions from mise.toml
+pnpm install --frozen-lockfile
 cp .env.example .env  # fill VITE_SUPABASE_URL + VITE_SUPABASE_PUBLISHABLE_KEY
 pnpm dev
 ```
@@ -108,15 +113,17 @@ pnpm exec supabase db reset   # applies supabase/migrations/ in order; requires 
 
 The Supabase CLI is pinned as a devDependency (`supabase@3.5.0` in `package.json`), so plain `pnpm exec supabase` resolves the pinned version.
 
-Deploy: `mise run deploy` (build + gh-pages to GitHub Pages). Typecheck with `pnpm check`. Deploys are guarded: when `QUEST_DEPLOY=1` is set, the Vite build fails fast if `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY` are not set in the environment.
+`mise run dev` starts the dev server; `pnpm check` type-checks and `pnpm build` builds. `mise run deploy` builds and publishes to GitHub Pages. Run `mise run verify` for all local verification lanes, including disposable PostgreSQL and Playwright browser tests; `mise run verify:fast` omits SQL and browser lanes. Deploy builds require `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`.
+
+For local database or Edge Function work, see the local Supabase instructions below and `docs/DEPLOYMENT.md` for hosted deployment. Never run `supabase db reset` against a hosted project.
 
 ## Repo Layout
 
 - `src/` — screens and lib (Svelte components, client logic); `src/screens/host/` holds the host panel sections
 - `supabase/` — migrations, seed data, and Edge Functions (`host-op`, `frostbyte`)
 - `config/` — event data file (`game.json`) — roster, pairs, teams, categories, optionally tasks
-- `scripts/`: `seed-game.mjs` seeds game data; `run-tests.mjs` runs unit suites via `pnpm test`; `verify.mjs` runs verification via `mise run verify`
+- `scripts/`: `seed-game.mjs` resets game setup from config; `seed-trivia.mjs` seeds trivia; `verify.mjs` runs the verification lanes
 - `tests/`: `bugReports.test.ts` covers bug reporting; `capture.test.ts` covers video capture and trimming rules
-- `docs/` — `DEPLOYMENT.md` (deployment details, including Edge Function secrets)
+- `docs/` — `DEPLOYMENT.md` (hosted deployment) and `NOTIFICATIONS.md` (Web Push setup and device testing)
 
 Agent-facing conventions live in `AGENTS.md`.

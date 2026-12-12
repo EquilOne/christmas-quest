@@ -40,11 +40,15 @@ implementation files; the Deno test lane type-checks and runs the test files.
 - `mise run dev` — dev server (pnpm via mise)
 - `mise run build` — build
 - `mise run deploy` — build + deploy to GitHub Pages
+- `mise run verify` — all local verification lanes; uses disposable PostgreSQL and Playwright browser tests
+- `mise run verify:fast` — verification without PostgreSQL or browser lanes
 - `pnpm check` — svelte-check typecheck (run alongside `pnpm build` after changes to `src/`; both must pass)
 - `pnpm build` — verify the app builds
 - `pnpm test` — identity-invariant grep (`scripts/check-identity.mjs`) + Node tests (`scripts/run-tests.mjs`)
 - `mise exec -- bash tests/run-sql.sh` — SQL suite on a disposable PG cluster, including live Realtime publication parity
 - `deno test -A supabase/functions/host-op/host-op.integration.test.ts` — edge function routing tests
+
+The complete verify lane list and setup contract are maintained in `scripts/verify.mjs`; `mise.toml` defines `verify` and `verify:fast`. Do not describe `pnpm test` as the full verification suite: it runs the identity invariant check and Node tests only.
 
 ## Identity (P-1517)
 
@@ -110,5 +114,6 @@ implementation files; the Deno test lane type-checks and runs the test files.
 - **Player pool (P-1518 cutover)**: joining stores `{personId, personName}` only — no team for a fresh join; recovery of an already-seated person carries their `team_id` (the session picks it up and lands in the app). Unassigned players wait in the pool; `people.team_id` is set by the host's seating/draft surface, never by the join flow. Mom/kid pairs are gone (owner decision: no `player_pairs`, no pairing triggers — kids join by name like everyone). "Leave game" signs out **locally** (confirm + clear localStorage): the person row stays — pool players remain draftable, teamed players keep their seat — and the same name resumes it.
 - **Scores are computed live** (SUM of approved submissions + bonus awards − the live return penalty), never stored. Counted once per task per team even with multiple submitters. The scoring mechanic (P-1527) is driven by three settings: `soft_limit_minutes` (the deadline), `hard_limit_minutes`, and `max_penalty` (default 50) — submissions decay linearly from full points at soft to 0 at hard; a team that has not completed the return task accrues `round(maxPenalty × (minutesLate / (hard − soft))²)`, capped at maxPenalty, until its return is approved. Point values, decay windows, and the penalty cap are host settings, not code constants: point values are tunable **until a task has submissions** (per-task lock); all three scoring settings are editable only **before the game starts** (locked once the clock begins). A restart is a NEW game (owner decision): it wipes the previous game's submissions, votes, bonuses, narrator posts, and pending evidence in one transaction, behind the P-1526 export guard — the export archive is the only record.
 - **Bonuses**: extensible `bonuses` table (sweep_category, manual, vote); adding one = insert a row, works mid-game. First-mover is a per-task toggle only (`tasks.first_team`, P-1527/P-1528) — `first_team` bonus rows are retired and cannot be inserted.
+- **Notifications (P-1531)**: in-app alerts and unread indicators do not require push permission. Web Push is optional and uses private subscriptions, VAPID, and the `push-notify` Edge Function scheduled through Supabase Cron. See `docs/NOTIFICATIONS.md` for deployment and device-test details.
 - **Video**: ≤30s, ≤50MB, rejected client-side pre-upload. Photos: auto-compress via canvas, never reject for size.
 - Auth: no accounts; joining is free-name by design (welcome screen → `join-person` → `join_person`), identity = `name_key`. Team codes are gone as a join mechanism (P-1518) — players join by name; `teams.join_code` survives only as host setup data.
