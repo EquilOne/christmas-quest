@@ -64,6 +64,12 @@ begin
 end $$;
 
 do $$
+declare
+  old_fn regprocedure;
+  args text;
+  def text;
+  setting constant text := 'max_penalty = coalesce(p_max_penalty, max_penalty),';
+  result constant text := '''max_penalty'', gs.max_penalty,';
 begin
   if to_regprocedure('public.host_game_restart(boolean, numeric, numeric, numeric, integer, integer, integer, boolean)') is not null then
     return;
@@ -71,17 +77,9 @@ begin
   if to_regprocedure('public.host_game_restart(boolean, numeric, numeric, numeric, integer, integer, integer)') is null then
     return;
   end if;
-end $$;
-
-do $$
-declare
-  old_fn constant regprocedure :=
-    'public.host_game_restart(boolean, numeric, numeric, numeric, integer, integer, integer)'::regprocedure;
-  args constant text := '(' || pg_get_function_arguments(old_fn) || ')';
-  setting constant text := 'max_penalty = coalesce(p_max_penalty, max_penalty),';
-  result constant text := '''max_penalty'', gs.max_penalty,';
-  def text := pg_get_functiondef(old_fn);
-begin
+  old_fn := 'public.host_game_restart(boolean, numeric, numeric, numeric, integer, integer, integer)'::regprocedure;
+  args := '(' || pg_get_function_arguments(old_fn) || ')';
+  def := pg_get_functiondef(old_fn);
   if strpos(def, args) = 0 or strpos(def, setting) = 0 or strpos(def, result) = 0 then
     raise exception 'Test mode: % definition drifted', old_fn;
   end if;
