@@ -387,6 +387,15 @@ async function openFixture(
       row.game_start = game_start
       emitChange('game_state', 'UPDATE', row)
     },
+    // P-1547: pre-start scoring settings the tutorial must show for the run.
+    setLimits(soft, hard, maxPenalty, testMode) {
+      const row = fixtureTables.game_state[0]
+      row.soft_limit_minutes = soft
+      row.hard_limit_minutes = hard
+      row.max_penalty = maxPenalty
+      row.test_mode = testMode
+      emitChange('game_state', 'UPDATE', row)
+    },
     addPlayer(player) {
       fixtureTables.people.push(player)
     },
@@ -416,14 +425,8 @@ async function openFixture(
 }
 
 async function runTutorial(browserType, browser) {
-  const { context, page, setGameStart, addPlayer, seatPlayer, makeDraftReady } = await openFixture(
-    browserType,
-    browser,
-    320,
-    viewportHeight,
-    32,
-    'dark'
-  )
+  const { context, page, setGameStart, setLimits, addPlayer, seatPlayer, makeDraftReady } =
+    await openFixture(browserType, browser, 320, viewportHeight, 32, 'dark')
   try {
     const heading = page.getByRole('heading', { name: 'How to play', exact: true })
     const nav = page.getByRole('navigation', { name: 'Main' })
@@ -442,6 +445,8 @@ async function runTutorial(browserType, browser) {
       check('host setup is unmounted during tutorial', (await host.count()) === 0)
     }
     const choiceFor = (id) => page.evaluate((key) => localStorage.getItem(`cq:tutorial:${key}`), id)
+    const tutorialText = () =>
+      page.evaluate(() => document.querySelector('.tutorial')?.innerText ?? '')
     const firstPlayer = tables.people[0]
     const secondPlayer = {
       ...firstPlayer,
@@ -453,8 +458,24 @@ async function runTutorial(browserType, browser) {
     const start = new Date().toISOString()
     await nav.getByRole('button', { name: 'Feed', exact: true }).click()
     await nav.locator('[aria-current="page"]').filter({ hasText: 'Feed' }).waitFor()
+    // P-1547: host changed the limits pre-start — the tutorial must show the
+    // run's real 45/75/25 values, never the 60/90/50 defaults.
+    setLimits(45, 75, 25, false)
     setGameStart(start)
     await assertGate()
+    const runText = await tutorialText()
+    check(
+      'tutorial shows the run limits, not the defaults',
+      runText.includes('minute 45') &&
+        runText.includes('minute 75') &&
+        runText.includes('25 points')
+    )
+    check(
+      'tutorial does not show the default limits',
+      !runText.includes('minute 60') &&
+        !runText.includes('minute 90') &&
+        !runText.includes('50 points')
+    )
     check(
       'tutorial heading is focused',
       await heading.evaluate((el) => el === document.activeElement)
@@ -521,8 +542,16 @@ async function runTutorial(browserType, browser) {
     makeDraftReady()
     await page.reload()
     await draft.waitFor()
+    // P-1547: a test-mode run has no time limit — the tutorial must say so
+    // instead of quoting minute deadlines.
+    setLimits(45, 75, 25, true)
     setGameStart(new Date(Date.parse(start) + 1000).toISOString())
     await assertGate()
+    const testText = await tutorialText()
+    check(
+      'test-mode tutorial shows no time limit',
+      testText.toLowerCase().includes('no time limit') && !testText.includes('minute 45')
+    )
     await skip.tap()
     await draft.waitFor()
   } finally {
