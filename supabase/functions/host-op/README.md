@@ -43,13 +43,34 @@ submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
 `join-person`, `submit-bug-report`, and the P-1519 trivia actions
 `trivia-questions`, `submit-trivia`, and `respond-captain-offer`, plus the
 P-1521 draft action `draft-pick`, and the P-1514 feed actions `toggle-like`,
-`add-comment`, and `delete-comment` (see below).
+`toggle-comment-like`, `toggle-emoji-reaction`, `add-comment`, and
+`delete-comment` (see below).
 
 Captain-or-host actions (P-1523): `update-team-identity` and `pickup-free-agent`.
 Without an `x-host-code` header they are player actions authorized by the
 captain's `personId` (identity) or `captainPersonId` (free agents). With a valid
 host code they take the host path (no captain check; `pickup-free-agent` takes an
 optional `teamId`, else the team with the fewest members that has a seat).
+
+Push subscription saving follows the same gate: `save-push-subscription`
+with `host: true` needs the code; `host: false` is a player action. #40 adds
+a server-side deadline aligned with the client's REMAINING login time: the
+client reports the code's remaining time on save and touch, the server caps
+it at one hour and stamps it conservatively early by a fixed transit
+allowance (10s, the client's own call timeout) so arrival delay can never
+extend delivery past the login. `touch-host-push { personId, endpoint,
+ttlMs }` (host code required) slides it on every successful host op, and
+`push-notify` drops host-only events whose deadline has passed — so a device
+whose host login ended (Lock, code TTL, or a stale-code re-gate) stops
+receiving host-only alerts even if the browser never wakes to demote itself.
+A missing or invalid report is immediately expired (fail-closed). Lock is
+confirmed-first and forced: the panel keeps the host code (and stays
+unlocked) until the server confirms the demotion, and the demotion always
+round-trips the server while a subscription exists — neither the opt-in nor
+the flag cache can stand in for the server's answer. The stale-code path
+clears the code anyway (it is server-invalid) and ends push through the
+player path; offline that demotion fails and the deadline lapses — that
+residual is the aligned TTL enforcement and is surfaced to the host.
 
 Host actions (host code required): `ping`, `reject-submission`,
 `set-captain`, `rename-team`, `clock-start` (marker-less first start only —
@@ -74,9 +95,12 @@ person's `people.small_team` flag — shapes the draft's 4-max/5-max sizing),
 `scoring-start`, `set-scoring-settings`, `set-task-flags`, the P-1519 trivia actions
 `start-trivia`, `close-trivia`, `get-trivia-scores`, `restart-captains`,
 `skip-current-offer` (`personId`, passes that pending offer and advances the queue), the draft actions
-`start-draft`, `draft-skip`, `draft-auto-pick`, and the bug-report triage
-actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`, and
-`retry-bug-report-github`.
+`start-draft`, `draft-skip`, `draft-auto-pick`, the bug-report triage
+actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`,
+`retry-bug-report-github`, and `frostbyte-test` (P-1550: inserts one narrator
+post with known-good content for the current `game_start`, so the admin panel
+can check the whole Frostbyte pipeline without an LLM call; each test takes
+the lowest free tick so repeated tests never collide).
 
 ### Trivia and draft stage 1: Choose captains
 
@@ -224,9 +248,17 @@ created }` — `teamId` is the person's current team (null for a fresh
   `add-comment { personId, submissionId, body }` trims the body, requires
   1–500 characters, and returns the stored comment row.
   `delete-comment { personId, commentId }` deletes only the caller's own
-  comment (`403` otherwise; `404` when missing). Likes and comments bind to
-  `person_id`, never a name, and never affect scoring. Limits are per person:
-  60 likes/min, 20 comments/min, 60 comment deletes/min.
+  comment (`403` otherwise; `404` when missing). `toggle-comment-like
+{ personId, commentId }` is the same flip contract for a comment like.
+  P-1551 adds post emoji reactions: `toggle-emoji-reaction
+{ personId, submissionId, emoji }` returns `{ emoji, counts }` where `emoji`
+  is the caller's resulting emoji (`null` when toggled off) and `counts` is
+  the post's per-emoji tally ordered count desc then first-created. One
+  reaction per person per post; the same emoji deletes it, a different one
+  replaces it, and an emoji outside the fixed set is a `400` before any SQL
+  runs. Likes, comments, and reactions bind to `person_id`, never a name, and
+  never affect scoring. Limits are per person: 60 likes/min, 60 reactions/min,
+  20 comments/min, 60 comment deletes/min.
 
 ### Host validation contracts
 

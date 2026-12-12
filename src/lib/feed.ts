@@ -237,6 +237,8 @@ export interface FeedRealtimeHandlers {
   onCommentChange?: () => void
   // P-1545: any comment-like change — same refetch contract.
   onCommentLikeChange?: () => void
+  // P-1551: any emoji-reaction change — same refetch contract.
+  onEmojiReactionChange?: () => void
   // P-1515 C1: vote-vs-like reads the bonuses table. Closing a vote without a
   // winner sets active=false and writes no award, so bonus_awards/onResync
   // never fires — the table itself must be watched.
@@ -300,6 +302,11 @@ export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void
       'postgres_changes',
       { event: '*', schema: 'public', table: 'submission_comment_reactions' },
       () => h.onCommentLikeChange?.()
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'submission_emoji_reactions' },
+      () => h.onEmojiReactionChange?.()
     )
     .on('postgres_changes', { event: '*', schema: 'public', table: 'bonuses' }, () =>
       h.onBonusesChange?.()

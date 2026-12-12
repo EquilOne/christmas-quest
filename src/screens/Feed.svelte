@@ -38,14 +38,21 @@
   import {
     buildLikeState,
     buildCommentLikeState,
+    buildEmojiReactionState,
     fetchReactionRows,
     fetchCommentReactionRows,
+    fetchEmojiReactionRows,
     fetchCommentCounts,
     fetchComments,
     fetchPeopleNames,
     fetchMyVotes,
     toggleLike as toggleLikeOp,
     toggleCommentLike as toggleCommentLikeOp,
+    toggleEmojiReaction as toggleEmojiReactionOp,
+    topReactions,
+    withMyReaction,
+    REACTION_EMOJIS,
+    reactionLabel,
     addComment as addCommentOp,
     deleteComment as deleteCommentOp,
     friendlyEngagementError,
@@ -53,6 +60,7 @@
     commentCodePoints,
     toCommentViews,
     type CommentView,
+    type EmojiTally,
   } from '../lib/engagement'
   import { voteStackForTask, type VoteGateContext } from '../lib/voteGate'
   import {
@@ -178,6 +186,15 @@
   let myCommentLiked = $state(new SvelteSet<string>())
   let commentLikeBusy = $state<Record<string, boolean>>({})
   let commentLikeError = $state<Record<string, string | null>>({})
+  // P-1551: one emoji reaction per person per post. Tallies arrive in display
+  // order (count desc, then first-created) so the pill order never shuffles.
+  let emojiTallies = $state<Record<string, EmojiTally[]>>({})
+  let myEmoji = $state<Record<string, string>>({})
+  let emojiBusy = $state<Record<string, boolean>>({})
+  let emojiError = $state<Record<string, string | null>>({})
+  let emojiPick = $state<Record<string, boolean>>({})
+  let emojiPickEls = $state<Record<string, HTMLElement | undefined>>({})
+  let emojiTriggerEls = $state<Record<string, HTMLButtonElement | undefined>>({})
   let openThread = $state<Record<string, boolean>>({})
   let threadComments = $state<Record<string, CommentView[]>>({})
   let threadLoading = $state<Record<string, boolean>>({})
@@ -212,9 +229,10 @@
       engagementLoaded = Boolean(pid)
       return
     }
-    const [reactions, commentReactions, counts, votes] = await Promise.all([
+    const [reactions, commentReactions, emojiReactions, counts, votes] = await Promise.all([
       fetchReactionRows(supabase, ids),
       fetchCommentReactionRows(supabase),
+      fetchEmojiReactionRows(supabase, ids),
       fetchCommentCounts(supabase, ids),
       fetchMyVotes(supabase, pid),
     ])
@@ -228,6 +246,11 @@
       const st = buildCommentLikeState(commentReactions, pid)
       commentLikeCounts = Object.fromEntries(st.counts)
       myCommentLiked = new SvelteSet(st.liked)
+    }
+    if (emojiReactions) {
+      const st = buildEmojiReactionState(emojiReactions, pid)
+      emojiTallies = Object.fromEntries(st.tallies)
+      myEmoji = Object.fromEntries(st.mine)
     }
     if (counts) commentCounts = Object.fromEntries(counts)
     if (votes) myVotes = Object.fromEntries(votes)
@@ -311,6 +334,108 @@
     myCommentLiked = new SvelteSet(st.liked)
     return true
   }
+
+  // P-1551: the emoji toggle is not idempotent either, so a failed call
+  // re-reads the rows before falling back to a rollback.
+  async function refreshEmojiReactions(): Promise<boolean> {
+    const pid = session.personId
+    const ids = snap ? snap.submissions.map((s) => s.id) : []
+    if (!pid || ids.length === 0) return false
+    const rows = await fetchEmojiReactionRows(supabase, ids)
+    if (!rows) return false
+    const st = buildEmojiReactionState(rows, pid)
+    emojiTallies = Object.fromEntries(st.tallies)
+    myEmoji = Object.fromEntries(st.mine)
+    return true
+  }
+
+  function toggleReactionPicker(subId: string): void {
+    const open = !emojiPick[subId]
+    emojiPick = { ...emojiPick, [subId]: open }
+    if (open) void tick().then(() => emojiPickEls[subId]?.querySelector('button')?.focus())
+  }
+
+  function closeReactionPicker(subId: string, focusTrigger = true): void {
+    if (!emojiPick[subId]) return
+    emojiPick = { ...emojiPick, [subId]: false }
+    if (focusTrigger) void tick().then(() => emojiTriggerEls[subId]?.focus())
+  }
+
+  async function toggleEmojiFor(subId: string, emoji: string): Promise<void> {
+    const pid = session.personId
+    if (!pid || emojiBusy[subId]) return
+    closeReactionPicker(subId, false)
+    const previous = myEmoji[subId]
+    const prevTallies = emojiTallies[subId] ?? []
+    // Same emoji again is a toggle off (the RPC deletes the row).
+    const nextEmoji = previous === emoji ? undefined : emoji
+    emojiTallies = { ...emojiTallies, [subId]: withMyReaction(prevTallies, previous, nextEmoji) }
+    const optimisticMine = { ...myEmoji }
+    if (nextEmoji) optimisticMine[subId] = nextEmoji
+    else delete optimisticMine[subId]
+    myEmoji = optimisticMine
+    emojiBusy = { ...emojiBusy, [subId]: true }
+    emojiError = { ...emojiError, [subId]: null }
+    try {
+      const res = await toggleEmojiReactionOp(supabase, pid, subId, emoji)
+      emojiTallies = { ...emojiTallies, [subId]: res.counts }
+      if (res.emoji) myEmoji = { ...myEmoji, [subId]: res.emoji }
+      else {
+        const next = { ...myEmoji }
+        delete next[subId]
+        myEmoji = next
+      }
+    } catch (e) {
+      if (!(await refreshEmojiReactions())) {
+        emojiTallies = { ...emojiTallies, [subId]: prevTallies }
+        const next = { ...myEmoji }
+        if (previous) next[subId] = previous
+        else delete next[subId]
+        myEmoji = next
+      }
+      emojiError = {
+        ...emojiError,
+        [subId]: friendlyEngagementError(e, "Couldn't update the reaction, try again."),
+      }
+    } finally {
+      emojiBusy = { ...emojiBusy, [subId]: false }
+      await restoreFocus(emojiTriggerEls[subId])
+    }
+  }
+
+  // Tap outside, or Escape while a picker is open, closes it and hands focus
+  // back to the button that opened it.
+  $effect(() => {
+    if (!Object.values(emojiPick).some(Boolean)) return
+    const onPointerDown = (ev: PointerEvent) => {
+      const target = ev.target as Node | null
+      if (!target) return
+      for (const [id, open] of Object.entries(emojiPick)) {
+        if (!open) continue
+        if (emojiPickEls[id]?.contains(target)) continue
+        if (emojiTriggerEls[id]?.contains(target)) continue
+        emojiPick = { ...emojiPick, [id]: false }
+      }
+    }
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return
+      const open = Object.entries(emojiPick)
+        .filter(([, isOpen]) => isOpen)
+        .map(([id]) => id)
+      if (open.length === 0) return
+      ev.preventDefault()
+      const next = { ...emojiPick }
+      for (const id of open) next[id] = false
+      emojiPick = next
+      void tick().then(() => emojiTriggerEls[open[0]]?.focus())
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  })
 
   async function toggleLikeFor(subId: string, btn?: HTMLButtonElement): Promise<void> {
     const pid = session.personId
@@ -609,6 +734,7 @@
       onReactionChange: () => void loadEngagement(),
       onCommentChange: () => void loadEngagement(),
       onCommentLikeChange: () => void loadEngagement(),
+      onEmojiReactionChange: () => void loadEngagement(),
       onBonusesChange: () => void refreshBonuses(),
     })
     void load()
@@ -678,6 +804,13 @@
     list.sort((a, b) => b.at - a.at)
     return list
   })
+
+  // Spoken summary for the reaction pill's accessible name.
+  function reactionSummary(subId: string): string {
+    return topReactions(emojiTallies[subId] ?? [])
+      .map((t) => `${reactionLabel(t.emoji)} ${t.count}`)
+      .join(', ')
+  }
 
   function isNew(key: string): boolean {
     // m6: the marker is stamped with the bump that produced it — a fresh bump
@@ -971,16 +1104,30 @@
                 <div class="row-head">
                   <span class="person">{sub.person_name}</span>
                   <span class="time">{fmtFeedTime(sub.created_at, now)}</span>
-                  {#if sub.status === 'flagged'}
-                    <span class="badge badge-medium"><FlaggedIcon /> flagged</span>
-                  {:else if sub.status === 'rejected'}
-                    <span class="badge badge-hard">rejected</span>
-                  {:else if sub.status === 'approved'}
-                    <span class="badge badge-easy"><ApprovedIcon /> approved</span>
-                  {/if}
+                  <!-- P-1551: reaction pills sit beside the review badge. -->
+                  <div class="row-meta">
+                    {#if (emojiTallies[sub.id] ?? []).length > 0}
+                      <span
+                        class="badge reaction-top"
+                        aria-label="Reactions: {reactionSummary(sub.id)}"
+                      >
+                        {#each topReactions(emojiTallies[sub.id] ?? []) as t, i (t.emoji)}
+                          {#if i > 0}<span class="reaction-dot">·</span>{/if}
+                          <span class:mine={myEmoji[sub.id] === t.emoji}>{t.emoji} {t.count}</span>
+                        {/each}
+                      </span>
+                    {/if}
+                    {#if sub.status === 'flagged'}
+                      <span class="badge badge-medium"><FlaggedIcon /> flagged</span>
+                    {:else if sub.status === 'rejected'}
+                      <span class="badge badge-hard">rejected</span>
+                    {:else if sub.status === 'approved'}
+                      <span class="badge badge-easy"><ApprovedIcon /> approved</span>
+                    {/if}
+                  </div>
                 </div>
 
-                <!-- Like, Comments, Flag share one line, in that order. -->
+                <!-- Like, Reactions, Comments, Flag share one line, in that order. -->
                 <div class="action-row">
                   {#if session.personId}
                     <button
@@ -995,6 +1142,21 @@
                       onclick={(e) => toggleLikeFor(sub.id, e.currentTarget)}
                     >
                       ♥ {myLiked.has(sub.id) ? 'Liked' : 'Like'} · {likeCounts[sub.id] ?? 0}
+                    </button>
+                    <button
+                      class="act-btn reaction-btn"
+                      class:picked={Boolean(myEmoji[sub.id])}
+                      type="button"
+                      disabled={emojiBusy[sub.id] ?? false}
+                      aria-expanded={emojiPick[sub.id] ?? false}
+                      aria-controls="reaction-picker-{sub.id}"
+                      aria-label={myEmoji[sub.id]
+                        ? `Your reaction on ${sub.person_name}'s submission, change it`
+                        : `React to ${sub.person_name}'s submission`}
+                      bind:this={emojiTriggerEls[sub.id]}
+                      onclick={() => toggleReactionPicker(sub.id)}
+                    >
+                      + reaction
                     </button>
                     <button
                       class="act-btn"
@@ -1023,6 +1185,33 @@
                   {/if}
                 </div>
 
+                {#if session.personId && emojiPick[sub.id]}
+                  <!--
+                    P-1551: the picker is a full-width strip under the row, not
+                    a floating popover — on a phone nothing can overflow the
+                    card, and every choice keeps a 44px target.
+                  -->
+                  <div
+                    class="reaction-picker"
+                    id="reaction-picker-{sub.id}"
+                    role="group"
+                    aria-label="Pick a reaction"
+                    bind:this={emojiPickEls[sub.id]}
+                  >
+                    {#each REACTION_EMOJIS as emoji (emoji)}
+                      <button
+                        class="reaction-choice"
+                        type="button"
+                        aria-pressed={myEmoji[sub.id] === emoji}
+                        aria-label={reactionLabel(emoji)}
+                        onclick={() => toggleEmojiFor(sub.id, emoji)}
+                      >
+                        {emoji}
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+
                 {#if session.personId}
                   <!--
                     L6: likes stay available on flagged/rejected rows —
@@ -1032,12 +1221,14 @@
                     class="row-msg"
                     class:note={!likeError[sub.id] &&
                       !commentLikeError[sub.id] &&
+                      !emojiError[sub.id] &&
                       !voteError[sub.id] &&
                       Boolean(voteNotice[sub.id])}
                     role="status"
                   >
                     {likeError[sub.id] ??
                       commentLikeError[sub.id] ??
+                      emojiError[sub.id] ??
                       voteError[sub.id] ??
                       voteNotice[sub.id] ??
                       ''}
@@ -1236,6 +1427,13 @@
     margin-inline: 16px;
     border-bottom: 1px solid var(--border);
     border-radius: var(--radius) var(--radius) 0 0;
+  }
+
+  /* tabindex="-1" marks the title a programmatic focus target only: it is
+     never in the tab order, so the global gold focus ring is not needed on
+     it. Buttons and links keep the global ring. */
+  .header h1 {
+    outline: none;
   }
 
   /* The title header above scrolls away; the standings ride a floating pill
@@ -1533,9 +1731,25 @@
     flex-wrap: wrap;
   }
 
-  /* The review-state badge sits at the card edge, opposite the poster. */
-  .row-head .badge {
+  /* The card's right-hand meta group: reaction pill beside the review badge. */
+  .row-head .row-meta {
     margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  /* Same size as the review badge; the viewer's own emoji is highlighted. */
+  .reaction-top .mine {
+    color: var(--gold);
+    font-weight: 800;
+  }
+
+  .reaction-dot {
+    color: var(--muted);
+    padding: 0 2px;
   }
 
   .person {
@@ -1573,9 +1787,9 @@
   }
 
   /* Per-submission engagement row (P-1515, one line since the redesign):
-     Like, Comments, Flag in that order, spread evenly across the card (GH
-     #30). 44px targets; wraps only when 200% text cannot fit a line, never
-     spilling past the card. */
+     Like, Reactions, Comments, Flag in that order, spread evenly across the
+     card (GH #30). 44px targets; wraps only when 200% text cannot fit a line,
+     never spilling past the card. */
   .action-row {
     display: flex;
     align-items: center;
@@ -1620,6 +1834,44 @@
     background: var(--gold-soft);
     border-color: var(--gold);
     color: var(--text);
+  }
+
+  .reaction-btn.picked {
+    background: var(--gold-soft);
+    border-color: var(--gold);
+    color: var(--text);
+  }
+
+  /* P-1551: the picker opens as a strip under the engagement row, so on a
+     phone it can never overflow the card. 44px targets, wraps at 200% text. */
+  .reaction-picker {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+
+  .reaction-choice {
+    background: var(--card);
+    border: 2px solid var(--border-strong);
+    border-radius: 999px;
+    min-width: var(--target-size);
+    min-height: var(--target-size);
+    font-size: 1.25rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .reaction-choice:hover {
+    background: var(--card-soft);
+  }
+
+  .reaction-choice[aria-pressed='true'] {
+    background: var(--gold-soft);
+    border-color: var(--gold);
   }
 
   /* Gold ballot, scrim-backed over the candidate image. */

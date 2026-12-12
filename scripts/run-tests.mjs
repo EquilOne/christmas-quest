@@ -32,6 +32,8 @@ try {
       'import.meta.env.PROD': 'false',
       'import.meta.env.TEST_REPO_ROOT': JSON.stringify(repoRoot),
       'import.meta.env.VITE_SUPABASE_URL': '"http://127.0.0.1:46150"',
+      // The web-push module reads the key at import time; no test configures it.
+      'import.meta.env.VITE_VAPID_PUBLIC_KEY': 'undefined',
       'globalThis.TEST_BUNDLED': 'true',
     },
     plugins: [

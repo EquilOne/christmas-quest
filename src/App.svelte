@@ -245,6 +245,20 @@
   })
 
   $effect(() => {
+    // Host push delivery follows the live host code (#40): the panel's Lock
+    // button and the one-hour TTL end it, and a re-login arms it again.
+    // Session and visibility changes re-evaluate; the panel's own unlock,
+    // lock, and stale-code paths call it directly for those transitions.
+    void alertsVisible
+    const personId = session.personId
+    const client = supabase
+    if (!client || !personId) return
+    void import('./lib/web-push').then(({ syncHostPush }) =>
+      syncHostPush(client, personId, Boolean(getHostCode()))
+    )
+  })
+
+  $effect(() => {
     const onVisible = () => (alertsVisible = !document.hidden)
     onVisible()
     document.addEventListener('visibilitychange', onVisible)
@@ -319,7 +333,12 @@
     if (event.audience === 'host') void openHostSetup()
     else {
       const route = parseHash(`#/${event.route}`)
-      if (route) pushRoute(route)
+      if (route) {
+        // Host setup covers the shell — a routed alert is invisible until the
+        // panel closes, so opening the alert leaves host setup as part of it.
+        if (hostSetup) void exitHostSetup()
+        pushRoute(route)
+      }
     }
     alerts?.dismiss(event.id)
   }
@@ -1017,6 +1036,7 @@
       const hash = event.data?.hash
       if (event.data?.type !== 'quest-notification' || typeof hash !== 'string' || !parseHash(hash))
         return
+      if (hostSetup && hash !== '#/scoreboard?host=1') void exitHostSetup()
       if (location.hash !== hash) location.hash = hash
       else onHash()
     }
@@ -1549,7 +1569,6 @@
     <TaskList
       supabase={supabase!}
       team={team!}
-      personName={session.personName!}
       savedScroll={savedListScroll}
       savedTaskId={savedListTaskId}
       onrestored={restoreDone}

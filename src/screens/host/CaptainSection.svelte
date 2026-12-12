@@ -36,8 +36,6 @@
     wrap,
     fail,
     done,
-    backLabel,
-    onback,
   }: {
     supabase: Supabase
     teams: TeamRow[]
@@ -51,8 +49,6 @@
     wrap: HostOps['wrap']
     fail: HostOps['fail']
     done: HostOps['done']
-    backLabel: string
-    onback: () => void
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
@@ -232,7 +228,7 @@
   })
 </script>
 
-<SectionShell title="Captain — {captainTeam ? colorName(captainTeam) : ''}" {backLabel} {onback}>
+<SectionShell title="Captain — {captainTeam ? colorName(captainTeam) : ''}">
   {#snippet icon()}
     <CaptainBadgeIcon />
   {/snippet}

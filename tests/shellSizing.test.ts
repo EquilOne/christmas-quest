@@ -290,8 +290,8 @@ test('page headers carry no clock or status line', async () => {
   }
   assert.doesNotMatch(taskList, /class="clock"/)
   assert.doesNotMatch(scoreboard, /class="status/)
-  // Titles and the task list's team/person line stay.
-  assert.match(taskList, /<h1 tabindex="-1">\{personName\}<\/h1>/)
+  // Titles and the task list's team line stay.
+  assert.match(taskList, /<h1 tabindex="-1">Tasks<\/h1>/)
   assert.match(
     scoreboard,
     /<h1 tabindex="-1">\s*\{#if adminMode\}\s*<GearIcon \/> Admin panel\s*\{:else\}\s*<TrophyIcon \/> Scoreboard\s*\{\/if\}\s*<\/h1>/

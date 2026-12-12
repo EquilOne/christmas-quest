@@ -22,7 +22,7 @@ Deno.serve(async (request) => {
 
   const { data: devices, error: deviceError } = await admin
     .from('push_subscriptions')
-    .select('endpoint, p256dh, auth, person_id, level, is_host, people!inner(team_id)')
+    .select('endpoint, p256dh, auth, person_id, level, is_host, host_until, people!inner(team_id)')
     .returns<Device[]>()
   if (deviceError) return Response.json({ error: 'Could not read devices' }, { status: 500 })
   if (!devices.length) return Response.json({ sent: 0, stale: 0, failed: 0 })

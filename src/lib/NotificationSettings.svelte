@@ -9,6 +9,8 @@
     removePush,
     savePush,
     subscribeForPush,
+    hostPushOptIn,
+    setHostPushOptIn,
   } from './web-push'
 
   let {
@@ -31,7 +33,6 @@
 
   let dialog: HTMLDialogElement
   const availability = pushAvailability()
-  const hostKey = 'cq:host-push'
   const canHost = Boolean(getHostCode())
   let host = $state(false)
   let registration = $state<ServiceWorkerRegistration>()
@@ -42,11 +43,7 @@
 
   $effect(() => {
     dialog.showModal()
-    try {
-      host = canHost && localStorage.getItem(hostKey) === personId
-    } catch {
-      host = false
-    }
+    host = canHost && hostPushOptIn(personId)
     if (availability !== 'available') return
     void registerPushWorker()
       .then(async (worker) => {
@@ -84,12 +81,7 @@
       }
       onlevel(next)
       host = nextHost
-      try {
-        if (host) localStorage.setItem(hostKey, personId)
-        else localStorage.removeItem(hostKey)
-      } catch {
-        return
-      }
+      setHostPushOptIn(host ? personId : null)
     } catch (e) {
       error = e instanceof Error ? e.message : 'Could not update background alerts.'
     } finally {

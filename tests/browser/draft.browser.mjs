@@ -801,9 +801,10 @@ async function completionByCaptainPick(browser) {
     assert.equal(await page.getByText('game starting', { exact: false }).count(), 0)
     await button(page, 'Continue to game').click()
     await page.getByRole('navigation', { name: 'Main' }).waitFor()
-    // The Tasks header carries the player name, not the team name.
+    // The Tasks header is the screen title; the person name lives on TeamCard.
     await page.waitForFunction(
-      () => document.activeElement?.tagName === 'H1' && document.activeElement.textContent === 'Pat'
+      () =>
+        document.activeElement?.tagName === 'H1' && document.activeElement.textContent === 'Tasks'
     )
     console.log('  captain completion: summary once, Continue to the Tasks heading')
   } finally {

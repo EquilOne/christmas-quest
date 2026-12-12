@@ -101,7 +101,16 @@
 
 .host-panel .hp-nav {
   position: sticky;
-  top: max(var(--top-bar-height, 0px), var(--inset-top, 0px));
+  /* Sticks under the shell bar AND the screen header that pins below it
+     (#43): in adminMode the scoreboard header is the admin panel header, so
+     the back control pins at its bottom edge. Exactly one bar token is set
+     per mode (top bar in the shell, setup bar in host setup) and its height
+     already includes the notch — the raw inset is only a fallback for the
+     unpinned 200% text bar. */
+  top: calc(
+    max(var(--top-bar-height, 0px), var(--setup-bar-height, 0px), var(--inset-top, 0px)) +
+      var(--screen-header-height, 0px)
+  );
   z-index: 5;
   background: var(--card);
   grid-column: 1 / -1;
@@ -249,6 +258,15 @@
 .host-panel .two-col > * {
   flex: 1 1 8rem;
   min-width: 0;
+}
+
+/* Bonus cards stack bare inputs, labels, and buttons (#42): with no default
+   margins they read as one cramped column, so the card is a flex column that
+   restores breathing room between rows. */
+.host-panel .form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .host-panel .select-field {

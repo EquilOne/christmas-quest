@@ -26,7 +26,6 @@
   let {
     supabase,
     team,
-    personName,
     savedScroll,
     savedTaskId,
     onrestored,
@@ -34,7 +33,6 @@
   }: {
     supabase: Supabase
     team: TeamInfo
-    personName: string
     savedScroll?: number | null
     savedTaskId?: string | null
     onrestored?: () => void
@@ -222,7 +220,7 @@
 <header class="header">
   <div class="team-line">
     <span class="dot" style="background: {colorHex(team)}"></span>
-    <h1 tabindex="-1">{personName}</h1>
+    <h1 tabindex="-1">Tasks</h1>
   </div>
 </header>
 
@@ -322,6 +320,13 @@
     margin-inline: 16px;
     border-bottom: 1px solid var(--border);
     border-radius: var(--radius) var(--radius) 0 0;
+  }
+
+  /* tabindex="-1" marks the title a programmatic focus target only: it is
+     never in the tab order, so the global gold focus ring is not needed on
+     it. Buttons and links keep the global ring. */
+  .header h1 {
+    outline: none;
   }
 
   /* The team header above scrolls away; the progress summary rides a floating

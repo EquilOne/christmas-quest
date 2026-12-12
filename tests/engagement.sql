@@ -17,13 +17,14 @@ select p1517_assert(
   (select count(*) from pg_publication_tables
     where pubname = 'supabase_realtime' and schemaname = 'public'
       and tablename in ('submission_reactions', 'submission_comments',
-                        'submission_comment_reactions')) = 3,
-  'reactions, comments, and comment reactions are all in the supabase_realtime publication');
+                        'submission_comment_reactions', 'submission_emoji_reactions')) = 4,
+  'reactions, comments, comment reactions, and emoji reactions are all in the supabase_realtime publication');
 
 select p1517_assert(
   has_table_privilege('anon', 'public.submission_reactions', 'select')
     and has_table_privilege('anon', 'public.submission_comments', 'select')
     and has_table_privilege('anon', 'public.submission_comment_reactions', 'select')
+    and has_table_privilege('anon', 'public.submission_emoji_reactions', 'select')
     and not has_table_privilege('anon', 'public.submission_reactions', 'insert')
     and not has_table_privilege('anon', 'public.submission_reactions', 'update')
     and not has_table_privilege('anon', 'public.submission_reactions', 'delete')
@@ -33,9 +34,13 @@ select p1517_assert(
     and not has_table_privilege('anon', 'public.submission_comment_reactions', 'insert')
     and not has_table_privilege('anon', 'public.submission_comment_reactions', 'update')
     and not has_table_privilege('anon', 'public.submission_comment_reactions', 'delete')
+    and not has_table_privilege('anon', 'public.submission_emoji_reactions', 'insert')
+    and not has_table_privilege('anon', 'public.submission_emoji_reactions', 'update')
+    and not has_table_privilege('anon', 'public.submission_emoji_reactions', 'delete')
     and not has_table_privilege('authenticated', 'public.submission_reactions', 'insert')
     and not has_table_privilege('authenticated', 'public.submission_comments', 'insert')
-    and not has_table_privilege('authenticated', 'public.submission_comment_reactions', 'insert'),
+    and not has_table_privilege('authenticated', 'public.submission_comment_reactions', 'insert')
+    and not has_table_privilege('authenticated', 'public.submission_emoji_reactions', 'insert'),
   'engagement tables are public-read and anon-write-denied');
 
 select p1517_assert(
@@ -44,7 +49,9 @@ select p1517_assert(
     and has_table_privilege('service_role', 'public.submission_comments', 'insert')
     and has_table_privilege('service_role', 'public.submission_comments', 'delete')
     and has_table_privilege('service_role', 'public.submission_comment_reactions', 'insert')
-    and has_table_privilege('service_role', 'public.submission_comment_reactions', 'delete'),
+    and has_table_privilege('service_role', 'public.submission_comment_reactions', 'delete')
+    and has_table_privilege('service_role', 'public.submission_emoji_reactions', 'insert')
+    and has_table_privilege('service_role', 'public.submission_emoji_reactions', 'delete'),
   'service_role holds the engagement write surface');
 
 select p1517_assert(
@@ -55,6 +62,7 @@ select p1517_assert(
 from unnest(array[
   'public.toggle_submission_like(uuid, uuid)',
   'public.toggle_comment_like(uuid, uuid)',
+  'public.toggle_submission_emoji_reaction(uuid, uuid, text)',
   'public.add_submission_comment(uuid, uuid, text)',
   'public.delete_submission_comment(uuid, uuid)']) as f(sig);
 
@@ -70,7 +78,9 @@ select p1517_assert(
   and (select relreplident = 'f' from pg_class
     where oid = 'public.submission_comments'::regclass)
   and (select relreplident = 'f' from pg_class
-    where oid = 'public.submission_comment_reactions'::regclass),
+    where oid = 'public.submission_comment_reactions'::regclass)
+  and (select relreplident = 'f' from pg_class
+    where oid = 'public.submission_emoji_reactions'::regclass),
   'engagement tables carry REPLICA IDENTITY FULL for filtered DELETE events');
 
 select p1517_assert(
@@ -82,7 +92,10 @@ select p1517_assert(
     and not has_table_privilege('anon', 'public.submission_comments', 'trigger')
     and not has_table_privilege('anon', 'public.submission_comment_reactions', 'truncate')
     and not has_table_privilege('anon', 'public.submission_comment_reactions', 'references')
-    and not has_table_privilege('anon', 'public.submission_comment_reactions', 'trigger'),
+    and not has_table_privilege('anon', 'public.submission_comment_reactions', 'trigger')
+    and not has_table_privilege('anon', 'public.submission_emoji_reactions', 'truncate')
+    and not has_table_privilege('anon', 'public.submission_emoji_reactions', 'references')
+    and not has_table_privilege('anon', 'public.submission_emoji_reactions', 'trigger'),
   'anon holds no truncate/references/trigger grant on engagement tables');
 
 -- ---------------------------------------------------------------------------
@@ -92,7 +105,8 @@ set role anon;
 select p1517_assert(
   (select count(*) from public.submission_reactions) = 0
     and (select count(*) from public.submission_comments) = 0
-    and (select count(*) from public.submission_comment_reactions) = 0,
+    and (select count(*) from public.submission_comment_reactions) = 0
+    and (select count(*) from public.submission_emoji_reactions) = 0,
   'anon can read the empty engagement tables');
 select p1517_fails('42501', 'permission denied',
   $q$insert into public.submission_reactions (submission_id, person_id)
@@ -106,6 +120,10 @@ select p1517_fails('42501', 'permission denied',
   $q$insert into public.submission_comment_reactions (comment_id, person_id)
      values ('dddddddd-0000-0000-0000-000000000001',
              'aaaaaaaa-0000-0000-0000-000000000001')$q$);
+select p1517_fails('42501', 'permission denied',
+  $q$insert into public.submission_emoji_reactions (submission_id, person_id, emoji)
+     values ('dddddddd-0000-0000-0000-000000000001',
+             'aaaaaaaa-0000-0000-0000-000000000001', '🔥')$q$);
 reset role;
 
 -- ---------------------------------------------------------------------------
@@ -461,4 +479,160 @@ select p1517_assert(
   'clock reset with wipe clears comment reactions');
 
 -- Clean up the fixture so later suites start from the usual empty state.
+select public.reset_game('{}'::jsonb, true);
+
+-- ---------------------------------------------------------------------------
+-- P-1551: post emoji reactions. One reaction per person per post from the
+-- fixed set; the RPC toggles: same emoji off, a different allowed emoji
+-- switches, and counts come back ordered count desc then first-created.
+-- ---------------------------------------------------------------------------
+select public.reset_game('{}'::jsonb, true);
+insert into public.teams (id, join_code, color) values
+  ('eeeeeeee-0000-0000-0000-000000000001', 'ENGE', '#123456');
+insert into public.categories (name, display_order) values ('engagement', 1);
+insert into public.tasks (id, title, category, difficulty, points) values
+  ('ffffffff-0000-0000-0000-000000000001', 'Engagement task', 'engagement', 'easy', 10);
+insert into public.people (id, name, name_key) values
+  ('aaaaaaaa-0000-0000-0000-000000000001', 'Engager', 'engager'),
+  ('aaaaaaaa-0000-0000-0000-000000000002', 'Other', 'other'),
+  ('aaaaaaaa-0000-0000-0000-000000000003', 'Third', 'third');
+update public.game_state set game_start = now() - interval '1 minute' where id = 1;
+insert into public.submissions (id, task_id, team_id, person_id, person_name) values
+  ('dddddddd-0000-0000-0000-000000000001',
+   'ffffffff-0000-0000-0000-000000000001',
+   'eeeeeeee-0000-0000-0000-000000000001',
+   'aaaaaaaa-0000-0000-0000-000000000001', 'Engager');
+
+-- Toggle on: the returned document carries the stored emoji plus the counts.
+create temp table emoji_on as
+  select public.toggle_submission_emoji_reaction(
+    'aaaaaaaa-0000-0000-0000-000000000001',
+    'dddddddd-0000-0000-0000-000000000001', '🔥') as doc;
+select p1517_assert(
+  (select (doc ->> 'emoji') = '🔥'
+     and (doc -> 'counts') = '[{"emoji": "🔥", "count": 1}]'::jsonb
+   from emoji_on),
+  'an emoji reaction is stored and reported with its counts');
+
+-- Toggle off: the same emoji again deletes the row and reports a null emoji.
+create temp table emoji_off as
+  select public.toggle_submission_emoji_reaction(
+    'aaaaaaaa-0000-0000-0000-000000000001',
+    'dddddddd-0000-0000-0000-000000000001', '🔥') as doc;
+select p1517_assert(
+  (select (doc ->> 'emoji') is null and (doc -> 'counts') = '[]'::jsonb from emoji_off),
+  'the same emoji toggles the reaction off');
+select p1517_assert(
+  not exists (select 1 from public.submission_emoji_reactions
+    where submission_id = 'dddddddd-0000-0000-0000-000000000001'),
+  'a toggled-off reaction leaves no row behind');
+
+-- Switch: a different allowed emoji replaces the stored one in place.
+select public.toggle_submission_emoji_reaction(
+  'aaaaaaaa-0000-0000-0000-000000000001',
+  'dddddddd-0000-0000-0000-000000000001', '🔥');
+create temp table emoji_switched as
+  select public.toggle_submission_emoji_reaction(
+    'aaaaaaaa-0000-0000-0000-000000000001',
+    'dddddddd-0000-0000-0000-000000000001', '🎉') as doc;
+select p1517_assert(
+  (select (doc ->> 'emoji') = '🎉'
+     and (doc -> 'counts') = '[{"emoji": "🎉", "count": 1}]'::jsonb
+   from emoji_switched),
+  'a different emoji switches the stored reaction');
+select p1517_assert(
+  (select count(*) from public.submission_emoji_reactions
+    where submission_id = 'dddddddd-0000-0000-0000-000000000001') = 1,
+  'one reaction per person per post survives a switch');
+
+-- A second person creates a tie: equal counts order by the earliest reaction.
+create temp table emoji_tie as
+  select public.toggle_submission_emoji_reaction(
+    'aaaaaaaa-0000-0000-0000-000000000002',
+    'dddddddd-0000-0000-0000-000000000001', '🔥') as doc;
+select p1517_assert(
+  (select (doc -> 'counts' -> 0 ->> 'emoji') = '🎉'
+     and (doc -> 'counts' -> 1 ->> 'emoji') = '🔥'
+     and (doc -> 'counts' -> 1 ->> 'count')::int = 1
+   from emoji_tie),
+  'equal counts keep the earliest reaction first');
+
+-- Unknown emoji is refused before it can reach the CHECK; the variation
+-- selector is part of the value, so a bare ❤ is not the allowed ❤️.
+select p1517_fails('P0001', 'Unknown reaction emoji',
+  $q$select public.toggle_submission_emoji_reaction(
+       'aaaaaaaa-0000-0000-0000-000000000001',
+       'dddddddd-0000-0000-0000-000000000001', '🚀')$q$);
+select p1517_fails('P0001', 'Unknown reaction emoji',
+  $q$select public.toggle_submission_emoji_reaction(
+       'aaaaaaaa-0000-0000-0000-000000000001',
+       'dddddddd-0000-0000-0000-000000000001', '❤')$q$);
+select p1517_fails('P0002', 'Person not found',
+  $q$select public.toggle_submission_emoji_reaction(
+       'aaaaaaaa-0000-0000-0000-0000000000ff',
+       'dddddddd-0000-0000-0000-000000000001', '🔥')$q$);
+select p1517_fails('P0002', 'Submission not found',
+  $q$select public.toggle_submission_emoji_reaction(
+       'aaaaaaaa-0000-0000-0000-000000000001',
+       'dddddddd-0000-0000-0000-0000000000ff', '🔥')$q$);
+
+-- The table itself enforces the set and one-row-per-person, not only the RPC.
+set role service_role;
+select p1517_fails('23514', 'check constraint',
+  $q$insert into public.submission_emoji_reactions (submission_id, person_id, emoji)
+     values ('dddddddd-0000-0000-0000-000000000001',
+             'aaaaaaaa-0000-0000-0000-000000000003', '🚀')$q$);
+select p1517_fails('23505', 'duplicate key',
+  $q$insert into public.submission_emoji_reactions (submission_id, person_id, emoji)
+     values ('dddddddd-0000-0000-0000-000000000001',
+             'aaaaaaaa-0000-0000-0000-000000000002', '🎉')$q$);
+reset role;
+
+set role anon;
+select p1517_assert(
+  (select count(*) from public.submission_emoji_reactions
+    where submission_id = 'dddddddd-0000-0000-0000-000000000001') = 2,
+  'anon SELECT sees the stored emoji reactions');
+reset role;
+
+-- A reaction is an artifact: a person holding one cannot be deleted.
+select p1517_fails('23503', 'violates foreign key constraint',
+  $q$delete from public.people where id = 'aaaaaaaa-0000-0000-0000-000000000002'$q$);
+
+-- reset_game clears emoji reactions with the submissions they hang off.
+select public.reset_game('{}'::jsonb, true);
+select p1517_assert(not exists (select 1 from public.submission_emoji_reactions),
+  'reset_game clears emoji reactions');
+
+-- host_clock_reset: wipe=false keeps them, wipe=true clears them.
+insert into public.teams (id, join_code, color) values
+  ('eeeeeeee-0000-0000-0000-000000000001', 'ENGF', '#123456');
+insert into public.categories (name, display_order) values ('engagement', 1);
+insert into public.tasks (id, title, category, difficulty, points) values
+  ('ffffffff-0000-0000-0000-000000000001', 'Engagement task', 'engagement', 'easy', 10);
+insert into public.people (id, name, name_key) values
+  ('aaaaaaaa-0000-0000-0000-000000000001', 'Engager', 'engager');
+update public.game_state set game_start = now() - interval '1 minute' where id = 1;
+insert into public.submissions (id, task_id, team_id, person_id, person_name) values
+  ('dddddddd-0000-0000-0000-000000000001',
+   'ffffffff-0000-0000-0000-000000000001',
+   'eeeeeeee-0000-0000-0000-000000000001',
+   'aaaaaaaa-0000-0000-0000-000000000001', 'Engager');
+insert into public.submission_emoji_reactions (submission_id, person_id, emoji) values
+  ('dddddddd-0000-0000-0000-000000000001',
+   'aaaaaaaa-0000-0000-0000-000000000001', '🎉');
+
+update public.game_state set game_start = now() where id = 1;
+select public.host_clock_reset(false, true);
+select p1517_assert(
+  (select count(*) from public.submission_emoji_reactions) = 1,
+  'clock reset without wipe keeps emoji reactions');
+
+update public.game_state set game_start = now() where id = 1;
+select public.host_clock_reset(true, true);
+select p1517_assert(
+  not exists (select 1 from public.submission_emoji_reactions),
+  'clock reset with wipe clears emoji reactions');
+
+-- Clean up so later suites start from the usual empty state.
 select public.reset_game('{}'::jsonb, true);

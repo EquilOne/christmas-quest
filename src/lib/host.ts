@@ -104,6 +104,13 @@ export function getHostCode(now: number = Date.now()): string | null {
   return liveHostCode(now)?.code ?? null
 }
 
+// #40: how long the live code still has, for surfaces that must never
+// outlast the login. The server caps its host-push deadline at this.
+export function hostCodeRemainingMs(now: number = Date.now()): number | null {
+  const live = liveHostCode(now)
+  return live == null ? null : Math.max(0, live.expiresAt - now)
+}
+
 export function setHostCode(code: string, now: number = Date.now()): void {
   const record = { code, expiresAt: now + HOST_CODE_TTL_MS }
   memoryHostCode = record
@@ -597,4 +604,11 @@ export async function setTaskFlags(
   flags: { isReturn?: boolean; firstTeam?: boolean }
 ): Promise<void> {
   await invoke(supabase, 'set-task-flags', { taskId, ...flags })
+}
+
+// Frostbyte test post (P-1550, GH #41): one narrator post with known-good
+// content so the admin panel can check the feed card, the in-app alert, and
+// push without an LLM call. Server contract: `frostbyte-test`.
+export async function sendFrostbyteTest(supabase: Supabase): Promise<void> {
+  await invoke(supabase, 'frostbyte-test', {})
 }
