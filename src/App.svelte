@@ -101,6 +101,7 @@
   let viewportHeight = $state(0)
   let topBarHeight = $state(0)
   let bottomNavHeight = $state(0)
+  let setupBarHeight = $state(0)
 
   let hostSetup = $state(false)
   let hostSetupButton = $state<HTMLButtonElement>()
@@ -351,6 +352,13 @@
       root.removeProperty('--top-bar-height')
       root.removeProperty('--bottom-nav-height')
     }
+  })
+
+  $effect(() => {
+    if (!hostSetup) return
+    const root = document.documentElement.style
+    root.setProperty('--setup-bar-height', `${setupBarHeight}px`)
+    return () => root.removeProperty('--setup-bar-height')
   })
 
   $effect(() => {
@@ -1315,7 +1323,7 @@
     </div>
   </main>
 {:else if hostSetup}
-  <header class="setup-bar">
+  <header class="setup-bar" bind:offsetHeight={setupBarHeight}>
     <button
       class="btn btn-secondary"
       type="button"
@@ -1741,17 +1749,30 @@
 
   /* #13: the welcome card is 24rem wide (Join.svelte) inside the shell's
      inline gutters; these actions share that column so nothing overlaps the
-     card and the button never spans the wider shell. */
+     card and neither action spans the wider shell. They share ONE row (the
+     welcome page must fit the window): the row wraps only when its own two
+     cells cannot fit side by side (200% text). */
   .welcome-actions {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
     align-items: center;
-    gap: 8px;
-    /* 24rem of button + the same 16px gutters the card sits inside. */
+    gap: 8px 24px;
+    /* 24rem of card + the same 16px gutters the card sits inside. */
     inline-size: 100%;
     max-inline-size: calc(24rem + 32px);
     margin-inline: auto;
-    padding: 0 max(16px, var(--inset-right)) 0 max(16px, var(--inset-left));
+    /* The row owns the safe-area padding; the card above it already spends
+       the top gutter. */
+    padding: 0 max(16px, var(--inset-right)) max(8px, var(--inset-bottom))
+      max(16px, var(--inset-left));
+  }
+
+  /* Inside the row the report button is just a cell: the row's own padding
+     and gap place it, so it contributes no footer block of its own. */
+  .welcome-actions .report-footer {
+    padding: 0;
   }
 
   /* Same inset treatment as the shell bars — the setup view replaces them.
@@ -1760,6 +1781,17 @@
   .setup-bar {
     padding: max(12px, var(--inset-top)) max(16px, var(--inset-right)) 12px
       max(16px, var(--inset-left));
+  }
+
+  /* Host setup unmounts the shell bars but the page still scrolls: this bar
+     pins to the viewport top so "Back to game" never scrolls away. It sits
+     above the scoreboard header (z-index 5), which pins under it. */
+  header.setup-bar {
+    position: sticky;
+    top: 0;
+    z-index: 45;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
   }
 
   .onboarding-actions {

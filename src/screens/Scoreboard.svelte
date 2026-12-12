@@ -78,11 +78,12 @@
   let now = $state(Date.now())
   let headerHeight = $state(0)
 
-  // The standings header sticks under the shell bar; publish its height so
-  // scroll-padding-top (app.css) keeps focused elements clear of it.
+  // The header sticks under the shell bar — and, in host setup, under the
+  // setup bar; publish its height so scroll-padding-top (app.css) keeps
+  // focused elements clear of it.
   $effect(() => {
     const root = document.documentElement.style
-    if (!adminMode) root.setProperty('--screen-header-height', `${headerHeight}px`)
+    root.setProperty('--screen-header-height', `${headerHeight}px`)
     return () => root.removeProperty('--screen-header-height')
   })
 
@@ -246,6 +247,7 @@
 
   function minutesLabel(m: number | null): string {
     if (m == null) return 'full points'
+    if (limits?.testMode) return `${Math.floor(m)} min`
     // M15: a line past the hard limit scores 0 and says so, not "decayed".
     if (limits && m >= limits.hard) return 'past the limit'
     if (limits && m <= limits.soft) return `${Math.floor(m)} min`
@@ -347,7 +349,7 @@
   })
 </script>
 
-<header class="header" class:pinned={!adminMode} bind:offsetHeight={headerHeight}>
+<header class="header" bind:offsetHeight={headerHeight}>
   <h1 tabindex="-1">
     {#if adminMode}
       <GearIcon /> Admin panel
@@ -605,15 +607,11 @@
     );
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
+    margin-inline: 16px;
     border-bottom: 1px solid var(--border);
-    border-radius: 0;
-    position: relative;
-    z-index: 1;
-  }
-
-  .header.pinned {
+    border-radius: var(--radius) var(--radius) 0 0;
     position: sticky;
-    top: var(--top-bar-height, 0px);
+    top: calc(var(--top-bar-height, 0px) + var(--setup-bar-height, 0px));
     z-index: 5;
   }
 

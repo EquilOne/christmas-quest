@@ -339,8 +339,13 @@ export interface GameLimits {
 // starts); to change them mid-cycle, restart via scoring-start, which carries
 // the new settings atomically with the fresh game_start and wipes the
 // previous game's records.
-export async function setLimits(supabase: Supabase, soft: number, hard: number): Promise<void> {
-  await invoke(supabase, 'set-limits', { softLimitMinutes: soft, hardLimitMinutes: hard })
+export async function setLimits(
+  supabase: Supabase,
+  soft: number,
+  hard: number,
+  testMode?: boolean
+): Promise<void> {
+  await invoke(supabase, 'set-limits', { softLimitMinutes: soft, hardLimitMinutes: hard, testMode })
 }
 
 export interface InsertBonusInput {
@@ -550,6 +555,7 @@ export async function startGameClockWithMarker(
     bypassExportGuard?: boolean
     limits?: { soft: number; hard: number }
     maxPenalty?: number
+    testMode?: boolean
     marker: StartMarkerInput
   }
 ): Promise<void> {
@@ -560,6 +566,7 @@ export async function startGameClockWithMarker(
       ? { softLimitMinutes: input.limits.soft, hardLimitMinutes: input.limits.hard }
       : {}),
     ...(input.maxPenalty != null ? { maxPenalty: input.maxPenalty } : {}),
+    testMode: input.testMode,
     startLat: input.marker.lat,
     startLng: input.marker.lng,
     ...(input.marker.accuracy != null ? { startAccuracy: input.marker.accuracy } : {}),
@@ -570,12 +577,13 @@ export async function startGameClockWithMarker(
 // lock as set-limits — editable only before the clock starts.
 export async function setScoringSettings(
   supabase: Supabase,
-  settings: { soft: number; hard: number; maxPenalty: number }
+  settings: { soft: number; hard: number; maxPenalty: number; testMode: boolean }
 ): Promise<void> {
   await invoke(supabase, 'set-scoring-settings', {
     softLimitMinutes: settings.soft,
     hardLimitMinutes: settings.hard,
     maxPenalty: settings.maxPenalty,
+    testMode: settings.testMode,
   })
 }
 

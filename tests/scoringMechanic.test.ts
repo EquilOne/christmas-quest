@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { decayedPoints, teamLatePenalty, limitsFromRow, DEFAULT_LIMITS } from '../src/lib/game'
 import { computeScoreboard, firstMoverPoints } from '../src/lib/scoring'
+import { teamStandingFor } from '../src/lib/teamStanding'
 import type { BonusRow, TaskRow, TeamRow, SubmissionRow } from '../src/lib/scoring'
 
 const LIMITS = { soft: 60, hard: 90, maxPenalty: 50 }
@@ -86,6 +87,54 @@ test('decay: follows the configured window, not the legacy 60/90 pair', () => {
   assert.equal(decayedPoints(40, 15, short), 20)
   assert.equal(decayedPoints(40, 20, short), 0)
   assert.equal(decayedPoints(40, 75, DEFAULT_LIMITS), 20)
+})
+
+test('test mode keeps full points after soft and hard and never penalizes late returns', () => {
+  const limits = { ...LIMITS, testMode: true }
+  for (const minutes of [75, 90, 120]) {
+    assert.equal(decayedPoints(50, minutes, limits), 50)
+    assert.equal(teamLatePenalty(minutes, limits), 0)
+  }
+})
+
+test('test mode standings count late tasks, first-mover and a voted award, but nothing after end', () => {
+  const standing = teamStandingFor(
+    {
+      teams: [team('a')],
+      tasks: [task('t1', 50, { first_team: true }), task('ret', 10, { is_return: true })],
+      subs: [submission('s1', 't1', 'a', 120), submission('s2', 'ret', 'a', 140)],
+      bonuses: [
+        {
+          id: 'vote',
+          name: 'Best entry',
+          description: '',
+          points: 5,
+          rule_type: 'vote',
+          config: {},
+          active: false,
+          vote_round: 1,
+        },
+      ],
+      awards: [
+        {
+          id: 'award',
+          bonus_id: 'vote',
+          team_id: 'a',
+          submission_id: 's1',
+          awarded_at: new Date(START + 130 * MIN).toISOString(),
+          is_vote: true,
+          superseded_at: null,
+        },
+      ],
+      gameStart: START,
+      endedAt: START + 130 * MIN,
+      limits: limitsFromRow({ soft_limit_minutes: 60, hard_limit_minutes: 90, test_mode: true }),
+    },
+    'a',
+    START + 150 * MIN
+  )
+  assert.equal(standing?.total, 65)
+  assert.equal(standing?.latePenalty, 0)
 })
 
 // --- Quadratic return-to-start penalty -------------------------------------

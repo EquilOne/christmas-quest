@@ -112,11 +112,7 @@
     },
     "src/lib/teamStanding.ts": {
       "exports": {
-        "fetchTeamStanding": {},
-        "teamStandingFor": {}
-      },
-      "types": {
-        "TeamStanding": {}
+        "fetchTeamStanding": {}
       }
     },
     "src/lib/trivia.ts": {

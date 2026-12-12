@@ -65,7 +65,7 @@ function earnsBonus(
   gameStart: number | null | undefined,
   limits?: GameLimits | null
 ): boolean {
-  if (!gameStart) return true
+  if (limits?.testMode || !gameStart) return true
   const at = preciseTimestamp(createdAt)
   if (!Number.isFinite(at)) return true
   const hard = (limits ?? DEFAULT_LIMITS).hard

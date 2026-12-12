@@ -6,7 +6,7 @@ import {
   type SweepResult,
   type TeamScore,
 } from './scoring.ts'
-import { preciseTimestamp } from './game.ts'
+import { limitsFromRow, preciseTimestamp } from './game.ts'
 import type { Database } from '../../../src/lib/database.types.ts'
 
 type Row<T extends keyof Database['public']['Tables']> = Database['public']['Tables'][T]['Row']
@@ -20,6 +20,7 @@ export interface ResultsDocument {
     ended_at: string | null
     soft_limit_minutes: number
     hard_limit_minutes: number
+    test_mode?: boolean
     /** P-1527; older archives may omit them. */
     max_penalty?: number | null
     start_lat?: number | null
@@ -74,12 +75,7 @@ export function scoreboardFor(doc: ResultsDocument): ScoreboardView {
       bonusAwards: doc.bonus_awards,
       gameStart: game.game_start ? preciseTimestamp(game.game_start) : null,
       endedAt: game.ended_at ? preciseTimestamp(game.ended_at) : null,
-      limits: {
-        soft: game.soft_limit_minutes,
-        hard: game.hard_limit_minutes,
-        // Pre-P-1527 archives have no penalty cap; 50 is the seeded default.
-        maxPenalty: game.max_penalty ?? 50,
-      },
+      limits: limitsFromRow(game),
     })
   )
 }

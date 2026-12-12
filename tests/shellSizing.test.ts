@@ -56,12 +56,13 @@ test('map surface has a dvh-capped rem floor and the empty state is outside it',
 })
 
 test('shell clearance variables are set and consumed for scroll padding', () => {
-  for (const name of ['--top-bar-height', '--bottom-nav-height']) {
+  for (const name of ['--top-bar-height', '--bottom-nav-height', '--setup-bar-height']) {
     assert.match(app, new RegExp(`setProperty\\('${name}'`))
   }
+  // The setup bar sits above the page header, so focus scrolling clears it too.
   assert.match(
     appCss,
-    /scroll-padding-top: calc\(var\(--top-bar-height, 0px\) \+ var\(--screen-header-height, 0px\) \+ 5px\)/
+    /scroll-padding-top: calc\(\s*var\(--top-bar-height, 0px\) \+ var\(--setup-bar-height, 0px\) \+ var\(--screen-header-height, 0px\) \+\s*5px\s*\)/
   )
   assert.match(appCss, /scroll-padding-bottom: calc\(var\(--bottom-nav-height, 0px\)/)
 })
@@ -74,7 +75,7 @@ test('shell views and standalone host setup have one main and one banner', async
     // P-1511: the setup view's Scoreboard is a deferred chunk, so the branch
     // renders it through the lazy wrapper — still one banner, one main, and
     // the same setup-mode Scoreboard.
-    /\{:else if hostSetup\}\s*<header class="setup-bar">\s*<button\s+class="btn btn-secondary"[\s\S]*?<\/header>\s*<main class="screen-body">\s*\{#await import\('\.\/screens\/Scoreboard\.svelte'\)\}[\s\S]*?<ScoreboardScreen supabase=\{supabase!\} setup onreset=\{handleGameReset\} \/>[\s\S]*?\{@render screenLoadFailed\('host setup'\)\}\s*\{\/await\}\s*<\/main>\s*<div class="report-footer">\{@render reportButton\('scoreboard'\)\}<\/div>\s*\{:else if !joined\}/
+    /\{:else if hostSetup\}\s*<header class="setup-bar" bind:offsetHeight=\{setupBarHeight\}>\s*<button\s+class="btn btn-secondary"[\s\S]*?<\/header>\s*<main class="screen-body">\s*\{#await import\('\.\/screens\/Scoreboard\.svelte'\)\}[\s\S]*?<ScoreboardScreen supabase=\{supabase!\} setup onreset=\{handleGameReset\} \/>[\s\S]*?\{@render screenLoadFailed\('host setup'\)\}\s*\{\/await\}\s*<\/main>\s*<div class="report-footer">\{@render reportButton\('scoreboard'\)}<\/div>\s*\{:else if !joined\}/
   )
   const wrappers = [...app.matchAll(/<(section|main|div)\s+class="screen-body/g)]
   assert.equal(wrappers.length, 6)
@@ -133,33 +134,64 @@ test('page headers pin under the shell top bar', async () => {
         )
       }
     }
+    // The header shares the body gutter so it never overhangs the cards, and
+    // stays opaque over the content scrolling beneath it.
+    const headerBlock = blockOf(src, '.header')
+    assert.match(headerBlock, /margin-inline: 16px;/, `${name} header is inset by the body gutter`)
+    assert.match(headerBlock, /background: var\(--card\);/, `${name} header stays opaque`)
+    assert.match(
+      headerBlock,
+      /border-radius: var\(--radius\) var\(--radius\) 0 0;/,
+      `${name} header rounds its top corners`
+    )
     // Pinned height is published for scroll-padding-top.
     assert.match(src, /bind:offsetHeight=\{headerHeight\}/, `${name} measures its header`)
-    assert.match(
-      src,
-      /setProperty\('--screen-header-height', `\$\{headerHeight\}px`\)/,
-      `${name} publishes --screen-header-height`
-    )
-    assert.match(
-      src,
-      /removeProperty\('--screen-header-height'\)/,
-      `${name} clears --screen-header-height on destroy`
-    )
   }
   // TaskList and Feed pin unconditionally.
   for (const name of ['TaskList', 'Feed'] as const) {
     const block = blockOf(sources[name], '.header')
     for (const rule of sticky) assert.match(block, rule, `${name} header pins under the top bar`)
   }
-  // Scoreboard pins only outside admin mode, and publishes nothing there.
-  assert.match(scoreboard, /<header class="header" class:pinned=\{!adminMode\}/)
-  const pinned = blockOf(scoreboard, '.header.pinned')
-  for (const rule of sticky) assert.match(pinned, rule, 'scoreboard header pins under the top bar')
+  // Scoreboard pins in both modes: the setup bar publishes its height so the
+  // header parks under it, and the formula resolves to the top bar height
+  // when the setup bar is absent.
+  const scoreHeader = blockOf(scoreboard, '.header')
+  assert.match(scoreHeader, /position: sticky;/, 'scoreboard header pins')
+  assert.match(scoreHeader, /z-index: 5;/, 'scoreboard header paints above the page')
+  assert.match(
+    scoreHeader,
+    /top: calc\(var\(--top-bar-height, 0px\) \+ var\(--setup-bar-height, 0px\)\);/,
+    'scoreboard header parks under the setup bar when there is one'
+  )
+  assert.doesNotMatch(scoreboard, /class:pinned=\{!setup\}/, 'no setup-only pin switch')
   assert.match(
     scoreboard,
-    /if \(!adminMode\) root\.setProperty\('--screen-header-height'/,
-    'admin mode publishes no header height'
+    /setProperty\('--screen-header-height', `\$\{headerHeight\}px`\)/,
+    'scoreboard publishes its header height in both modes'
   )
+})
+
+// Host setup replaces the shell bars, but the page still scrolls: the setup
+// bar pins to the viewport top so "Back to game" is always reachable.
+test('host setup bar pins to the viewport top', async () => {
+  const setupBar = app.match(/(^|\n)\s*header\.setup-bar \{([^}]*)\}/)
+  assert.ok(setupBar, 'header.setup-bar rule')
+  assert.match(setupBar[2], /position: sticky;/)
+  assert.match(setupBar[2], /top: 0;/)
+  // Above the page header's z-index 5 so the back button is never covered.
+  assert.match(setupBar[2], /z-index: 45;/)
+  assert.match(setupBar[2], /background: var\(--bg\);/)
+  assert.match(setupBar[2], /border-bottom: 1px solid var\(--border\);/)
+  // The onboarding actions reuse the plain .setup-bar class and must stay in
+  // flow (never pinned in the welcome flow).
+  assert.doesNotMatch(app, /(^|\n)\s*\.setup-bar \{[^}]*position: sticky/)
+  assert.match(app, /<header class="setup-bar" bind:offsetHeight=\{setupBarHeight\}>/)
+  assert.match(
+    app,
+    /if \(!hostSetup\) return\s*const root = document\.documentElement\.style\s*root\.setProperty\('--setup-bar-height', `\$\{setupBarHeight\}px`\)/,
+    'setup bar publishes its measured height while host setup is open'
+  )
+  assert.match(app, /removeProperty\('--setup-bar-height'\)/, 'setup bar height is cleared on exit')
 })
 
 // The header clocks are replaced by the shell's floating countdown pill: no

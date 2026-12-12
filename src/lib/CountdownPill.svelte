@@ -10,7 +10,7 @@
 <script lang="ts">
   import {
     DEFAULT_LIMITS,
-    elapsedMinutes,
+    effectiveMinutes,
     getGameState,
     subscribeGameState,
     type GameLimits,
@@ -37,7 +37,7 @@
       clockError,
       endedAt,
       gameStart,
-      minutes: elapsedMinutes(gameStart, now),
+      minutes: effectiveMinutes(gameStart, endedAt, now),
       limits,
       now,
     })

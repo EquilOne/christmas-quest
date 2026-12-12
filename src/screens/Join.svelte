@@ -233,7 +233,10 @@
     text-align: center;
     display: flex;
     flex-direction: column;
-    gap: 1rem;
+    /* The whole page fits the window: the card's rhythm tightens on short
+       viewports and never goes below its rem floor (which scales with the
+       user's text size). */
+    gap: clamp(0.375rem, 1.1dvh, 1rem);
   }
 
   /* The shell's .screen rules live in App.svelte and are component-scoped, so
@@ -252,6 +255,9 @@
   .logo {
     margin-inline: auto;
     display: block;
+    /* 88px on a tall phone, shaved to 56px on a short one. */
+    width: clamp(3.5rem, 8dvh, 5.5rem);
+    height: auto;
   }
 
   h1 {
@@ -296,12 +302,15 @@
   .share {
     border-top: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
-    padding-block: 1rem;
+    padding-block: clamp(0.375rem, 1.5dvh, 1rem);
   }
 
   .qr {
-    width: min(11rem, 60vw);
-    margin: 0 auto 0.75rem;
+    /* At least 140px so it stays scannable; shrinks from 11rem on short
+       viewports. Square via its own box (the SVG fills the content box). */
+    width: clamp(140px, 18dvh, 11rem);
+    aspect-ratio: 1;
+    margin: 0 auto clamp(0.375rem, 1dvh, 0.75rem);
     background: #fff;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
@@ -332,7 +341,7 @@
   .join {
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
+    gap: clamp(0.375rem, 0.9dvh, 0.6rem);
     text-align: start;
   }
 

@@ -173,7 +173,8 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   `small_team`. Codes: `full`, `already_seated`, `in_draft_pool`.
 - `create-team`, `update-team`, and `rename-team` (host): colors must be one of the
   8 identity palette colors and names 1–40 code points, the same rules as
-  `update-team-identity`. `update-team` can no longer clear a name.
+  `update-team-identity`. `update-team` can no longer clear a name. `create-team`
+  without a name labels the team by its mascot (`TEAM_MASCOT_LABELS`).
   The same skip sweep scans at most two snake rounds. If no team has a
   legal pick after that, use `restart-captains`.
 - `draft-auto-pick { turnSeq }` (host): drafts the first legal player

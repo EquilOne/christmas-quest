@@ -27,7 +27,10 @@
 // message, detail, and hint, then exit 1.
 
 import { readFileSync } from 'node:fs'
-import { randomTeamMascot } from '../supabase/functions/_shared/team-identity.ts'
+import {
+  randomTeamMascot,
+  TEAM_MASCOT_LABELS,
+} from '../supabase/functions/_shared/team-identity.ts'
 import { seedTrivia } from './seed-trivia.mjs'
 
 export async function seedGame(definition, { baseUrl, apiKey, force = false, transport } = {}) {
@@ -82,12 +85,20 @@ export async function seedGame(definition, { baseUrl, apiKey, force = false, tra
         },
         body: JSON.stringify(body),
       }))
+  // A team with no configured name is labelled by its mascot, so the teams
+  // table and the stored snapshot never hold a null name. An explicit name
+  // always wins; the mascot resolves once and drives both fields.
   const definitionPayload = {
     ...definition,
-    teams: definition.teams.map(({ mascot, ...team }) => ({
-      ...team,
-      mascot_key: mascot ?? randomTeamMascot(),
-    })),
+    teams: definition.teams.map((team) => {
+      const { mascot, ...rest } = team
+      const mascotKey = mascot ?? randomTeamMascot()
+      return {
+        ...rest,
+        name: team.name ?? TEAM_MASCOT_LABELS[mascotKey],
+        mascot_key: mascotKey,
+      }
+    }),
   }
   const res = await post('/rest/v1/rpc/reset_game', undefined, {
     p_setup: definitionPayload,

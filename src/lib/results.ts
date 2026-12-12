@@ -10,6 +10,7 @@ export interface ResultsExport {
   schema_version: string
   exported_at: string
   fingerprint: string
+  game: { test_mode?: boolean; [field: string]: unknown }
   scoreboard: ResultsScoreboard | null
   scoreboard_error?: string
   [section: string]: unknown
