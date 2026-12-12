@@ -234,9 +234,10 @@
 </script>
 
 {#snippet personChip(person: DraftPerson, team: DraftTeam)}
+  {@const label = `${person.name}${person.id === team.captain_person_id ? ' (captain)' : ''}`}
   <li class="chip" class:arrival={arrivals.has(person.id)}>
     <span class="initial" aria-hidden="true">{initial(person.name)}</span>
-    <span>{person.name}{person.id === team.captain_person_id ? ' (captain)' : ''}</span>
+    <span class="name">{label}</span>
   </li>
 {/snippet}
 
@@ -492,6 +493,7 @@
     max-inline-size: 100%;
   }
   .chip {
+    flex: none;
     padding: 4px 8px;
     border-radius: var(--radius-sm);
     background: var(--card-soft);
@@ -499,6 +501,13 @@
   }
   .own .chip {
     font-size: 1rem;
+  }
+  /* Names wrap at word boundaries; a lone chip that fills the row keeps the
+     whole name on the chip and only breaks a word when it cannot fit at all. */
+  .chip .name {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    overflow-wrap: break-word;
   }
   .initial {
     display: grid;

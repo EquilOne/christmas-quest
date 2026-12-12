@@ -106,6 +106,7 @@
   let voteNotice = $state<string | null>(null)
 
   let photoInput = $state<HTMLInputElement | null>(null)
+  let cameraInput = $state<HTMLInputElement | null>(null)
   let videoInput = $state<HTMLInputElement | null>(null)
   let capturing = $state(false)
 
@@ -485,13 +486,24 @@
         {#if capturing}
           <VideoCapture ondone={onCaptureDone} onclose={() => (capturing = false)} />
         {:else}
+          <!-- GH #29: Chrome Android opens the photo picker for a plain
+               image/* input, so camera capture gets its own input with the
+               capture attribute (honored by Firefox too). -->
+          <button
+            class="btn btn-secondary"
+            type="button"
+            disabled={busy}
+            onclick={() => cameraInput!.click()}
+          >
+            <SightingsIcon /> Take a photo
+          </button>
           <button
             class="btn btn-secondary"
             type="button"
             disabled={busy}
             onclick={() => photoInput!.click()}
           >
-            <SightingsIcon /> Take / pick a photo
+            <SightingsIcon /> Choose a photo
           </button>
           {#if canCapture}
             <button
@@ -513,10 +525,17 @@
             <MovieCameraIcon /> Pick a video (≤{MAX_VIDEO_SECONDS}s)
           </button>
           <input
+            bind:this={cameraInput}
+            type="file"
+            accept="image/*"
+            capture={task.is_return ? 'user' : 'environment'}
+            hidden
+            onchange={onPhotoPick}
+          />
+          <input
             bind:this={photoInput}
             type="file"
             accept="image/*"
-            capture={task.is_return ? 'user' : undefined}
             hidden
             onchange={onPhotoPick}
           />
@@ -524,7 +543,6 @@
             bind:this={videoInput}
             type="file"
             accept="video/*"
-            capture={task.is_return ? 'user' : undefined}
             hidden
             onchange={onVideoPick}
           />

@@ -1457,14 +1457,20 @@
   }
 
   /* Per-submission engagement row (P-1515, one line since the redesign):
-     Like, Comments, Flag in that order. 44px targets; wraps only when 200%
-     text cannot fit a line, never spilling past the card. */
+     Like, Comments, Flag in that order, spread evenly across the card (GH
+     #30). 44px targets; wraps only when 200% text cannot fit a line, never
+     spilling past the card. */
   .action-row {
     display: flex;
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
     width: 100%;
+  }
+
+  .action-row .act-btn,
+  .action-row .flag-btn {
+    flex: 1 1 0;
   }
 
   .act-btn {
