@@ -101,7 +101,7 @@ test('shell views and standalone host setup have one main and one banner', async
   }
 })
 
-test('page headers pin under the shell top bar', async () => {
+test('page headers scroll away while the info pills pin under the shell bars', async () => {
   const taskList = await readFile(resolve(repoRoot, 'src/screens/TaskList.svelte'), 'utf8')
   const sources = { TaskList: taskList, Feed: feed, Scoreboard: scoreboard }
   // The shell bar already spent the notch inset: subtract its height, floor
@@ -109,7 +109,11 @@ test('page headers pin under the shell top bar', async () => {
   // browser suites can fake a notch on both engines.
   const notch =
     /padding-block-start: max\(\s*12px,\s*var\(--inset-top, env\(safe-area-inset-top, 0px\)\) - var\(--top-bar-height, 0px\)\s*\);/
-  const sticky = [/position: sticky;/, /top: var\(--top-bar-height, 0px\);/, /z-index: 5;/]
+  const sticky = [
+    /position: sticky;/,
+    /top: calc\(var\(--top-bar-height, 0px\) \+ var\(--setup-bar-height, 0px\)\);/,
+    /z-index: 5;/,
+  ]
   const blockOf = (src: string, selector: string): string => {
     const m = src.match(new RegExp(`${selector.replace(/\./g, '\\.')} \\{([^}]*)\\}`))
     assert.ok(m, `${selector} block`)
@@ -147,11 +151,56 @@ test('page headers pin under the shell top bar', async () => {
     // Pinned height is published for scroll-padding-top.
     assert.match(src, /bind:offsetHeight=\{headerHeight\}/, `${name} measures its header`)
   }
-  // TaskList and Feed pin unconditionally.
+  // TaskList and Feed headers are plain flow: the title scrolls away, and the
+  // screen's info module rides a floating pill that pins under BOTH shell
+  // bars (the setup bar sits above the page when host setup is open, where
+  // these screens never show).
   for (const name of ['TaskList', 'Feed'] as const) {
-    const block = blockOf(sources[name], '.header')
-    for (const rule of sticky) assert.match(block, rule, `${name} header pins under the top bar`)
+    const src = sources[name]
+    const pillClass = name === 'Feed' ? 'standings-pill' : 'tasks-pill'
+    assert.doesNotMatch(
+      blockOf(src, '.header'),
+      /position: sticky;/,
+      `${name} title header scrolls away with the page`
+    )
+    assert.doesNotMatch(
+      src,
+      /<header class="header" bind:offsetHeight/,
+      `${name} measures the pill, not the scrolling title header`
+    )
+    const pill = blockOf(src, `.${pillClass}`)
+    for (const rule of sticky) {
+      assert.match(pill, rule, `${name} ${pillClass} pins under the shell bars`)
+    }
+    // Floating wide pill: capsule shape, opaque card surface, border and
+    // shadow above the content, inset by the body gutter.
+    assert.match(pill, /border-radius: 999px;/, `${name} ${pillClass} is a capsule`)
+    assert.match(pill, /background: var\(--card\);/, `${name} ${pillClass} stays opaque`)
+    assert.match(pill, /border: 1px solid var\(--border\);/, `${name} ${pillClass} has an edge`)
+    assert.match(pill, /box-shadow: var\(--shadow-md\);/, `${name} ${pillClass} floats`)
+    assert.match(pill, /margin-inline: 16px;/, `${name} ${pillClass} is inset by the gutter`)
+    // The pill hosts an expanding accordion and is the only element that can
+    // outgrow a short phone at 200% text: a sticky box taller than the
+    // viewport pins its own top and clips the rest unreachably, so it never
+    // takes more than the space under the bars and scrolls inside itself.
+    assert.match(
+      pill,
+      /max-block-size: calc\(100dvh - var\(--top-bar-height, 0px\) - var\(--setup-bar-height, 0px\)\);/,
+      `${name} ${pillClass} caps at the space under the bars`
+    )
+    assert.match(pill, /overflow-y: auto;/, `${name} ${pillClass} scrolls internally past the cap`)
   }
+  // The pill carries the measurement binding the header used to.
+  assert.match(
+    feed,
+    /<div class="standings-pill" bind:offsetHeight=\{headerHeight\}>/,
+    'feed measures the standings pill'
+  )
+  assert.match(
+    taskList,
+    /<div class="tasks-pill" bind:offsetHeight=\{headerHeight\}>/,
+    'task list measures the tasks pill'
+  )
   // Scoreboard pins in both modes: the setup bar publishes its height so the
   // header parks under it, and the formula resolves to the top bar height
   // when the setup bar is absent.
@@ -169,6 +218,34 @@ test('page headers pin under the shell top bar', async () => {
     /setProperty\('--screen-header-height', `\$\{headerHeight\}px`\)/,
     'scoreboard publishes its header height in both modes'
   )
+})
+
+// The task list pill reads the same data the list renders (no new fetches):
+// collapsed it counts the team's completed tasks, expanded it breaks the
+// count down per category with the list's own category labels.
+test('task list pill summarizes progress from the loaded data', async () => {
+  const taskList = await readFile(resolve(repoRoot, 'src/screens/TaskList.svelte'), 'utf8')
+  // Accordion: a toggle button with aria wiring, expanding in place.
+  assert.match(taskList, /aria-expanded=\{pillOpen\}/)
+  assert.match(taskList, /aria-controls="tasks-pill-body"/)
+  assert.match(taskList, /id="tasks-pill-body" hidden=\{!pillOpen\}/)
+  // Collapsed count is the team's done-of-total, named through colorName.
+  assert.match(
+    taskList,
+    /\{colorName\(team\)\}: \{pillStats\.done\} of \{pillStats\.total\} tasks done/
+  )
+  // Expanded breakdown: the grouped categories with their labels and counts.
+  assert.match(taskList, /\{part\.label\} \{part\.done\}\/\{part\.total\}/)
+  // Counts derive from tasks + grouped through the same taskDone predicate
+  // the list rows use — no hardcoded totals, no extra queries.
+  assert.match(taskList, /done: tasks\.filter\(\(t\) => taskDone\(t\)\)\.length/)
+  assert.match(taskList, /byCategory: grouped\.map/)
+  // Loading and empty stay graceful (counts would read as "0 of 0").
+  assert.match(taskList, /class="pill-line muted">Loading tasks…</)
+  assert.match(taskList, /class="pill-line muted">No tasks yet\.</)
+  // Scoring/decay logic is untouched by the header change.
+  assert.match(taskList, /decayedPoints\(task\.points, minutes, limits\)/)
+  assert.match(taskList, /inDecay/)
 })
 
 // Host setup replaces the shell bars, but the page still scrolls: the setup
@@ -256,11 +333,12 @@ test('floating countdown pill waits for its first clock read', async () => {
   assert.equal([...app.matchAll(/<CountdownPill/g)].length, 1)
 })
 
-// The feed's standings live inside the pinned header, not above the cards.
-test('feed standings sit inside the header', async () => {
+// The feed's standings live in the sticky pill below the title header, not
+// above the cards and not in the scrolling title header.
+test('feed standings live in the sticky pill outside the header', async () => {
   const standingsSrc = await readFile(resolve(repoRoot, 'src/lib/StandingsMini.svelte'), 'utf8')
-  // The accordion lives in a sticky header: an uncapped expansion would pin
-  // the header's own top and hide the rows below the viewport fold.
+  // The accordion lives in a sticky pill: an uncapped expansion would pin
+  // the pill's own top and hide the rows below the viewport fold.
   const flat = standingsSrc.match(/\.accordion\.flat \.accordion-preview \{([^}]*)\}/)
   assert.ok(flat, '.accordion.flat .accordion-preview block')
   assert.match(flat[1], /max-block-size: min\(40dvh, 18rem\);/)
@@ -269,10 +347,17 @@ test('feed standings sit inside the header', async () => {
   // The 44px leader target is never capped by the preview rule.
   assert.doesNotMatch(standingsSrc.match(/\.leader \{([^}]*)\}/)?.[1] ?? '', /max-block-size/)
   const start = feed.indexOf('<header class="header"')
+  const headerEnd = feed.indexOf('</header>', start)
+  const pillStart = feed.indexOf('<div class="standings-pill"')
   const standings = feed.indexOf('<StandingsMini')
-  const end = feed.indexOf('</header>', start)
-  assert.ok(start !== -1 && standings !== -1 && end !== -1, 'header + standings present')
-  assert.ok(start < standings && standings < end, 'standings render inside <header>')
+  const pillEnd = feed.indexOf('</div>', standings)
+  assert.ok(
+    start !== -1 && headerEnd !== -1 && pillStart !== -1 && standings !== -1 && pillEnd !== -1,
+    'header + standings pill present'
+  )
+  // The title header holds no standings: they render inside the pill.
+  assert.ok(headerEnd < pillStart, 'standings render outside <header>')
+  assert.ok(pillStart < standings && standings < pillEnd, 'standings render inside the pill')
   // And nowhere else (the .feed body no longer opens with them).
   assert.equal([...feed.matchAll(/<StandingsMini/g)].length, 1)
   assert.match(feed, /<StandingsMini [^>]* collapsible flat \/>/)

@@ -17,16 +17,18 @@
 // that a failed chunk import clears the stale icon and recovers via the
 // bounded retry timer / connectivity event.
 //
-// P-1529: the pinned page headers (Tasks, Feed, Scores), the floating
-// countdown pill and the feed's rejected-media tag ride the same matrix. After
-// scrolling, each page header's top equals the top bar's published height (0
-// when the bars legitimately stay unpinned at 200% text), the pill is centred
-// on the shell and sits 12px above the nav, the last card clears the pill,
-// the feed header still shows the standings leader row, and a rejected
+// P-1529: the page headers, the floating countdown pill and the feed's
+// rejected-media tag ride the same matrix. P-1546: the Tasks and Feed title
+// headers scroll away and their info pills (tasks pill / standings pill) pin
+// in their place — after scrolling, each screen's pinned element's top equals
+// the top bar's published height (0 when the bars legitimately stay unpinned
+// at 200% text) — while Scores keeps its sticky header. The countdown pill is
+// centred on the shell and sits 12px above the nav, the last card clears the
+// pill, the standings leader row lives inside the sticky pill, and a rejected
 // submission keeps its photo with a "Rejected" tag. The frame also proves the
 // pill never flashes a placeholder across a task-detail remount, that a faked
 // --inset-top notch reaches the header padding, and that the expanded
-// standings stay reachable inside the sticky header at 200% text on a 350px
+// standings stay reachable inside the sticky pill at 200% text on a 350px
 // viewport. Screenshots are written only when HEADERS_PILL_SCREENSHOT_DIR is
 // set (same convention as TEAM_STANDINGS_SCREENSHOT_DIR).
 //
@@ -826,25 +828,35 @@ async function mascotChunkCount(assetRequests) {
   ).length
 }
 
-// P-1529: pinned page headers + floating countdown pill. Measures the real
-// geometry after scrolling to the end of each screen's document.
+// P-1529: page headers + floating countdown pill. P-1546: the Tasks and Feed
+// title headers scroll away — their info pills (tasks pill / standings pill)
+// pin instead, while Scores keeps its sticky header. Measures the real
+// geometry of each screen's pinned element after scrolling to the end of its
+// document.
 async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   const tag = `${label} headers ${width}px ${rootFont}px ${theme}`
+  // The pinned element: the info pill on the scrolling screens, the sticky
+  // header on Scores.
+  const pinnedSel = {
+    tasks: '.tasks-pill',
+    feed: '.standings-pill',
+    scores: '.header',
+  }
 
-  const geometry = () =>
-    page.evaluate(() => {
+  const geometry = (name) =>
+    page.evaluate((sel) => {
       const root = document.documentElement
       const rect = (el) => (el ? el.getBoundingClientRect() : null)
       const nav = document.querySelector('.bottom-nav')
       const pill = document.querySelector('.pill')
-      const header = document.querySelector('.header')
+      const pinned = document.querySelector(sel)
       return {
         topBarVar: root.style.getPropertyValue('--top-bar-height'),
         headerHeightVar: root.style.getPropertyValue('--screen-header-height'),
         navVar: root.style.getPropertyValue('--bottom-nav-height'),
         pillHeightVar: root.style.getPropertyValue('--countdown-pill-height'),
         scrollPadTop: getComputedStyle(root).scrollPaddingTop,
-        header: rect(header),
+        header: rect(pinned),
         pill: rect(pill),
         pillRole: pill?.getAttribute('role'),
         pillText: pill?.textContent?.trim() ?? '',
@@ -854,7 +866,7 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
         viewport: window.innerHeight,
         viewportWidth: window.innerWidth,
       }
-    })
+    }, pinnedSel[name])
 
   async function settle() {
     // Two passes: lazy images/mascot chunks land after the first scroll and
@@ -870,13 +882,14 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     // The pill renders only after its first game_state read resolves.
     await page.locator('.pill').waitFor()
     await settle()
-    const m = await geometry()
-    check(`${screenTag}: page header present`, m.header !== null && m.header.height > 0)
-    // The header pins directly under the shell bar: its top is the bar's
-    // published height (0 when the bars legitimately stay unpinned at 200%).
+    const m = await geometry(name)
+    check(`${screenTag}: pinned element present`, m.header !== null && m.header.height > 0)
+    // The pinned element parks directly under the shell bar: its top is the
+    // bar's published height (0 when the bars legitimately stay unpinned at
+    // 200%).
     const topBar = m.topBarVar ? parseFloat(m.topBarVar) : 0
     check(
-      `${screenTag}: header top is the top-bar height (${m.header.top} vs ${topBar})`,
+      `${screenTag}: pinned top is the top-bar height (${m.header.top} vs ${topBar})`,
       Math.abs(m.header.top - topBar) <= 1
     )
     // The bar's own box agrees with its published height while pinned.
@@ -886,46 +899,49 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
         Math.abs(m.topBar.top) <= 1
       )
       check(
-        `${screenTag}: header starts where the top bar ends (${m.header.top} vs ${m.topBar.bottom})`,
+        `${screenTag}: pinned starts where the top bar ends (${m.header.top} vs ${m.topBar.bottom})`,
         Math.abs(m.header.top - m.topBar.bottom) <= 1
       )
     }
-    // Pinned header height is published for focus scrolling.
+    // Pinned height is published for focus scrolling.
     check(
-      `${screenTag}: header height published (${m.headerHeightVar} vs ${m.header.height})`,
+      `${screenTag}: pinned height published (${m.headerHeightVar} vs ${m.header.height})`,
       m.headerHeightVar !== '' && Math.abs(parseFloat(m.headerHeightVar) - m.header.height) <= 1
     )
-    // The header shares the body content's inline gutter, so it never sticks
-    // out past the cards on a window wider than the shell.
-    const edges = await page.evaluate((sel) => {
-      const header = document.querySelector('.header')
-      const card = document.querySelector(sel)
-      const shell = document.querySelector('#app')
-      if (!header || !card || !shell) return null
-      const h = header.getBoundingClientRect()
-      const c = card.getBoundingClientRect()
-      const s = shell.getBoundingClientRect()
-      return {
-        header: { left: h.left, right: h.right, width: h.width },
-        content: { left: c.left, right: c.right, width: c.width },
-        shell: { left: s.left, right: s.right, width: s.width },
-      }
-    }, selector)
-    check(`${screenTag}: header and body content both present`, edges !== null)
+    // The pinned element shares the body content's inline gutter, so it never
+    // sticks out past the cards on a window wider than the shell.
+    const edges = await page.evaluate(
+      (sels) => {
+        const pinned = document.querySelector(sels.pinned)
+        const card = document.querySelector(sels.card)
+        const shell = document.querySelector('#app')
+        if (!pinned || !card || !shell) return null
+        const h = pinned.getBoundingClientRect()
+        const c = card.getBoundingClientRect()
+        const s = shell.getBoundingClientRect()
+        return {
+          header: { left: h.left, right: h.right, width: h.width },
+          content: { left: c.left, right: c.right, width: c.width },
+          shell: { left: s.left, right: s.right, width: s.width },
+        }
+      },
+      { pinned: pinnedSel[name], card: selector }
+    )
+    check(`${screenTag}: pinned element and body content both present`, edges !== null)
     check(
-      `${screenTag}: header left edge is the body content's left edge (${edges?.header.left} vs ${edges?.content.left})`,
+      `${screenTag}: pinned left edge is the body content's left edge (${edges?.header.left} vs ${edges?.content.left})`,
       Math.abs(edges.header.left - edges.content.left) <= 1
     )
     check(
-      `${screenTag}: header right edge is the body content's right edge (${edges?.header.right} vs ${edges?.content.right})`,
+      `${screenTag}: pinned right edge is the body content's right edge (${edges?.header.right} vs ${edges?.content.right})`,
       Math.abs(edges.header.right - edges.content.right) <= 1
     )
     check(
-      `${screenTag}: header is narrower than the shell by its gutters (${edges?.shell.width} vs ${edges?.header.width})`,
+      `${screenTag}: pinned is narrower than the shell by its gutters (${edges?.shell.width} vs ${edges?.header.width})`,
       Math.abs(edges.shell.width - edges.header.width - 32) <= 1
     )
     check(
-      `${screenTag}: scroll-padding clears bar + header (${m.scrollPadTop})`,
+      `${screenTag}: scroll-padding clears bar + pinned (${m.scrollPadTop})`,
       Math.abs(parseFloat(m.scrollPadTop) - (topBar + m.header.height + 5)) <= 1
     )
     // Floating pill geometry.
@@ -1014,34 +1030,33 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
 
   await page.getByRole('button', { name: 'Feed', exact: true }).click()
   await page.locator('.thread').first().waitFor()
-  // The standings moved into the pinned header: the leader row is there.
+  // The standings moved into the sticky pill below the title header: the
+  // leader row is there.
   await page.waitForFunction(() => {
-    const leader = document.querySelector('.header .leader .points')
+    const leader = document.querySelector('.standings-pill .leader .points')
     return leader && /\d/.test(leader.textContent ?? '')
   })
   const standings = await page.evaluate(() => {
-    const header = document.querySelector('.header')
-    const leader = header?.querySelector('.leader')
-    const preview = header?.querySelector('.ranked')
+    const pill = document.querySelector('.standings-pill')
+    const header = document.querySelector('header.header')
+    const leader = pill?.querySelector('.leader')
+    const preview = pill?.querySelector('.ranked')
     return {
       inHeader: Boolean(leader),
+      headerClear: Boolean(header) && !header.querySelector('.leader'),
       leaderText: leader?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
       expanded: leader?.getAttribute('aria-expanded') ?? null,
-      // Flat chrome: a top separator line, no nested card edge.
-      accordion: header
-        ? getComputedStyle(header.querySelector('.accordion')).borderTopWidth
-        : null,
-      radius: header
-        ? getComputedStyle(header.querySelector('.accordion')).borderTopLeftRadius
-        : null,
-      shadow: header ? getComputedStyle(header.querySelector('.accordion')).boxShadow : null,
+      // Flat chrome: no nested card edge inside the pill.
+      accordion: pill ? getComputedStyle(pill.querySelector('.accordion')).borderTopWidth : null,
+      radius: pill ? getComputedStyle(pill.querySelector('.accordion')).borderTopLeftRadius : null,
+      shadow: pill ? getComputedStyle(pill.querySelector('.accordion')).boxShadow : null,
       leaderHeight: leader?.getBoundingClientRect().height ?? 0,
       previewCollapsed: preview === null,
     }
   })
   check(
-    `${tag} feed: standings leader row lives inside the header (${standings.leaderText})`,
-    standings.inHeader && standings.leaderText.includes('pts')
+    `${tag} feed: standings leader row lives inside the sticky pill (${standings.leaderText})`,
+    standings.inHeader && standings.headerClear && standings.leaderText.includes('pts')
   )
   check(
     `${tag} feed: leader row keeps a 44px target (${standings.leaderHeight})`,
@@ -1052,8 +1067,8 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     standings.expanded === 'false' && standings.previewCollapsed
   )
   check(
-    `${tag} feed: flattened chrome keeps one separator line (${standings.accordion})`,
-    parseFloat(standings.accordion) === 1
+    `${tag} feed: flat chrome adds no separator inside the pill (${standings.accordion})`,
+    parseFloat(standings.accordion) === 0
   )
   check(
     `${tag} feed: no nested card edge or shadow (${standings.radius}, ${standings.shadow})`,
@@ -1061,16 +1076,18 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   )
   await screenCheck('feed', '.feed .card')
 
-  // Expanding grows the pinned header and republishes its height.
-  await page.locator('.header .leader').click()
-  await page.waitForFunction(() => document.querySelectorAll('.header .ranked li').length > 0)
+  // Expanding grows the pinned pill and republishes its height.
+  await page.locator('.standings-pill .leader').click()
+  await page.waitForFunction(
+    () => document.querySelectorAll('.standings-pill .ranked li').length > 0
+  )
   await settle()
-  const expanded = await geometry()
+  const expanded = await geometry('feed')
   check(
-    `${tag} feed: expanded standings publish the taller header (${expanded.headerHeightVar})`,
+    `${tag} feed: expanded standings publish the taller pill (${expanded.headerHeightVar})`,
     Math.abs(parseFloat(expanded.headerHeightVar) - expanded.header.height) <= 1
   )
-  await page.locator('.header .leader').click()
+  await page.locator('.standings-pill .leader').click()
 
   await page.getByRole('button', { name: 'Scores', exact: true }).click()
   await page.locator('.champ-profile').waitFor()
@@ -1133,7 +1150,7 @@ const bigScoreMatrix = bigPoints.map((points) => ({ points, w: 320, font: 32, th
 
 let failures = 0
 const launchers = [
-  ['chromium', chromium, '/usr/bin/chromium'],
+  ['chromium', chromium, process.env.CHROME_BIN],
   ['firefox', firefox, null],
 ].filter(([type]) => !browserFilter || browserFilter === type)
 
@@ -1219,9 +1236,10 @@ try {
           await context.close()
         }
       }
-      // P-1529: the expanded standings live in a sticky header. At 200% text
+      // P-1529: the expanded standings live in a sticky element. At 200% text
       // on a 350px-tall phone the uncapped list was taller than the viewport,
-      // which pins the header's own top and hides the rows below it.
+      // which pins its own top and hides the rows below it. P-1546: that
+      // element is now the standings pill below the title header.
       for (const theme of ['light', 'dark']) {
         const label = `${type} feed-expanded`
         const { context, page } = await openRestyle(
@@ -1238,37 +1256,37 @@ try {
         )
         try {
           await page.getByRole('button', { name: 'Feed', exact: true }).click()
-          await page.locator('.header .leader').waitFor()
+          await page.locator('.standings-pill .leader').waitFor()
           await page.locator('.pill').waitFor()
           await page.waitForFunction(() =>
-            /pts/.test(document.querySelector('.header .leader .points')?.textContent ?? '')
+            /pts/.test(document.querySelector('.standings-pill .leader .points')?.textContent ?? '')
           )
-          await page.locator('.header .leader').click()
+          await page.locator('.standings-pill .leader').click()
           await page.waitForFunction(
-            () => document.querySelectorAll('.header .ranked li').length === 3
+            () => document.querySelectorAll('.standings-pill .ranked li').length === 3
           )
-          // Scroll past the (unpinned) top bar so the header is actually
+          // Scroll past the (unpinned) top bar so the pill is actually
           // pinned, then scroll both scrollers to their ends.
           await page.evaluate(() => window.scrollTo(0, 200))
           await page.waitForTimeout(150)
           const m = await page.evaluate(() => {
-            const header = document.querySelector('.header')
-            const preview = document.querySelector('.header .accordion-preview')
-            const rows = [...document.querySelectorAll('.header .ranked li')]
-            header.scrollTop = header.scrollHeight
+            const pill = document.querySelector('.standings-pill')
+            const preview = document.querySelector('.standings-pill .accordion-preview')
+            const rows = [...document.querySelectorAll('.standings-pill .ranked li')]
+            pill.scrollTop = pill.scrollHeight
             preview.scrollTop = preview.scrollHeight
             const last = rows[rows.length - 1]
-            const headerBox = header.getBoundingClientRect()
+            const pillBox = pill.getBoundingClientRect()
             const previewBox = preview.getBoundingClientRect()
             return {
               viewport: window.innerHeight,
               scrolled: window.scrollY,
-              headerTop: headerBox.top,
-              headerHeight: headerBox.height,
+              pillTop: pillBox.top,
+              pillHeight: pillBox.height,
               topBar: parseFloat(
                 document.documentElement.style.getPropertyValue('--top-bar-height') || '0'
               ),
-              headerOverflow: getComputedStyle(header).overflowY,
+              pillOverflow: getComputedStyle(pill).overflowY,
               overflowY: getComputedStyle(preview).overflowY,
               previewClient: preview.clientHeight,
               previewScroll: preview.scrollHeight,
@@ -1279,12 +1297,12 @@ try {
           })
           const probeTag = `${label} ${theme} 320px 32px`
           check(
-            `${probeTag}: header is pinned under the bar (${m.headerTop} vs ${m.topBar}, scrolled ${m.scrolled})`,
-            m.scrolled > 100 && Math.abs(m.headerTop - m.topBar) <= 1
+            `${probeTag}: pill is pinned under the bar (${m.pillTop} vs ${m.topBar}, scrolled ${m.scrolled})`,
+            m.scrolled > 100 && Math.abs(m.pillTop - m.topBar) <= 1
           )
           check(
-            `${probeTag}: header never outgrows the viewport (${m.headerTop}+${m.headerHeight} of ${m.viewport})`,
-            m.headerTop + m.headerHeight <= m.viewport + 1
+            `${probeTag}: pill never outgrows the viewport (${m.pillTop}+${m.pillHeight} of ${m.viewport})`,
+            m.pillTop + m.pillHeight <= m.viewport + 1
           )
           check(
             `${probeTag}: cap is 40dvh at most (${m.previewClient} of ${m.viewport})`,

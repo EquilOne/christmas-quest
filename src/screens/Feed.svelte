@@ -77,7 +77,7 @@
   let now = $state(Date.now())
   let headerHeight = $state(0)
 
-  // The header sticks under the shell bar (and grows when the standings
+  // The standings pill sticks under the shell bars (and grows when the
   // accordion expands): publish its height so scroll-padding-top (app.css)
   // keeps focused elements clear of it.
   $effect(() => {
@@ -719,7 +719,7 @@
   }
 </script>
 
-<header class="header" bind:offsetHeight={headerHeight}>
+<header class="header">
   <div class="title-row">
     <h1 tabindex="-1"><FeedIcon /> Feed</h1>
     {#if !connected}
@@ -728,8 +728,11 @@
       <span class="conn conn-on">live</span>
     {/if}
   </div>
-  <StandingsMini {supabase} teamId={session.teamId} {onstandings} collapsible flat />
 </header>
+
+<div class="standings-pill" bind:offsetHeight={headerHeight}>
+  <StandingsMini {supabase} teamId={session.teamId} {onstandings} collapsible flat />
+</div>
 
 <div class="feed">
   {#if loading}
@@ -1222,8 +1225,7 @@
        The inset flows through the :root --inset-top token, which the browser
        tests override to fake a notch. When the bar is NOT pinned (200% text)
        --top-bar-height is unset, so the notch is counted here at scroll 0 as
-       well as on the bar: an accepted edge (the bar has scrolled away by the
-       time the header pins). */
+       well as on the bar. */
     padding: 12px 16px 14px;
     padding-block-start: max(
       12px,
@@ -1234,21 +1236,40 @@
     margin-inline: 16px;
     border-bottom: 1px solid var(--border);
     border-radius: var(--radius) var(--radius) 0 0;
+  }
+
+  /* The title header above scrolls away; the standings ride a floating pill
+     that sticks under the shell bars (the setup bar sits above the top bar
+     in host setup, where the pill never shows). Like the old pinned header,
+     it never grows past the space under the bars: past that it scrolls
+     inside itself (200% text). */
+  .standings-pill {
     position: sticky;
-    top: var(--top-bar-height, 0px);
+    top: calc(var(--top-bar-height, 0px) + var(--setup-bar-height, 0px));
     z-index: 5;
-    /* This header expands (standings) and is the only one that can outgrow a
-       short phone at 200% text. A sticky box taller than the viewport pins its
-       own top and clips the rest unreachably, so it never takes more than the
-       space under the bar and scrolls inside itself past that. */
-    max-block-size: calc(100dvh - var(--top-bar-height, 0px));
+    margin-block-start: 10px;
+    margin-inline: 16px;
+    padding: 6px 12px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    box-shadow: var(--shadow-md);
+    max-block-size: calc(100dvh - var(--top-bar-height, 0px) - var(--setup-bar-height, 0px));
     overflow-y: auto;
     overscroll-behavior: contain;
   }
 
+  /* In the old header the flat accordion's top border separated the title row
+     from the standings; alone in the pill it would read as a second edge, so
+     the pill is the only chrome. */
+  .standings-pill :global(.accordion.flat) {
+    margin-block-start: 0;
+    border-block-start: 0;
+  }
+
   /* App.svelte wraps this row for the feed screen via a direct-child
-     selector on the screen shell; the pinned wrapper puts the header one
-     level deeper, so the wrap is declared here too (reconnecting pill at
+     selector on the screen shell; the header stays a direct child of the
+     screen shell, so the wrap is declared here too (reconnecting pill at
      200% text). */
   .title-row {
     display: flex;
@@ -1783,8 +1804,8 @@
     border-top: 1px solid var(--border);
     padding-top: 8px;
     outline: none;
-    /* Focusing an expanded thread must not park it under the sticky header:
-       html's scroll-padding covers the bar plus the published header height,
+    /* Focusing an expanded thread must not park it under the sticky pill:
+       html's scroll-padding covers the bar plus the published pill height,
        this only adds breathing room. */
     scroll-margin-top: 8px;
   }
