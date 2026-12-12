@@ -37,12 +37,15 @@
   import BallotLightIcon from '../lib/icons/BallotLightIcon.svelte'
   import {
     buildLikeState,
+    buildCommentLikeState,
     fetchReactionRows,
+    fetchCommentReactionRows,
     fetchCommentCounts,
     fetchComments,
     fetchPeopleNames,
     fetchMyVotes,
     toggleLike as toggleLikeOp,
+    toggleCommentLike as toggleCommentLikeOp,
     addComment as addCommentOp,
     deleteComment as deleteCommentOp,
     friendlyEngagementError,
@@ -170,6 +173,11 @@
   let carouselEls = $state<Record<string, HTMLElement | undefined>>({})
   let commentCounts = $state<Record<string, number>>({})
   let engagementLoaded = $state(false)
+  // P-1545: comment likes share the post-like machinery, keyed by comment id.
+  let commentLikeCounts = $state<Record<string, number>>({})
+  let myCommentLiked = $state(new SvelteSet<string>())
+  let commentLikeBusy = $state<Record<string, boolean>>({})
+  let commentLikeError = $state<Record<string, string | null>>({})
   let openThread = $state<Record<string, boolean>>({})
   let threadComments = $state<Record<string, CommentView[]>>({})
   let threadLoading = $state<Record<string, boolean>>({})
@@ -204,8 +212,9 @@
       engagementLoaded = Boolean(pid)
       return
     }
-    const [reactions, counts, votes] = await Promise.all([
+    const [reactions, commentReactions, counts, votes] = await Promise.all([
       fetchReactionRows(supabase, ids),
+      fetchCommentReactionRows(supabase),
       fetchCommentCounts(supabase, ids),
       fetchMyVotes(supabase, pid),
     ])
@@ -214,6 +223,11 @@
       const st = buildLikeState(reactions, pid)
       likeCounts = Object.fromEntries(st.counts)
       myLiked = new SvelteSet(st.liked)
+    }
+    if (commentReactions) {
+      const st = buildCommentLikeState(commentReactions, pid)
+      commentLikeCounts = Object.fromEntries(st.counts)
+      myCommentLiked = new SvelteSet(st.liked)
     }
     if (counts) commentCounts = Object.fromEntries(counts)
     if (votes) myVotes = Object.fromEntries(votes)
@@ -286,6 +300,18 @@
     return true
   }
 
+  // Same reconcile as posts, for comment likes.
+  async function refreshCommentReactions(): Promise<boolean> {
+    const pid = session.personId
+    if (!pid) return false
+    const rows = await fetchCommentReactionRows(supabase)
+    if (!rows) return false
+    const st = buildCommentLikeState(rows, pid)
+    commentLikeCounts = Object.fromEntries(st.counts)
+    myCommentLiked = new SvelteSet(st.liked)
+    return true
+  }
+
   async function toggleLikeFor(subId: string, btn?: HTMLButtonElement): Promise<void> {
     const pid = session.personId
     if (!pid || likeBusy[subId]) return
@@ -313,6 +339,44 @@
       }
     } finally {
       likeBusy = { ...likeBusy, [subId]: false }
+      await restoreFocus(btn)
+    }
+  }
+
+  async function toggleCommentLikeFor(
+    subId: string,
+    commentId: string,
+    btn?: HTMLButtonElement
+  ): Promise<void> {
+    const pid = session.personId
+    if (!pid || commentLikeBusy[commentId]) return
+    const wasLiked = myCommentLiked.has(commentId)
+    const prevCount = commentLikeCounts[commentId] ?? 0
+    if (wasLiked) myCommentLiked.delete(commentId)
+    else myCommentLiked.add(commentId)
+    commentLikeCounts = {
+      ...commentLikeCounts,
+      [commentId]: Math.max(0, prevCount + (wasLiked ? -1 : 1)),
+    }
+    commentLikeBusy = { ...commentLikeBusy, [commentId]: true }
+    commentLikeError = { ...commentLikeError, [subId]: null }
+    try {
+      const res = await toggleCommentLikeOp(supabase, pid, commentId)
+      commentLikeCounts = { ...commentLikeCounts, [commentId]: res.count }
+      if (res.liked) myCommentLiked.add(commentId)
+      else myCommentLiked.delete(commentId)
+    } catch (e) {
+      if (!(await refreshCommentReactions())) {
+        if (wasLiked) myCommentLiked.add(commentId)
+        else myCommentLiked.delete(commentId)
+        commentLikeCounts = { ...commentLikeCounts, [commentId]: prevCount }
+      }
+      commentLikeError = {
+        ...commentLikeError,
+        [subId]: friendlyEngagementError(e, "Couldn't update the like — try again."),
+      }
+    } finally {
+      commentLikeBusy = { ...commentLikeBusy, [commentId]: false }
       await restoreFocus(btn)
     }
   }
@@ -544,6 +608,7 @@
       onConnected: (c) => (connected = c),
       onReactionChange: () => void loadEngagement(),
       onCommentChange: () => void loadEngagement(),
+      onCommentLikeChange: () => void loadEngagement(),
       onBonusesChange: () => void refreshBonuses(),
     })
     void load()
@@ -963,11 +1028,16 @@
                   <p
                     class="row-msg"
                     class:note={!likeError[sub.id] &&
+                      !commentLikeError[sub.id] &&
                       !voteError[sub.id] &&
                       Boolean(voteNotice[sub.id])}
                     role="status"
                   >
-                    {likeError[sub.id] ?? voteError[sub.id] ?? voteNotice[sub.id] ?? ''}
+                    {likeError[sub.id] ??
+                      commentLikeError[sub.id] ??
+                      voteError[sub.id] ??
+                      voteNotice[sub.id] ??
+                      ''}
                   </p>
 
                   {#if openThread[sub.id]}
@@ -996,6 +1066,29 @@
                               <div class="comment-head">
                                 <span class="comment-author">{c.authorName}</span>
                                 <span class="time">{fmtFeedTime(c.createdAt, now)}</span>
+                                {#if session.personId}
+                                  <!--
+                                    L6: comment likes are social too — no
+                                    review-state or vote gating, and the
+                                    row's error live region carries failures
+                                    for both like kinds.
+                                  -->
+                                  <button
+                                    class="comment-like-btn"
+                                    class:liked={myCommentLiked.has(c.id)}
+                                    type="button"
+                                    disabled={commentLikeBusy[c.id] ?? false}
+                                    aria-pressed={myCommentLiked.has(c.id)}
+                                    aria-label={myCommentLiked.has(c.id)
+                                      ? `Liked · ${commentLikeCounts[c.id] ?? 0} likes — unlike ${c.authorName}'s comment`
+                                      : `Like ${c.authorName}'s comment`}
+                                    onclick={(e) =>
+                                      toggleCommentLikeFor(sub.id, c.id, e.currentTarget)}
+                                  >
+                                    ♥ {myCommentLiked.has(c.id) ? 'Liked' : 'Like'} ·
+                                    {commentLikeCounts[c.id] ?? 0}
+                                  </button>
+                                {/if}
                                 {#if c.personId === session.personId}
                                   <button
                                     class="comment-del"
@@ -1720,8 +1813,32 @@
     font-weight: 700;
   }
 
-  .comment-del {
+  .comment-like-btn {
     margin-left: auto;
+    background: none;
+    border: 0;
+    padding: 6px 10px;
+    min-height: var(--target-size);
+    min-width: var(--target-size);
+    color: var(--muted);
+    font-weight: 700;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+
+  .comment-like-btn.liked {
+    color: var(--gold);
+  }
+
+  .comment-like-btn:disabled {
+    opacity: 0.55;
+    cursor: wait;
+  }
+
+  .comment-del {
+    /* Grouped beside the like on the right; the like's auto margin does the
+       push (an author row always carries the like, never the delete alone). */
+    margin-left: 0;
     background: none;
     border: 0;
     padding: 6px 10px;

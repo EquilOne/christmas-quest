@@ -362,6 +362,7 @@ Deno.serve(async (req) => {
       body.action === 'toggle-like' ||
       body.action === 'add-comment' ||
       body.action === 'delete-comment' ||
+      body.action === 'toggle-comment-like' ||
       (body.action === 'save-push-subscription' && (body as { host?: unknown }).host !== true) ||
       body.action === 'remove-push-subscription' ||
       (captainOrHost && presentedCode === '')
@@ -1828,6 +1829,9 @@ Deno.serve(async (req) => {
       // person id (never a name) and never touch scoring. The SQL functions
       // validate the person + submission (P0002 → 404), serialize a toggle on
       // the submission row, and enforce comment authorship (P17AU → 403).
+      // P-1545: comment likes share the contract — toggle_comment_like
+      // validates the person + comment (P0002 → 404) and serializes a toggle
+      // on the comment row.
       // -------------------------------------------------------------
       case 'toggle-like': {
         const { personId, submissionId } = body as { personId?: unknown; submissionId?: unknown }
@@ -1876,6 +1880,21 @@ Deno.serve(async (req) => {
         })
         if (error) return rpcFail(error)
         return json({ ok: true, action: 'delete-comment', commentId })
+      }
+
+      case 'toggle-comment-like': {
+        const { personId, commentId } = body as { personId?: unknown; commentId?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!isUuid(commentId)) return fail('commentId must be a uuid')
+        if (!(await consumeLimit(admin, `toggle-comment-like:${personId}`, 60, 60))) {
+          return fail('Too many likes — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('toggle_comment_like', {
+          p_person: personId,
+          p_comment: commentId,
+        })
+        if (error) return rpcFail(error)
+        return json({ ok: true, action: 'toggle-comment-like', commentId, ...(data as object) })
       }
 
       default:

@@ -12,10 +12,13 @@ import type { Database } from './database.types'
 //   toggle-like  { personId, submissionId } → { liked, count }
 //   add-comment  { personId, submissionId, body } → { comment }
 //   delete-comment { personId, commentId } → { commentId }
-// Reads are anon SELECT (public read policy on both tables + people).
+// P-1545: comments are likable the same way —
+//   toggle-comment-like { personId, commentId } → { liked, count }
+// Reads are anon SELECT (public read policy on all three tables + people).
 // ---------------------------------------------------------------------------
 
 export type ReactionRow = Database['public']['Tables']['submission_reactions']['Row']
+export type CommentReactionRow = Database['public']['Tables']['submission_comment_reactions']['Row']
 export type CommentRow = Database['public']['Tables']['submission_comments']['Row']
 
 export interface CommentView {
@@ -105,6 +108,20 @@ export function buildLikeState(reactions: ReactionRow[], myPersonId: string): Li
   return { counts, liked }
 }
 
+/** Like state keyed by comment id instead of submission id. */
+export function buildCommentLikeState(
+  reactions: CommentReactionRow[],
+  myPersonId: string
+): LikeState {
+  const counts = new Map<string, number>()
+  const liked = new Set<string>()
+  for (const r of reactions) {
+    counts.set(r.comment_id, (counts.get(r.comment_id) ?? 0) + 1)
+    if (r.person_id === myPersonId) liked.add(r.comment_id)
+  }
+  return { counts, liked }
+}
+
 export function sortCommentsOldestFirst<T extends { created_at: string }>(comments: T[]): T[] {
   return [...comments].sort((a, b) => a.created_at.localeCompare(b.created_at))
 }
@@ -125,6 +142,18 @@ export async function toggleLike(
   submissionId: string
 ): Promise<{ liked: boolean; count: number }> {
   const res = await callFn(sb, { action: 'toggle-like', personId, submissionId })
+  if (typeof res.liked !== 'boolean' || typeof res.count !== 'number') {
+    throw new HostOpError('Unexpected like response — try again.')
+  }
+  return { liked: res.liked, count: res.count }
+}
+
+export async function toggleCommentLike(
+  sb: Supabase,
+  personId: string,
+  commentId: string
+): Promise<{ liked: boolean; count: number }> {
+  const res = await callFn(sb, { action: 'toggle-comment-like', personId, commentId })
   if (typeof res.liked !== 'boolean' || typeof res.count !== 'number') {
     throw new HostOpError('Unexpected like response — try again.')
   }
@@ -170,6 +199,16 @@ export async function fetchReactionRows(
   const rows = await pagedAll<ReactionRow>(
     () => sb.from('submission_reactions').select('*').in('submission_id', submissionIds),
     tableOrder('submission_reactions')
+  )
+  return rows.error ? null : (rows.data ?? [])
+}
+
+// Family-party scale: the whole table is a few dozen rows, so the comment
+// like state is one unfiltered read and any thread can open with counts.
+export async function fetchCommentReactionRows(sb: Supabase): Promise<CommentReactionRow[] | null> {
+  const rows = await pagedAll<CommentReactionRow>(
+    () => sb.from('submission_comment_reactions').select('*'),
+    tableOrder('submission_comment_reactions')
   )
   return rows.error ? null : (rows.data ?? [])
 }

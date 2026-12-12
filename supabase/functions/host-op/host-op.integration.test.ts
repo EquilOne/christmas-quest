@@ -72,6 +72,8 @@ let shrinkArtifact: 'submissions' | 'bonus_awards' | null = null
 // P-1514 feed engagement state: one like per (submission, person), plus a
 // switchable failure for comment deletion and a switchable rate-limit denial.
 const reactions = new Set<string>()
+// P-1545 comment likes: one like per (comment, person).
+const commentLikes = new Set<string>()
 let commentDeleteError: { message: string; code: string } | null = null
 // Switchable ballot failure (P17VG vote gate -> code passthrough).
 let voteError: { message: string; code: string } | null = null
@@ -115,6 +117,20 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     if (liked) reactions.add(key)
     else reactions.delete(key)
     const count = [...reactions].filter((k) => k.startsWith(`${payload.p_submission}:`)).length
+    return json({ liked, count })
+  }
+  if (url.pathname === '/rest/v1/rpc/toggle_comment_like') {
+    const payload = req.body ? await req.json() : {}
+    record('toggle_comment_like', payload)
+    if (payload.p_person === UNKNOWN)
+      return json({ message: 'Person not found', code: 'P0002' }, 400)
+    if (payload.p_comment === UNKNOWN)
+      return json({ message: 'Comment not found', code: 'P0002' }, 400)
+    const key = `${payload.p_comment}:${payload.p_person}`
+    const liked = !commentLikes.has(key)
+    if (liked) commentLikes.add(key)
+    else commentLikes.delete(key)
+    const count = [...commentLikes].filter((k) => k.startsWith(`${payload.p_comment}:`)).length
     return json({ liked, count })
   }
   if (url.pathname === '/rest/v1/rpc/add_submission_comment') {
@@ -2255,6 +2271,48 @@ Deno.test(
       }
     )
 
+    await t.step(
+      'toggle-comment-like: no host code, toggles off on the second call, count follows',
+      async () => {
+        captured.length = 0
+        commentLikes.clear()
+        const first = await post(
+          JSON.stringify({ action: 'toggle-comment-like', personId: UUID, commentId: COMMENT_ID })
+        )
+        eq(first.status, 200)
+        eq(first.body.ok, true)
+        eq(first.body.liked, true)
+        eq(first.body.count, 1)
+        eq(first.body.commentId, COMMENT_ID)
+        deq(captured.find((c) => c.kind === 'toggle_comment_like')?.body, {
+          p_person: UUID,
+          p_comment: COMMENT_ID,
+        })
+
+        const second = await post(
+          JSON.stringify({ action: 'toggle-comment-like', personId: UUID, commentId: COMMENT_ID })
+        )
+        eq(second.status, 200)
+        eq(second.body.liked, false)
+        eq(second.body.count, 0)
+      }
+    )
+
+    await t.step('toggle-comment-like: malformed ids never reach the RPC', async () => {
+      captured.length = 0
+      for (const [personId, commentId] of [
+        ['nope', COMMENT_ID],
+        [UUID, 'nope'],
+      ]) {
+        const { status, body } = await post(
+          JSON.stringify({ action: 'toggle-comment-like', personId, commentId })
+        )
+        eq(status, 400)
+        ok(String(body.error).includes('uuid'))
+      }
+      eq(captured.length, 0)
+    })
+
     await t.step('toggle-like/add-comment: malformed ids never reach the RPC', async () => {
       captured.length = 0
       for (const action of ['toggle-like', 'add-comment']) {
@@ -2380,6 +2438,17 @@ Deno.test(
         eq(badSubmission.status, 404, `${action} unknown submission`)
         ok(String(badSubmission.body.error).includes('Submission not found'), action)
       }
+
+      const badPerson = await post(
+        JSON.stringify({ action: 'toggle-comment-like', personId: UNKNOWN, commentId: COMMENT_ID })
+      )
+      eq(badPerson.status, 404, 'toggle-comment-like unknown person')
+      ok(String(badPerson.body.error).includes('Person not found'))
+      const badComment = await post(
+        JSON.stringify({ action: 'toggle-comment-like', personId: UUID, commentId: UNKNOWN })
+      )
+      eq(badComment.status, 404, 'toggle-comment-like unknown comment')
+      ok(String(badComment.body.error).includes('Comment not found'))
     })
 
     await t.step(

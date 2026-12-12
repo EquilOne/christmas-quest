@@ -26,6 +26,8 @@
 //     the 429 revert + retry hint;
 //   - comment add/list/delete, oldest-first, author-only delete, 429/error
 //     messages in the aria-live region, empty state, IME-safe native submit;
+//   - comment likes (P-1545): count + toggle per comment, server-backed
+//     persistence across a reload, and a remote like arriving live;
 //   - realtime postgres_changes updates the like count and comment list, and
 //     closing/reopening a vote flips the card without a reload;
 //   - aria-expanded/pressed, accessible names containing the visible labels,
@@ -589,6 +591,16 @@ function fixture() {
         created_at: '2026-12-23T12:12:00Z',
       },
     ],
+    // P-1545: comment likes. Pat already liked Matt's "First!" so a seeded
+    // count is on screen when the thread opens.
+    commentReactions: [
+      {
+        id: 'cr-seed-1',
+        comment_id: 'c-other-1',
+        person_id: PAT,
+        created_at: '2026-12-23T12:13:00Z',
+      },
+    ],
     people: [
       { id: ME, name: 'Ada', name_key: 'ada', team_id: RED, created_at: '2026-12-01T00:00:00Z' },
       {
@@ -636,9 +648,13 @@ const CORS = {
   'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
 }
 
-// The fixture names its engagement arrays `reactions`/`comments` (they are
-// plain JS, not table rows); the REST path asks for the table names.
-const TABLE_ALIAS = { submission_reactions: 'reactions', submission_comments: 'comments' }
+// The fixture names its engagement arrays `reactions`/`comments`/`commentReactions`
+// (they are plain JS, not table rows); the REST path asks for the table names.
+const TABLE_ALIAS = {
+  submission_reactions: 'reactions',
+  submission_comments: 'comments',
+  submission_comment_reactions: 'commentReactions',
+}
 
 function rowsFor(table) {
   return db[TABLE_ALIAS[table] ?? table] ?? []
@@ -809,6 +825,37 @@ async function mockRest(route) {
           ok: true,
           action: 'toggle-like',
           submissionId: body.submissionId,
+          liked,
+          count,
+        }),
+      })
+    }
+    if (body.action === 'toggle-comment-like') {
+      const i = db.commentReactions.findIndex(
+        (r) => r.comment_id === body.commentId && r.person_id === body.personId
+      )
+      let liked
+      if (i >= 0) {
+        db.commentReactions.splice(i, 1)
+        liked = false
+      } else {
+        db.commentReactions.push({
+          id: `cr-${Math.random().toString(36).slice(2)}`,
+          comment_id: body.commentId,
+          person_id: body.personId,
+          created_at: new Date().toISOString(),
+        })
+        liked = true
+      }
+      const count = db.commentReactions.filter((r) => r.comment_id === body.commentId).length
+      return route.fulfill({
+        status: 200,
+        headers: CORS,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          action: 'toggle-comment-like',
+          commentId: body.commentId,
           liked,
           count,
         }),
@@ -2073,6 +2120,92 @@ async function comment429Checks(page, tag) {
   check(`${tag}: 429 comment posts stay in the composer + retry hint`, true)
 }
 
+async function commentLikeChecks(page, tag) {
+  // The thread commentChecks opened (the rival plain-task row) is still
+  // expanded and carries Matt's two comments; "First!" starts with Pat's
+  // seeded like.
+  const panel = page.locator(`li.row[data-submission-id="${SUB_OTHER}"] .thread-panel`)
+  const firstLike = panel.locator('.comment').first().locator('.comment-like-btn')
+  const before = (await firstLike.textContent()).trim()
+  check(`${tag}: comment like count renders (${before})`, /·\s*1/.test(before))
+  check(
+    `${tag}: comment like aria-pressed starts false`,
+    (await firstLike.getAttribute('aria-pressed')) === 'false'
+  )
+  await firstLike.click()
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector(
+          `li.row[data-submission-id="${SUB_OTHER}"] .thread-panel .comment .comment-like-btn`
+        )
+        ?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 5000 }
+  )
+  const after = (await firstLike.textContent()).trim()
+  check(
+    `${tag}: comment like toggles on and bumps count`,
+    after.includes('Liked') && Number(/·\s*(\d+)/.exec(after)?.[1]) === 2
+  )
+  // M1: focus survives the disabled-while-busy state.
+  check(
+    `${tag}: focus returns to the comment like button`,
+    await page.evaluate(
+      () => document.activeElement?.classList.contains('comment-like-btn') === true
+    )
+  )
+
+  // Persistence: a reload rebuilds the like state from the server rows.
+  await page.goto(appUrl)
+  await page.locator('button.nav-item', { hasText: 'Feed' }).click()
+  await page.locator('[data-thread-key]').first().waitFor()
+  const reopenRow = page.locator(`li.row[data-submission-id="${SUB_OTHER}"]`)
+  await reopenRow.locator('button[aria-controls^="thread-"]').click()
+  const reloadedLike = reopenRow.locator('.comment').first().locator('.comment-like-btn')
+  await reloadedLike.waitFor({ timeout: 5000 })
+  const persisted = (await reloadedLike.textContent()).trim()
+  check(
+    `${tag}: like persists across reload`,
+    (await reloadedLike.getAttribute('aria-pressed')) === 'true' &&
+      persisted.includes('Liked') &&
+      Number(/·\s*(\d+)/.exec(persisted)?.[1]) === 2
+  )
+
+  // Unlike restores the seeded count (the server answer, not the optimistic 0).
+  await reloadedLike.click()
+  await page.waitForFunction(
+    (id) => {
+      const el = document.querySelector(
+        `li.row[data-submission-id="${id}"] .thread-panel .comment .comment-like-btn`
+      )
+      return el?.getAttribute('aria-pressed') === 'false' && /·\s*1/.test(el.textContent ?? '')
+    },
+    SUB_OTHER,
+    { timeout: 5000 }
+  )
+  check(`${tag}: unlike restores the seeded count`, true)
+
+  // Realtime: a remote like bumps another comment's count live.
+  deliverActivity('submission_comment_reactions', 'INSERT', {
+    id: 'cr-rt-1',
+    comment_id: 'c-other-2',
+    person_id: PAT,
+    created_at: new Date().toISOString(),
+  })
+  await page.waitForFunction(
+    (id) =>
+      [
+        ...document.querySelectorAll(
+          `li.row[data-submission-id="${id}"] .thread-panel .comment .comment-like-btn`
+        ),
+      ].some((el) => /·\s*1/.test(el.textContent ?? '')),
+    SUB_OTHER,
+    { timeout: 5000 }
+  )
+  check(`${tag}: a remote like updates the count live`, true)
+}
+
 // C1: bonus closes and reopens arrive on the feed channel and must flip the
 // card without a page reload — and only that card.
 async function bonusChecks(page, tag) {
@@ -2338,6 +2471,7 @@ async function runAll(browserType, browser) {
         await like429Checks(page, `${tag} like-429`)
         await commentChecks(page, `${tag} comments`)
         await comment429Checks(page, `${tag} comment-429`)
+        await commentLikeChecks(page, `${tag} comment-like`)
         await bonusChecks(page, `${tag} bonus`)
         await threadRaceChecks(page, `${tag} thread-race`)
         await realtimeChecks(page, `${tag} realtime`)

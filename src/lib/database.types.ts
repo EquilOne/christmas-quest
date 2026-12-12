@@ -1055,6 +1055,43 @@ export type Database = {
           },
         ];
       };
+      submission_comment_reactions: {
+        Row: {
+          comment_id: string;
+          created_at: string;
+          id: string;
+          person_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          comment_id: string;
+          created_at?: string;
+          id?: string;
+          person_id: string;
+        };
+        Update: {
+          comment_id?: string;
+          created_at?: string;
+          id?: string;
+          person_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "submission_comment_reactions_comment_id_fkey";
+            columns: ["comment_id"];
+            isOneToOne: false;
+            referencedRelation: "submission_comments";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "submission_comment_reactions_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -1190,6 +1227,10 @@ export type Database = {
         Returns: Json;
       };
       delete_submission_comment: {
+        Args: { p_person: string; p_comment: string };
+        Returns: Json;
+      };
+      toggle_comment_like: {
         Args: { p_person: string; p_comment: string };
         Returns: Json;
       };

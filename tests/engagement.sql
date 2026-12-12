@@ -2,8 +2,9 @@
 -- export suite). Pins: public read / anon-write denial, one like per person
 -- per submission, comment length bounds, submission-delete cascade, reset and
 -- clock-wipe clearing, person-delete artifact blocking, and realtime
--- publication membership. Helpers p1517_assert / p1517_fails persist from
--- tests/identity.sql.
+-- publication membership. P-1545 adds comment likes: same surface for
+-- submission_comment_reactions plus the toggle_comment_like contract.
+-- Helpers p1517_assert / p1517_fails persist from tests/identity.sql.
 
 \set ON_ERROR_STOP on
 
@@ -15,27 +16,35 @@ select public.reset_game('{}'::jsonb, true);
 select p1517_assert(
   (select count(*) from pg_publication_tables
     where pubname = 'supabase_realtime' and schemaname = 'public'
-      and tablename in ('submission_reactions', 'submission_comments')) = 2,
-  'reactions and comments are both in the supabase_realtime publication');
+      and tablename in ('submission_reactions', 'submission_comments',
+                        'submission_comment_reactions')) = 3,
+  'reactions, comments, and comment reactions are all in the supabase_realtime publication');
 
 select p1517_assert(
   has_table_privilege('anon', 'public.submission_reactions', 'select')
     and has_table_privilege('anon', 'public.submission_comments', 'select')
+    and has_table_privilege('anon', 'public.submission_comment_reactions', 'select')
     and not has_table_privilege('anon', 'public.submission_reactions', 'insert')
     and not has_table_privilege('anon', 'public.submission_reactions', 'update')
     and not has_table_privilege('anon', 'public.submission_reactions', 'delete')
     and not has_table_privilege('anon', 'public.submission_comments', 'insert')
     and not has_table_privilege('anon', 'public.submission_comments', 'update')
     and not has_table_privilege('anon', 'public.submission_comments', 'delete')
+    and not has_table_privilege('anon', 'public.submission_comment_reactions', 'insert')
+    and not has_table_privilege('anon', 'public.submission_comment_reactions', 'update')
+    and not has_table_privilege('anon', 'public.submission_comment_reactions', 'delete')
     and not has_table_privilege('authenticated', 'public.submission_reactions', 'insert')
-    and not has_table_privilege('authenticated', 'public.submission_comments', 'insert'),
+    and not has_table_privilege('authenticated', 'public.submission_comments', 'insert')
+    and not has_table_privilege('authenticated', 'public.submission_comment_reactions', 'insert'),
   'engagement tables are public-read and anon-write-denied');
 
 select p1517_assert(
   has_table_privilege('service_role', 'public.submission_reactions', 'insert')
     and has_table_privilege('service_role', 'public.submission_reactions', 'delete')
     and has_table_privilege('service_role', 'public.submission_comments', 'insert')
-    and has_table_privilege('service_role', 'public.submission_comments', 'delete'),
+    and has_table_privilege('service_role', 'public.submission_comments', 'delete')
+    and has_table_privilege('service_role', 'public.submission_comment_reactions', 'insert')
+    and has_table_privilege('service_role', 'public.submission_comment_reactions', 'delete'),
   'service_role holds the engagement write surface');
 
 select p1517_assert(
@@ -45,6 +54,7 @@ select p1517_assert(
   'engagement actions execute only as service_role')
 from unnest(array[
   'public.toggle_submission_like(uuid, uuid)',
+  'public.toggle_comment_like(uuid, uuid)',
   'public.add_submission_comment(uuid, uuid, text)',
   'public.delete_submission_comment(uuid, uuid)']) as f(sig);
 
@@ -58,7 +68,9 @@ select p1517_assert(
   (select relreplident = 'f' from pg_class
     where oid = 'public.submission_reactions'::regclass)
   and (select relreplident = 'f' from pg_class
-    where oid = 'public.submission_comments'::regclass),
+    where oid = 'public.submission_comments'::regclass)
+  and (select relreplident = 'f' from pg_class
+    where oid = 'public.submission_comment_reactions'::regclass),
   'engagement tables carry REPLICA IDENTITY FULL for filtered DELETE events');
 
 select p1517_assert(
@@ -67,7 +79,10 @@ select p1517_assert(
     and not has_table_privilege('anon', 'public.submission_reactions', 'trigger')
     and not has_table_privilege('anon', 'public.submission_comments', 'truncate')
     and not has_table_privilege('anon', 'public.submission_comments', 'references')
-    and not has_table_privilege('anon', 'public.submission_comments', 'trigger'),
+    and not has_table_privilege('anon', 'public.submission_comments', 'trigger')
+    and not has_table_privilege('anon', 'public.submission_comment_reactions', 'truncate')
+    and not has_table_privilege('anon', 'public.submission_comment_reactions', 'references')
+    and not has_table_privilege('anon', 'public.submission_comment_reactions', 'trigger'),
   'anon holds no truncate/references/trigger grant on engagement tables');
 
 -- ---------------------------------------------------------------------------
@@ -76,7 +91,8 @@ select p1517_assert(
 set role anon;
 select p1517_assert(
   (select count(*) from public.submission_reactions) = 0
-    and (select count(*) from public.submission_comments) = 0,
+    and (select count(*) from public.submission_comments) = 0
+    and (select count(*) from public.submission_comment_reactions) = 0,
   'anon can read the empty engagement tables');
 select p1517_fails('42501', 'permission denied',
   $q$insert into public.submission_reactions (submission_id, person_id)
@@ -86,6 +102,10 @@ select p1517_fails('42501', 'permission denied',
   $q$insert into public.submission_comments (submission_id, person_id, body)
      values ('dddddddd-0000-0000-0000-000000000001',
              'aaaaaaaa-0000-0000-0000-000000000001', 'hi')$q$);
+select p1517_fails('42501', 'permission denied',
+  $q$insert into public.submission_comment_reactions (comment_id, person_id)
+     values ('dddddddd-0000-0000-0000-000000000001',
+             'aaaaaaaa-0000-0000-0000-000000000001')$q$);
 reset role;
 
 -- ---------------------------------------------------------------------------
@@ -327,6 +347,118 @@ select p1517_assert(not exists (select 1 from public.submission_comments),
 select p1517_fails('P0002', 'Comment not found',
   $q$select public.delete_submission_comment('aaaaaaaa-0000-0000-0000-000000000001',
      'dddddddd-0000-0000-0000-0000000000ff')$q$);
+
+-- ---------------------------------------------------------------------------
+-- P-1545: comment likes. Same surface as submission likes: one like per
+-- person per comment, a flip toggle reporting { liked, count }, person and
+-- comment artifacts blocking deletes, and reset/wipe clearing.
+-- Fixture: one comment to like, with a stable id for the assertions below.
+-- ---------------------------------------------------------------------------
+insert into public.submission_comments (id, submission_id, person_id, body) values
+  ('dddddddd-0000-0000-0000-0000000000ab',
+   'dddddddd-0000-0000-0000-000000000001',
+   'aaaaaaaa-0000-0000-0000-000000000001', 'like me');
+
+-- The stored writer path inserts; a duplicate like (service_role) violates
+-- the unique constraint: one like per person per comment.
+set role service_role;
+insert into public.submission_comment_reactions (comment_id, person_id) values
+  ('dddddddd-0000-0000-0000-0000000000ab', 'aaaaaaaa-0000-0000-0000-000000000002');
+reset role;
+select p1517_fails('23505', 'duplicate key',
+  $q$insert into public.submission_comment_reactions (comment_id, person_id)
+     values ('dddddddd-0000-0000-0000-0000000000ab',
+             'aaaaaaaa-0000-0000-0000-000000000002')$q$);
+
+-- Anon SELECT sees the stored comment like.
+set role anon;
+select p1517_assert(
+  (select count(*) from public.submission_comment_reactions
+    where comment_id = 'dddddddd-0000-0000-0000-0000000000ab') = 1,
+  'anon SELECT sees the stored comment reaction');
+reset role;
+
+-- A comment like is an artifact: a person holding only a comment like cannot
+-- be deleted.
+select p1517_fails('23503', 'violates foreign key constraint',
+  $q$delete from public.people where id = 'aaaaaaaa-0000-0000-0000-000000000002'$q$);
+delete from public.submission_comment_reactions
+  where comment_id = 'dddddddd-0000-0000-0000-0000000000ab'
+    and person_id = 'aaaaaaaa-0000-0000-0000-000000000002';
+
+-- The toggle flips and reports the stored { liked, count }.
+select p1517_assert(
+  (public.toggle_comment_like('aaaaaaaa-0000-0000-0000-000000000001',
+    'dddddddd-0000-0000-0000-0000000000ab') ->> 'liked')::boolean
+  and (public.toggle_comment_like('aaaaaaaa-0000-0000-0000-000000000001',
+    'dddddddd-0000-0000-0000-0000000000ab') ->> 'liked')::boolean = false,
+  'toggle_comment_like turns the like on and then off');
+select p1517_assert(
+  (public.toggle_comment_like('aaaaaaaa-0000-0000-0000-000000000001',
+    'dddddddd-0000-0000-0000-0000000000ab') ->> 'count')::int = 1,
+  'toggle_comment_like reports count 1 after liking');
+select p1517_assert(
+  (public.toggle_comment_like('aaaaaaaa-0000-0000-0000-000000000001',
+    'dddddddd-0000-0000-0000-0000000000ab') ->> 'count')::int = 0,
+  'toggle_comment_like reports count 0 after unliking');
+select p1517_fails('P0002', 'Person not found',
+  $q$select public.toggle_comment_like('aaaaaaaa-0000-0000-0000-0000000000ff',
+     'dddddddd-0000-0000-0000-0000000000ab')$q$);
+select p1517_fails('P0002', 'Comment not found',
+  $q$select public.toggle_comment_like('aaaaaaaa-0000-0000-0000-000000000001',
+     'dddddddd-0000-0000-0000-0000000000ff')$q$);
+
+-- Deleting the comment cascades its likes.
+delete from public.submission_comments where id = 'dddddddd-0000-0000-0000-0000000000ab';
+select p1517_assert(
+  not exists (select 1 from public.submission_comment_reactions
+    where comment_id = 'dddddddd-0000-0000-0000-0000000000ab'),
+  'deleting a comment cascades its reactions');
+
+-- reset_game / host_clock_reset clear comment likes with the comments.
+insert into public.submission_comments (id, submission_id, person_id, body) values
+  ('dddddddd-0000-0000-0000-0000000000ac',
+   'dddddddd-0000-0000-0000-000000000001',
+   'aaaaaaaa-0000-0000-0000-000000000001', 'reaction bait');
+insert into public.submission_comment_reactions (comment_id, person_id) values
+  ('dddddddd-0000-0000-0000-0000000000ac', 'aaaaaaaa-0000-0000-0000-000000000002');
+select p1517_fails('23503', 'violates foreign key constraint',
+  $q$delete from public.people where id = 'aaaaaaaa-0000-0000-0000-000000000002'$q$);
+select public.reset_game('{}'::jsonb, true);
+select p1517_assert(not exists (select 1 from public.submission_comment_reactions),
+  'reset_game clears comment reactions');
+
+insert into public.teams (id, join_code, color) values
+  ('eeeeeeee-0000-0000-0000-000000000001', 'ENGD', '#123456');
+insert into public.categories (name, display_order) values ('engagement', 1);
+insert into public.tasks (id, title, category, difficulty, points) values
+  ('ffffffff-0000-0000-0000-000000000001', 'Engagement task', 'engagement', 'easy', 10);
+insert into public.people (id, name, name_key) values
+  ('aaaaaaaa-0000-0000-0000-000000000001', 'Engager', 'engager');
+update public.game_state set game_start = now() - interval '1 minute' where id = 1;
+insert into public.submissions (id, task_id, team_id, person_id, person_name) values
+  ('dddddddd-0000-0000-0000-000000000001',
+   'ffffffff-0000-0000-0000-000000000001',
+   'eeeeeeee-0000-0000-0000-000000000001',
+   'aaaaaaaa-0000-0000-0000-000000000001', 'Engager');
+insert into public.submission_comments (id, submission_id, person_id, body) values
+  ('dddddddd-0000-0000-0000-0000000000aa',
+   'dddddddd-0000-0000-0000-000000000001',
+   'aaaaaaaa-0000-0000-0000-000000000001', 'keep me');
+insert into public.submission_comment_reactions (comment_id, person_id) values
+  ('dddddddd-0000-0000-0000-0000000000aa', 'aaaaaaaa-0000-0000-0000-000000000001');
+
+update public.game_state set game_start = now() where id = 1;
+select public.host_clock_reset(false, true);
+select p1517_assert(
+  (select count(*) from public.submission_comment_reactions) = 1,
+  'clock reset without wipe keeps comment reactions');
+
+update public.game_state set game_start = now() where id = 1;
+select public.host_clock_reset(true, true);
+select p1517_assert(
+  not exists (select 1 from public.submission_comment_reactions),
+  'clock reset with wipe clears comment reactions');
 
 -- Clean up the fixture so later suites start from the usual empty state.
 select public.reset_game('{}'::jsonb, true);
