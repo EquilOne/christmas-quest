@@ -23,11 +23,14 @@
     submit the requested photo or video. Approved tasks score once per team, and bonuses add points.
   </p>
   <p>
-    <strong>Watch the clock:</strong> Tasks are worth full points through minute {limits.soft}, then
-    lose value until submissions close at minute {limits.hard}. Check in at the start marker by
-    minute {limits.soft}{#if limits.maxPenalty > 0}
-      to avoid a late penalty of up to
-      {limits.maxPenalty} points{/if}.
+    <strong>Watch the clock:</strong>
+    {#if limits.testMode}
+      This is a test run — there is no time limit, so take your time.
+    {:else}
+      Tasks are worth full points through minute {limits.soft}, then lose value until submissions
+      close at minute {limits.hard}. Check in at the start marker by minute {limits.soft}{#if limits.maxPenalty > 0}
+        to avoid a late penalty of up to {limits.maxPenalty} points{/if}.
+    {/if}
   </p>
   <p>
     <strong>Around the app:</strong> Follow submissions in Feed, see check-ins on the Map, and watch live
