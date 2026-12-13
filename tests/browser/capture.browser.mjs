@@ -29,15 +29,12 @@ export async function trimVideo(blob, start, end) {
   return { blob: fixture.trimmed, hasAudio: false }
 }
 
-async function click(target, prefix) {
+async function enabledButton(target, prefix) {
   for (let i = 0; i < 40; i++) {
     const button = [...target.querySelectorAll('button')].find((button) =>
       button.textContent.trim().startsWith(prefix)
     )
-    if (button && !button.disabled) {
-      button.click()
-      return
-    }
+    if (button && !button.disabled) return button
     await new Promise((resolve) => setTimeout(resolve, 25))
   }
   throw new Error(`Missing enabled "${prefix}" button: ${target.textContent}`)
@@ -45,12 +42,13 @@ async function click(target, prefix) {
 
 export async function probeCapture(elapsed, metadata) {
   const { default: VideoCapture } = await import('../../src/screens/VideoCapture.svelte')
-  const raw = new Blob(['original capture'], { type: 'video/webm' })
+  const response = await fetch('/fixtures/header29-actual32.webm')
+  if (!response.ok) throw new Error('Capture fixture fetch failed')
+  const raw = await response.blob()
   const trimmed = new Blob(['trimmed capture'], { type: 'video/webm' })
   fixture = { raw, trimmed, elapsed, metadata, trimRange: null }
   const delivered = []
-  const target = document.createElement('div')
-  document.body.append(target)
+  const target = document.querySelector('#capture-fixture')
   const component = mount(VideoCapture, {
     target,
     props: {
@@ -60,17 +58,36 @@ export async function probeCapture(elapsed, metadata) {
     },
   })
   try {
-    await click(target, 'Record (')
-    await click(target, 'Stop')
-    await click(target, 'Use ')
+    const record = await enabledButton(target, 'Record (')
+    record.click()
+    const stop = await enabledButton(target, 'Stop')
+    stop.click()
+    const use = await enabledButton(target, 'Use ')
+    const rerecord = await enabledButton(target, '↺ Re-record')
+    const capture = target.querySelector('.capture')
+    const preview = capture.querySelector('video')
+    if (preview.readyState < HTMLMediaElement.HAVE_METADATA) {
+      await new Promise((resolve) =>
+        preview.addEventListener('loadedmetadata', resolve, { once: true })
+      )
+    }
+    const layout = {
+      card: capture.getBoundingClientRect().toJSON(),
+      use: use.getBoundingClientRect().toJSON(),
+      rerecord: rerecord.getBoundingClientRect().toJSON(),
+      scrollWidth: document.documentElement.scrollWidth,
+      viewportWidth: window.innerWidth,
+      fontSize: getComputedStyle(document.documentElement).fontSize,
+    }
+    use.click()
     await tick()
     return {
       delivered,
       trimRange: fixture.trimRange,
       error: target.querySelector('.error-box')?.textContent ?? null,
+      layout,
     }
   } finally {
     await unmount(component)
-    target.remove()
   }
 }
