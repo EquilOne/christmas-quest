@@ -932,6 +932,18 @@ async function runAdminNavigation(browserType, browser) {
       await page.getByRole('heading', { name, level: 3, exact: true }).waitFor()
     }
     check('the combined page has one back button', (await back.count()) === 1)
+
+    await back.click()
+    await menu.waitFor()
+    const bugIcon = 'svg[viewBox="0 0 24 24"][aria-hidden="true"]:has(> path)'
+    const bugs = page.getByRole('button', { name: /^Bug reports\b/ })
+    check('bug reports menu has an inline icon', await bugs.locator(bugIcon).isVisible())
+    await bugs.click()
+    const bugHeading = page
+      .getByRole('heading', { name: 'Bug reports', level: 2, exact: true })
+      .first()
+    await bugHeading.waitFor()
+    check('bug reports heading has an inline icon', await bugHeading.locator(bugIcon).isVisible())
   } finally {
     await context.close()
   }

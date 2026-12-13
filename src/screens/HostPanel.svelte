@@ -10,6 +10,7 @@
   import { DEFAULT_LIMITS, elapsedMinutes, type GameLimits } from '../lib/game'
   import type { BonusRow, ScoreboardData, SubmissionRow } from '../lib/scoring'
   import { startNarratorWatcher } from '../lib/narrator'
+  import BugIcon from '../lib/icons/BugIcon.svelte'
   import ClockDarkIcon from '../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../lib/icons/ClockLightIcon.svelte'
   import FlaggedIcon from '../lib/icons/FlaggedIcon.svelte'
@@ -292,7 +293,7 @@
 
   interface MenuEntry {
     id: SectionId
-    icon: string | Component<SVGAttributes<SVGSVGElement>>
+    icon: Component<SVGAttributes<SVGSVGElement>>
     title: string
     blurb: string
     chip?: string
@@ -343,7 +344,7 @@
         title: 'Bonuses & awards',
         blurb: 'Add bonuses, voting, and awards',
       },
-      { id: 'bugs', icon: '🐞', title: 'Bug reports', blurb: 'Player-submitted bug reports' },
+      { id: 'bugs', icon: BugIcon, title: 'Bug reports', blurb: 'Player-submitted bug reports' },
     ]
     return entries
   })
@@ -437,11 +438,7 @@
       {#each menuEntries as entry (entry.id)}
         <li>
           <button class="menu-row" type="button" onclick={() => void openSection(entry.id)}>
-            {#if typeof entry.icon === 'string'}
-              <span class="menu-icon">{entry.icon}</span>
-            {:else}
-              <entry.icon class="menu-icon" />
-            {/if}
+            <entry.icon class="menu-icon" />
             <span class="menu-text">
               <span class="menu-title">{entry.title}</span>
               <span class="menu-blurb">{entry.blurb}</span>
@@ -494,7 +491,10 @@
   {:else if section === 'bonuses'}
     <BonusesSection {supabase} {teams} {people} {submissions} {tasks} {bonuses} {...sectionProps} />
   {:else if section === 'bugs'}
-    <SectionShell title="🐞 Bug reports" {backLabel} onback={goBack}>
+    <SectionShell title="Bug reports" {backLabel} onback={goBack}>
+      {#snippet icon()}
+        <BugIcon />
+      {/snippet}
       <BugReportQueue
         {supabase}
         teamLabel={(id) => teamLabel(id)}
