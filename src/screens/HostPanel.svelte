@@ -35,7 +35,6 @@
   import RosterSection from './host/RosterSection.svelte'
   import TasksSection from './host/TasksSection.svelte'
   import BonusesSection from './host/BonusesSection.svelte'
-  import CaptainSection from './host/CaptainSection.svelte'
   import OnboardingSection from './host/OnboardingSection.svelte'
 
   let {
@@ -272,17 +271,6 @@
     loadSetup()
   })
 
-  // Captain tools are captain-gated, not host-gated (#44): they render as
-  // their own card outside the host gate and host menu, and a captain who
-  // hasn't unlocked the host code never sees host chrome at all.
-  const captainTeam = $derived.by(() => {
-    if (!session.teamId || !session.personId) return null
-    const me = people.find((p) => p.id === session.personId && p.team_id === session.teamId)
-    if (!me) return null
-    const team = teams.find((t) => t.id === session.teamId)
-    return team?.captain_person_id === me.id ? team : null
-  })
-
   const flaggedCount = $derived(submissions.filter((s) => s.status === 'flagged').length)
 
   // -------------------------------------------------------------------------
@@ -353,9 +341,6 @@
   let rootEl = $state<HTMLElement | null>(null)
   let menuTitleEl = $state<HTMLHeadingElement | null>(null)
 
-  // The back label names the view behind the section: sections only render
-  // unlocked, so it is always the host menu (#44 moved the captain drill-in
-  // out of the host flow).
   const backLabel = 'Host menu'
 
   async function openSection(id: SectionId) {
@@ -379,7 +364,7 @@
   {#if error}<p class="error-box">{error}</p>{/if}
   {#if notice}<p class="notice">{notice}</p>{/if}
 
-  {#if !unlocked && !captainTeam}
+  {#if !unlocked}
     <div class="card gate">
       <h2><LockWithKeyIcon /> Host panel</h2>
       <p class="muted">Enter the host code to unlock game controls.</p>
@@ -419,19 +404,6 @@
         {checking ? 'Checking…' : 'Unlock'}
       </button>
     </div>
-  {:else if !unlocked && captainTeam}
-    <!-- #44: a captain who is not the host gets their card alone — no gate,
-         no host menu. -->
-    <CaptainSection
-      {supabase}
-      {teams}
-      {people}
-      {tasks}
-      {gameStart}
-      {clockError}
-      {ended}
-      {...hostProps}
-    />
   {:else if section === null}
     <h2 class="hp-menu-title" tabindex="-1" bind:this={menuTitleEl}>Host controls</h2>
     <ul class="menu">
@@ -452,20 +424,6 @@
     <button class="btn btn-sm btn-secondary lock" type="button" disabled={locking} onclick={lock}>
       {locking ? 'Locking…' : 'Lock host panel'}
     </button>
-    {#if captainTeam}
-      <!-- #44: the host menu no longer contains captain tools; the captain
-           card renders beside it, only for captains. -->
-      <CaptainSection
-        {supabase}
-        {teams}
-        {people}
-        {tasks}
-        {gameStart}
-        {clockError}
-        {ended}
-        {...hostProps}
-      />
-    {/if}
   {:else if section === 'gameplay'}
     <SectionShell title="Gameplay" {backLabel} onback={goBack}>
       {#snippet icon()}
