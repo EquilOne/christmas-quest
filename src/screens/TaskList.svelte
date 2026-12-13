@@ -61,12 +61,16 @@
   let now = $state(Date.now())
   let listEl = $state<HTMLElement | null>(null)
   let headerHeight = $state(0)
+  // Stuck, the pill floats this far below the shell bars (see
+  // .tasks-pill) so it never sits attached to the app header.
+  const PILL_GAP = 10
 
-  // The tasks pill sticks under the shell bars: publish its height so
+  // The tasks pill sticks PILL_GAP under the shell bars (and grows when
+  // the accordion expands): publish its height plus that gap so
   // scroll-padding-top (app.css) keeps focused elements clear of it.
   $effect(() => {
     const root = document.documentElement.style
-    root.setProperty('--screen-header-height', `${headerHeight}px`)
+    root.setProperty('--screen-header-height', `${headerHeight + PILL_GAP}px`)
     return () => root.removeProperty('--screen-header-height')
   })
 
@@ -329,12 +333,15 @@
   }
 
   /* The team header above scrolls away; the progress summary rides a floating
-     pill that sticks under the shell bars. It expands in place and never
+     pill that sticks under the shell bars. P-1562: stuck, it floats
+     PILL_GAP below the bars instead of sitting attached to the app header,
+     and that gap counts toward the published height (see the $effect) so
+     scroll-padding-top still clears the pill. It expands in place and never
      grows past the space under the bars: past that it scrolls inside itself
      (200% text). */
   .tasks-pill {
     position: sticky;
-    top: calc(var(--top-bar-height, 0px) + var(--setup-bar-height, 0px));
+    top: calc(var(--top-bar-height, 0px) + var(--setup-bar-height, 0px) + 10px);
     z-index: 5;
     margin-block-start: 10px;
     margin-inline: 16px;
@@ -343,7 +350,7 @@
     border: 1px solid var(--border);
     border-radius: 999px;
     box-shadow: var(--shadow-md);
-    max-block-size: calc(100dvh - var(--top-bar-height, 0px) - var(--setup-bar-height, 0px));
+    max-block-size: calc(100dvh - var(--top-bar-height, 0px) - var(--setup-bar-height, 0px) - 10px);
     overflow-y: auto;
     overscroll-behavior: contain;
   }

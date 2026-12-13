@@ -843,10 +843,10 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     tasks: '.tasks-pill',
     feed: '.standings-pill',
   }
-  // P-1557: stuck, the Feed standings pill floats this gap below the bars so
-  // it never sits attached to the app header; the Tasks pill parks flush.
+  // P-1557 / P-1562: stuck, both pills float this gap below the bars so
+  // neither sits attached to the app header.
   const pinGap = {
-    tasks: 0,
+    tasks: 10,
     feed: 10,
   }
 

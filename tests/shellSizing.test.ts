@@ -110,12 +110,12 @@ test('page headers scroll away while the info pills pin under the shell bars', a
   const notch =
     /padding-block-start: max\(\s*12px,\s*var\(--inset-top, env\(safe-area-inset-top, 0px\)\) - var\(--top-bar-height, 0px\)\s*\);/
   const sticky = [/position: sticky;/, /z-index: 5;/]
-  // P-1557: stuck, the Feed standings pill floats a gap under the bars so it
-  // never sits attached to the app header; the Tasks pill still parks flush.
+  // P-1557 / P-1562: stuck, both pills float a gap under the bars so neither
+  // sits attached to the app header.
   const pinned = {
     TaskList: {
-      top: /top: calc\(var\(--top-bar-height, 0px\) \+ var\(--setup-bar-height, 0px\)\);/,
-      cap: /max-block-size: calc\(100dvh - var\(--top-bar-height, 0px\) - var\(--setup-bar-height, 0px\)\);/,
+      top: /top: calc\(var\(--top-bar-height, 0px\) \+ var\(--setup-bar-height, 0px\) \+ 10px\);/,
+      cap: /max-block-size: calc\(\s*100dvh - var\(--top-bar-height, 0px\) - var\(--setup-bar-height, 0px\) - 10px\s*\);/,
     },
     Feed: {
       top: /top: calc\(var\(--top-bar-height, 0px\) \+ var\(--setup-bar-height, 0px\) \+ 10px\);/,
