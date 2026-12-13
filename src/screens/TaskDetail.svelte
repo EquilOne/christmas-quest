@@ -26,6 +26,7 @@
   import { colorName, type TaskRow, type TeamInfo, type SubmissionRow } from '../lib/config'
   import { castVote } from '../lib/host'
   import { firstMoverPoints } from '../lib/scoring'
+  import { taskBadgeState } from '../lib/taskBadge'
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
   import type { BonusRow } from '../lib/bonuses'
@@ -125,7 +126,8 @@
   // C21 fail-closed: a clock failure blocks submission rather than assuming
   // full points.
   const submitBlocked = $derived(!clockLoaded || notStarted || hardStopped || clockError)
-  const currentPoints = $derived(decayedPoints(task.points, minutes, limits))
+  const approved = $derived(candidates.some((s) => s.task_id === task.id && isOwnTeam(s)))
+  const badge = $derived(taskBadgeState(approved, hardStopped, gameStart, minutes, limits))
 
   // Revoke the object URL whenever it changes or the screen unmounts.
   $effect(() => {
@@ -220,13 +222,14 @@
           tableOrder('bonus_votes')
         ),
       ])
+      if (!aliveEffect) return
+      if (!subRes.error) candidates = subRes.data
       if (!bonusRes.error && !subRes.error && !votesRes.error) {
         const open = await Promise.all(
           bonusRes.data.map((b) => supabase.rpc('vote_is_open', { p_bonus: b.id }))
         )
         if (!aliveEffect) return
         voteBonuses = bonusRes.data.filter((_, i) => open[i].data === true)
-        candidates = subRes.data
         myVotes = Object.fromEntries(votesRes.data.map((v) => [v.bonus_id, v.submission_id]))
       }
     })
@@ -413,7 +416,18 @@
   <div class="card">
     <div class="task-top">
       <h1 tabindex="-1">{task.title}</h1>
-      <span class="badge badge-{task.difficulty}">{task.points} pts</span>
+      {#if badge === 'closed'}
+        <span class="badge badge-hard">Closed</span>
+      {:else}
+        <span class="badge badge-{task.difficulty}" class:badge-decaying={badge === 'decaying'}>
+          {badge === 'decaying'
+            ? `${decayedPoints(task.points, minutes, limits)} pts · decaying`
+            : `${task.points} pts`}
+        </span>
+      {/if}
+      {#if approved}
+        <span class="badge badge-easy"><ApprovedIcon /> Approved</span>
+      {/if}
     </div>
     {#if task.first_team}
       <p class="flag-note">
@@ -426,9 +440,6 @@
       </p>
     {/if}
     {#if task.description}<p class="desc">{task.description}</p>{/if}
-    {#if !limits.testMode && gameStart && minutes >= limits.soft && !hardStopped}
-      <p class="decay-note"><ClockIcon /> {currentPoints} pts now · decaying</p>
-    {/if}
     {#if clockError}
       <p class="error-box">
         <WarningIcon /> Clock unavailable — submissions are paused until the connection returns.
@@ -648,6 +659,7 @@
 
   .task-top {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
@@ -657,13 +669,6 @@
     margin: 0;
     color: var(--muted);
     text-wrap: pretty;
-  }
-
-  .decay-note {
-    margin: 0;
-    color: var(--danger-text);
-    font-weight: 700;
-    font-size: 0.95rem;
   }
 
   .flag-note {
