@@ -479,6 +479,12 @@
   </section>
 {/snippet}
 
+{#snippet lateReturn(penalty: number)}
+  {#if penalty > 0}
+    <span class="late-badge">−{penalty} late return</span>
+  {/if}
+{/snippet}
+
 <div class="list" hidden={setup}>
   {#if triviaAttempt?.score != null && triviaAttempt.total != null}
     <p class="card">
@@ -501,6 +507,9 @@
     {/if}
     {@const champ = ranked[0]}
     {@const champTeam = teamById.get(champ.teamId)}
+    {#if !boardInputs?.tasks.some((task) => task.is_return)}
+      <p class="muted center-note">No return task is configured. No late return penalty applies.</p>
+    {/if}
     <section class="card champ-profile" aria-label="First place">
       <button
         class="champ-row"
@@ -526,9 +535,7 @@
               <span class="champ-members muted">{members.join(', ')}</span>
             {/if}
           {/if}
-          {#if champ.latePenalty > 0}
-            <span class="champ-members muted">−{champ.latePenalty} late return</span>
-          {/if}
+          {@render lateReturn(champ.latePenalty)}
         </span>
         <span class="champ-score">
           <span class="champ-total">{champScoreLabel(champ.total)}</span>
@@ -570,10 +577,10 @@
               {/await}
             {/if}
           </span>
-          <span class="name">{team ? colorName(team) : 'Unknown team'}</span>
-          {#if score.latePenalty > 0}
-            <span class="late-badge" title="Late return penalty">−{score.latePenalty}</span>
-          {/if}
+          <span class="name">
+            {team ? colorName(team) : 'Unknown team'}
+            {@render lateReturn(score.latePenalty)}
+          </span>
           <span class="score">
             <span class="total">{score.total}</span>
             <span class="pts">pts</span>
@@ -974,15 +981,12 @@
   }
 
   .late-badge {
-    margin-left: 4px;
-    padding: 1px 6px;
-    border-radius: 999px;
+    display: block;
+    margin-block-start: 2px;
     font-size: 0.75rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
-    color: var(--danger, #b3261e);
-    border: 1px solid currentColor;
-    flex-shrink: 0;
+    color: var(--danger-text);
   }
 
   .line-note {
