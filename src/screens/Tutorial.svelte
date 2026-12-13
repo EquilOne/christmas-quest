@@ -25,11 +25,11 @@
   <p>
     <strong>Watch the clock:</strong>
     {#if limits.testMode}
-      This is a test run — there is no time limit, so take your time.
+      This is a test run, so there is no time limit. Take your time.
     {:else}
       Tasks are worth full points through minute {limits.soft}, then lose value until submissions
       close at minute {limits.hard}. Check in at the start marker by minute {limits.soft}{#if limits.maxPenalty > 0}
-        to avoid a late penalty of up to {limits.maxPenalty} points{/if}.
+        {' '}to avoid a late penalty of up to {limits.maxPenalty} points{/if}.
     {/if}
   </p>
   <p>
