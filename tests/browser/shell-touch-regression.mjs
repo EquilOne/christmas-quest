@@ -1189,6 +1189,12 @@ async function runViewport(browserType, browser, w) {
     )
   })
   check(`all empty-state text visible outside the map (${w})`, noteVisible)
+  // P-1583: no check-ins means no sheet — an empty peek would eat map floor
+  // and break the 55% contract above.
+  check(
+    `no check-ins sheet without check-ins (${w})`,
+    (await page.locator('.check-ins').count()) === 0
+  )
 
   const x = Math.round(w / 2)
 

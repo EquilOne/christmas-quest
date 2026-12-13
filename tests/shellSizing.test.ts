@@ -51,7 +51,14 @@ test('map surface has a dvh-capped rem floor and the empty state is outside it',
   const mapRules = [...map.matchAll(/(^|\n)\s*\.map-wrap \{([^}]*)\}/g)]
   assert.equal(mapRules.length, 1)
   assert.match(mapRules[0][2], /min-height: min\(12rem, 50dvh\);/)
-  assert.match(map, /<div class="map-wrap">\s*<div class="map-canvas" [^>]*><\/div>/)
+  // P-1583: the wrap publishes the measured control-row height the check-ins
+  // sheet lane insets itself from (bind:this sits between the class and the
+  // style directive), and the map canvas is its FIRST child — the bubble and
+  // the sheet lane follow it inside the wrap.
+  assert.match(
+    map,
+    /<div class="map-wrap"[^>]*style:--map-controls-height="\{controlsHeight\}px"[^>]*>\s*<div class="map-canvas" [^>]*><\/div>/
+  )
   assert.match(map, /<p class="map-note muted" role="status">No check-ins yet/)
 })
 
