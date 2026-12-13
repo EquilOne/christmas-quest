@@ -69,10 +69,6 @@ export function mediaPublicUrl(sb: Supabase, m: Pick<MediaRow, 'type' | 'storage
   return sb.storage.from(bucket).getPublicUrl(m.storage_path).data.publicUrl
 }
 
-export function submissionKey(s: Pick<SubmissionRow, 'team_id' | 'task_id'>): string {
-  return `${s.team_id}:${s.task_id}`
-}
-
 export interface FeedSubmission extends SubmissionRow {
   media: MediaRow[]
 }
@@ -83,11 +79,17 @@ export interface FeedThread {
   task: TaskRow
   submissions: FeedSubmission[]
   lastActivityAt: string
+  closed: boolean
 }
 
-// One card per (team, task). Every submission stays an individual row inside
-// the card; all media for the pair clusters in the same card.
-export function buildThreads(snap: FeedSnapshot): FeedThread[] {
+function compareCreated(a: { created_at: string; id: string }, b: typeof a): number {
+  return Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id)
+}
+
+export function buildThreads(
+  snap: FeedSnapshot,
+  rejectionTimes: Readonly<Record<string, string>> = {}
+): FeedThread[] {
   const taskById = new Map(snap.tasks.map((t) => [t.id, t]))
   const teamById = new Map(snap.teams.map((t) => [t.id, t]))
   const mediaBySub = new Map<string, MediaRow[]>()
@@ -97,37 +99,55 @@ export function buildThreads(snap: FeedSnapshot): FeedThread[] {
     else mediaBySub.set(m.submission_id, [m])
   }
 
-  const byKey = new Map<string, FeedThread>()
-  for (const s of snap.submissions) {
+  const threads: FeedThread[] = []
+  const latest = new Map<string, { epoch: number; thread: FeedThread }>()
+  for (const s of [...snap.submissions].sort(compareCreated)) {
     const task = taskById.get(s.task_id)
     const team = teamById.get(s.team_id)
     if (!task || !team) continue
-    const key = submissionKey(s)
-    let thread = byKey.get(key)
-    if (!thread) {
-      thread = { key, team, task, submissions: [], lastActivityAt: s.created_at }
-      byKey.set(key, thread)
+    const pair = `${s.team_id}:${s.task_id}`
+    let current = latest.get(pair)
+    if (!current || current.thread.closed) {
+      const epoch = current ? current.epoch + 1 : 0
+      const key = epoch === 0 ? pair : `${pair}:${epoch}`
+      const thread = {
+        key,
+        team,
+        task,
+        submissions: [],
+        lastActivityAt: s.created_at,
+        closed: false,
+      }
+      current = { epoch, thread }
+      latest.set(pair, current)
+      threads.push(thread)
     }
-    const media = mediaBySub.get(s.id) ?? []
+    const { thread } = current
+    const media = (mediaBySub.get(s.id) ?? []).sort(compareCreated)
     thread.submissions.push({ ...s, media })
-    if (s.created_at > thread.lastActivityAt) thread.lastActivityAt = s.created_at
-    for (const m of media) {
-      if (m.created_at > thread.lastActivityAt) thread.lastActivityAt = m.created_at
+    if (s.status === 'rejected') {
+      thread.closed = true
+      thread.lastActivityAt = rejectionTimes[s.id] ?? s.created_at
+    } else {
+      for (const at of [s.created_at, ...media.map((m) => m.created_at)]) {
+        if (Date.parse(at) > Date.parse(thread.lastActivityAt)) thread.lastActivityAt = at
+      }
     }
-  }
-
-  const threads = [...byKey.values()]
-  for (const t of threads) {
-    t.submissions.sort((a, b) => a.created_at.localeCompare(b.created_at))
   }
   return threads
 }
 
-// Rejected proof stays in the thread: a host's rejection is information,
-// not a deletion, so the media tile is tagged instead of filtered away. The
-// review note itself is never exposed (no column leaves the host surface).
-export function threadedSubmissions(submissions: FeedSubmission[]): FeedSubmission[] {
-  return submissions.filter((s) => s.media.length > 0)
+// A realtime INSERT carries no epoch: the same (team, task) pair may already
+// hold a closed rejected card, so the new row belongs to whichever thread the
+// chronological rebuild actually placed it in. Never construct the bare key.
+export function threadKeyForSubmission(
+  threads: readonly FeedThread[],
+  submissionId: string
+): string | null {
+  for (const thread of threads) {
+    if (thread.submissions.some((s) => s.id === submissionId)) return thread.key
+  }
+  return null
 }
 
 export function mediaTagFor(status: string): 'Rejected' | null {
@@ -225,7 +245,7 @@ export async function flagSubmission(sb: Supabase, id: string): Promise<FlagResu
 
 export interface FeedRealtimeHandlers {
   onSubmissionInsert: (row: SubmissionRow) => void
-  onSubmissionUpdate: (row: SubmissionRow) => void
+  onSubmissionUpdate: (row: SubmissionRow, committedAt: string) => void
   onMediaInsert: (row: MediaRow) => void
   onNarratorInsert: (row: NarratorPostRow) => void
   onNarratorUpdate: (row: NarratorPostRow) => void
@@ -267,7 +287,7 @@ export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void
       const row = payload.new as unknown as SubmissionRow
       if (!row?.id) return
       if (payload.eventType === 'INSERT') h.onSubmissionInsert(row)
-      else if (payload.eventType === 'UPDATE') h.onSubmissionUpdate(row)
+      else if (payload.eventType === 'UPDATE') h.onSubmissionUpdate(row, payload.commit_timestamp)
     })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'media' }, (payload) => {
       const row = payload.new as unknown as MediaRow

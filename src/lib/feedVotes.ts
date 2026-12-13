@@ -5,21 +5,12 @@ import {
   type VoteBonusLike,
 } from './engagement'
 
-// Vote-card carousel (P-1529 redesign): which submissions on a thread can be
-// voted on, which slides they contribute, and which slide is on screen.
-// Pure so the mapping stays unit-testable; Feed.svelte owns the scroll
-// container, the chrome, and the cast-vote call.
-//
-// Eligibility stays in engagement.ts (it mirrors cast_bonus_vote on the
-// server): approved submission, open non-judged vote bonus on the same task,
-// viewer seated on a different team.
-
-export interface VoteSlideMedia {
+export interface SlideMedia {
   id: string
   type: string
 }
 
-export interface VoteSlide<M extends VoteSlideMedia = VoteSlideMedia> {
+export interface MediaSlide<M extends SlideMedia = SlideMedia> {
   submissionId: string
   media: M
 }
@@ -40,15 +31,14 @@ export function voteCandidates<T extends SubmissionLike>(
   )
 }
 
-/** One slide per photo/video of every candidate, in submission then media order. */
-export function buildVoteSlides<M extends VoteSlideMedia>(
-  candidates: readonly { id: string; media: readonly M[] }[]
-): VoteSlide<M>[] {
-  const slides: VoteSlide<M>[] = []
-  for (const candidate of candidates) {
-    for (const media of candidate.media) {
-      if (media.type !== 'photo' && media.type !== 'video') continue
-      slides.push({ submissionId: candidate.id, media })
+export function buildMediaSlides<M extends SlideMedia>(
+  submissions: readonly { id: string; media: readonly M[] }[]
+): MediaSlide<M>[] {
+  const slides: MediaSlide<M>[] = []
+  for (const submission of submissions) {
+    for (const media of submission.media) {
+      if (media.type !== 'image' && media.type !== 'photo' && media.type !== 'video') continue
+      slides.push({ submissionId: submission.id, media })
     }
   }
   return slides

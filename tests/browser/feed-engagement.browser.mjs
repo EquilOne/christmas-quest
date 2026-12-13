@@ -44,6 +44,7 @@
 // Run:
 //   node tests/browser/feed-engagement.browser.mjs
 //   node tests/browser/feed-engagement.browser.mjs --actions-only --browser chromium|firefox|chrome|msedge
+//   node tests/browser/feed-engagement.browser.mjs --pooling   (P-1580 strip only)
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -62,6 +63,7 @@ const repoRoot = (() => {
 
 const args = process.argv.slice(2)
 const actionsOnly = args.includes('--actions-only')
+const poolingOnly = args.includes('--pooling')
 const browserFilter = args.includes('--browser') ? args[args.indexOf('--browser') + 1] : null
 if (
   browserFilter !== null &&
@@ -172,6 +174,9 @@ const TASK_PLAIN = '88888888-4321-4321-4321-432143214321'
 const TASK_SINGLE = '99999999-4321-4321-4321-432143214321'
 const TASK_BARE = '99888888-4321-4321-4321-432143214321'
 const TASK_GATE = '99777777-4321-4321-4321-432143214321'
+const TASK_DUP = '99666666-4321-4321-4321-432143214321'
+const TASK_REJECT = '99555555-4321-4321-4321-432143214321'
+const TASK_MANY = '99444444-4321-4321-4321-432143214321'
 const NEW_TEAM = 'cccccccc-4321-4321-4321-432143214321'
 const PAT = '77777777-1111-4111-8111-111111111111'
 const SUB_VOTEABLE = 'a0000000-0000-4000-8000-000000000001'
@@ -189,11 +194,22 @@ const SUB_RED_SINGLE = 'a0000000-0000-4000-8000-00000000000b'
 const SUB_RED_BARE = 'a0000000-0000-4000-8000-00000000000c'
 const SUB_GATE = 'a0000000-0000-4000-8000-00000000000d'
 const SUB_GATE_RIVAL = 'a0000000-0000-4000-8000-00000000000e'
+const SUB_DUP1 = 'a0000000-0000-4000-8000-000000000010'
+const SUB_DUP2 = 'a0000000-0000-4000-8000-000000000011'
+const SUB_REJ = 'a0000000-0000-4000-8000-000000000012'
+const SUB_REJ_NEW = 'a0000000-0000-4000-8000-000000000013'
+const SUB_DUP3 = 'a0000000-0000-4000-8000-000000000014'
+const SUB_DUP4 = 'a0000000-0000-4000-8000-000000000015'
+const SUB_MANY = 'a0000000-0000-4000-8000-000000000016'
 const VOTE_THREAD = `${SNOW}:${TASK_VOTE}`
 const SINGLE_THREAD = `${SNOW}:${TASK_SINGLE}`
 const BARE_THREAD = `${SNOW}:${TASK_BARE}`
 const PLAIN_THREAD = `${SNOW}:${TASK_PLAIN}`
 const GATE_THREAD = `${SNOW}:${TASK_GATE}`
+const DUP_THREAD = `${SNOW}:${TASK_DUP}`
+const REJECT_THREAD = `${SNOW}:${TASK_REJECT}`
+const REJECT_NEW_THREAD = `${SNOW}:${TASK_REJECT}:1`
+const MANY_THREAD = `${SNOW}:${TASK_MANY}`
 
 function fixture() {
   return {
@@ -292,6 +308,42 @@ function fixture() {
         id: TASK_GATE,
         votable: false,
         title: 'Gated Vote Task',
+        category: 'sightings',
+        description: '',
+        difficulty: 'easy',
+        points: 10,
+        lat: null,
+        lng: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: TASK_DUP,
+        votable: false,
+        title: 'Duplicate Task',
+        category: 'sightings',
+        description: '',
+        difficulty: 'easy',
+        points: 10,
+        lat: null,
+        lng: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: TASK_REJECT,
+        votable: false,
+        title: 'Rejected Task',
+        category: 'sightings',
+        description: '',
+        difficulty: 'easy',
+        points: 10,
+        lat: null,
+        lng: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: TASK_MANY,
+        votable: false,
+        title: 'Many Slides Task',
         category: 'sightings',
         description: '',
         difficulty: 'easy',
@@ -461,6 +513,69 @@ function fixture() {
         created_at: '2026-12-23T11:04:00Z',
         revision: 1,
       },
+      // P-1580: two approved duplicates pool into one card (photo, photo,
+      // video), and a rejection closes its epoch so the replacement is a
+      // standalone card.
+      {
+        id: SUB_DUP1,
+        team_id: SNOW,
+        task_id: TASK_DUP,
+        person_id: MATT,
+        person_name: 'Matt',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T11:20:00Z',
+        revision: 1,
+      },
+      {
+        id: SUB_DUP2,
+        team_id: SNOW,
+        task_id: TASK_DUP,
+        person_id: PAT,
+        person_name: 'Pat',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T11:21:00Z',
+        revision: 1,
+      },
+      {
+        id: SUB_REJ,
+        team_id: SNOW,
+        task_id: TASK_REJECT,
+        person_id: MATT,
+        person_name: 'Matt',
+        status: 'rejected',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T11:22:00Z',
+        revision: 2,
+      },
+      {
+        id: SUB_REJ_NEW,
+        team_id: SNOW,
+        task_id: TASK_REJECT,
+        person_id: MATT,
+        person_name: 'Matt',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T11:23:00Z',
+        revision: 1,
+      },
+      {
+        id: SUB_MANY,
+        team_id: SNOW,
+        task_id: TASK_MANY,
+        person_id: PAT,
+        person_name: 'Pat',
+        status: 'approved',
+        lat: null,
+        lng: null,
+        created_at: '2026-12-23T10:00:00Z',
+        revision: 1,
+      },
     ],
     media: [
       {
@@ -504,6 +619,90 @@ function fixture() {
         type: 'photo',
         storage_path: 'gate-1.webp',
         created_at: '2026-12-23T11:04:10Z',
+      },
+      {
+        id: 'm-dup-1',
+        submission_id: SUB_DUP1,
+        type: 'image',
+        storage_path: 'dup-1.webp',
+        created_at: '2026-12-23T11:20:10Z',
+      },
+      {
+        id: 'm-dup-2',
+        submission_id: SUB_DUP2,
+        type: 'image',
+        storage_path: 'dup-2.webp',
+        created_at: '2026-12-23T11:21:10Z',
+      },
+      {
+        id: 'm-dup-3',
+        submission_id: SUB_DUP2,
+        type: 'video',
+        storage_path: 'dup-3.mp4',
+        created_at: '2026-12-23T11:21:20Z',
+      },
+      {
+        id: 'm-rej-1',
+        submission_id: SUB_REJ,
+        type: 'image',
+        storage_path: 'rej-1.webp',
+        created_at: '2026-12-23T11:22:10Z',
+      },
+      {
+        id: 'm-rej-2',
+        submission_id: SUB_REJ_NEW,
+        type: 'image',
+        storage_path: 'rej-2.webp',
+        created_at: '2026-12-23T11:23:10Z',
+      },
+      {
+        id: 'm-many-1',
+        submission_id: SUB_MANY,
+        type: 'image',
+        storage_path: 'many-1.webp',
+        created_at: '2026-12-23T10:00:01Z',
+      },
+      {
+        id: 'm-many-2',
+        submission_id: SUB_MANY,
+        type: 'image',
+        storage_path: 'many-2.webp',
+        created_at: '2026-12-23T10:00:02Z',
+      },
+      {
+        id: 'm-many-3',
+        submission_id: SUB_MANY,
+        type: 'image',
+        storage_path: 'many-3.webp',
+        created_at: '2026-12-23T10:00:03Z',
+      },
+      {
+        id: 'm-many-4',
+        submission_id: SUB_MANY,
+        type: 'image',
+        storage_path: 'many-4.webp',
+        created_at: '2026-12-23T10:00:04Z',
+      },
+      {
+        id: 'm-many-5',
+        submission_id: SUB_MANY,
+        type: 'image',
+        storage_path: 'many-5.webp',
+        created_at: '2026-12-23T10:00:05Z',
+      },
+      {
+        id: 'm-many-6',
+        submission_id: SUB_MANY,
+        type: 'image',
+        storage_path: 'many-6.webp',
+        created_at: '2026-12-23T10:00:06Z',
+      },
+      {
+        id: 'm-many-7',
+        submission_id: SUB_MANY,
+        type: 'image',
+        storage_path: 'many-7.webp',
+        created_at: '2026-12-23T10:00:07Z',
       },
     ],
     bonuses: [
@@ -578,6 +777,12 @@ function fixture() {
         person_id: MATT,
         created_at: '2026-12-23T12:10:00Z',
       },
+      {
+        id: 'r-dup-1',
+        submission_id: SUB_DUP2,
+        person_id: PAT,
+        created_at: '2026-12-23T12:11:00Z',
+      },
     ],
     comments: [
       {
@@ -593,6 +798,13 @@ function fixture() {
         person_id: MATT,
         body: 'Second!',
         created_at: '2026-12-23T12:12:00Z',
+      },
+      {
+        id: 'c-dup-1',
+        submission_id: SUB_DUP1,
+        person_id: MATT,
+        body: 'Extra angle',
+        created_at: '2026-12-23T12:13:00Z',
       },
     ],
     // P-1545: comment likes. Pat already liked Matt's "First!" so a seeded
@@ -1437,8 +1649,9 @@ async function voteCardChecks(page, tag) {
       !byKey[key].vote && byKey[key].color !== gold
     )
   }
-  // 13 submissions: 10 on normal cards, 3 ballotable ones keep their Like too.
-  check(`${tag}: every row keeps a Like button`, (await page.locator('.like-btn').count()) === 13)
+  // 18 submissions (13 original + 4 duplicate/rejection rows + the 7-slide
+  // card): every row keeps its Like, including the ballotable ones.
+  check(`${tag}: every row keeps a Like button`, (await page.locator('.like-btn').count()) === 18)
   // Ballots: the carousel overlay, the single-candidate overlay, the media-less card.
   check(
     `${tag}: three vote buttons (carousel, single, media-less)`,
@@ -1921,18 +2134,20 @@ async function voteGateChecks(page, tag) {
     (await gated.locator('.vote-btn').count()) === 0
   )
   check(
-    `${tag}: one approved entry shows no carousel`,
-    (await gated.locator('.carousel-track').count()) === 0
+    `${tag}: one approved entry keeps the proof strip but no ballot chrome`,
+    (await gated.locator('.carousel-track').count()) === 1 &&
+      (await gated.locator('.car-dot').count()) === 0 &&
+      (await gated.locator('.vote-overlay').count()) === 0
   )
   check(
     `${tag}: the gated card is not gold`,
     (await gated.evaluate((el) => getComputedStyle(el).borderTopColor)) !== gold
   )
-  // Exactly like any other task: its proof renders in the normal media cluster
-  // and its row keeps the same controls.
+  // Exactly like any other task: its proof renders in the pooled strip and
+  // its row keeps the same controls.
   check(
     `${tag}: the gated card renders its normal thread media`,
-    (await gated.locator('.media-cluster .photo').count()) === 1
+    (await gated.locator('.carousel-track .photo').count()) === 1
   )
   check(
     `${tag}: the gated card keeps its row controls`,
@@ -2355,7 +2570,7 @@ async function bonusChecks(page, tag) {
   check(
     `${tag}: the closed card keeps its rows and media`,
     (await card.locator('li.row').count()) === 3 &&
-      (await card.locator('.media-cluster .photo').count()) === 3
+      (await card.locator('.carousel-track .photo').count()) === 3
   )
   check(
     `${tag}: other vote cards are untouched`,
@@ -2500,6 +2715,298 @@ async function realtimeChecks(page, tag) {
   check(`${tag}: realtime delete removes the comment`, true)
 }
 
+// P-1580: duplicate proof pools into ONE horizontal scroll-snap strip per
+// (team, task) card, oldest→newest, with each slide mapping back to its
+// submission (poster, row controls, engagement, fullscreen viewer). A
+// rejection closes its epoch, so its replacement is a standalone card.
+async function poolingChecks(page, tag) {
+  const dup = page.locator(`.thread[data-thread-key="${DUP_THREAD}"]`)
+  await dup.scrollIntoViewIfNeeded()
+  const track = dup.locator('.carousel-track')
+  const snap = await track.evaluate((el) => getComputedStyle(el).scrollSnapType)
+  check(
+    `${tag}: duplicate proof uses one horizontal snap track (${snap})`,
+    snap.startsWith('x') && snap.includes('mandatory')
+  )
+  const slides = await dup.locator('.slide').evaluateAll((els) =>
+    els.map((el) => ({
+      sub: el.getAttribute('data-proof-submission'),
+      video: Boolean(el.querySelector('video[controls]')),
+      photo: Boolean(el.querySelector('.photo-btn img')),
+      label: el.getAttribute('aria-label') ?? '',
+    }))
+  )
+  check(
+    `${tag}: duplicate submissions pool into one card`,
+    (await page.locator(`.thread[data-thread-key="${DUP_THREAD}"]`).count()) === 1
+  )
+  check(
+    `${tag}: pooled strip is oldest→newest (${slides.map((s) => s.sub).join(',')})`,
+    slides.map((s) => s.sub).join(',') === `${SUB_DUP1},${SUB_DUP2},${SUB_DUP2}`
+  )
+  check(
+    `${tag}: photos and an inline video share the strip`,
+    slides.filter((s) => s.video).length === 1 && slides.filter((s) => s.photo).length === 2
+  )
+  check(
+    `${tag}: every slide keeps its poster attribution`,
+    slides[0].label.includes('Matt') &&
+      slides[1].label.includes('Pat') &&
+      slides[2].label.includes('Pat')
+  )
+  check(`${tag}: a dot per pooled slide`, (await dup.locator('.car-dot').count()) === slides.length)
+  check(
+    `${tag}: each duplicate keeps its own row`,
+    (await dup.locator('li.row[data-submission-id]').count()) === 2
+  )
+  const olderComments = await dup
+    .locator(`li.row[data-submission-id="${SUB_DUP1}"] button[aria-controls^="thread-"]`)
+    .textContent()
+  check(
+    `${tag}: the older duplicate keeps its comment count`,
+    olderComments?.includes('Comments · 1')
+  )
+  const newerLike = await dup
+    .locator(`li.row[data-submission-id="${SUB_DUP2}"] .like-btn`)
+    .textContent()
+  check(`${tag}: the newer duplicate keeps its like count`, newerLike?.includes('♥ Like · 1'))
+
+  // The fullscreen viewer opens from any pooled tile with its author.
+  await dup.locator('.slide .photo-btn').first().click()
+  await page.locator('dialog.viewer[open]').waitFor()
+  check(
+    `${tag}: the viewer names the pooled tile's author`,
+    ((await page.locator('.viewer-img').getAttribute('alt')) ?? '').includes('Matt')
+  )
+  await page.locator('.viewer-close').click()
+  await page.locator('dialog.viewer[open]').waitFor({ state: 'detached' })
+
+  // A rejection closes its epoch: the replacement is its own card, the
+  // rejected card keeps its tagged proof, and neither pools the other.
+  const rejected = page.locator(`.thread[data-thread-key="${REJECT_THREAD}"]`)
+  const replacement = page.locator(`.thread[data-thread-key="${REJECT_NEW_THREAD}"]`)
+  await rejected.scrollIntoViewIfNeeded()
+  check(
+    `${tag}: rejection and replacement are separate cards`,
+    (await rejected.count()) === 1 && (await replacement.count()) === 1
+  )
+  check(
+    `${tag}: the rejected card tags its proof`,
+    (await rejected.locator('.media-tag').first().textContent())?.trim() === 'Rejected' &&
+      (await replacement.locator('.media-tag').count()) === 0
+  )
+  check(
+    `${tag}: the rejected card holds only the rejected submission`,
+    (await rejected.locator('li.row[data-submission-id]').getAttribute('data-submission-id')) ===
+      SUB_REJ &&
+      (await replacement
+        .locator('li.row[data-submission-id]')
+        .getAttribute('data-submission-id')) === SUB_REJ_NEW
+  )
+  check(
+    `${tag}: the rejected strip does not contain the replacement`,
+    (await rejected.locator('.slide').getAttribute('data-proof-submission')) === SUB_REJ &&
+      (await replacement.locator('.slide').getAttribute('data-proof-submission')) === SUB_REJ_NEW
+  )
+
+  // 7+ slides at 320px/200% text: dots wrap inside the card instead of
+  // clipping or widening it.
+  const many = page.locator(`.thread[data-thread-key="${MANY_THREAD}"]`)
+  await many.scrollIntoViewIfNeeded()
+  check(
+    `${tag}: a seven-slide card renders seven dots`,
+    (await many.locator('.car-dot').count()) === 7
+  )
+  const dotBox = await many.evaluate((el) => {
+    const card = el.getBoundingClientRect()
+    const dots = el.querySelector('.car-dots')
+    const boxes = [...el.querySelectorAll('.car-dot')].map((d) => d.getBoundingClientRect())
+    return {
+      cardLeft: card.left,
+      cardRight: card.right,
+      dotsOverflow: dots.scrollWidth - dots.clientWidth,
+      left: Math.min(...boxes.map((b) => b.left)),
+      right: Math.max(...boxes.map((b) => b.right)),
+      rows: new Set(boxes.map((b) => Math.round(b.top))).size,
+      narrow: window.innerWidth <= 320,
+    }
+  })
+  check(`${tag}: the dots never clip (${dotBox.dotsOverflow}px)`, dotBox.dotsOverflow <= 1)
+  check(
+    `${tag}: every dot stays inside the card (${dotBox.left}..${dotBox.right} in ${dotBox.cardLeft}..${dotBox.cardRight})`,
+    dotBox.left >= dotBox.cardLeft - 1 && dotBox.right <= dotBox.cardRight + 1
+  )
+  check(`${tag}: 7 dots wrap at 320px (${dotBox.rows} rows)`, !dotBox.narrow || dotBox.rows > 1)
+
+  // 320px at 200% text: the strip scrolls inside the card, never the page.
+  const box = await dup.evaluate((el) => ({
+    cardOverflow: el.scrollWidth - el.clientWidth,
+    trackOverflow:
+      (el.querySelector('.carousel-track')?.scrollWidth ?? 0) -
+      (el.querySelector('.carousel-track')?.clientWidth ?? 0),
+  }))
+  const pageBox = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    inner: window.innerWidth,
+  }))
+  check(
+    `${tag}: the card never overflows horizontally (${box.cardOverflow}px)`,
+    box.cardOverflow <= 1
+  )
+  check(`${tag}: the strip itself scrolls (${box.trackOverflow}px)`, box.trackOverflow > 0)
+  check(
+    `${tag}: the page never overflows horizontally (${pageBox.scroll} > ${pageBox.inner})`,
+    pageBox.scroll <= pageBox.inner
+  )
+}
+
+// P-1580: a realtime duplicate INSERT adds proof to the open epoch, lifts the
+// card to the top and re-arms NEW after acknowledgement; UPDATE and reload do
+// neither (NEW is a live INSERT cue, persisted proof only reorders).
+async function poolingRealtimeChecks(page, tag) {
+  const dup = page.locator(`.thread[data-thread-key="${DUP_THREAD}"]`)
+  const origin = await page.evaluate(() => performance.timeOrigin)
+  const insertDup = (id, mediaId, createdAt) => {
+    const row = {
+      id,
+      team_id: SNOW,
+      task_id: TASK_DUP,
+      person_id: PAT,
+      person_name: 'Pat',
+      status: 'approved',
+      revision: 1,
+      lat: null,
+      lng: null,
+      created_at: createdAt,
+    }
+    const media = {
+      id: mediaId,
+      submission_id: id,
+      type: 'image',
+      storage_path: `${mediaId}.webp`,
+      created_at: createdAt,
+    }
+    db.submissions.push(row)
+    db.media.push(media)
+    deliverActivity('submissions', 'INSERT', row)
+    deliverActivity('media', 'INSERT', media)
+  }
+  const topKey = () =>
+    page.evaluate(() => document.querySelector('.thread')?.getAttribute('data-thread-key') ?? null)
+  const waitNew = (key, present) =>
+    page.waitForFunction(
+      ({ key, want }) => {
+        const marker = document.querySelector(`.thread[data-thread-key="${key}"] .new-marker`)
+        return Boolean(marker) === want
+      },
+      { key, want: present },
+      { timeout: 5000 }
+    )
+  const offScreen = (key) =>
+    page.evaluate((k) => {
+      const r = document.querySelector(`.thread[data-thread-key="${k}"]`)?.getBoundingClientRect()
+      return Boolean(r && (r.bottom <= 0 || r.top >= window.innerHeight))
+    }, key)
+  const scrollAway = async () => {
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await page.waitForTimeout(250)
+  }
+
+  // Deliberately older than every fixture row: the bump, not the timestamp,
+  // must lift the card to the top.
+  insertDup(SUB_DUP3, 'm-dup-4', '2026-12-23T11:10:00Z')
+  await page.waitForFunction(
+    (key) => document.querySelector('.thread')?.getAttribute('data-thread-key') === key,
+    DUP_THREAD,
+    { timeout: 5000 }
+  )
+  await waitNew(DUP_THREAD, true)
+  check(`${tag}: a realtime duplicate bumps its card to the top with NEW`, true)
+  check(
+    `${tag}: the duplicate added a slide to the open epoch`,
+    (await dup.locator('.slide').count()) === 4
+  )
+
+  // Seeing the card clears NEW. Keep this separate from the re-arm case.
+  await dup.scrollIntoViewIfNeeded()
+  await waitNew(DUP_THREAD, false)
+  check(`${tag}: NEW clears once the card is on screen`, true)
+
+  // Off screen, a second INSERT must arm NEW and lift the card: the marker
+  // cannot self-clear there, so a missing re-arm fails the check.
+  await scrollAway()
+  check(`${tag}: the bumped card is off screen before the next insert`, await offScreen(DUP_THREAD))
+  insertDup(SUB_DUP4, 'm-dup-5', '2026-12-23T11:09:00Z')
+  await page.waitForFunction(
+    (key) => document.querySelector('.thread')?.getAttribute('data-thread-key') === key,
+    DUP_THREAD,
+    { timeout: 5000 }
+  )
+  await waitNew(DUP_THREAD, true)
+  check(
+    `${tag}: an off-screen INSERT re-arms NEW and puts the card on top`,
+    (await topKey()) === DUP_THREAD && (await dup.locator('.slide').count()) === 5
+  )
+
+  // UPDATE never bumps or re-arms. Acknowledge, scroll the target off screen,
+  // then update a different card: a regression would move it to the top and
+  // leave NEW armed (visible off screen), so both checks are falsifiable.
+  await dup.scrollIntoViewIfNeeded()
+  await waitNew(DUP_THREAD, false)
+  await scrollAway()
+  check(`${tag}: the UPDATE target card is off screen`, await offScreen(PLAIN_THREAD))
+  check(`${tag}: the bumped card is still first before the UPDATE`, (await topKey()) === DUP_THREAD)
+  const updated = {
+    ...db.submissions.find((row) => row.id === SUB_OTHER),
+    status: 'flagged',
+    revision: 2,
+  }
+  Object.assign(
+    db.submissions.find((row) => row.id === SUB_OTHER),
+    updated
+  )
+  deliverActivity('submissions', 'UPDATE', updated)
+  await page.waitForTimeout(500)
+  check(`${tag}: an UPDATE does not bump another card to the top`, (await topKey()) === DUP_THREAD)
+  check(
+    `${tag}: an off-screen UPDATE does not arm NEW`,
+    (await page.locator(`.thread[data-thread-key="${PLAIN_THREAD}"] .new-marker`).count()) === 0
+  )
+  check(
+    `${tag}: a realtime bump needs no reload`,
+    (await page.evaluate(() => performance.timeOrigin)) === origin
+  )
+
+  // Reload: persisted proof reconstructs the strip and the activity order;
+  // the bump and NEW are live-only.
+  const beforeOrder = await page.$$eval('.thread', (els) =>
+    els.map((el) => el.getAttribute('data-thread-key'))
+  )
+  check(`${tag}: the bump put the duplicate first before reload`, beforeOrder[0] === DUP_THREAD)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  const skip = page.getByRole('button', { name: 'Skip tutorial', exact: true })
+  if (await skip.count()) await skip.click()
+  await page.locator('button.nav-item', { hasText: 'Feed' }).click()
+  await page.locator('[data-thread-key]').first().waitFor()
+  const afterOrder = await page.$$eval('.thread', (els) =>
+    els.map((el) => el.getAttribute('data-thread-key'))
+  )
+  check(
+    `${tag}: reload keeps every card (${afterOrder.length} of ${beforeOrder.length})`,
+    afterOrder.length === beforeOrder.length &&
+      [...afterOrder].sort().join('|') === [...beforeOrder].sort().join('|')
+  )
+  check(
+    `${tag}: reload keeps the pooled proof`,
+    (await page.locator(`.thread[data-thread-key="${DUP_THREAD}"] .slide`).count()) === 5
+  )
+  check(`${tag}: reload re-arms no NEW marker`, (await page.locator('.new-marker').count()) === 0)
+  check(
+    `${tag}: reload orders by persisted activity, not the bump (${afterOrder[0]})`,
+    afterOrder[0] === BARE_THREAD
+  )
+}
+
 // 390px dark design shots: a normal card, the vote card with its overlay
 // ballot, and the same carousel after moving to slide 2. Run before any vote
 // is cast so the ballot reads "Vote"; card element shots, so the media must be
@@ -2510,10 +3017,7 @@ async function screenshotShots(page, dir) {
     // Lazy images only start loading once in view; settle rather than hang.
     await page
       .waitForFunction(
-        () =>
-          [...document.querySelectorAll('.carousel-track img, .media-cluster img')].every(
-            (img) => img.complete
-          ),
+        () => [...document.querySelectorAll('.carousel-track img')].every((img) => img.complete),
         null,
         { timeout: 4000 }
       )
@@ -2568,26 +3072,41 @@ async function screenshotShots(page, dir) {
 async function runAll(browserType, browser) {
   const widths = screenshotDir
     ? [{ width: 390, rootFont: 16 }]
-    : actionsOnly
+    : poolingOnly
       ? [
           { width: 320, rootFont: 32 },
-          { width: 390, rootFont: 32 },
-          { width: 320, rootFont: 16 },
-          { width: 390, rootFont: 16 },
-        ]
-      : [
-          { width: 320, rootFont: 32 },
-          { width: 360, rootFont: 32 },
           { width: 393, rootFont: 16 },
         ]
+      : actionsOnly
+        ? [
+            { width: 320, rootFont: 32 },
+            { width: 390, rootFont: 32 },
+            { width: 320, rootFont: 16 },
+            { width: 390, rootFont: 16 },
+          ]
+        : [
+            { width: 320, rootFont: 32 },
+            { width: 360, rootFont: 32 },
+            { width: 393, rootFont: 16 },
+          ]
   for (const { width, rootFont } of widths) {
-    for (const colorScheme of screenshotDir ? ['dark'] : ['light', 'dark']) {
+    for (const colorScheme of screenshotDir
+      ? ['dark']
+      : poolingOnly
+        ? ['light']
+        : ['light', 'dark']) {
       const tag = `${browserType} ${width}px@${rootFont}px ${colorScheme}`
       console.log(`· ${tag}`)
       reset()
       const { context, page } = await openFeed(browserType, browser, width, rootFont, colorScheme)
       try {
         await layoutChecks(page, `${tag} layout`, rootFont)
+        if (poolingOnly) {
+          await poolingChecks(page, `${tag} pooling`)
+          await poolingRealtimeChecks(page, `${tag} pooling`)
+          console.log(`  ✓ ${tag}`)
+          continue
+        }
         if (!actionsOnly) await stickyChecks(page, `${tag} sticky`)
         await actionRowChecks(page, `${tag} actions`, rootFont === 16)
         if (actionsOnly) {
@@ -2609,6 +3128,8 @@ async function runAll(browserType, browser) {
         await realtimeChecks(page, `${tag} realtime`)
         await voteGateChecks(page, `${tag} vote-gate`)
         await actionBehaviorChecks(page, `${tag} actions`)
+        await poolingChecks(page, `${tag} pooling`)
+        await poolingRealtimeChecks(page, `${tag} pooling`)
         console.log(`  ✓ ${tag}`)
       } finally {
         await context.close()
