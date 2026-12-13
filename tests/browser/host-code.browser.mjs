@@ -105,24 +105,97 @@ const TEAM = {
   mascot_key: 'elf',
   created_at: '2026-12-01T00:00:00Z',
 }
+const TEAM2 = {
+  id: '22222222-4321-4321-4321-432143214321',
+  join_code: 'SCND',
+  color: '#a61b1b',
+  name: 'Second Team',
+  captain_person_id: null,
+  mascot_key: 'elf',
+  created_at: '2026-12-01T00:00:00Z',
+}
+const BONUS_TASK = {
+  id: '33333333-4321-4321-4321-432143214321',
+  title: 'Votable task',
+  category: 'sightings',
+  difficulty: 'easy',
+  points: 10,
+  description: '',
+  votable: true,
+  lat: null,
+  lng: null,
+  created_at: '2026-12-01T00:00:00Z',
+}
+const PEOPLE = [
+  { id: 'a1111111-4321-4321-4321-432143214321', name: 'Alice', team_id: TEAM.id },
+  { id: 'b2222222-4321-4321-4321-432143214321', name: 'Bob', team_id: TEAM2.id },
+  { id: 'c3333333-4321-4321-4321-432143214321', name: 'Pool', team_id: null },
+]
+const SUBMISSIONS = [
+  {
+    id: 'd4444444-4321-4321-4321-432143214321',
+    team_id: TEAM2.id,
+    task_id: BONUS_TASK.id,
+    person_id: PEOPLE[1].id,
+    person_name: 'Rival Rita',
+    status: 'approved',
+    revision: 1,
+    created_at: '2026-12-23T12:00:00Z',
+  },
+  {
+    id: 'e5555555-4321-4321-4321-432143214321',
+    team_id: TEAM.id,
+    task_id: BONUS_TASK.id,
+    person_id: PEOPLE[0].id,
+    person_name: 'Own Olive',
+    status: 'approved',
+    revision: 1,
+    created_at: '2026-12-23T12:01:00Z',
+  },
+]
+const BONUSES = [
+  {
+    id: 'f6666666-4321-4321-4321-432143214321',
+    name: 'Best photo',
+    description: '',
+    points: 10,
+    rule_type: 'vote',
+    active: true,
+    config: { task_id: BONUS_TASK.id },
+    vote_round: 1,
+  },
+  {
+    id: 'a7777777-4321-4321-4321-432143214321',
+    name: 'Spirit',
+    description: '',
+    points: 10,
+    rule_type: 'manual',
+    active: true,
+    config: {},
+    vote_round: 0,
+  },
+]
 
 // Minimal REST surface for the setup-mode scoreboard + host panel mount.
 function restBody(path, url) {
+  // Keyset paging (pagedAll) issues an or= cursor filter for later pages;
+  // serve it empty, exactly like the other fixture harnesses.
+  if (url.searchParams.has('or')) return []
   switch (path) {
     case '/rest/v1/teams':
-      return [TEAM]
+      return [TEAM, TEAM2]
     case '/rest/v1/people':
-      return []
+      return PEOPLE
     case '/rest/v1/tasks':
-      return []
+      return [BONUS_TASK]
     case '/rest/v1/submissions':
-      return []
+      return SUBMISSIONS
     case '/rest/v1/bonuses':
-      return []
+      return BONUSES
     case '/rest/v1/bonus_awards':
       return []
     case '/rest/v1/categories':
-      return []
+      return [{ name: 'sightings', display_order: 1 }]
     case '/rest/v1/bug_reports':
       return []
     case '/rest/v1/game_state':
@@ -317,10 +390,66 @@ async function scenarioSeededLive(env) {
   }
 }
 
+// GH #48: proxy voters and submission pickers name both person and team.
+async function scenarioBonusLabels(env) {
+  const { tag } = env
+  const seed = { code: HOST_CODE, expiresAt: Date.now() + HOUR - 60_000 }
+  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme, seed)
+  try {
+    await openHostSetup(page)
+    await menuHeading(page).waitFor()
+    await page.getByRole('button', { name: /Bonuses/ }).click()
+    await page.getByRole('heading', { name: 'Bonuses & awards', level: 2 }).waitFor()
+
+    const proxySelect = page
+      .locator('label.select-field', { hasText: 'Bonus for proxy vote' })
+      .locator('select')
+    await proxySelect.selectOption(BONUSES[0].id)
+    const submissionSelect = page
+      .locator('label.select-field', { hasText: 'Submission for proxy vote' })
+      .locator('select')
+    const submissionOptions = await submissionSelect.locator('option').allTextContents()
+    check(
+      `${tag}: proxy submission options name person and team`,
+      submissionOptions.includes('Rival Rita — Second Team — Votable task') &&
+        submissionOptions.includes('Own Olive — Fixture Team — Votable task')
+    )
+    const voterSelect = page.locator('label.select-field', { hasText: 'Voter' }).locator('select')
+    const voterOptions = await voterSelect.locator('option').allTextContents()
+    check(
+      `${tag}: proxy voter options name the live team or the pool`,
+      voterOptions.includes('Alice · Fixture Team') &&
+        voterOptions.includes('Bob · Second Team') &&
+        voterOptions.includes('Pool · In the pool')
+    )
+
+    await page
+      .locator('label.select-field', { hasText: 'Bonus to award' })
+      .locator('select')
+      .selectOption(BONUSES[1].id)
+    await page
+      .locator('label.select-field', { hasText: 'Team receiving award' })
+      .locator('select')
+      .selectOption(TEAM2.id)
+    const awardOptions = await page
+      .locator('label.select-field', { hasText: 'Award submission' })
+      .locator('select')
+      .locator('option')
+      .allTextContents()
+    check(
+      `${tag}: award submission options name person and team`,
+      awardOptions.includes('Rival Rita — Second Team — Votable task')
+    )
+  } finally {
+    await context.close()
+  }
+}
+
 const scenarios = [
   ['unlock, reload, return', scenarioUnlockReloadReturn],
   ['expired entry', scenarioExpired],
   ['seeded live entry', scenarioSeededLive],
+  ['bonus picker labels', scenarioBonusLabels],
 ]
 
 let failed = 0

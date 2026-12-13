@@ -250,16 +250,24 @@ test('isValidCommentBody: 1–500 code points after trimming', () => {
   assert.equal(commentCodePoints('😀'), 1)
 })
 
-test('toCommentViews: author names resolve, unknown authors get the fallback label', () => {
+test('toCommentViews: author names and live team ids resolve, unknowns fall back', () => {
   const views = toCommentViews(
     [
       comment('c1', '2026-12-23T12:01:00Z', 'person-a'),
       comment('c2', '2026-12-23T12:02:00Z', 'person-b'),
+      comment('c3', '2026-12-23T12:03:00Z', 'person-c'),
     ],
-    new Map([['person-a', 'Ada']])
+    new Map([
+      ['person-a', { name: 'Ada', teamId: RED }],
+      ['person-b', { name: 'Bo', teamId: null }],
+    ])
   )
   assert.equal(views[0].authorName, 'Ada')
-  assert.equal(views[1].authorName, 'A player')
+  assert.equal(views[0].authorTeamId, RED)
+  assert.equal(views[1].authorName, 'Bo')
+  assert.equal(views[1].authorTeamId, null)
+  assert.equal(views[2].authorName, 'A player')
+  assert.equal(views[2].authorTeamId, null)
 })
 
 test('friendlyEngagementError: 429 keeps the server retry hint, others fall back', () => {

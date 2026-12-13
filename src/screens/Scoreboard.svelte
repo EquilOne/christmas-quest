@@ -78,6 +78,12 @@
   const lastBoard = $derived(boardInputs ? computeScoreboard({ ...boardInputs, now }) : null)
   const ranked = $derived(lastBoard ? rankScores(lastBoard.scores) : [])
 
+  // Mirrors StandingsMini's `id === teamId` guard: a signed-out or pool
+  // viewer (teamId null) matches nothing.
+  function isOwnTeam(teamId: string): boolean {
+    return session.teamId !== null && teamId === session.teamId
+  }
+
   // A captain gets the captain tools card; everyone else gets no controls
   // card at all on the scoreboard (P-1556).
   const captainTeam = $derived.by(() => {
@@ -529,6 +535,9 @@
         <span class="champ-meta">
           <span class="champ-kicker">First place</span>
           <span class="champ-name">{champTeam ? colorName(champTeam) : 'Unknown team'}</span>
+          {#if isOwnTeam(champ.teamId)}
+            <span class="own-team-tag">Your team</span>
+          {/if}
           {#if champTeam}
             {@const members = membersByTeam.get(champTeam.id) ?? []}
             {#if members.length > 0}
@@ -579,6 +588,9 @@
           </span>
           <span class="name">
             {team ? colorName(team) : 'Unknown team'}
+            {#if isOwnTeam(score.teamId)}
+              <span class="own-team-tag">Your team</span>
+            {/if}
             {@render lateReturn(score.latePenalty)}
           </span>
           <span class="score">
@@ -987,6 +999,22 @@
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     color: var(--danger-text);
+  }
+
+  /* Visible own-team marker (text, not colour alone); the header row keeps
+     it through expand/collapse. */
+  .own-team-tag {
+    display: inline-block;
+    align-self: flex-start;
+    margin-inline-start: 6px;
+    padding: 1px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--card-soft);
+    color: var(--text);
+    font-size: 0.75rem;
+    font-weight: 700;
+    white-space: nowrap;
   }
 
   .line-note {

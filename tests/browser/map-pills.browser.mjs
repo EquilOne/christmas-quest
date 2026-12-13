@@ -478,6 +478,36 @@ async function auditRender(page, width, label) {
   check(`${label}: list items do not overflow`, !overflow.list)
   const items = await page.locator('.check-in-item').count()
   check(`${label}: list lists every eligible check-in (${items})`, items === CHECK_IN_IDS.length)
+  const ownMarkers = await page.evaluate(() => ({
+    pills: [...document.querySelectorAll('.map-pill')]
+      .filter((el) => el.querySelector('.map-pill-own'))
+      .map((el) => [
+        el.dataset.checkIn,
+        el.getAttribute('aria-label'),
+        el.querySelector('.map-pill-own').textContent.trim(),
+      ])
+      .sort(),
+    rows: [...document.querySelectorAll('.check-in-item')]
+      .filter((el) => el.querySelector('.own-team-tag'))
+      .map((el) => [el.dataset.checkIn, el.querySelector('.own-team-tag').textContent.trim()])
+      .sort(),
+  }))
+  check(
+    `${label}: own-team pills carry the visible marker and accessible prefix`,
+    JSON.stringify(ownMarkers.pills) ===
+      JSON.stringify([
+        ['sub-a', 'Your team, Team Holly: Find a tree', 'You'],
+        ['sub-c', 'Your team, Team Holly: Hunt the sled', 'You'],
+      ])
+  )
+  check(
+    `${label}: own-team list rows carry the visible marker`,
+    JSON.stringify(ownMarkers.rows) ===
+      JSON.stringify([
+        ['sub-a', 'Your team'],
+        ['sub-c', 'Your team'],
+      ])
+  )
   for (const [id, initial, ink, background] of [
     ['sub-f', 'E', 'rgb(28, 25, 23)', 'rgb(233, 216, 166)'],
     ['sub-b', 'S', 'rgb(255, 255, 255)', 'rgb(29, 58, 99)'],
@@ -579,6 +609,10 @@ async function runInteractions(browserType, browser) {
       b.time === tables.submissions.find((s) => s.id === 'sub-b').created_at
     )
     check(`${label}: bubble focused on open`, b.focused)
+    check(
+      `${label}: rival bubble has no own-team marker`,
+      (await dialog(page).locator('.own-team-tag').count()) === 0
+    )
     check(
       `${label}: pill reports expanded and controls the bubble`,
       b.expanded === 'true' && b.controls === 'map-bubble'
@@ -709,6 +743,19 @@ async function runInteractions(browserType, browser) {
       page,
       'list selects the coincident sibling',
       () => document.querySelector('[role="dialog"] h3')?.textContent.trim() === 'Find a tree'
+    )
+    const ownBubble = await page.evaluate(() => {
+      const team = [...document.querySelectorAll('[role="dialog"] dl > div')]
+        .find((d) => d.querySelector('dt').textContent === 'Team')
+        .querySelector('dd')
+      return {
+        text: team.textContent.replace(/\s+/g, ' ').trim(),
+        tag: team.querySelector('.own-team-tag')?.textContent.trim() ?? null,
+      }
+    })
+    check(
+      `${label}: own-team bubble names the marker (${JSON.stringify(ownBubble)})`,
+      ownBubble.text.includes('Team Holly') && ownBubble.tag === 'Your team'
     )
     const sibling = await page.evaluate(() => ({
       a: document.querySelector('.map-pill[data-check-in="sub-a"]').getAttribute('aria-expanded'),

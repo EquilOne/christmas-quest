@@ -1556,7 +1556,7 @@
     {#await import('./screens/Map.svelte')}
       <p class="muted" role="status">Loading map…</p>
     {:then { default: MapScreen }}
-      <MapScreen supabase={supabase!} />
+      <MapScreen supabase={supabase!} teamId={session.teamId} />
     {:catch}
       {@render screenLoadFailed('map')}
     {/await}
