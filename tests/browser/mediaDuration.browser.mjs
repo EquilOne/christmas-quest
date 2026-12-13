@@ -103,7 +103,7 @@ async function addLabFixtures(root) {
   }
 }
 
-function openBrowser() {
+function openBrowser(onEvent = () => {}) {
   const chrome = spawn(
     chromeBin,
     [
@@ -134,8 +134,14 @@ function openBrowser() {
   chrome.stdio[4].on('data', (chunk) => {
     buffer = Buffer.concat([buffer, chunk])
     for (let end; (end = buffer.indexOf(0)) !== -1;) {
-      const { id, result, error } = JSON.parse(buffer.subarray(0, end).toString())
+      const { id, result, error, method, params, sessionId } = JSON.parse(
+        buffer.subarray(0, end).toString()
+      )
       buffer = buffer.subarray(end + 1)
+      if (method) {
+        onEvent?.(method, params, sessionId)
+        continue
+      }
       const request = pending.get(id)
       if (error) request?.reject(new Error(error.message))
       else request?.resolve(result)
@@ -183,12 +189,14 @@ try {
   )
   assert.ok(path, 'Install repository dependencies first')
   const esbuild = await import(pathToFileURL(path).href)
+  const define = { 'import.meta.env.VITE_SUPABASE_URL': '"http://127.0.0.1:46150"' }
   const bundle = await esbuild.build({
     entryPoints: [join(repo, 'src/lib/media.ts')],
     bundle: true,
     format: 'esm',
     platform: 'browser',
     write: false,
+    define,
   })
   routes.set('/helper.mjs', [bundle.outputFiles[0].contents, 'text/javascript'])
   const captureBundle = await esbuild.build({
@@ -197,6 +205,8 @@ try {
     format: 'esm',
     platform: 'browser',
     write: false,
+    define,
+    loader: { '.webp': 'dataurl' },
     plugins: [
       {
         name: 'capture-component-fixtures',
@@ -258,11 +268,30 @@ try {
   assert.equal(status, 404)
   console.log(`TRAVERSAL_PROBE ${status}`)
 
-  const chrome = openBrowser()
+  const url = `http://127.0.0.1:${port}/`
+  let sessionId
+  let loaded = false
+  const diagnostics = []
+  const chrome = openBrowser((method, params, eventSessionId) => {
+    if (sessionId && eventSessionId !== sessionId) return
+    if (method === 'Page.loadEventFired') loaded = true
+    if (method === 'Runtime.exceptionThrown') {
+      const { exception, text } = params.exceptionDetails
+      diagnostics.push(exception?.description ?? text)
+    }
+    if (method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(params.type)) {
+      diagnostics.push(params.args.map((arg) => arg.description ?? arg.value).join(' '))
+    }
+  })
   try {
     const { targetId } = await chrome.send('Target.createTarget', { url: 'about:blank' })
-    const { sessionId } = await chrome.send('Target.attachToTarget', { targetId, flatten: true })
-    await chrome.send('Page.navigate', { url: `http://127.0.0.1:${port}/` }, sessionId)
+    const session = await chrome.send('Target.attachToTarget', { targetId, flatten: true })
+    sessionId = session.sessionId
+    await chrome.send('Page.enable', {}, sessionId)
+    await chrome.send('Runtime.enable', {}, sessionId)
+    loaded = false
+    const { errorText } = await chrome.send('Page.navigate', { url }, sessionId)
+    assert.ok(!errorText, `Fixture navigation failed: ${errorText}`)
     const evaluate = async (expression) => {
       const { result, exceptionDetails } = await chrome.send(
         'Runtime.evaluate',
@@ -278,10 +307,32 @@ try {
     }
     let ready = false
     for (let i = 0; i < 50 && !ready; i++) {
-      ready = await evaluate('typeof window.probe === "function"')
+      ready =
+        loaded &&
+        (await evaluate(
+          'document.readyState === "complete" && typeof window.probe === "function" && typeof window.probeCapture === "function"'
+        ))
       if (!ready) await delay(100)
     }
-    assert.ok(ready, 'Browser did not load the fixture page')
+    if (!ready) {
+      const state = await evaluate(`(async () => ({
+        url: location.href,
+        readyState: document.readyState,
+        probe: typeof window.probe,
+        probeCapture: typeof window.probeCapture,
+        modules: await Promise.all(['/helper.mjs', '/capture.mjs'].map(async (path) => {
+          try {
+            const response = await fetch(path, { signal: AbortSignal.timeout(1000) })
+            return [path, response.status, response.headers.get('content-type')]
+          } catch (error) {
+            return [path, error.message]
+          }
+        }))
+      }))()`).catch((error) => ({ error: error.message }))
+      throw new Error(
+        `Browser did not load the fixture page: ${JSON.stringify({ loaded, state, diagnostics })}`
+      )
+    }
     for (const [name, wanted] of expected) {
       const result = await evaluate(`window.probe(${JSON.stringify(name)})`)
       if (typeof wanted === 'number') {
