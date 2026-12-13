@@ -843,6 +843,12 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     tasks: '.tasks-pill',
     feed: '.standings-pill',
   }
+  // P-1557: stuck, the Feed standings pill floats this gap below the bars so
+  // it never sits attached to the app header; the Tasks pill parks flush.
+  const pinGap = {
+    tasks: 0,
+    feed: 10,
+  }
 
   const geometry = (name) =>
     page.evaluate((sel) => {
@@ -885,13 +891,14 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     await settle()
     const m = await geometry(name)
     check(`${screenTag}: pinned element present`, m.header !== null && m.header.height > 0)
-    // The pinned element parks directly under the shell bar: its top is the
-    // bar's published height (0 when the bars legitimately stay unpinned at
-    // 200%).
+    // The pinned element parks under the shell bar at its own gap: its top is
+    // the bar's published height (0 when the bars legitimately stay unpinned
+    // at 200%) plus the floating gap.
     const topBar = m.topBarVar ? parseFloat(m.topBarVar) : 0
+    const gap = pinGap[name]
     check(
-      `${screenTag}: pinned top is the top-bar height (${m.header.top} vs ${topBar})`,
-      Math.abs(m.header.top - topBar) <= 1
+      `${screenTag}: pinned top is the top-bar height plus its gap (${m.header.top} vs ${topBar}+${gap})`,
+      Math.abs(m.header.top - topBar - gap) <= 1
     )
     // The bar's own box agrees with its published height while pinned.
     if (m.topBarVar) {
@@ -900,14 +907,15 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
         Math.abs(m.topBar.top) <= 1
       )
       check(
-        `${screenTag}: pinned starts where the top bar ends (${m.header.top} vs ${m.topBar.bottom})`,
-        Math.abs(m.header.top - m.topBar.bottom) <= 1
+        `${screenTag}: pinned starts where the top bar ends plus its gap (${m.header.top} vs ${m.topBar.bottom}+${gap})`,
+        Math.abs(m.header.top - m.topBar.bottom - gap) <= 1
       )
     }
-    // Pinned height is published for focus scrolling.
+    // Pinned height is published for focus scrolling, including the gap.
     check(
-      `${screenTag}: pinned height published (${m.headerHeightVar} vs ${m.header.height})`,
-      m.headerHeightVar !== '' && Math.abs(parseFloat(m.headerHeightVar) - m.header.height) <= 1
+      `${screenTag}: pinned height published (${m.headerHeightVar} vs ${m.header.height}+${gap})`,
+      m.headerHeightVar !== '' &&
+        Math.abs(parseFloat(m.headerHeightVar) - m.header.height - gap) <= 1
     )
     // The pinned element shares the body content's inline gutter, so it never
     // sticks out past the cards on a window wider than the shell.
@@ -943,7 +951,7 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     )
     check(
       `${screenTag}: scroll-padding clears bar + pinned (${m.scrollPadTop})`,
-      Math.abs(parseFloat(m.scrollPadTop) - (topBar + m.header.height + 5)) <= 1
+      Math.abs(parseFloat(m.scrollPadTop) - (topBar + m.header.height + gap + 5)) <= 1
     )
     // Floating pill geometry.
     check(`${screenTag}: pill exists and is a timer`, m.pill !== null && m.pillRole === 'timer')
@@ -1086,7 +1094,7 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   const expanded = await geometry('feed')
   check(
     `${tag} feed: expanded standings publish the taller pill (${expanded.headerHeightVar})`,
-    Math.abs(parseFloat(expanded.headerHeightVar) - expanded.header.height) <= 1
+    Math.abs(parseFloat(expanded.headerHeightVar) - expanded.header.height - 10) <= 1
   )
   await page.locator('.standings-pill .leader').click()
 
@@ -1344,8 +1352,8 @@ try {
           })
           const probeTag = `${label} ${theme} 320px 32px`
           check(
-            `${probeTag}: pill is pinned under the bar (${m.pillTop} vs ${m.topBar}, scrolled ${m.scrolled})`,
-            m.scrolled > 100 && Math.abs(m.pillTop - m.topBar) <= 1
+            `${probeTag}: pill is pinned under the bar with its gap (${m.pillTop} vs ${m.topBar}, scrolled ${m.scrolled})`,
+            m.scrolled > 100 && m.pillTop - m.topBar > 1 && m.pillTop - m.topBar <= 11
           )
           check(
             `${probeTag}: pill never outgrows the viewport (${m.pillTop}+${m.pillHeight} of ${m.viewport})`,
