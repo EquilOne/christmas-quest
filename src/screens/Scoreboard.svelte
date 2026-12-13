@@ -363,24 +363,6 @@
     </div>
     {@render hostControls()}
   </section>
-{:else if captainTeam}
-  {#await import('./host/CaptainPanel.svelte')}
-    <p class="muted center-note">Loading captain tools…</p>
-  {:then { default: CaptainPanel }}
-    <CaptainPanel
-      {supabase}
-      {teams}
-      {people}
-      {tasks}
-      {gameStart}
-      {clockError}
-      {ended}
-      {limits}
-      onChanged={load}
-    />
-  {:catch}
-    <p class="error-box">Couldn't load captain tools. Reload and try again.</p>
-  {/await}
 {/if}
 
 {#snippet hostControls()}
@@ -586,6 +568,25 @@
         {/if}
       </div>
     {/each}
+  {/if}
+  {#if !setup && captainTeam}
+    {#await import('./host/CaptainPanel.svelte')}
+      <p class="muted center-note">Loading captain tools…</p>
+    {:then { default: CaptainPanel }}
+      <CaptainPanel
+        {supabase}
+        {teams}
+        {people}
+        {tasks}
+        {gameStart}
+        {clockError}
+        {ended}
+        {limits}
+        onChanged={load}
+      />
+    {:catch}
+      <p class="error-box">Couldn't load captain tools. Reload and try again.</p>
+    {/await}
   {/if}
 </div>
 
