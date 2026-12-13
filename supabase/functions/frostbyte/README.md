@@ -1,14 +1,14 @@
 # Frostbyte — narrator Edge Function
 
 LLM narrator bot (Linear P-1451, hardened per P-1453). Posts game-status
-updates to `narrator_posts` at clock ticks 15/30/45/60/75 and a game-over
+updates to `narrator_posts` every 10 game-clock minutes (10, 20, 30, …) and a game-over
 wrap-up (`tick: "over"`, stored as tick 0). The feed renders these via
 realtime.
 
 ## Invoke
 
 ```
-POST { tick: 15 | 30 | 45 | 60 | 75 | "over" | "watch" }
+POST { "tick": "watch" }
 ```
 
 The payload is **only** `{ tick }`. Standings are computed server-side (C6,
@@ -29,6 +29,15 @@ never reach the prompt (C6/C18).
 game minute from server time, fires the highest due-but-unposted tick, and
 fires the wrap-up once `ended_at` is set. Keep an unlocked Host Panel open at
 base camp; it invokes the watcher every 30s. Player feeds don't invoke it.
+
+In a timed game, only ticks strictly below the hard limit are eligible, even
+when the watcher catches up late. With a 90-minute hard limit, expect up to
+8 periodic posts plus the wrap-up (9 LLM calls without retries, up from 6).
+Test mode ignores the hard limit but schedules only through minute 120
+inclusive: two hours covers an ordinary rehearsal and limits catch-up to 12
+periodic ticks even if a test game is left running overnight. After minute
+120, the watcher can still finish missed ticks from that window, but no new
+periodic ticks become due. The wrap-up still fires when the host ends the game.
 
 Alternative driver: a Supabase cron schedule
 (`supabase functions schedule` / a `pg_cron`+`net.http_post` job or an
@@ -64,13 +73,21 @@ force` is the restart entry point in host-op).
   update failure) deletes the claim row so the tick can be retried later. An
   LLM error posts nothing — no canned fallback lines; the next tick still
   tries.
-- **Validation**: tick must be 15/30/45/60/75/`"over"`/`"watch"`; numeric
-  ticks require the elapsed clock (server time) to have reached the tick and
-  the game to be running; `"over"` requires `ended_at` to be set.
+- **Validation**: use `"watch"`, `"over"`, or a positive safe integer multiple
+  of 10. Direct numeric calls require a running game and that the elapsed
+  clock (server time) has reached the tick; the scheduler limits apply only
+  to `"watch"`. `"over"` requires `ended_at` and is stored as tick 0. Existing
+  rows from the old cadence stay in the feed, and shared ticks are not reposted.
 - **Abuse limit**: in-memory, >1 LLM attempt per tick per 10s → 429 (bounding
   retry bursts; the unique index is the durable guard).
 
 ## Local verification
+
+Run the controlled-clock integration test with stubbed Supabase and OpenRouter:
+
+```sh
+mise exec -- deno test --allow-env --deny-net --config supabase/functions/deno.json --no-lock supabase/functions/frostbyte
+```
 
 `supabase functions serve frostbyte` with a mock OpenRouter:
 

@@ -235,6 +235,8 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/narrator_posts' && req.method === 'POST') {
     const row = await req.json()
     record('narrator_posts.insert', row)
+    // Persist the claim like the real table so repeated inserts see it.
+    if (typeof row.tick === 'number') narratorTicks.push(row.tick)
     return json(row, 201)
   }
   if (url.pathname === '/rest/v1/rpc/host_game_restart') {
@@ -2870,18 +2872,18 @@ Deno.test('host-op edge routing: P-1550 frostbyte-test', async (t) => {
     eq(body.error, 'Start the game clock first. Frostbyte only posts while the game runs.')
   })
 
-  await t.step('posts a narrator row below the lowest real tick', async () => {
+  await t.step('posts a narrator row strictly below zero', async () => {
     frostbyteClock = '2026-12-24T12:00:00Z'
     narratorTicks = [15, 30]
     captured.length = 0
     const { status, body } = await post(JSON.stringify({ action: 'frostbyte-test' }), host)
     eq(status, 200)
     eq(body.ok, true)
-    eq(body.tick, 14, 'the lowest existing tick minus one')
+    eq(body.tick, -1, 'below wrap-up tick 0, not below the lowest game tick')
     eq(captured.length, 1)
     eq(captured[0].kind, 'narrator_posts.insert')
     const row = captured[0].body as { tick: number; body: string; game_start: string }
-    eq(row.tick, 14)
+    eq(row.tick, -1)
     ok(row.body.startsWith('Frostbyte test'), 'the body names itself a test')
     eq(row.game_start, frostbyteClock)
   })
@@ -2891,6 +2893,28 @@ Deno.test('host-op edge routing: P-1550 frostbyte-test', async (t) => {
     const { status, body } = await post(JSON.stringify({ action: 'frostbyte-test' }), host)
     eq(status, 200)
     eq(body.tick, -1)
+  })
+
+  await t.step('repeated test posts stay negative and never reach tick 0', async () => {
+    frostbyteClock = '2026-12-24T12:00:00Z'
+    narratorTicks = [10, 20]
+    const ticks: number[] = []
+    for (let i = 0; i < 12; i++) {
+      const { status, body } = await post(JSON.stringify({ action: 'frostbyte-test' }), host)
+      eq(status, 200)
+      ticks.push(body.tick)
+    }
+    deq(
+      ticks,
+      [-1, -2, -3, -4, -5, -6, -7, -8, -9, -10, -11, -12],
+      'each test takes the next tick below zero'
+    )
+    ok(
+      ticks.every((tick) => tick < 0),
+      'no test post claims wrap-up tick 0 or a positive game-clock tick'
+    )
+    ok(!narratorTicks.includes(0), 'wrap-up tick 0 is still free')
+    eq(narratorTicks.filter((tick) => tick === 10).length, 1, 'game ticks are untouched')
   })
 })
 
