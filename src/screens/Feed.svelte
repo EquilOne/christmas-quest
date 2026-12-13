@@ -1130,7 +1130,6 @@
                   </div>
                 </div>
 
-                <!-- Like, Comments, React, Flag share one line, in that order. -->
                 <div class="action-row">
                   {#if session.personId}
                     <button
@@ -1169,7 +1168,7 @@
                       bind:this={emojiTriggerEls[sub.id]}
                       onclick={() => toggleReactionPicker(sub.id)}
                     >
-                      react
+                      React
                     </button>
                   {/if}
                   {#if flagState[sub.id] === 'sending'}
@@ -1776,13 +1775,8 @@
 
   .flag-btn {
     background: var(--card);
-    border: 2px solid var(--gold);
+    border-color: var(--gold);
     color: var(--gold);
-    font-weight: 700;
-    border-radius: 999px;
-    padding: 8px 16px;
-    min-height: var(--target-size);
-    font-size: 0.9rem;
     transition: background-color 0.15s ease;
   }
 
@@ -1797,39 +1791,33 @@
     text-wrap: pretty;
   }
 
-  /* Per-submission engagement row (P-1515, one line since the redesign):
-     Like, Reactions, Comments, Flag in that order, spread evenly across the
-     card (GH #30). 44px targets; wraps only when 200% text cannot fit a line,
-     never spilling past the card. */
   .action-row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 3px;
     flex-wrap: wrap;
-    width: 100%;
+    margin-inline: -10px;
   }
 
-  .action-row .act-btn,
-  .action-row .flag-btn {
+  .act-btn,
+  .flag-btn {
     flex: 1 1 0;
+    min-inline-size: min(100%, max(var(--target-size), 5.5em));
+    min-block-size: var(--target-size);
+    padding: 4px 0;
+    border-width: 1px;
+    border-style: solid;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.25;
+    text-wrap: balance;
   }
 
   .act-btn {
     background: var(--card-soft);
-    border: 2px solid var(--border-strong);
+    border-color: var(--border-strong);
     color: var(--text);
-    font-weight: 700;
-    border-radius: 999px;
-    padding: 8px 12px;
-    min-height: var(--target-size);
-    min-width: var(--target-size);
-    font-size: 0.9rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    white-space: nowrap;
-    cursor: pointer;
   }
 
   .act-btn:disabled {

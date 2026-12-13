@@ -5,7 +5,7 @@
 //   - the sticky standings pill: it pins under the app top bar while the
 //     title header and the threads scroll, expands in place without moving
 //     the pinned edge, and exposes the top three + a centred "View all";
-//   - the redesigned card: Like/Comments/Flag on one line in that order, the
+//   - the redesigned card: Like/Comments/React/Flag on one line in that order, the
 //     review-state badge inline with the poster name and pushed to the card
 //     edge, and 44px targets throughout;
 //   - vote cards: gold border only when the task has an open non-judged vote
@@ -43,7 +43,7 @@
 //   pnpm build
 // Run:
 //   node tests/browser/feed-engagement.browser.mjs
-//   node tests/browser/feed-engagement.browser.mjs --browser chromium|firefox
+//   node tests/browser/feed-engagement.browser.mjs --actions-only --browser chromium|firefox|chrome|msedge
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -61,9 +61,13 @@ const repoRoot = (() => {
 })()
 
 const args = process.argv.slice(2)
+const actionsOnly = args.includes('--actions-only')
 const browserFilter = args.includes('--browser') ? args[args.indexOf('--browser') + 1] : null
-if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) {
-  console.error('--browser requires chromium or firefox')
+if (
+  browserFilter !== null &&
+  !['chromium', 'firefox', 'chrome', 'msedge'].includes(browserFilter)
+) {
+  console.error('--browser requires chromium, firefox, chrome or msedge')
   process.exit(1)
 }
 
@@ -172,6 +176,7 @@ const NEW_TEAM = 'cccccccc-4321-4321-4321-432143214321'
 const PAT = '77777777-1111-4111-8111-111111111111'
 const SUB_VOTEABLE = 'a0000000-0000-4000-8000-000000000001'
 const SUB_JUDGED = 'a0000000-0000-4000-8000-000000000002'
+const ACTION_COUNT = 123
 const SUB_INACTIVE = 'a0000000-0000-4000-8000-000000000003'
 const SUB_OWN = 'a0000000-0000-4000-8000-000000000004'
 const SUB_PENDING = 'a0000000-0000-4000-8000-000000000005'
@@ -632,6 +637,22 @@ let deliverActivity = null
 
 function reset() {
   db = fixture()
+  const created_at = db.submissions.find((sub) => sub.id === SUB_JUDGED).created_at
+  for (let i = 0; i < ACTION_COUNT; i++) {
+    db.reactions.push({
+      id: `r-action-${String(i).padStart(3, '0')}`,
+      submission_id: SUB_JUDGED,
+      person_id: i === 0 ? ME : `action-player-${i}`,
+      created_at,
+    })
+    db.comments.push({
+      id: `c-action-${String(i).padStart(3, '0')}`,
+      submission_id: SUB_JUDGED,
+      person_id: MATT,
+      body: `Action row comment ${i + 1}`,
+      created_at,
+    })
+  }
   like429 = false
   comment429 = false
   vote429 = false
@@ -790,6 +811,21 @@ async function mockRest(route) {
   if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS })
   if (u.pathname === '/functions/v1/host-op') {
     const body = req.postDataJSON() ?? {}
+    if (body.action === 'flag') {
+      const submission = db.submissions.find((sub) => sub.id === body.submissionId)
+      submission.status = 'flagged'
+      return route.fulfill({
+        status: 200,
+        headers: CORS,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          action: 'flag',
+          submissionId: submission.id,
+          status: 'flagged',
+        }),
+      })
+    }
     if (body.action === 'toggle-like') {
       if (like429) {
         return route.fulfill({
@@ -1084,7 +1120,7 @@ async function mockRest(route) {
 async function openFeed(browserType, browser, width, rootFont, colorScheme) {
   const context = await browser.newContext({
     viewport: { width, height: 900 },
-    isMobile: browserType === 'chromium',
+    isMobile: browserType !== 'firefox',
     hasTouch: true,
     colorScheme,
   })
@@ -1197,7 +1233,7 @@ async function openFeed(browserType, browser, width, rootFont, colorScheme) {
     },
     { font: rootFont ?? 16 }
   )
-  await page.goto(appUrl)
+  await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 })
   await page.getByRole('button', { name: 'Skip tutorial', exact: true }).click()
   // App boots on the task list; the Feed is one nav tap away.
   try {
@@ -1258,41 +1294,85 @@ async function layoutChecks(page, tag, rootFont) {
   }
 }
 
-// The action row is one line: Like, Comments, Flag, in that order. 200% text
-// on a 320px phone cannot fit three 44px buttons, so the row may wrap there —
-// but never on a normal-size phone.
 async function actionRowChecks(page, tag, oneLine) {
-  const row = await page.evaluate(() => {
-    const rowEl = document.querySelector('li.row .action-row')
-    const buttons = [...rowEl.querySelectorAll('button')]
-    return {
-      order: buttons.map((b) =>
-        b.classList.contains('like-btn')
-          ? 'like'
-          : b.classList.contains('flag-btn')
-            ? 'flag'
-            : b.classList.contains('vote-btn')
-              ? 'vote'
-              : 'comments'
-      ),
-      centers: buttons.map((b) => {
-        const r = b.getBoundingClientRect()
-        return Math.round(r.top + r.height / 2)
-      }),
-      wrap: getComputedStyle(rowEl).flexWrap,
-    }
-  })
+  const submission = page.locator(`li.row[data-submission-id="${SUB_JUDGED}"]`)
+  const row = submission.locator('.action-row')
+  await row.getByText(`♥ Liked · ${ACTION_COUNT}`, { exact: true }).waitFor()
+  await row.getByText(`Comments · ${ACTION_COUNT}`, { exact: true }).waitFor()
+  await row.scrollIntoViewIfNeeded()
+  const selectors = ['.like-btn', '[aria-controls^="thread-"]', '.reaction-btn', '.flag-btn']
+  const buttons = await row.evaluate((el, selectors) => {
+    const card = el.closest('.thread').getBoundingClientRect()
+    return Array.from(el.querySelectorAll('button'), (button, index) => {
+      const { left, right, top, bottom, width, height } = button.getBoundingClientRect()
+      const range = document.createRange()
+      range.selectNodeContents(button)
+      return {
+        label: button.textContent.trim().replace(/\s+/g, ' '),
+        matches: index < selectors.length && button.matches(selectors[index]),
+        center: Math.round(top + height / 2),
+        width,
+        height,
+        insideCard: left >= card.left && right <= card.right,
+        contentFits: Array.from(range.getClientRects()).every(
+          (r) =>
+            r.left >= left - 0.5 && r.right <= right + 0.5 && r.top >= top && r.bottom <= bottom
+        ),
+      }
+    })
+  }, selectors)
+  const labels = buttons.map((button) => button.label)
   check(
-    `${tag}: action order is Like, Comments, Flag (${row.order.join(',')})`,
-    row.order.join(',') === 'like,comments,flag'
+    `${tag}: all four actions in order (${labels.join(', ')})`,
+    buttons.every((b) => b.matches) &&
+      labels.join('|') === `♥ Liked · ${ACTION_COUNT}|Comments · ${ACTION_COUNT}|React|Flag`
   )
-  check(`${tag}: action row can wrap instead of overflowing`, row.wrap === 'wrap')
-  if (oneLine) {
-    check(
-      `${tag}: Like/Comments/Flag share one line (${row.centers.join(',')})`,
-      new Set(row.centers).size === 1
-    )
+  for (const button of buttons) {
+    check(`${tag}: 44px target — ${button.label}`, button.width >= 44 && button.height >= 44)
+    check(`${tag}: ${button.label} stays inside the card`, button.insideCard)
+    check(`${tag}: ${button.label} fits inside its button`, button.contentFits)
   }
+  const lines = new Set(buttons.map((button) => button.center)).size
+  check(
+    `${tag}: action buttons ${oneLine ? 'share one line' : 'wrap'}`,
+    oneLine ? lines === 1 : lines > 1
+  )
+  const widths = buttons.map((button) => button.width)
+  if (oneLine)
+    check(`${tag}: four equal action widths`, Math.max(...widths) - Math.min(...widths) < 0.5)
+}
+
+async function actionBehaviorChecks(page, tag) {
+  const row = page.locator(`li.row[data-submission-id="${SUB_JUDGED}"]`)
+  const liked = row.getByRole('button', { name: /^Liked ·/ })
+  await liked.tap()
+  await row
+    .getByRole('button', { name: /^Like /, pressed: false })
+    .filter({
+      hasText: `♥ Like · ${ACTION_COUNT - 1}`,
+    })
+    .waitFor()
+  const comments = row.getByRole('button', { name: `Comments · ${ACTION_COUNT}` })
+  await comments.tap()
+  await row.getByText('Action row comment 1', { exact: true }).waitFor()
+  check(`${tag}: Comments expands`, (await comments.getAttribute('aria-expanded')) === 'true')
+  await comments.tap()
+  await row.locator('.thread-panel').waitFor({ state: 'hidden' })
+  const react = row.getByRole('button', { name: /^React to / })
+  await react.press('Enter')
+  const picker = row.getByRole('group', { name: 'Pick a reaction' })
+  const choice = picker.getByRole('button', { name: 'thumbs up' })
+  await choice.waitFor()
+  check(`${tag}: React opens the picker`, (await react.getAttribute('aria-expanded')) === 'true')
+  await choice.press('Escape')
+  await picker.waitFor({ state: 'hidden' })
+  check(
+    `${tag}: Escape returns focus to React`,
+    await react.evaluate((el) => el === document.activeElement)
+  )
+  await row.getByRole('button', { name: 'Flag this submission for review' }).tap()
+  await row.locator('.badge').getByText('flagged', { exact: true }).waitFor()
+  check(`${tag}: flagged row no longer has Flag`, (await row.locator('.flag-btn').count()) === 0)
 }
 
 // The review-state badge rides the poster line, pushed to the card edge.
@@ -2174,13 +2254,13 @@ async function commentLikeChecks(page, tag) {
   )
   await firstLike.click()
   await page.waitForFunction(
-    () =>
+    (id) =>
       document
         .querySelector(
-          `li.row[data-submission-id="${SUB_OTHER}"] .thread-panel .comment .comment-like-btn`
+          `li.row[data-submission-id="${id}"] .thread-panel .comment .comment-like-btn`
         )
         ?.getAttribute('aria-pressed') === 'true',
-    null,
+    SUB_OTHER,
     { timeout: 5000 }
   )
   const after = (await firstLike.textContent()).trim()
@@ -2197,7 +2277,7 @@ async function commentLikeChecks(page, tag) {
   )
 
   // Persistence: a reload rebuilds the like state from the server rows.
-  await page.goto(appUrl)
+  await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 })
   await page.locator('button.nav-item', { hasText: 'Feed' }).click()
   await page.locator('[data-thread-key]').first().waitFor()
   const reopenRow = page.locator(`li.row[data-submission-id="${SUB_OTHER}"]`)
@@ -2488,11 +2568,18 @@ async function screenshotShots(page, dir) {
 async function runAll(browserType, browser) {
   const widths = screenshotDir
     ? [{ width: 390, rootFont: 16 }]
-    : [
-        { width: 320, rootFont: 32 },
-        { width: 360, rootFont: 32 },
-        { width: 393, rootFont: 16 },
-      ]
+    : actionsOnly
+      ? [
+          { width: 320, rootFont: 32 },
+          { width: 390, rootFont: 32 },
+          { width: 320, rootFont: 16 },
+          { width: 390, rootFont: 16 },
+        ]
+      : [
+          { width: 320, rootFont: 32 },
+          { width: 360, rootFont: 32 },
+          { width: 393, rootFont: 16 },
+        ]
   for (const { width, rootFont } of widths) {
     for (const colorScheme of screenshotDir ? ['dark'] : ['light', 'dark']) {
       const tag = `${browserType} ${width}px@${rootFont}px ${colorScheme}`
@@ -2501,8 +2588,13 @@ async function runAll(browserType, browser) {
       const { context, page } = await openFeed(browserType, browser, width, rootFont, colorScheme)
       try {
         await layoutChecks(page, `${tag} layout`, rootFont)
-        await stickyChecks(page, `${tag} sticky`)
-        await actionRowChecks(page, `${tag} actions`, rootFont <= 16 && width >= 390)
+        if (!actionsOnly) await stickyChecks(page, `${tag} sticky`)
+        await actionRowChecks(page, `${tag} actions`, rootFont === 16)
+        if (actionsOnly) {
+          await actionBehaviorChecks(page, `${tag} actions`)
+          console.log(`  ✓ ${tag}`)
+          continue
+        }
         await badgeChecks(page, `${tag} badge`, rootFont <= 16 && width >= 390)
         await voteCardChecks(page, `${tag} vote-card`)
         if (screenshotDir) await screenshotShots(page, screenshotDir)
@@ -2516,6 +2608,7 @@ async function runAll(browserType, browser) {
         await threadRaceChecks(page, `${tag} thread-race`)
         await realtimeChecks(page, `${tag} realtime`)
         await voteGateChecks(page, `${tag} vote-gate`)
+        await actionBehaviorChecks(page, `${tag} actions`)
         console.log(`  ✓ ${tag}`)
       } finally {
         await context.close()
@@ -2525,7 +2618,7 @@ async function runAll(browserType, browser) {
 }
 
 const engines = browserFilter
-  ? [{ name: browserFilter, browser: browserFilter === 'chromium' ? chromium : firefox }]
+  ? [{ name: browserFilter, browser: browserFilter === 'firefox' ? firefox : chromium }]
   : [
       { name: 'chromium', browser: chromium },
       { name: 'firefox', browser: firefox },
@@ -2534,13 +2627,18 @@ for (const { name, browser } of engines) {
   console.log(`— ${name} —`)
   let channel = null
   try {
-    if (name === 'chromium') {
+    if (browserFilter && process.env.FEED_BROWSER_EXECUTABLE) {
+      channel = await browser.launch({ executablePath: process.env.FEED_BROWSER_EXECUTABLE })
+    } else if (name === 'chromium') {
       channel = await browser
         .launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox'] })
         .catch(() => browser.launch())
-    } else {
+    } else if (name === 'firefox') {
       channel = await browser.launch()
+    } else {
+      channel = await browser.launch({ channel: name })
     }
+    console.log(`  browser version: ${channel.version()}`)
     await runAll(name, channel)
   } catch (e) {
     console.error(`✗ ${name}: ${e instanceof Error ? e.message : String(e)}`)
