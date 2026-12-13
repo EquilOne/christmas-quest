@@ -358,9 +358,6 @@
 
 {#if setup}
   <section class="card controls admin">
-    <div class="controls-head">
-      <h2 class="controls-title">Host &amp; captain controls</h2>
-    </div>
     {@render hostControls()}
   </section>
 {:else if captainTeam}
@@ -641,34 +638,6 @@
     margin: 0;
     border-width: 0 0 1px;
     border-radius: 0 0 var(--radius) var(--radius);
-  }
-
-  .controls-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    min-height: var(--target-size);
-    margin: 0;
-    padding: 10px 16px;
-    background: none;
-    border: 0;
-    border-radius: var(--radius);
-    color: inherit;
-    text-align: left;
-  }
-
-  .controls.admin .controls-head {
-    border-radius: 0;
-  }
-
-  .controls-title {
-    flex: 1;
-    min-inline-size: 0;
-    margin: 0;
-    font-size: 0.95rem;
-    font-weight: 800;
-    overflow-wrap: anywhere;
   }
 
   .center-note {
