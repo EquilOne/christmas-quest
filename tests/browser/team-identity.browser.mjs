@@ -811,6 +811,64 @@ const SCENARIOS = {
     await noOverflow(page, `${env.tag} host`)
   },
 
+  async 'join names shows one readable row per player'(env) {
+    state.teams[0].name = 'team loser'
+    state.teams[1].name = 'Team winner'
+    const names = ['Chase', 'Katy', 'Liz', 'Santa Bby', 'Eli Late']
+    for (const [i, person] of state.people.entries()) person.name = names[i]
+    state.people[3].team_id = TEAM_B
+
+    const { context, page } = await openAs(
+      env.browser,
+      env.width,
+      env.theme,
+      MEMBER,
+      TEAM_A,
+      'Katy'
+    )
+    try {
+      await page.getByRole('button', { name: 'Game menu' }).click()
+      await page.getByRole('button', { name: 'Host setup' }).click()
+      await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
+      await page.getByRole('button', { name: 'Unlock' }).click()
+      await page.getByRole('button', { name: /^Teams & Rosters\b/ }).click()
+      const roster = page.locator('.host-panel > .card').filter({
+        has: page.getByRole('heading', { name: 'Join names', exact: true }),
+      })
+      await roster.getByRole('button', { name: 'Delete Santa Bby', exact: true }).waitFor()
+      check(
+        'one Save action per player, with no extra rows',
+        (await roster.getByRole('button', { name: /^Save\b/ }).count()) === names.length
+      )
+      const labels = ['team loser', 'team loser', 'Team winner', 'Team winner', 'Unassigned']
+      for (const [i, name] of names.entries()) {
+        const row = roster.locator('.setup-row').filter({
+          has: page.getByRole('button', { name: `Delete ${name}`, exact: true }),
+        })
+        const input = row.getByRole('textbox')
+        check(`one name field for ${name}`, (await input.count()) === 1)
+        check(`${name} is prefilled`, (await input.inputValue()) === name)
+        const fits = await input.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+        check(`${name} fits in its name field at ${env.width}px`, fits)
+        await row.getByText(labels[i], { exact: true }).waitFor()
+        await row.getByRole('button', { name: `Save name for ${name}`, exact: true }).waitFor()
+      }
+      await noOverflow(page, env.tag)
+      await roster
+        .getByRole('textbox', { name: 'Name for Santa Bby', exact: true })
+        .fill('Santa Baby')
+      await roster.getByRole('button', { name: 'Save name for Santa Bby', exact: true }).click()
+      await page.getByText('Name updated.', { exact: true }).waitFor()
+      const call = hostCalls.findLast((c) => c.body.action === 'rename-person')
+      check(
+        'Santa Bby’s Save renames the right person',
+        call?.body.personId === FREE_ONE && call.body.name === 'Santa Baby'
+      )
+    } finally {
+      await context.close()
+    }
+  },
+
   async 'identity form is keyboard operable with 44px targets'(env) {
     const { page } = await openAs(env.browser, env.width, env.theme, CAPTAIN, TEAM_A, 'Ada Captain')
     await openMyTeam(page)
@@ -868,7 +926,9 @@ const SCENARIOS = {
 }
 
 let failed = 0
-const browser = await chromium.launch({ executablePath: '/usr/bin/chromium' })
+const browser = await chromium.launch(
+  existsSync('/usr/bin/chromium') ? { executablePath: '/usr/bin/chromium' } : {}
+)
 try {
   for (const [name, fn] of Object.entries(SCENARIOS)) {
     if (process.env.TEAM_SCENARIO && !name.includes(process.env.TEAM_SCENARIO)) continue
