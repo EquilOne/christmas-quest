@@ -1,0 +1,1 @@
+import{br as c,ap as o,bs as b,bt as i,bu as d}from"./index-Dw26cVQR.js";function m(e,n,s){c(()=>{var r=o(()=>n(e,s==null?void 0:s())||{});if(s&&(r!=null&&r.update)){var a=!1,t={};b(()=>{var f=s();i(f),a&&d(t,f)&&(t=f,r.update(f))}),a=!0}if(r!=null&&r.destroy)return()=>r.destroy()})}export{m as a};
