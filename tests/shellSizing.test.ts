@@ -271,6 +271,24 @@ test('task list pill summarizes progress from the loaded data', async () => {
   assert.match(taskList, /inDecay/)
 })
 
+// P-1558: collapsed, the details must actually disappear. The breakdown sets
+// display: flex, which outranks the UA [hidden] { display: none } rule, so
+// the component needs an attribute-scoped override declared after the base
+// rule; without it the collapsed pill keeps showing every category count.
+test('task list pill breakdown hides when collapsed', async () => {
+  const taskList = await readFile(resolve(repoRoot, 'src/screens/TaskList.svelte'), 'utf8')
+  const base = taskList.match(/\.pill-breakdown\s*\{([^}]*)\}/)
+  assert.ok(base, '.pill-breakdown rule')
+  assert.match(base[1], /display:\s*flex;/)
+  const override = taskList.match(/\.pill-breakdown\[hidden\]\s*\{([^}]*)\}/)
+  assert.ok(override, '.pill-breakdown[hidden] rule')
+  assert.match(override[1], /display:\s*none;/)
+  assert.ok(
+    taskList.indexOf('.pill-breakdown[hidden]') > taskList.indexOf('.pill-breakdown {'),
+    '.pill-breakdown[hidden] follows the base rule'
+  )
+})
+
 // Host setup replaces the shell bars, but the page still scrolls: the setup
 // bar pins to the viewport top so "Back to game" is always reachable.
 test('host setup bar pins to the viewport top', async () => {

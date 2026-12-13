@@ -1000,6 +1000,60 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   await page.locator('.task-open').last().waitFor()
   await screenCheck('tasks', '.list .card')
 
+  // P-1558: collapsed, the pill shows only the count. The breakdown sets
+  // display: flex, which outranks the UA [hidden] rule unless the component
+  // scopes it back; computed style (not the attribute) is what proves the
+  // details are really off screen.
+  const pillState = () =>
+    page.evaluate(() => {
+      const body = document.querySelector('#tasks-pill-body')
+      const toggle = document.querySelector('.tasks-pill .pill-toggle')
+      if (!body || !toggle) return null
+      return {
+        display: getComputedStyle(body).display,
+        hidden: body.hidden,
+        expanded: toggle.getAttribute('aria-expanded'),
+        label: document.querySelector('.tasks-pill').innerText.replace(/\s+/g, ' ').trim(),
+      }
+    })
+  const collapsedPill = await pillState()
+  check(
+    `${tag} tasks: collapsed pill hides the breakdown (${collapsedPill?.display})`,
+    collapsedPill !== null &&
+      collapsedPill.hidden &&
+      collapsedPill.expanded === 'false' &&
+      collapsedPill.display === 'none'
+  )
+  check(
+    `${tag} tasks: collapsed pill shows only the count (${collapsedPill?.label})`,
+    collapsedPill?.label === 'Fixture Team: 2 of 3 tasks done'
+  )
+  await page.locator('.tasks-pill .pill-toggle').click()
+  await page.waitForFunction(
+    () => getComputedStyle(document.querySelector('#tasks-pill-body')).display !== 'none'
+  )
+  const openPill = await pillState()
+  check(
+    `${tag} tasks: expanded pill renders the breakdown (${openPill?.display})`,
+    openPill !== null &&
+      !openPill.hidden &&
+      openPill.expanded === 'true' &&
+      openPill.display === 'flex'
+  )
+  check(
+    `${tag} tasks: expanded pill adds the category counts (${openPill?.label})`,
+    /Sightings 2\/3$/.test(openPill?.label ?? '')
+  )
+  await page.locator('.tasks-pill .pill-toggle').click()
+  await page.waitForFunction(
+    () => getComputedStyle(document.querySelector('#tasks-pill-body')).display === 'none'
+  )
+  const recollapsed = await pillState()
+  check(
+    `${tag} tasks: pill collapses back to the count (${recollapsed?.label})`,
+    recollapsed?.label === 'Fixture Team: 2 of 3 tasks done'
+  )
+
   // The notch inset flows through the --inset-top token seam the restyle
   // envelope already overrides: a faked 44px notch must reach the header's
   // top padding (minus the pinned bar height, never below the 12px floor).
@@ -1061,6 +1115,11 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
       shadow: pill ? getComputedStyle(pill.querySelector('.accordion')).boxShadow : null,
       leaderHeight: leader?.getBoundingClientRect().height ?? 0,
       previewCollapsed: preview === null,
+      // The panel itself (StandingsMini's unclassed accordion body) must not
+      // be re-shown by component CSS while it carries the hidden attribute.
+      panelDisplay: pill?.querySelector('.accordion > div')
+        ? getComputedStyle(pill.querySelector('.accordion > div')).display
+        : null,
     }
   })
   check(
@@ -1074,6 +1133,10 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   check(
     `${tag} feed: accordion starts collapsed`,
     standings.expanded === 'false' && standings.previewCollapsed
+  )
+  check(
+    `${tag} feed: collapsed standings panel computes display: none (${standings.panelDisplay})`,
+    standings.panelDisplay === 'none'
   )
   check(
     `${tag} feed: flat chrome adds no separator inside the pill (${standings.accordion})`,
@@ -1095,6 +1158,19 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   check(
     `${tag} feed: expanded standings publish the taller pill (${expanded.headerHeightVar})`,
     Math.abs(parseFloat(expanded.headerHeightVar) - expanded.header.height - 10) <= 1
+  )
+  const expandedPanel = await page.evaluate(() => {
+    const panel = document.querySelector('.standings-pill .accordion > div')
+    return panel
+      ? {
+          display: getComputedStyle(panel).display,
+          height: panel.getBoundingClientRect().height,
+        }
+      : null
+  })
+  check(
+    `${tag} feed: expanded standings panel renders (${expandedPanel?.display}, ${expandedPanel?.height})`,
+    expandedPanel !== null && expandedPanel.display !== 'none' && expandedPanel.height > 0
   )
   await page.locator('.standings-pill .leader').click()
 
