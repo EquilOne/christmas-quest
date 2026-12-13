@@ -1127,7 +1127,7 @@
                   </div>
                 </div>
 
-                <!-- Like, Reactions, Comments, Flag share one line, in that order. -->
+                <!-- Like, Comments, React, Flag share one line, in that order. -->
                 <div class="action-row">
                   {#if session.personId}
                     <button
@@ -1144,6 +1144,16 @@
                       ♥ {myLiked.has(sub.id) ? 'Liked' : 'Like'} · {likeCounts[sub.id] ?? 0}
                     </button>
                     <button
+                      class="act-btn"
+                      type="button"
+                      aria-expanded={openThread[sub.id] ?? false}
+                      aria-controls="thread-{sub.id}"
+                      onclick={() => toggleThread(sub.id)}
+                      bind:this={toggleEls[sub.id]}
+                    >
+                      {engagementLoaded ? `Comments · ${commentCounts[sub.id] ?? 0}` : 'Comments'}
+                    </button>
+                    <button
                       class="act-btn reaction-btn"
                       class:picked={Boolean(myEmoji[sub.id])}
                       type="button"
@@ -1156,17 +1166,7 @@
                       bind:this={emojiTriggerEls[sub.id]}
                       onclick={() => toggleReactionPicker(sub.id)}
                     >
-                      + reaction
-                    </button>
-                    <button
-                      class="act-btn"
-                      type="button"
-                      aria-expanded={openThread[sub.id] ?? false}
-                      aria-controls="thread-{sub.id}"
-                      onclick={() => toggleThread(sub.id)}
-                      bind:this={toggleEls[sub.id]}
-                    >
-                      {engagementLoaded ? `Comments · ${commentCounts[sub.id] ?? 0}` : 'Comments'}
+                      react
                     </button>
                   {/if}
                   {#if flagState[sub.id] === 'sending'}
