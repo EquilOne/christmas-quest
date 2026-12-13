@@ -400,6 +400,12 @@
     border-top: 1px solid var(--border);
   }
 
+  /* display: flex outranks the UA [hidden] rule, so collapsed details need
+     this attribute-scoped override to stay hidden (P-1558). */
+  .pill-breakdown[hidden] {
+    display: none;
+  }
+
   .team-line {
     display: flex;
     align-items: center;
