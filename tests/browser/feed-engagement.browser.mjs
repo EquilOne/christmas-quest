@@ -1407,9 +1407,10 @@ async function voteCardChecks(page, tag) {
 }
 
 // The title header scrolls away with the page; the standings ride a floating
-// pill that pins under the app top bar (one standings surface, P-1529).
-// Collapsed it names the leader; expanded it lists the top three inside a
-// capped box plus a centred "View all". Threads scroll under the pill.
+// pill that pins under the app top bar with a gap (one standings surface,
+// P-1529, P-1557). Collapsed it names the leader; expanded it lists the top
+// three inside a capped box plus a centred "View all". Threads scroll under
+// the pill.
 async function stickyChecks(page, tag) {
   const info = await page.evaluate(() => {
     const header = document.querySelector('header.header')
@@ -1440,6 +1441,9 @@ async function stickyChecks(page, tag) {
     }
   })
   const pinnedTop = info.barPinnedVar ? parseFloat(info.barPinnedVar) : 0
+  // P-1557: stuck, the pill floats a gap below the bars instead of sitting
+  // attached to the app header.
+  const PILL_GAP = 10
   check(
     `${tag}: the title header is plain flow and keeps the h1`,
     info.headerPosition === 'static' && info.hasTitle && !info.standingsInHeader
@@ -1450,8 +1454,8 @@ async function stickyChecks(page, tag) {
   )
   check(`${tag}: threads live outside the pinned pill`, info.threadsOutside && !info.threadsInside)
   check(
-    `${tag}: pins exactly under the top bar (${info.top} vs ${pinnedTop})`,
-    Math.abs(info.top - pinnedTop) <= 1
+    `${tag}: the stuck top is the bars plus the floating gap (${info.top} vs ${pinnedTop})`,
+    Math.abs(info.top - pinnedTop - PILL_GAP) <= 1
   )
   check(`${tag}: the pill is opaque`, !['transparent', 'rgba(0, 0, 0, 0)'].includes(info.bg))
   check(`${tag}: the collapsed pill is a 999px capsule (r${info.radius})`, info.radius === 999)
@@ -1460,8 +1464,9 @@ async function stickyChecks(page, tag) {
     info.z > 0 && info.z < info.barZ
   )
   check(
-    `${tag}: publishes --screen-header-height (${info.publishedVar} vs ${info.pillHeight})`,
-    info.publishedVar !== '' && Math.abs(parseFloat(info.publishedVar) - info.pillHeight) <= 1
+    `${tag}: publishes --screen-header-height incl. the gap (${info.publishedVar} vs ${info.pillHeight}+${PILL_GAP})`,
+    info.publishedVar !== '' &&
+      Math.abs(parseFloat(info.publishedVar) - info.pillHeight - PILL_GAP) <= 1
   )
   check(
     `${tag}: the pill never grows past the space under the bar (${info.pillHeight}px pill, ${info.barHeight}px bar)`,
@@ -1505,8 +1510,8 @@ async function stickyChecks(page, tag) {
   })
   check(`${tag}: the title header scrolls away (${probe.headerTop})`, probe.headerTop < 0)
   check(
-    `${tag}: scrolled ${Math.round(probe.y)}px — the pill stays put (${probe.pillTop} vs ${probe.barBottom})`,
-    Math.abs(probe.pillTop - probe.barBottom) <= 1
+    `${tag}: scrolled ${Math.round(probe.y)}px — the pill floats a gap under the bar (${probe.pillTop} vs ${probe.barBottom})`,
+    probe.pillTop - probe.barBottom > 1 && probe.pillTop - probe.barBottom <= PILL_GAP + 1
   )
   check(`${tag}: a thread scrolls under the pinned pill`, probe.cardTop < probe.pillBottom)
 
@@ -1537,8 +1542,8 @@ async function stickyChecks(page, tag) {
     }
   })
   check(
-    `${tag}: expanding keeps the pinned edge (${expanded.pillTop} vs ${expanded.barBottom})`,
-    Math.abs(expanded.pillTop - expanded.barBottom) <= 1
+    `${tag}: expanding keeps the pinned edge (${expanded.pillTop} vs ${probe.pillTop})`,
+    Math.abs(expanded.pillTop - probe.pillTop) <= 1
   )
   check(
     `${tag}: the expanded pill takes the card radius (r${expanded.radius} vs card r${expanded.cardRadius})`,
@@ -1551,29 +1556,31 @@ async function stickyChecks(page, tag) {
   // The published height follows the resized pill (resize observer → effect).
   await page
     .waitForFunction(
-      () => {
+      (gap) => {
         const pill = document.querySelector('.standings-pill')
         const published = parseFloat(
           getComputedStyle(document.documentElement).getPropertyValue('--screen-header-height')
         )
-        return Math.abs(published - pill.getBoundingClientRect().height) <= 1
+        return Math.abs(published - pill.getBoundingClientRect().height - gap) <= 1
       },
-      null,
+      PILL_GAP,
       { timeout: 5000 }
     )
     .catch(() => {})
   check(
     `${tag}: the expanded pill republishes its height`,
-    await page.evaluate(() => {
+    await page.evaluate((gap) => {
       const pill = document.querySelector('.standings-pill')
       return (
         Math.abs(
           parseFloat(
             getComputedStyle(document.documentElement).getPropertyValue('--screen-header-height')
-          ) - pill.getBoundingClientRect().height
+          ) -
+            pill.getBoundingClientRect().height -
+            gap
         ) <= 1
       )
-    })
+    }, PILL_GAP)
   )
   check(`${tag}: aria-expanded true`, (await trigger.getAttribute('aria-expanded')) === 'true')
   // The fixture fields two teams; the panel lists the places behind the
