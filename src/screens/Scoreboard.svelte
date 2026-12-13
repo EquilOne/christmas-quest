@@ -21,6 +21,7 @@
   import { getGameState, type GameLimits } from '../lib/game'
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
+  import { session } from '../lib/session.svelte'
   import type { Supabase } from '../lib/supabase'
   import type { OnboardingAttempt } from '../lib/trivia'
   import { mascotLoader } from '../lib/mascots'
@@ -66,12 +67,8 @@
   // ticking clock so the return penalty visibly accrues every second
   // (P-1527) while a failed reload keeps the last verified numbers.
   let boardInputs = $state.raw<ScoreInput | null>(null)
-  // The controls card wraps the lazily imported host panel: one card whose
-  // header row is the disclosure toggle, so nothing floats above the page.
-  const uid = $props.id()
-  const hostPanelId = `${uid}-host-controls`
-  let showHost = $state(false)
-  const adminMode = $derived(setup || showHost)
+  // The host panel mounts only on the host setup route (setup); the player
+  // scoreboard carries captain tools alone (P-1556).
   let loading = $state(true)
   let loadError = $state<string | null>(null)
   let expanded = $state<Set<string>>(new Set())
@@ -80,6 +77,16 @@
   const ended = $derived(endedAt !== null)
   const lastBoard = $derived(boardInputs ? computeScoreboard({ ...boardInputs, now }) : null)
   const ranked = $derived(lastBoard ? rankScores(lastBoard.scores) : [])
+
+  // A captain gets the captain tools card; everyone else gets no controls
+  // card at all on the scoreboard (P-1556).
+  const captainTeam = $derived.by(() => {
+    if (!session.teamId || !session.personId) return null
+    const me = people.find((p) => p.id === session.personId && p.team_id === session.teamId)
+    if (!me) return null
+    const team = teams.find((t) => t.id === session.teamId)
+    return team?.captain_person_id === me.id ? team : null
+  })
 
   // P-1544 (GH #35): a finished game gets a recap — how long it ran and how
   // much play it produced. Derived from the same board the standings use, so
@@ -341,7 +348,7 @@
 
 <header class="header">
   <h1 tabindex="-1">
-    {#if adminMode}
+    {#if setup}
       <GearIcon /> Admin panel
     {:else}
       <TrophyIcon /> Scoreboard
@@ -349,29 +356,32 @@
   </h1>
 </header>
 
-<section class="card controls" class:admin={adminMode}>
-  {#if setup}
+{#if setup}
+  <section class="card controls admin">
     <div class="controls-head">
       <h2 class="controls-title">Host &amp; captain controls</h2>
     </div>
     {@render hostControls()}
-  {:else}
-    <button
-      class="controls-head controls-toggle"
-      type="button"
-      aria-expanded={showHost}
-      aria-controls={hostPanelId}
-      onclick={() => (showHost = !showHost)}
-    >
-      <span class="controls-title">Host &amp; captain controls</span>
-      <span class="controls-hint" aria-hidden="true">{showHost ? 'Hide' : 'Show'}</span>
-      <span class="chevron" aria-hidden="true"></span>
-    </button>
-    <div id={hostPanelId} class="controls-body" hidden={!showHost}>
-      {#if showHost}{@render hostControls()}{/if}
-    </div>
-  {/if}
-</section>
+  </section>
+{:else if captainTeam}
+  {#await import('./host/CaptainPanel.svelte')}
+    <p class="muted center-note">Loading captain tools…</p>
+  {:then { default: CaptainPanel }}
+    <CaptainPanel
+      {supabase}
+      {teams}
+      {people}
+      {tasks}
+      {gameStart}
+      {clockError}
+      {ended}
+      {limits}
+      onChanged={load}
+    />
+  {:catch}
+    <p class="error-box">Couldn't load captain tools. Reload and try again.</p>
+  {/await}
+{/if}
 
 {#snippet hostControls()}
   {#await import('./HostPanel.svelte')}
@@ -469,7 +479,7 @@
   </section>
 {/snippet}
 
-<div class="list" hidden={adminMode}>
+<div class="list" hidden={setup}>
   {#if triviaAttempt?.score != null && triviaAttempt.total != null}
     <p class="card">
       Your trivia score: <strong>{triviaAttempt.score}/{triviaAttempt.total}</strong>
@@ -620,9 +630,7 @@
     display: flex;
   }
 
-  /* Host & captain controls: one card whose header row is the disclosure
-     toggle, with the lazily imported panel inside it. Collapsed is a header
-     card, never a button floating above the page. */
+  /* Host setup card: the setup route mounts the host panel as the whole page. */
   .controls {
     flex: none;
     margin: 16px 16px 0;
@@ -650,14 +658,6 @@
     text-align: left;
   }
 
-  .controls-toggle {
-    cursor: pointer;
-  }
-
-  .controls-toggle:hover {
-    background: var(--card-soft);
-  }
-
   .controls.admin .controls-head {
     border-radius: 0;
   }
@@ -669,30 +669,6 @@
     font-size: 0.95rem;
     font-weight: 800;
     overflow-wrap: anywhere;
-  }
-
-  .controls-hint {
-    flex-shrink: 0;
-    color: var(--muted);
-    font-size: 0.8rem;
-    font-weight: 700;
-  }
-
-  .chevron {
-    flex-shrink: 0;
-    width: 0.4rem;
-    height: 0.4rem;
-    border: solid var(--muted);
-    border-width: 0 2px 2px 0;
-    transform: translateY(-2px) rotate(45deg);
-  }
-
-  .controls-toggle[aria-expanded='true'] .chevron {
-    transform: translateY(2px) rotate(225deg);
-  }
-
-  .controls-body {
-    border-top: 1px solid var(--border);
   }
 
   .center-note {

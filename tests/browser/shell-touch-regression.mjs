@@ -869,8 +869,10 @@ async function auditAdminChrome(page, label) {
 async function runAdminNavigation(browserType, browser) {
   const { context, page } = await openFixture(browserType, browser, 320, 640, 16, 'light')
   try {
-    await page.getByRole('button', { name: 'Scores', exact: true }).click()
-    await page.getByRole('button', { name: 'Host & captain controls', exact: true }).click()
+    // The host panel lives on the host setup route; the player scoreboard no
+    // longer carries a gate or menu (P-1556).
+    await page.getByRole('button', { name: 'Game menu' }).click()
+    await page.getByRole('button', { name: 'Host setup', exact: true }).click()
     await page.getByLabel('Host code', { exact: true }).fill('fixture-host-code')
     await page.getByRole('button', { name: 'Unlock', exact: true }).click()
     const menu = page.getByRole('heading', { name: 'Host controls', exact: true })
@@ -899,13 +901,16 @@ async function runAdminNavigation(browserType, browser) {
       const box = button.getBoundingClientRect()
       const x = box.left + box.width / 2
       const y = box.top + box.height / 2
-      const topBar = document.querySelector('.top-bar.pinned')
+      const topBar = document.querySelector('.top-bar.pinned, .setup-bar')
       return {
         x,
         y,
         scrolled: scrollY > initialScroll && heading.getBoundingClientRect().bottom < box.top,
+        // The sticky offset is the bar's offsetHeight (integer px) while its
+        // rendered bottom is fractional (setup-bar: 78 vs 78.19px), so allow
+        // the same 1px subpixel tolerance atBarBottom uses (P-1556).
         hit:
-          box.top >= (topBar?.getBoundingClientRect().bottom ?? 0) &&
+          box.top >= (topBar?.getBoundingClientRect().bottom ?? 0) - 1 &&
           box.bottom <= innerHeight &&
           button.contains(document.elementFromPoint(x, y)),
         atBarBottom: !!topBar && Math.abs(box.top - topBar.getBoundingClientRect().bottom) <= 1,
@@ -934,18 +939,22 @@ async function runAdminNavigation(browserType, browser) {
 
 // #44: captain tools render only for captains, outside the host menu, and a
 // captain who has not unlocked the host code never sees host chrome.
+// #44/P-1556: the scoreboard carries captain tools only. A captain gets the
+// card with no host chrome, a host who is also captain still gets only the
+// card, and everyone else gets no controls card at all.
 async function runCaptainGating(browserType, browser) {
+  const captainHeading = (page) => page.getByRole('heading', { name: /^Captain — /, level: 2 })
+  const hostChrome = async (page) =>
+    (await page.getByLabel('Host code', { exact: true }).count()) +
+    (await page.getByRole('heading', { name: 'Host controls', exact: true }).count()) +
+    (await page.getByRole('button', { name: 'Host & captain controls', exact: true }).count())
+
   const locked = await openFixture(browserType, browser, 320, 640, 16, 'light', false, true)
   try {
     const page = locked.page
     await page.getByRole('button', { name: 'Scores', exact: true }).click()
-    await page.getByRole('button', { name: 'Host & captain controls', exact: true }).click()
-    await page.getByRole('heading', { name: /^Captain — /, level: 2 }).waitFor()
-    check(
-      'a captain sees no host gate or host menu',
-      (await page.getByLabel('Host code', { exact: true }).count()) === 0 &&
-        (await page.getByRole('heading', { name: 'Host controls', exact: true }).count()) === 0
-    )
+    await captainHeading(page).waitFor()
+    check('a captain sees no host gate or host menu', (await hostChrome(page)) === 0)
     check(
       'the captain card has no back button',
       (await page.getByRole('button', { name: '‹ Host panel', exact: true }).count()) === 0
@@ -965,19 +974,28 @@ async function runCaptainGating(browserType, browser) {
     })
     await page.reload()
     await page.getByRole('button', { name: 'Scores', exact: true }).click()
-    await page.getByRole('button', { name: 'Host & captain controls', exact: true }).click()
-    await page.getByRole('heading', { name: 'Host controls', exact: true }).waitFor()
+    await captainHeading(page).waitFor()
     check(
-      'the host menu has no captain entry',
-      (await page.getByRole('button', { name: /Captain tools/ }).count()) === 0
-    )
-    await page.getByRole('heading', { name: /^Captain — /, level: 2 }).waitFor()
-    check(
-      'the captain card below the host menu has no back control',
-      (await page.getByRole('button', { name: '‹ Host menu', exact: true }).count()) === 0
+      'a host who is also captain still sees only the captain card',
+      (await hostChrome(page)) === 0
     )
   } finally {
     await unlocked.context.close()
+  }
+
+  const player = await openFixture(browserType, browser, 320, 640, 16, 'light')
+  try {
+    const page = player.page
+    await page.getByRole('button', { name: 'Scores', exact: true }).click()
+    await page.getByRole('region', { name: 'First place', exact: true }).waitFor()
+    check(
+      'a non-captain sees no controls card on the scoreboard',
+      (await page.locator('.controls').count()) === 0 &&
+        (await page.getByRole('heading', { name: /^Captain — /, level: 2 }).count()) === 0 &&
+        (await hostChrome(page)) === 0
+    )
+  } finally {
+    await player.context.close()
   }
 }
 
@@ -1005,12 +1023,12 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
       await audit(view, heading)
     }
     const champion = page.getByRole('region', { name: 'First place', exact: true })
-    const controls = page.getByRole('button', { name: 'Host & captain controls', exact: true })
     await champion.waitFor()
-    await controls.click()
-    await auditAdminChrome(page, `Inline admin (${label})`)
-    await controls.click()
-    await champion.waitFor()
+    check(
+      `${label}: the player scoreboard carries no host controls`,
+      (await page.getByRole('button', { name: 'Host & captain controls', exact: true }).count()) ===
+        0 && (await page.getByLabel('Host code', { exact: true }).count()) === 0
+    )
     await page.getByRole('heading', { level: 1, name: 'Scoreboard', exact: true }).waitFor()
     // P-1518 removed the team-code "Switch team" control; leaving the game is
     // the local sign-out path that returns to the Join screen.
