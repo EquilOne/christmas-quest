@@ -22,7 +22,8 @@
 // headers scroll away and their info pills (tasks pill / standings pill) pin
 // in their place — after scrolling, each screen's pinned element's top equals
 // the top bar's published height (0 when the bars legitimately stay unpinned
-// at 200% text) — while Scores keeps its sticky header. The countdown pill is
+// at 200% text). P-1553: every page header is a full-width bar matching the
+// app header chrome and scrolls away (Scores included, now unpinned). The countdown pill is
 // centred on the shell and sits 12px above the nav, the last card clears the
 // pill, the standings leader row lives inside the sticky pill, and a rejected
 // submission keeps its photo with a "Rejected" tag. The frame also proves the
@@ -636,27 +637,33 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
   })
   check(`${tag}: setup bar has side padding (${pad.left})`, parseFloat(pad.left) >= 16)
   check(`${tag}: setup bar has top padding (${pad.top})`, parseFloat(pad.top) >= 12)
-  // Setup mode keeps the scoreboard header in flow, but it still carries the
-  // body gutter so it lines up with the controls card below it.
+  // Setup mode keeps the scoreboard header in flow: a full-width app-bar
+  // chrome flush with the admin controls card below it.
   const setupEdges = await page.evaluate(() => {
     const header = document.querySelector('main.screen-body .header')
     const controls = document.querySelector('.controls')
-    if (!header || !controls) return null
+    const shell = document.querySelector('#app')
+    if (!header || !controls || !shell) return null
     const h = header.getBoundingClientRect()
     const c = controls.getBoundingClientRect()
+    const s = shell.getBoundingClientRect()
     return {
-      header: { left: h.left, right: h.right, top: h.top },
+      header: { left: h.left, right: h.right, top: h.top, width: h.width },
       controls: { left: c.left, right: c.right, top: c.top },
+      shell: { left: s.left, right: s.right, width: s.width },
     }
   })
   check(`${tag}: setup header and controls card present`, setupEdges !== null)
   check(
-    `${tag}: setup header left edge matches the controls card (${setupEdges?.header.left} vs ${setupEdges?.controls.left})`,
-    Math.abs(setupEdges.header.left - setupEdges.controls.left) <= 1
+    `${tag}: setup header spans the shell width (${setupEdges?.header.left} vs ${setupEdges?.shell.left})`,
+    Math.abs(setupEdges.header.left - setupEdges.shell.left) <= 1 &&
+      Math.abs(setupEdges.header.right - setupEdges.shell.right) <= 1 &&
+      Math.abs(setupEdges.header.width - setupEdges.shell.width) <= 1
   )
   check(
-    `${tag}: setup header right edge matches the controls card (${setupEdges?.header.right} vs ${setupEdges?.controls.right})`,
-    Math.abs(setupEdges.header.right - setupEdges.controls.right) <= 1
+    `${tag}: setup header flush with the controls card (${setupEdges?.controls.left} vs ${setupEdges?.header.left})`,
+    Math.abs(setupEdges.controls.left - setupEdges.header.left) <= 1 &&
+      Math.abs(setupEdges.controls.right - setupEdges.header.right) <= 1
   )
   check(
     `${tag}: setup header stays in flow above the controls (${setupEdges?.header.top} vs ${setupEdges?.controls.top})`,
@@ -709,7 +716,7 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
     )
   }
   // Host setup still scrolls: the setup bar pins to the viewport top, the
-  // scoreboard header parks directly under it, and "Back to game" stays
+  // scoreboard header scrolls away with the page, and "Back to game" stays
   // clickable at any offset.
   await page.evaluate(() => window.scrollTo(0, 600))
   await page.waitForTimeout(160)
@@ -750,12 +757,8 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
     scrolled.barVar !== '' && Math.abs(parseFloat(scrolled.barVar) - scrolled.bar.height) <= 1
   )
   check(
-    `${tag}: header parks directly under the setup bar (${scrolled.header?.top} vs ${scrolled.bar?.bottom})`,
-    Math.abs(scrolled.header.top - scrolled.bar.bottom) <= 1
-  )
-  check(
-    `${tag}: header sits below the bar, never over the back button (${scrolled.header?.top} vs ${scrolled.back?.bottom})`,
-    scrolled.header.top >= scrolled.back.bottom - 1
+    `${tag}: header scrolls away past the setup bar (${scrolled.header?.top} vs ${scrolled.bar?.bottom})`,
+    scrolled.header.bottom <= 1
   )
   check(
     `${tag}: back button is on screen (${scrolled.back?.top}…${scrolled.back?.bottom})`,
@@ -769,13 +772,11 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
       path: `${SHOT_DIR}/host-setup-scrolled-${label.replace(/\s+/g, '-')}-${width}-${rootFont}-${theme}.png`,
     })
   }
-  // Shell bars are unmounted, but the setup bar and the now-pinned page
-  // header still reserve focus-scroll clearance.
+  // Shell bars are unmounted, but the setup bar still reserves
+  // focus-scroll clearance (the page header scrolls away, so nothing else pins).
   check(
-    `${tag}: scroll-padding clears setup bar + header (${scrolled.scrollPadTop})`,
-    Math.abs(
-      parseFloat(scrolled.scrollPadTop) - (scrolled.bar.height + scrolled.header.height + 5)
-    ) <= 1
+    `${tag}: scroll-padding clears setup bar only (${scrolled.scrollPadTop})`,
+    Math.abs(parseFloat(scrolled.scrollPadTop) - (scrolled.bar.height + 5)) <= 1
   )
   check(
     `${tag}: scroll-padding-bottom cleared (${scrolled.scrollPadBottom})`,
@@ -830,17 +831,17 @@ async function mascotChunkCount(assetRequests) {
 
 // P-1529: page headers + floating countdown pill. P-1546: the Tasks and Feed
 // title headers scroll away — their info pills (tasks pill / standings pill)
-// pin instead, while Scores keeps its sticky header. Measures the real
-// geometry of each screen's pinned element after scrolling to the end of its
-// document.
+// pin instead. P-1553: every page header is a full-width bar matching the app
+// header chrome and scrolls away (Scores included, now unpinned). Measures
+// the real geometry of each screen's pinned element after scrolling to the
+// end of its document.
 async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   const tag = `${label} headers ${width}px ${rootFont}px ${theme}`
-  // The pinned element: the info pill on the scrolling screens, the sticky
-  // header on Scores.
+  // The pinned element: the info pill on the scrolling screens. Scores has
+  // no pinned element (its header scrolls away).
   const pinnedSel = {
     tasks: '.tasks-pill',
     feed: '.standings-pill',
-    scores: '.header',
   }
 
   const geometry = (name) =>
@@ -1091,7 +1092,53 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
 
   await page.getByRole('button', { name: 'Scores', exact: true }).click()
   await page.locator('.champ-profile').waitFor()
-  await screenCheck('scores', '.list .card, .list .team-card')
+  // Scores has no pinned element: its full-width header is plain flow (it
+  // scrolls away) and nothing pinned remains to publish for scroll-padding-top.
+  await page.locator('.pill').waitFor()
+  await settle()
+  const scoresGeometry = await page.evaluate(() => {
+    const root = document.documentElement
+    const rect = (el) => (el ? el.getBoundingClientRect() : null)
+    const bar = document.querySelector('.top-bar')
+    const header = document.querySelector('main.screen-body .header')
+    return {
+      topBarVar: root.style.getPropertyValue('--top-bar-height'),
+      headerHeightVar: root.style.getPropertyValue('--screen-header-height'),
+      scrollPadTop: getComputedStyle(root).scrollPaddingTop,
+      header: rect(header),
+      headerPosition: header ? getComputedStyle(header).position : null,
+      headerBg: header ? getComputedStyle(header).backgroundColor : null,
+      barBg: bar ? getComputedStyle(bar).backgroundColor : null,
+      shell: rect(document.querySelector('#app')),
+    }
+  })
+  const scoresTag = `${tag} scores`
+  const scoresTopBar = scoresGeometry.topBarVar ? parseFloat(scoresGeometry.topBarVar) : 0
+  check(
+    `${scoresTag}: header present`,
+    scoresGeometry.header !== null && scoresGeometry.header.height > 0
+  )
+  check(
+    `${scoresTag}: header spans the shell width (${scoresGeometry.header.left} vs ${scoresGeometry.shell.left})`,
+    Math.abs(scoresGeometry.header.left - scoresGeometry.shell.left) <= 1 &&
+      Math.abs(scoresGeometry.header.right - scoresGeometry.shell.right) <= 1
+  )
+  check(
+    `${scoresTag}: header background matches the top bar (${scoresGeometry.headerBg} vs ${scoresGeometry.barBg})`,
+    scoresGeometry.headerBg !== null && scoresGeometry.headerBg === scoresGeometry.barBg
+  )
+  check(
+    `${scoresTag}: header is plain flow, not pinned (${scoresGeometry.headerPosition})`,
+    scoresGeometry.headerPosition === 'static'
+  )
+  check(
+    `${scoresTag}: no header height published (${scoresGeometry.headerHeightVar})`,
+    scoresGeometry.headerHeightVar === ''
+  )
+  check(
+    `${scoresTag}: scroll-padding clears bar only (${scoresGeometry.scrollPadTop})`,
+    Math.abs(parseFloat(scoresGeometry.scrollPadTop) - (scoresTopBar + 5)) <= 1
+  )
 
   // The pill also rides the Map screen; its check-in list clears the pill.
   await page.getByRole('button', { name: 'Map', exact: true }).click()

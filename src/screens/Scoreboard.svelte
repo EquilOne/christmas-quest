@@ -76,16 +76,6 @@
   let loadError = $state<string | null>(null)
   let expanded = $state<Set<string>>(new Set())
   let now = $state(Date.now())
-  let headerHeight = $state(0)
-
-  // The header sticks under the shell bar — and, in host setup, under the
-  // setup bar; publish its height so scroll-padding-top (app.css) keeps
-  // focused elements clear of it.
-  $effect(() => {
-    const root = document.documentElement.style
-    root.setProperty('--screen-header-height', `${headerHeight}px`)
-    return () => root.removeProperty('--screen-header-height')
-  })
 
   const ended = $derived(endedAt !== null)
   const lastBoard = $derived(boardInputs ? computeScoreboard({ ...boardInputs, now }) : null)
@@ -349,7 +339,7 @@
   })
 </script>
 
-<header class="header" bind:offsetHeight={headerHeight}>
+<header class="header">
   <h1 tabindex="-1">
     {#if adminMode}
       <GearIcon /> Admin panel
@@ -591,28 +581,23 @@
 
 <style>
   .header {
-    background: var(--card);
+    background: var(--bar-bg);
     color: var(--text);
     /* The shell bar already consumed the notch inset: subtract its published
        height (never below the 12px floor) instead of adding the inset twice.
        The inset flows through the :root --inset-top token, which the browser
        tests override to fake a notch. When the bar is NOT pinned (200% text)
        --top-bar-height is unset, so the notch is counted here at scroll 0 as
-       well as on the bar: an accepted edge (the bar has scrolled away by the
-       time the header pins). */
+       well as on the bar. The header spans the full shell width like the app
+       header chrome and scrolls away with the page. */
     padding: 12px 16px 14px;
     padding-block-start: max(
       12px,
       var(--inset-top, env(safe-area-inset-top, 0px)) - var(--top-bar-height, 0px)
     );
-    padding-left: max(16px, env(safe-area-inset-left));
-    padding-right: max(16px, env(safe-area-inset-right));
-    margin-inline: 16px;
+    padding-left: calc(16px + env(safe-area-inset-left, 0px));
+    padding-right: calc(16px + env(safe-area-inset-right, 0px));
     border-bottom: 1px solid var(--border);
-    border-radius: var(--radius) var(--radius) 0 0;
-    position: sticky;
-    top: calc(var(--top-bar-height, 0px) + var(--setup-bar-height, 0px));
-    z-index: 5;
   }
 
   /* tabindex="-1" marks the title a programmatic focus target only: it is

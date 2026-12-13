@@ -93,8 +93,8 @@ body {
 }
 
 html {
-  /* Focus scrolling clears the shell bar AND the raw page header that sticks
-     under it (Tasks, Feed, Scores), plus the host-setup bar above it. */
+  /* Focus scrolling clears the shell bar AND the info pill that sticks
+     under it (Tasks, Feed), plus the host-setup bar above it. */
   scroll-padding-top: calc(
     var(--top-bar-height, 0px) + var(--setup-bar-height, 0px) + var(--screen-header-height, 0px) +
       5px

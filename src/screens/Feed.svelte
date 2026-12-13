@@ -1409,24 +1409,23 @@
 
 <style>
   .header {
-    background: var(--card);
+    background: var(--bar-bg);
     color: var(--text);
     /* The shell bar already consumed the notch inset: subtract its published
        height (never below the 12px floor) instead of adding the inset twice.
        The inset flows through the :root --inset-top token, which the browser
        tests override to fake a notch. When the bar is NOT pinned (200% text)
        --top-bar-height is unset, so the notch is counted here at scroll 0 as
-       well as on the bar. */
+       well as on the bar. The header spans the full shell width like the app
+       header chrome and scrolls away with the page. */
     padding: 12px 16px 14px;
     padding-block-start: max(
       12px,
       var(--inset-top, env(safe-area-inset-top, 0px)) - var(--top-bar-height, 0px)
     );
-    padding-left: max(16px, env(safe-area-inset-left));
-    padding-right: max(16px, env(safe-area-inset-right));
-    margin-inline: 16px;
+    padding-left: calc(16px + env(safe-area-inset-left, 0px));
+    padding-right: calc(16px + env(safe-area-inset-right, 0px));
     border-bottom: 1px solid var(--border);
-    border-radius: var(--radius) var(--radius) 0 0;
   }
 
   /* tabindex="-1" marks the title a programmatic focus target only: it is

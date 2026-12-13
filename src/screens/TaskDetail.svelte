@@ -584,11 +584,10 @@
 
 <style>
   .header {
-    background: var(--card);
+    background: var(--bar-bg);
     color: var(--text);
-    padding: max(8px, env(safe-area-inset-top)) 16px 12px;
-    padding-left: max(16px, env(safe-area-inset-left));
-    padding-right: max(16px, env(safe-area-inset-right));
+    padding: calc(8px + var(--inset-top, env(safe-area-inset-top, 0px)))
+      calc(16px + env(safe-area-inset-right, 0px)) 8px calc(16px + env(safe-area-inset-left, 0px));
     border-bottom: 1px solid var(--border);
     position: relative;
     z-index: 1;

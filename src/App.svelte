@@ -1803,8 +1803,7 @@
   }
 
   /* Host setup unmounts the shell bars but the page still scrolls: this bar
-     pins to the viewport top so "Back to game" never scrolls away. It sits
-     above the scoreboard header (z-index 5), which pins under it. */
+     pins to the viewport top so "Back to game" never scrolls away. */
   header.setup-bar {
     position: sticky;
     top: 0;
