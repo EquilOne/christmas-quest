@@ -338,7 +338,7 @@
     z-index: 5;
     margin-block-start: 10px;
     margin-inline: 16px;
-    padding: 6px 14px;
+    padding: 6px 12px;
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 999px;
@@ -346,6 +346,13 @@
     max-block-size: calc(100dvh - var(--top-bar-height, 0px) - var(--setup-bar-height, 0px));
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+
+  /* Collapsed the pill hugs the progress row; expanded it holds the category
+     breakdown, so it takes the card radius instead of a capsule (P-1555,
+     matching the standings pill in Feed.svelte). */
+  .tasks-pill:has(> .pill-toggle[aria-expanded='true']) {
+    border-radius: var(--radius);
   }
 
   .pill-line {
