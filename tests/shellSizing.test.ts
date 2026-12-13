@@ -138,18 +138,22 @@ test('page headers scroll away while the info pills pin under the shell bars', a
         )
       }
     }
-    // The header shares the body gutter so it never overhangs the cards, and
-    // stays opaque over the content scrolling beneath it.
+    // The header spans the full shell width like the app header chrome
+    // (edge-to-edge, no side margins) and stays opaque over the content
+    // scrolling beneath it.
     const headerBlock = blockOf(src, '.header')
-    assert.match(headerBlock, /margin-inline: 16px;/, `${name} header is inset by the body gutter`)
-    assert.match(headerBlock, /background: var\(--card\);/, `${name} header stays opaque`)
+    assert.doesNotMatch(
+      headerBlock,
+      /margin-inline:/,
+      `${name} header is full width (no side margins)`
+    )
+    assert.match(headerBlock, /background: var\(--bar-bg\);/, `${name} header matches the app bar`)
     assert.match(
       headerBlock,
-      /border-radius: var\(--radius\) var\(--radius\) 0 0;/,
-      `${name} header rounds its top corners`
+      /border-bottom: 1px solid var\(--border\);/,
+      `${name} header carries the app bar border`
     )
-    // Pinned height is published for scroll-padding-top.
-    assert.match(src, /bind:offsetHeight=\{headerHeight\}/, `${name} measures its header`)
+    assert.doesNotMatch(headerBlock, /border-radius:/, `${name} header is a flat edge-to-edge bar`)
   }
   // TaskList and Feed headers are plain flow: the title scrolls away, and the
   // screen's info module rides a floating pill that pins under BOTH shell
@@ -190,7 +194,7 @@ test('page headers scroll away while the info pills pin under the shell bars', a
     )
     assert.match(pill, /overflow-y: auto;/, `${name} ${pillClass} scrolls internally past the cap`)
   }
-  // The pill carries the measurement binding the header used to.
+  // The pill carries the pinned-height measurement the header used to.
   assert.match(
     feed,
     /<div class="standings-pill" bind:offsetHeight=\{headerHeight\}>/,
@@ -201,23 +205,37 @@ test('page headers scroll away while the info pills pin under the shell bars', a
     /<div class="tasks-pill" bind:offsetHeight=\{headerHeight\}>/,
     'task list measures the tasks pill'
   )
-  // Scoreboard pins in both modes: the setup bar publishes its height so the
-  // header parks under it, and the formula resolves to the top bar height
-  // when the setup bar is absent.
+  // Scoreboard has no info pill: its header scrolls away like the others and
+  // nothing pinned remains to publish for scroll-padding-top.
   const scoreHeader = blockOf(scoreboard, '.header')
-  assert.match(scoreHeader, /position: sticky;/, 'scoreboard header pins')
-  assert.match(scoreHeader, /z-index: 5;/, 'scoreboard header paints above the page')
-  assert.match(
-    scoreHeader,
-    /top: calc\(var\(--top-bar-height, 0px\) \+ var\(--setup-bar-height, 0px\)\);/,
-    'scoreboard header parks under the setup bar when there is one'
-  )
+  assert.doesNotMatch(scoreHeader, /position: sticky;/, 'scoreboard header scrolls away')
+  assert.doesNotMatch(scoreHeader, /z-index:/, 'scoreboard header paints no overlay')
+  assert.doesNotMatch(scoreHeader, /top:/, 'scoreboard header has no pin offset')
   assert.doesNotMatch(scoreboard, /class:pinned=\{!setup\}/, 'no setup-only pin switch')
-  assert.match(
+  assert.doesNotMatch(
     scoreboard,
-    /setProperty\('--screen-header-height', `\$\{headerHeight\}px`\)/,
-    'scoreboard publishes its header height in both modes'
+    /--screen-header-height/,
+    'scoreboard publishes no header height (nothing pinned)'
   )
+  assert.doesNotMatch(scoreboard, /bind:offsetHeight/, 'scoreboard measures no pinned element')
+  // Map and Trivia have no page header (the map canvas and the quiz card are
+  // the whole view), so there is nothing to convert there. TaskDetail carries
+  // the same full-width app-bar chrome and scrolls away (nothing pinned).
+  const taskDetail = await readFile(resolve(repoRoot, 'src/screens/TaskDetail.svelte'), 'utf8')
+  const detailHeader = blockOf(taskDetail, '.header')
+  assert.match(
+    detailHeader,
+    /background: var\(--bar-bg\);/,
+    'task detail header matches the app bar'
+  )
+  assert.match(
+    detailHeader,
+    /border-bottom: 1px solid var\(--border\);/,
+    'task detail header carries the app bar border'
+  )
+  assert.doesNotMatch(detailHeader, /margin-inline:/, 'task detail header is full width')
+  assert.doesNotMatch(detailHeader, /border-radius:/, 'task detail header is a flat bar')
+  assert.doesNotMatch(detailHeader, /position: sticky;/, 'task detail header scrolls away')
 })
 
 // The task list pill reads the same data the list renders (no new fetches):
@@ -255,7 +273,6 @@ test('host setup bar pins to the viewport top', async () => {
   assert.ok(setupBar, 'header.setup-bar rule')
   assert.match(setupBar[2], /position: sticky;/)
   assert.match(setupBar[2], /top: 0;/)
-  // Above the page header's z-index 5 so the back button is never covered.
   assert.match(setupBar[2], /z-index: 45;/)
   assert.match(setupBar[2], /background: var\(--bg\);/)
   assert.match(setupBar[2], /border-bottom: 1px solid var\(--border\);/)

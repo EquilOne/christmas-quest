@@ -892,7 +892,7 @@ async function runAdminNavigation(browserType, browser) {
     await page.getByRole('region', { name: 'Draft', exact: true }).waitFor()
 
     const back = page.getByRole('button', { name: '‹ Host menu', exact: true })
-    const { x, y, scrolled, hit, atHeaderBottom } = await back.evaluate((button) => {
+    const { x, y, scrolled, hit, atBarBottom } = await back.evaluate((button) => {
       const heading = document.querySelector('.host-panel .hp-title')
       const initialScroll = scrollY
       window.scrollTo(0, document.documentElement.scrollHeight)
@@ -900,7 +900,6 @@ async function runAdminNavigation(browserType, browser) {
       const x = box.left + box.width / 2
       const y = box.top + box.height / 2
       const topBar = document.querySelector('.top-bar.pinned')
-      const admin = document.querySelector('header.header')
       return {
         x,
         y,
@@ -909,12 +908,12 @@ async function runAdminNavigation(browserType, browser) {
           box.top >= (topBar?.getBoundingClientRect().bottom ?? 0) &&
           box.bottom <= innerHeight &&
           button.contains(document.elementFromPoint(x, y)),
-        atHeaderBottom: !!admin && Math.abs(box.top - admin.getBoundingClientRect().bottom) <= 1,
+        atBarBottom: !!topBar && Math.abs(box.top - topBar.getBoundingClientRect().bottom) <= 1,
       }
     })
     check('submenu scrolled past its title', scrolled)
     check('back button remains fully visible below the shell bar and is clickable', hit)
-    check('back button pins at the admin header bottom (#43)', atHeaderBottom)
+    check('back button pins at the shell bar bottom (#43)', atBarBottom)
     await page.mouse.click(x, y)
     await menu.waitFor()
     check(
