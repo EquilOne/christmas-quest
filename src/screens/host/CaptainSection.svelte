@@ -290,7 +290,7 @@
     {#if subError}<p class="error-box">{subError}</p>{/if}
     {#if subStage}<p class="muted tiny center">{subStage}</p>{/if}
     {#if !subFile}
-      <div class="two-col">
+      <div class="two-col media-actions">
         <button
           class="btn btn-sm btn-secondary"
           type="button"
@@ -309,7 +309,7 @@
         </button>
       </div>
     {:else}
-      <div class="two-col">
+      <div class="two-col media-actions">
         <button
           class="btn btn-sm btn-primary"
           type="button"
@@ -342,3 +342,12 @@
     <input bind:this={videoInput} type="file" accept="video/*" hidden onchange={onProxyVideoPick} />
   </div>
 </SectionShell>
+
+<style>
+  /* The media buttons sit inside the card's 1rem padding and need a gap of
+     their own plus breathing room from the fields above (P-1556). */
+  .two-col.media-actions {
+    gap: 10px;
+    margin-block: 12px;
+  }
+</style>

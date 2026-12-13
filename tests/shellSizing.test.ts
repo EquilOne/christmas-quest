@@ -311,7 +311,7 @@ test('page headers carry no clock or status line', async () => {
   assert.match(taskList, /<h1 tabindex="-1">Tasks<\/h1>/)
   assert.match(
     scoreboard,
-    /<h1 tabindex="-1">\s*\{#if adminMode\}\s*<GearIcon \/> Admin panel\s*\{:else\}\s*<TrophyIcon \/> Scoreboard\s*\{\/if\}\s*<\/h1>/
+    /<h1 tabindex="-1">\s*\{#if setup\}\s*<GearIcon \/> Admin panel\s*\{:else\}\s*<TrophyIcon \/> Scoreboard\s*\{\/if\}\s*<\/h1>/
   )
   // Scoring/decay logic is untouched by the header change.
   assert.match(taskList, /decayedPoints\(task\.points, minutes, limits\)/)
