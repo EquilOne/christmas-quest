@@ -92,26 +92,34 @@
   <h3 class="sub"><RosterIcon /> Join names</h3>
   <p class="muted tiny">Rename players before the game starts.</p>
   {#each people as p (p.id)}
-    <div class="setup-row">
-      <input type="text" maxlength="40" bind:value={personEdits[p.id]} aria-label="Person name" />
-      <span class="muted tiny">{p.team_id ? ctx.teamLabel(p.team_id) : 'unassigned'}</span>
-      <button
-        class="btn btn-sm btn-secondary"
-        type="button"
-        disabled={ctx.busy}
-        onclick={doSavePerson(p.id)}
-      >
-        Save
-      </button>
-      <button
-        class="btn btn-sm btn-danger"
-        type="button"
-        disabled={ctx.busy}
-        aria-label={`Delete ${p.name}`}
-        onclick={doDeletePerson(p.id)}
-      >
-        <CloseIcon />
-      </button>
+    <div class="setup-row roster-row">
+      <input
+        type="text"
+        maxlength="40"
+        bind:value={personEdits[p.id]}
+        aria-label={`Name for ${p.name}`}
+      />
+      <span class="muted tiny">{p.team_id ? ctx.teamLabel(p.team_id) : 'Unassigned'}</span>
+      <div class="roster-actions">
+        <button
+          class="btn btn-sm btn-secondary"
+          type="button"
+          disabled={ctx.busy}
+          aria-label={`Save name for ${p.name}`}
+          onclick={doSavePerson(p.id)}
+        >
+          Save
+        </button>
+        <button
+          class="btn btn-sm btn-danger"
+          type="button"
+          disabled={ctx.busy}
+          aria-label={`Delete ${p.name}`}
+          onclick={doDeletePerson(p.id)}
+        >
+          <CloseIcon />
+        </button>
+      </div>
     </div>
   {/each}
   <div class="setup-row">
@@ -126,3 +134,23 @@
     </button>
   </div>
 </div>
+
+<style>
+  .setup-row.roster-row input[type='text'] {
+    flex-basis: 100%;
+  }
+
+  .roster-row span {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .roster-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    max-width: 100%;
+    margin-inline-start: auto;
+  }
+</style>
