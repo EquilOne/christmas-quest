@@ -1212,10 +1212,12 @@ async function scenarioHost(env) {
     const scores = page.getByRole('list', { name: 'Top trivia scores' }).getByRole('listitem')
     await scores.last().waitFor()
     check(
-      `${tag}: leaderboard shows the ranked names and scores`,
-      (await scores.allTextContents()).join('|') === 'Pat M.: 8/8|Chase K.: 6/8'
+      `${tag}: leaderboard shows the ranked names, scores, and team labels`,
+      (await scores.allTextContents()).join('|').replace(/\s+/g, ' ').trim() ===
+        'Pat M.: 8/8 · Fixture Team|Chase K.: 6/8 · In the pool'
     )
     setOfferPending()
+    await page.locator('.setup-row', { hasText: 'Chase K., rank 2 · In the pool' }).waitFor()
     const skip = page.getByRole('button', { name: 'Skip the offer to Chase K.' })
     await skip.waitFor()
     faults.skip = true

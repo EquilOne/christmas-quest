@@ -592,6 +592,7 @@
         createdAt: row.created_at,
         personId: row.person_id,
         authorName: session.personName ?? 'You',
+        authorTeamId: session.teamId,
       }
       threadComments = { ...threadComments, [subId]: [...(threadComments[subId] ?? []), view] }
       threadError = { ...threadError, [subId]: null }
@@ -790,6 +791,15 @@
   const threads = $derived(snap ? buildThreads(snap) : [])
   const bonusEvents = $derived(snap ? buildBonusEvents(snap) : [])
   const narratorPosts = $derived(snap ? snap.narratorPosts.filter((p) => p.body) : [])
+  // Comment authors carry live people.team_id, so the label follows host
+  // seating rather than the submission's team snapshot.
+  const teamLabelById = $derived(
+    new Map((snap?.teams ?? []).map((team) => [team.id, teamView(team).name]))
+  )
+  function commentTeamLabel(teamId: string | null): string {
+    if (teamId === null) return 'In the pool'
+    return teamLabelById.get(teamId) ?? 'Unknown team'
+  }
 
   const items = $derived.by(() => {
     const list: Item[] = []
@@ -896,7 +906,11 @@
           <div class="bonus-body">
             <span class="bonus-line">
               <span class="dot" style="background: {v.hex}"></span>
-              <strong>{v.name}</strong> earned
+              <strong>{v.name}</strong>
+              {#if session.teamId !== null && item.ev.team.id === session.teamId}
+                <span class="own-team-tag">Your team</span>
+              {/if}
+              earned
               <strong>{item.ev.bonusName}</strong>
             </span>
             <span class="bonus-meta">
@@ -1262,6 +1276,7 @@
                             <li class="comment">
                               <div class="comment-head">
                                 <span class="comment-author">{c.authorName}</span>
+                                <span class="comment-team">{commentTeamLabel(c.authorTeamId)}</span>
                                 <span class="time">{fmtFeedTime(c.createdAt, now)}</span>
                                 {#if session.personId}
                                   <!--
@@ -2097,6 +2112,24 @@
 
   .comment-author {
     font-weight: 700;
+  }
+
+  .comment-team {
+    color: var(--muted);
+    font-size: 0.8rem;
+  }
+
+  /* P-1577: a visible own-team tag (text, not colour alone). */
+  .own-team-tag {
+    display: inline-block;
+    padding: 1px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--card-soft);
+    color: var(--text);
+    font-size: 0.75rem;
+    font-weight: 700;
+    white-space: nowrap;
   }
 
   .comment-like-btn {

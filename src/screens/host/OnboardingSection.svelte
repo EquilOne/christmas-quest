@@ -145,6 +145,11 @@
     return players.find((p) => p.id === personId)?.name ?? null
   }
 
+  function teamLabelForPerson(personId: string): string {
+    const person = players.find((p) => p.id === personId)
+    return person?.team_id ? ctx.teamLabel(person.team_id) : 'In the pool'
+  }
+
   const doStart = wrapOp(async () => {
     const r = await startTrivia(supabase)
     await refresh()
@@ -332,7 +337,9 @@
     {:else}
       <ol class="trivia-scores" aria-label="Top trivia scores">
         {#each scores as row (row.personId)}
-          <li value={row.rank}>{row.name}: {row.score}/{row.total}</li>
+          <li value={row.rank}>
+            {row.name}: {row.score}/{row.total} · {teamLabelForPerson(row.personId)}
+          </li>
         {/each}
       </ol>
     {/if}
@@ -343,7 +350,9 @@
     {#each pendingOffers as offer (offer.id)}
       {@const name = nameOf(offer.person_id) ?? 'Player'}
       <div class="setup-row">
-        <span class="row-label">{name}, rank {offer.rank}</span>
+        <span class="row-label">
+          {name}, rank {offer.rank} · {teamLabelForPerson(offer.person_id)}
+        </span>
         <button
           class="btn btn-sm btn-secondary"
           type="button"

@@ -101,6 +101,7 @@
   // M7 voting: open vote bonus for this task + its candidate submissions.
   let voteBonuses = $state<BonusRow[]>([])
   let candidates = $state<SubmissionRow[]>([])
+  let teamsById = $state(new Map<string, TeamInfo>())
   let myVotes = $state<Record<string, string>>({})
   let voteBusy = $state(false)
   let voteError = $state<string | null>(null)
@@ -196,7 +197,7 @@
     let aliveEffect = true
     const taskId = task.id
     const loadVotes = serializeRefresh(async () => {
-      const [bonusRes, subRes, votesRes] = await Promise.all([
+      const [bonusRes, subRes, votesRes, teamsRes] = await Promise.all([
         pagedAll<BonusRow>(
           () =>
             supabase
@@ -221,9 +222,14 @@
               .eq('person_id', personId),
           tableOrder('bonus_votes')
         ),
+        pagedAll<TeamInfo>(
+          () => supabase.from('teams').select('id,join_code,color,name'),
+          tableOrder('teams')
+        ),
       ])
       if (!aliveEffect) return
       if (!subRes.error) candidates = subRes.data
+      if (!teamsRes.error) teamsById = new Map(teamsRes.data.map((t) => [t.id, t]))
       if (!bonusRes.error && !subRes.error && !votesRes.error) {
         const open = await Promise.all(
           bonusRes.data.map((b) => supabase.rpc('vote_is_open', { p_bonus: b.id }))
@@ -261,6 +267,11 @@
 
   function isOwnTeam(s: SubmissionRow): boolean {
     return s.team_id === team.id
+  }
+
+  function teamLabelFor(teamId: string): string {
+    const t = teamsById.get(teamId)
+    return t ? colorName(t) : 'Another team'
   }
 
   async function vote(bonusId: string, s: SubmissionRow): Promise<void> {
@@ -464,7 +475,12 @@
       <p class="muted tiny">Change your vote until voting closes.</p>
       {#each candidates as s (s.id)}
         <div class="vote-row">
-          <span class="vote-who">{s.person_name}</span>
+          <span class="vote-who">
+            {s.person_name}
+            {#if !isOwnTeam(s)}
+              <span class="vote-team">{teamLabelFor(s.team_id)}</span>
+            {/if}
+          </span>
           <button
             class="btn btn-secondary"
             type="button"
@@ -753,6 +769,13 @@
     font-weight: 600;
     min-width: 0;
     overflow-wrap: break-word;
+  }
+
+  .vote-team {
+    margin-inline-start: 6px;
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-weight: 500;
   }
 
   .vote-row .btn {

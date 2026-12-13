@@ -562,8 +562,37 @@ function fixture() {
         config: { task_id: TASK_GATE },
         vote_round: 1,
       },
+      {
+        id: 'b-spirit',
+        name: 'Spirit award',
+        description: '',
+        points: 15,
+        rule_type: 'manual',
+        active: true,
+        config: {},
+        vote_round: 0,
+      },
     ],
-    bonus_awards: [],
+    bonus_awards: [
+      {
+        id: 'a-own-team',
+        bonus_id: 'b-spirit',
+        team_id: RED,
+        is_vote: false,
+        submission_id: null,
+        superseded_at: null,
+        awarded_at: '2026-12-23T10:00:00Z',
+      },
+      {
+        id: 'a-rival-team',
+        bonus_id: 'b-spirit',
+        team_id: SNOW,
+        is_vote: false,
+        submission_id: null,
+        superseded_at: null,
+        awarded_at: '2026-12-23T10:01:00Z',
+      },
+    ],
     bonus_votes: [],
     narrator_posts: [],
     reactions: [
@@ -788,6 +817,14 @@ async function mockRest(route) {
   const req = route.request()
   const u = new URL(req.url())
   if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS })
+  if (u.pathname === '/rest/v1/rpc/vote_is_open') {
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: 'true',
+    })
+  }
   if (u.pathname === '/functions/v1/host-op') {
     const body = req.postDataJSON() ?? {}
     if (body.action === 'toggle-like') {
@@ -2061,6 +2098,10 @@ async function commentChecks(page, tag) {
   )
   const author = await targetRow.locator('.comment-author').first().textContent()
   check(`${tag}: author name from people`, (author ?? '').includes('Matt'))
+  check(
+    `${tag}: comment author shows their live team`,
+    (await targetRow.locator('.comment-team').first().textContent())?.trim() === 'Snow Owls'
+  )
   // Matt (another player) has no delete button; Ada's own comment does.
   check(
     `${tag}: author-only delete (no Delete on Matt's comments)`,
@@ -2096,6 +2137,10 @@ async function commentChecks(page, tag) {
   check(
     `${tag}: new comment appends last (oldest-first preserved)`,
     afterAdd.map((b) => b.trim()).join('|') === 'First!|Second!|Great find!'
+  )
+  check(
+    `${tag}: optimistic comment shows the viewer's team`,
+    (await targetRow.locator('.comment-team').last().textContent())?.trim() === 'Red Team'
   )
   check(`${tag}: comment count bumps`, ((await toggle.textContent()) ?? '').includes('3'))
   check(
@@ -2485,6 +2530,48 @@ async function screenshotShots(page, dir) {
   )
 }
 
+async function bonusEventChecks(page, tag) {
+  const own = page.locator('.bonus-card[data-bonus-id="a-own-team"]')
+  await own.waitFor()
+  check(
+    `${tag}: own bonus event is marked`,
+    (await own.locator('.own-team-tag').textContent())?.trim() === 'Your team'
+  )
+  const rival = page.locator('.bonus-card[data-bonus-id="a-rival-team"]')
+  check(
+    `${tag}: rival bonus event carries no own marker`,
+    (await rival.locator('.own-team-tag').count()) === 0
+  )
+}
+
+// Cross-team vote candidates on TaskDetail name their team; the viewer's own
+// candidate keeps the button's "Your team" and adds no team label.
+async function taskDetailVoteChecks(page, tag) {
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click()
+  const card = page.getByRole('button', { name: /^Vote Task\b/ })
+  await card.waitFor()
+  await card.click()
+  await page.getByRole('heading', { name: 'Vote Task', level: 1 }).waitFor()
+  const voteCard = page
+    .locator('.card')
+    .filter({ has: page.locator('.vote-title') })
+    .first()
+  await voteCard.locator('.vote-row').first().waitFor()
+  const rival = voteCard.locator('.vote-row').filter({ hasText: 'Matt' }).first()
+  check(
+    `${tag}: rival vote row names its team`,
+    (await rival.locator('.vote-team').textContent())?.trim() === 'Snow Owls'
+  )
+  const own = voteCard.locator('.vote-row').filter({ hasText: 'Ada' }).first()
+  check(
+    `${tag}: own vote row omits the team label`,
+    (await own.locator('.vote-team').count()) === 0
+  )
+  await page.getByRole('button', { name: '← Back to tasks' }).click()
+  await page.getByRole('button', { name: 'Feed', exact: true }).click()
+  await page.locator('[data-thread-key]').first().waitFor()
+}
+
 async function runAll(browserType, browser) {
   const widths = screenshotDir
     ? [{ width: 390, rootFont: 16 }]
@@ -2504,6 +2591,7 @@ async function runAll(browserType, browser) {
         await stickyChecks(page, `${tag} sticky`)
         await actionRowChecks(page, `${tag} actions`, rootFont <= 16 && width >= 390)
         await badgeChecks(page, `${tag} badge`, rootFont <= 16 && width >= 390)
+        await bonusEventChecks(page, `${tag} bonus-event`)
         await voteCardChecks(page, `${tag} vote-card`)
         if (screenshotDir) await screenshotShots(page, screenshotDir)
         await carouselChecks(page, `${tag} carousel`)
@@ -2516,6 +2604,7 @@ async function runAll(browserType, browser) {
         await threadRaceChecks(page, `${tag} thread-race`)
         await realtimeChecks(page, `${tag} realtime`)
         await voteGateChecks(page, `${tag} vote-gate`)
+        await taskDetailVoteChecks(page, `${tag} task-vote`)
         console.log(`  ✓ ${tag}`)
       } finally {
         await context.close()
