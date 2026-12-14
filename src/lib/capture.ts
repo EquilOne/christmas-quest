@@ -102,6 +102,55 @@ export function captureSupported(): boolean {
   return pickRecorderMime((t) => MediaRecorder.isTypeSupported(t)) !== null
 }
 
+export function stillCaptureSupported(): boolean {
+  return (
+    typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function'
+  )
+}
+
+export function needsInAppPhotoCamera(userAgent: string): boolean {
+  return /\bAndroid\b/.test(userAgent) && /\bFirefox\//.test(userAgent)
+}
+
+export async function captureStill(facingMode: 'user' | 'environment', signal: AbortSignal) {
+  signal.throwIfAborted()
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: { facingMode: { ideal: facingMode }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+  })
+  function close() {
+    signal.removeEventListener('abort', close)
+    for (const track of stream.getTracks()) track.stop()
+  }
+  if (signal.aborted) {
+    close()
+    signal.throwIfAborted()
+  }
+  signal.addEventListener('abort', close, { once: true })
+
+  async function snapshot(video: HTMLVideoElement): Promise<Blob> {
+    signal.throwIfAborted()
+    const canvas = document.createElement('canvas')
+    try {
+      canvas.width = video.videoWidth
+      canvas.height = video.videoHeight
+      const context = canvas.getContext('2d')
+      if (!context || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        throw new Error('Camera frame unavailable.')
+      }
+      context.drawImage(video, 0, 0)
+    } finally {
+      close()
+    }
+    const photo = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve))
+    signal.throwIfAborted()
+    if (!photo) throw new Error('Could not capture a photo.')
+    return photo
+  }
+
+  return { stream, snapshot }
+}
+
 export interface CameraPreview {
   stream: MediaStream
   mime: string
