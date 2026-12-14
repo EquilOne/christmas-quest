@@ -884,7 +884,7 @@
   function guardLeaveDetail(): boolean {
     if (screen !== 'detail' || !detailActive) return true
     const message = detailCapturing
-      ? "You're still recording a video. Leaving now discards the take. Leave this task?"
+      ? 'Your camera is still open. Leaving now discards the capture. Leave this task?'
       : 'A submission is still being prepared or uploaded. A video upload can resume when you return; a photo upload cannot. Leave this task?'
     return confirm(message)
   }
