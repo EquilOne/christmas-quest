@@ -199,9 +199,16 @@ function fixtureTasks() {
 let gameState
 let capturedOps
 let hasReturnTask
-function resetFixture({ started = true, start = Date.now() - 75 * MINUTE, hasReturn = true } = {}) {
+let badgeFixture
+function resetFixture({
+  started = true,
+  start = Date.now() - 75 * MINUTE,
+  hasReturn = true,
+  badge = null,
+} = {}) {
   capturedOps = []
   hasReturnTask = hasReturn
+  badgeFixture = badge
   gameState = {
     id: 1,
     game_start: started ? new Date(start).toISOString() : null,
@@ -220,6 +227,7 @@ function resetFixture({ started = true, start = Date.now() - 75 * MINUTE, hasRet
 function fixtureSubmissions() {
   if (!gameState.game_start) return []
   const at = (minute) => new Date(Date.parse(gameState.game_start) + minute * MINUTE).toISOString()
+  const defaultMinute = gameState.test_mode ? 100 : 55
   const photo = {
     id: SUBMISSION_ID,
     task_id: TASK_PHOTO,
@@ -230,11 +238,16 @@ function fixtureSubmissions() {
     lng: -96.8,
     status: 'approved',
     revision: 0,
-    created_at: at(gameState.test_mode ? 100 : 55),
+    created_at: at(badgeFixture?.photoMinute ?? defaultMinute),
   }
   const submissions = [
     photo,
-    { ...photo, id: '44444444-4444-4444-4444-444444444445', task_id: TASK_LIGHTS },
+    {
+      ...photo,
+      id: '44444444-4444-4444-4444-444444444445',
+      task_id: TASK_LIGHTS,
+      created_at: at(defaultMinute),
+    },
   ]
   if (hasReturnTask) {
     submissions.push({
@@ -341,6 +354,13 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
       return fulfill(pid ? (pid === PERSON_ID ? PERSON : null) : [PERSON])
     }
     if (u.pathname === '/rest/v1/tasks') return fulfill(fixtureTasks())
+    if (
+      badgeFixture &&
+      u.pathname === '/rest/v1/bonuses' &&
+      eqParam(u, 'config->>task_id') === TASK_PHOTO
+    )
+      return fulfill([{ id: 'tree-vote', name: 'Favorite tree' }])
+    if (badgeFixture && u.pathname === '/rest/v1/rpc/vote_is_open') return fulfill(true)
     if (u.pathname === '/rest/v1/submissions') {
       return fulfill(
         fixtureSubmissions().filter((s) =>
@@ -645,7 +665,7 @@ async function scenarioBadgesAndPenalty(env) {
 }
 
 async function scenarioTaskBadgeStates(env) {
-  resetFixture({ start: START })
+  resetFixture({ start: START, badge: {} })
   const { context, page } = await openFixture(
     env.type,
     env.browser,
@@ -663,12 +683,28 @@ async function scenarioTaskBadgeStates(env) {
     { minute: 59, text: '10 pts', palette: 'danger' },
     { minute: 60, text: '10 pts · decaying', palette: 'warn' },
     { minute: 75, text: '5 pts · decaying', palette: 'warn' },
-    { minute: 90, text: 'Closed', palette: 'danger' },
-    { minute: 59, text: 'Closed', palette: 'danger', ended: true },
+    {
+      minute: 89,
+      text: '0 pts · decaying',
+      palette: 'warn',
+      photoMinute: 89,
+      unscored: true,
+      done: 1,
+    },
+    { minute: 90, text: 'Closed', palette: 'danger', photoMinute: 75, earned: 5 },
+    {
+      minute: 91,
+      text: 'Closed',
+      palette: 'danger',
+      photoMinute: 90,
+      unscored: true,
+      done: 1,
+    },
+    { minute: 59, text: 'Closed', palette: 'danger', ended: true, unscored: true, done: 0 },
     { minute: 105, text: '10 pts', palette: 'danger', testMode: true },
   ]
   const checkBadge = async (scope, { minute, text, palette, ended, testMode }, screen) => {
-    const badge = scope.locator('.badge-hard').filter({ hasText: text })
+    const badge = scope.getByText(text, { exact: true })
     await badge.waitFor()
     const correctColors = await badge.evaluate((node, tone) => {
       const canvas = document.createElement('canvas').getContext('2d')
@@ -685,15 +721,26 @@ async function scenarioTaskBadgeStates(env) {
     check(
       `${tag}: ${screen} minute ${minute}${ended ? ' ended' : ''}${testMode ? ' test mode' : ''}: ${text}, ${palette} palette`,
       correctColors &&
-        (await scope.locator('.badge-hard').count()) === 1 &&
+        (await scope.getByText(/^(?:Closed|\d+ pts(?: · decaying)?)$/).count()) === 1 &&
         (await noHorizontalOverflow(page))
     )
   }
-  const checkApproved = async (scope, label) => {
+  const checkPhoto = async (scope, state, screen) => {
+    const label = `${tag}: ${screen} photo at minute ${state.minute}`
+    if (state.unscored) {
+      await checkBadge(scope, state, `${screen} unscored photo`)
+      check(
+        `${label}: no Approved chip or full value`,
+        (await scope.getByText(/^(Approved|10 pts)$/).count()) === 0
+      )
+      return
+    }
+    const earned = state.earned ?? 10
     await scope.getByText('Approved', { exact: true }).waitFor()
     check(
-      `${tag}: ${label} retains Approved and full difficulty value`,
-      (await scope.getByText('10 pts', { exact: true }).count()) === 1 &&
+      `${label}: retains Approved and ${earned} earned pts`,
+      (await scope.getByText(`${earned} pts`, { exact: true }).count()) === 1 &&
+        (earned === 10 || (await scope.getByText('10 pts', { exact: true }).count()) === 0) &&
         (await scope.getByText(/Closed|decaying|past the limit/i).count()) === 0
     )
   }
@@ -701,20 +748,22 @@ async function scenarioTaskBadgeStates(env) {
   try {
     for (const state of cases) {
       await page.clock.setFixedTime(START + state.minute * MINUTE)
-      if (state.ended || state.testMode) {
+      if (state.ended || state.testMode || state.photoMinute !== undefined) {
+        badgeFixture = state
         gameState.ended_at = state.ended ? new Date(START + 54 * MINUTE).toISOString() : null
         gameState.test_mode = state.testMode === true
         await page.reload()
       }
       await checkBadge(card(TASK_RETURN), state, 'list')
-      await checkApproved(card(TASK_PHOTO), 'list')
-      if (state.ended) {
-        await page.getByRole('button', { name: /0 of 3 tasks done/ }).waitFor()
-        check(
-          `${tag}: approved-ineligible task is not counted as done`,
-          (await card(TASK_PHOTO).getByRole('img', { name: 'done' }).count()) === 0
-        )
-      }
+      await checkPhoto(card(TASK_PHOTO), state, 'list')
+      await page
+        .getByRole('button', { name: `${TEAM.name}: ${state.done ?? 2} of 3 tasks done` })
+        .waitFor()
+      check(
+        `${tag}: list minute ${state.minute}: done marker matches earned points`,
+        (await card(TASK_PHOTO).getByRole('img', { name: 'done' }).count()) ===
+          (state.unscored ? 0 : 1)
+      )
       await open(TASK_RETURN)
       await checkBadge(detail, state, 'detail')
       if (state === cases[0]) {
@@ -724,10 +773,11 @@ async function scenarioTaskBadgeStates(env) {
       if (state.minute === 90) await page.getByText("Time's up — submissions closed.").waitFor()
       if (state.ended) await page.getByText('Game over.', { exact: true }).waitFor()
       if (state.testMode)
-        await page.getByRole('button', { name: 'Take a photo', exact: true }).waitFor()
+        await page.getByRole('button', { name: 'Take a selfie', exact: true }).waitFor()
       await back()
       await open(TASK_PHOTO)
-      await checkApproved(detail, 'detail')
+      if (state.unscored) await page.locator('.vote-who').getByText(PERSON.name).waitFor()
+      await checkPhoto(detail, state, 'detail')
       await back()
     }
   } finally {
