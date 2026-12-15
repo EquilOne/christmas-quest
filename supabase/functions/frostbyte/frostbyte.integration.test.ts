@@ -35,6 +35,10 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
   }
   const posts: NarratorPost[] = []
   const prompts: string[] = []
+  const completePost = 'The hunt is underway. The race is still wide open!'
+  const completeChoice = { finish_reason: 'stop', message: { content: completePost } }
+  const completeResponse = { choices: [completeChoice] }
+  let routerResponse: unknown = completeResponse
   let generationGate: (() => Promise<void>) | undefined
   const seedPost = (tick: number, body: string) => {
     const post = {
@@ -59,7 +63,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
     deepEqual(await post(), { status: 200, body: { ok: true, tick, posted: true } })
     const rows = posts.filter((p) => p.tick === tick && p.game_start === game.game_start)
     equal(rows.length, 1)
-    equal(rows[0].body, 'Frostbyte fixture update.')
+    equal(rows[0].body, completePost)
   }
 
   try {
@@ -72,10 +76,12 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       const req = new Request(input, init)
       const url = new URL(req.url)
       if (req.url === `${env.OPENROUTER_BASE_URL}/chat/completions`) {
-        const { messages } = await req.json()
+        const { max_tokens, temperature, messages } = await req.json()
+        equal(max_tokens, 1024)
+        equal(temperature, 0.9)
         prompts.push(messages[1].content)
         await generationGate?.()
-        return Response.json({ choices: [{ message: { content: 'Frostbyte fixture update.' } }] })
+        return Response.json(routerResponse)
       }
       equal(url.origin, env.SUPABASE_URL)
       const table = url.pathname.replace('/rest/v1/', '')
@@ -294,6 +300,46 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
         match(bad.body.error, /multiple of 10/)
       }
       game.frostbyte_interval_minutes = 10
+    })
+
+    await t.step('invalid OpenRouter responses leave the same tick open for retry', async (t) => {
+      game.game_start = iso()
+      atMinute(20)
+      const partialChoice = { ...completeChoice, message: { content: 'Elf clings to' } }
+      const error = { code: 502, message: 'Provider error' }
+      const invalidResponses = {
+        'token limit with partial content': {
+          choices: [{ ...partialChoice, finish_reason: 'length' }],
+        },
+        'choice error with partial content': { choices: [{ ...partialChoice, error }] },
+        'top-level error with content': { ...completeResponse, error },
+        'empty content': { choices: [{ ...completeChoice, message: { content: '' } }] },
+        'non-string content': { choices: [{ ...completeChoice, message: { content: null } }] },
+        'content over 600 characters': {
+          choices: [{ ...completeChoice, message: { content: 'x'.repeat(601) } }],
+        },
+      }
+      for (const [name, response] of Object.entries(invalidResponses)) {
+        await t.step(name, async () => {
+          routerResponse = response
+          const callsBefore = prompts.length
+          try {
+            deepEqual(await post(), {
+              status: 502,
+              body: { ok: false, error: 'Narrator generation failed — tick left unclaimed' },
+            })
+            equal(prompts.length, callsBefore + 1)
+            equal(
+              posts.some((p) => p.game_start === game.game_start),
+              false
+            )
+          } finally {
+            routerResponse = completeResponse
+            now += 10_000
+          }
+        })
+      }
+      await t.step('a complete response posts on retry', () => expectPosted(20))
     })
 
     await t.step('a missing key returns the silent sentinel without taking a claim', async () => {
