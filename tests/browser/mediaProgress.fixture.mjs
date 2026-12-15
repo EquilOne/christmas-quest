@@ -6,6 +6,9 @@ import { mount, tick, unmount } from 'svelte'
 import TaskDetail from '../../src/screens/TaskDetail.svelte'
 import StillCapture from '../../src/screens/StillCapture.svelte'
 import VideoCapture from '../../src/screens/VideoCapture.svelte'
+import { trimFilmstrip, trimVideo } from '../../src/lib/capture'
+import { verifyTrimmedBlob } from '../../src/lib/trim-media'
+import { padWebM, trimFixture, understateWebMDuration } from './fixtures/trim-video.mjs'
 // The stub media module registers its controls on the page global (the
 // harness resolves it virtually, so it has no importable path).
 const { calls, setScenario } = globalThis.__fixtureMedia
@@ -504,11 +507,11 @@ export async function probeVideoSpacing() {
     stop.click()
     await waitFor(() => button('Use this video'), 'review buttons')
     record('Use this video', '↺ Re-record')
-    const input = target().querySelector('.thumb-start')
-    input.value = '1'
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    await waitFor(() => button('Use trimmed clip'), 'trimmed review button')
-    record('Use trimmed clip', '↺ Re-record')
+    button('Trim video').click()
+    const startThumb = await waitFor(() => target().querySelector('.thumb-start'), 'start slider')
+    startThumb.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+    await waitFor(() => button('Preview trimmed clip'), 'trimmed review button')
+    record('Preview trimmed clip', '↺ Re-record')
   } finally {
     await unmount(capture)
   }
@@ -544,5 +547,286 @@ export async function probeVideoSpacing() {
     }
   } finally {
     await unmount(fallback)
+  }
+}
+
+let trimEditor
+
+export async function openTrimEditor({ long = false, hold = false } = {}) {
+  const source = await trimFixture({ frames: long ? 310 : 60, audio: !long })
+  const state = { delivered: [], attempts: [] }
+  globalThis.__trimCase = state
+  if (hold) {
+    state.encode = (blob, start, end, options) => {
+      const gate = Promise.withResolvers()
+      state.attempts.push({ gate, options })
+      options.onProgress(0.25)
+      return gate.promise
+    }
+  }
+  window.__media.recording = 'unsupported'
+  trimEditor = mount(VideoCapture, {
+    target: target(),
+    props: { ondone: (blob) => state.delivered.push(blob), onclose: () => {} },
+  })
+  await tick()
+  pick(
+    target().querySelector('input[type=file]'),
+    new File([source], 'trim-fixture.webm', {
+      type: source.type,
+    })
+  )
+}
+
+export async function closeTrimEditor() {
+  if (trimEditor) await unmount(trimEditor)
+  trimEditor = undefined
+  delete globalThis.__trimCase
+}
+
+export function trimEvents() {
+  const { delivered, attempts } = globalThis.__trimCase
+  return {
+    delivered: delivered.length,
+    aborted: attempts.map(({ options }) => options.signal.aborted),
+  }
+}
+
+export async function resolveTrimAttempt(index, { frames = 10 } = {}) {
+  const { gate, options } = globalThis.__trimCase.attempts[index]
+  // Deliberately simulate a late progress notification and a successful stale
+  // completion, even though the component has already aborted that request.
+  options.onProgress(0.9)
+  gate.resolve({
+    blob: await trimFixture({ frames }),
+    hasAudio: false,
+    sourceHasAudio: false,
+  })
+  await tick()
+}
+
+export async function trimHash(blob = globalThis.__trimCase.delivered[0]) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())))
+}
+
+async function withoutCodecs(run, recorder) {
+  const globals = ['VideoEncoder', 'VideoDecoder', 'AudioEncoder', 'AudioDecoder', 'MediaRecorder']
+  const descriptors = globals.map((key) => Object.getOwnPropertyDescriptor(globalThis, key))
+  for (const key of globals) {
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      value: key === 'MediaRecorder' ? recorder : undefined,
+    })
+  }
+  try {
+    return await run()
+  } finally {
+    globals.forEach((key, i) => {
+      if (descriptors[i]) Object.defineProperty(globalThis, key, descriptors[i])
+      else delete globalThis[key]
+    })
+  }
+}
+
+async function playbackMetadata(blob) {
+  const video = document.createElement('video')
+  const url = URL.createObjectURL(blob)
+  try {
+    const loaded = new Promise((resolve, reject) => {
+      video.onloadeddata = resolve
+      video.onerror = () => reject(new Error(video.error.message))
+    })
+    video.src = url
+    await loaded
+    return { width: video.videoWidth, height: video.videoHeight, duration: video.duration }
+  } finally {
+    video.removeAttribute('src')
+    video.load()
+    URL.revokeObjectURL(url)
+  }
+}
+
+export async function probeCopyWithoutCodecs() {
+  const [file, long] = await Promise.all([
+    trimFixture({ audio: true }),
+    trimFixture({ frames: 310 }),
+  ])
+  return withoutCodecs(async () => {
+    const result = await trimVideo(file, 2, 4)
+    const frames = await trimFilmstrip(file, [1, 3, 5], new AbortController().signal)
+    const capped = await trimVideo(long, 0, 31)
+    const controller = new AbortController()
+    const reason = new DOMException('Stop packet copy', 'AbortError')
+    let progressAfterAbort = 0
+    let aborted
+    // Abort on the first reported progress, with a timed fallback so a trim
+    // that finishes before reporting progress still deterministically ends
+    // cancelled rather than resolved.
+    const fallback = setTimeout(() => controller.abort(reason), 100)
+    try {
+      aborted = await trimVideo(long, 0, 30, {
+        signal: controller.signal,
+        onProgress(progress) {
+          if (controller.signal.aborted) progressAfterAbort++
+          else if (progress > 0) controller.abort(reason)
+        },
+      }).then(
+        () => false,
+        (error) => error === reason
+      )
+    } finally {
+      clearTimeout(fallback)
+    }
+    return {
+      playback: await playbackMetadata(result.blob),
+      audio: [result.sourceHasAudio, result.hasAudio],
+      frames: frames.length,
+      distinctFrames: new Set(frames).size,
+      capped: (await playbackMetadata(capped.blob)).duration,
+      aborted,
+      progressAfterAbort,
+    }
+  })
+}
+
+export async function probeRecorderWithoutCodecs() {
+  const source = await trimFixture({ wide: true, audio: true, frames: 30 })
+  const instances = []
+  class TrackingRecorder extends MediaRecorder {
+    constructor(stream, options) {
+      super(stream, options)
+      instances.push(this)
+    }
+  }
+  return withoutCodecs(async () => {
+    const completed = await trimVideo(source, 0, 1.2)
+    const controller = new AbortController()
+    const reason = new DOMException('Stop encoding', 'AbortError')
+    let sawProgress = false
+    let progressAfterAbort = 0
+    const aborted = await trimVideo(source, 0, 2, {
+      signal: controller.signal,
+      onProgress(progress) {
+        if (controller.signal.aborted) progressAfterAbort++
+        else if (progress > 0) {
+          sawProgress = true
+          controller.abort(reason)
+        }
+      },
+    }).then(
+      () => false,
+      (error) => error === reason
+    )
+    // Let any already queued animation work run before checking for late progress.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    return {
+      playback: await playbackMetadata(completed.blob),
+      hasAudio: completed.hasAudio,
+      sourceHasAudio: completed.sourceHasAudio,
+      aborted,
+      sawProgress,
+      progressAfterAbort,
+      recorders: instances.length,
+      cleaned: instances.every(
+        (recorder) =>
+          recorder.state === 'inactive' &&
+          recorder.stream.getTracks().every((track) => track.readyState === 'ended')
+      ),
+    }
+  }, TrackingRecorder)
+}
+
+export async function probeRecorderSilentSource() {
+  const source = await trimFixture({ wide: true, frames: 12 })
+  class TrackingRecorder extends MediaRecorder {}
+  return withoutCodecs(async () => {
+    const result = await trimVideo(source, 0, 1)
+    return { hasAudio: result.hasAudio, sourceHasAudio: result.sourceHasAudio }
+  }, TrackingRecorder)
+}
+
+export async function probeTrimOutputLimits() {
+  const [exact, overDuration, wide] = await Promise.all([
+    trimFixture({ frames: 300 }),
+    trimFixture({ frames: 301, tail: 0.01 }),
+    trimFixture({ wide: true, frames: 20 }),
+  ])
+  const limit = 50 * 1024 * 1024
+  const overSize = padWebM(exact, limit + 1)
+  const failure = (run) =>
+    Promise.resolve()
+      .then(run)
+      .then(
+        () => null,
+        (error) => error.message
+      )
+  const atLimits = await verifyTrimmedBlob(padWebM(exact, limit))
+  const durationError = await failure(() => verifyTrimmedBlob(overDuration))
+  const sizeError = await failure(() => verifyTrimmedBlob(overSize))
+  const underdeclared = await understateWebMDuration(overDuration)
+  const underdeclaredError = await failure(() => verifyTrimmedBlob(underdeclared))
+
+  // Inject deterministic recorder output instead of recording for 30 seconds
+  // or trying to generate fifty MiB at a particular browser's target bitrate.
+  // The real scratch video/canvas, recorder selection, and final verifier run.
+  let data
+  let recorderStarts = 0
+  class OutputRecorder {
+    static isTypeSupported = MediaRecorder.isTypeSupported.bind(MediaRecorder)
+    state = 'inactive'
+    mimeType = 'video/webm'
+    start() {
+      this.state = 'recording'
+      recorderStarts++
+    }
+    stop() {
+      this.state = 'inactive'
+      this.ondataavailable?.({ data })
+      this.onstop?.()
+    }
+  }
+  return withoutCodecs(async () => {
+    data = underdeclared
+    const fallbackDurationError = await failure(() => trimVideo(wide, 0, 0.5))
+    data = overSize
+    const fallbackSizeError = await failure(() => trimVideo(wide, 0, 0.5))
+    return {
+      atLimits,
+      durationError,
+      underdeclaredError,
+      sizeError,
+      fallbackDurationError,
+      fallbackSizeError,
+      recorderStarts,
+    }
+  }, OutputRecorder)
+}
+
+export async function probeWebCodecsResize() {
+  // Chromium has real VP8/Opus encoders, so a >720p source must transcode and
+  // resize inside Mediabunny. A MediaRecorder instance would mean the
+  // conversion path bailed out and the fallback answered instead.
+  const source = await trimFixture({ wide: true, audio: true, frames: 20 })
+  const recorder = globalThis.MediaRecorder
+  let constructions = 0
+  class TrackingRecorder extends recorder {
+    constructor(stream, options) {
+      super(stream, options)
+      constructions++
+    }
+  }
+  Object.defineProperty(globalThis, 'MediaRecorder', {
+    configurable: true,
+    value: TrackingRecorder,
+  })
+  try {
+    const result = await trimVideo(source, 0, 1)
+    return {
+      ...(await playbackMetadata(result.blob)),
+      hasAudio: result.hasAudio,
+      constructions,
+    }
+  } finally {
+    Object.defineProperty(globalThis, 'MediaRecorder', { configurable: true, value: recorder })
   }
 }

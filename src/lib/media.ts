@@ -66,10 +66,13 @@ const DURATION_SETTLE_MS = 250
 
 // Picked files are best-effort: a 29s WebM header can hide 32s of packets, and
 // HTML media APIs cannot verify the packet length or rule out later revisions.
-// Container parsers were evaluated but not bundled due to their size cost.
-// In-app captures also require independent recorder elapsed time for raw output.
-export function videoDurationSeconds(file: Blob, timeoutMs = 10000): Promise<number> {
+export function videoDurationSeconds(
+  file: Blob,
+  timeoutMs = 10000,
+  signal?: AbortSignal
+): Promise<number> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
     const url = URL.createObjectURL(file)
     const v = document.createElement('video')
     v.preload = 'metadata'
@@ -85,12 +88,18 @@ export function videoDurationSeconds(file: Blob, timeoutMs = 10000): Promise<num
       v.onerror = null
       clearTimeout(timer)
       clearTimeout(settleTimer)
+      signal?.removeEventListener('abort', abort)
     }
-    const fail = (error: Error) => {
+    const fail = (error: unknown) => {
       if (settled) return
       settled = true
       cleanup()
       reject(error)
+    }
+    const abort = () => {
+      fail(signal?.reason)
+      v.removeAttribute('src')
+      v.load()
     }
     const finish = (duration: number) => {
       if (settled) return
@@ -128,6 +137,7 @@ export function videoDurationSeconds(file: Blob, timeoutMs = 10000): Promise<num
     v.onseeking = () => clearTimeout(settleTimer)
     v.onseeked = read
     v.onerror = () => fail(new Error('Could not read that video — try a different file'))
+    signal?.addEventListener('abort', abort, { once: true })
     v.src = url
   })
 }
