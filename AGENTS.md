@@ -103,6 +103,29 @@ The complete verify lane list and setup contract are maintained in `scripts/veri
   `deno eval --allow-read "import { scoreboardFor } from './supabase/functions/_shared/results.ts'; console.log(JSON.stringify(scoreboardFor(JSON.parse(Deno.readTextFileSync('dump.json')))))"`.
   It reads only `game`, `teams`, `tasks`, `submissions`, `bonuses`, and `bonus_awards`.
 
+## Media archive (P-1566/P-1567)
+
+- Photos and videos live in the public `images`/`media` buckets at
+  `evidence/<submissionId>/{photo.jpg,video}`. The host-op `archive-media`
+  action sweeps everything outside `archive/` into
+  `archive/<YYYY-MM-DD>T<HHMM>Z/<original path>` and returns that folder's
+  object list (earlier games' folders are never listed). It refuses while the
+  game clock runs (409 `game_running`): archiving moves the blobs out of the
+  live feed and task URLs, and the Results card is visible from the moment the
+  clock starts. `reset-game`, `clock-reset` with `wipe=true`, and a
+  `scoring-start` restart run the same sweep after their transaction commits
+  (when the clock is already cleared) and return it as `media`.
+- The sweep is storage-only: no DB rows, so it works after the wipe has
+  dropped the media rows and backfills orphans from earlier games. Per-object
+  failures are reported (`failed`) and skipped, never fatal.
+- The host panel's Results card and reset dialog use one Download button with
+  Media/JSON checkboxes: JSON runs the P-1526 export → download →
+  acknowledge protocol, Media sweeps then saves every archived file to the
+  device. The Media option is disabled (and labelled "available after the game
+  ends") while the clock runs. Media is not in the JSON archive and is not
+  covered by the P-1526 guard (the guard protects the results record, not the
+  blobs).
+
 ## Hard rules
 
 - **Never commit Supabase keys** — `.env*` is gitignored; keep secrets out of tracked files.
