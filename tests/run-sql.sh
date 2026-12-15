@@ -4,12 +4,16 @@
 # encoding, never --no-locale's SQL_ASCII), listening on the unix socket
 # ONLY (no TCP, so trust auth is unreachable off-box), creates the storage
 # stub + platform roles the migrations assume, applies every migration, then
-# runs tests/identity.sql plus two concurrency races: concurrent joins with
-# one identity key, and a prepare racing a reset (the reservation must never
-# straddle the wipe). wal_level=logical silences the harmless publication
-# warning the realtime stub would otherwise emit — these tests never
-# replicate. Every temp file lives under the cluster root, so the EXIT trap
-# cleans up on failure paths too.
+# runs the SQL test files (identity, trivia, draft, team identity, map,
+# results export, scoring, reset, stored setup, feed engagement, quiz ballot,
+# notifications, test mode) plus the concurrency races: concurrent joins with
+# one identity key, a prepare racing a reset (the reservation must never
+# straddle the wipe), the trivia poll/reset and draft turn races, and a
+# duplicate ballot submit (P17VB, never a raw primary-key error).
+# wal_level=logical silences the harmless publication warning the realtime
+# stub would otherwise emit — these tests never replicate. Every temp file
+# lives under the cluster root, so the EXIT trap cleans up on failure paths
+# too.
 #
 #   PATH="$HOME/.local/share/mise/installs/postgres/15/bin:$PATH" \
 #     bash tests/run-sql.sh
@@ -430,13 +434,78 @@ fi
 # P-1514 feed engagement: grants, limits, cascade, wipe, person-delete guard.
 psqlq -f tests/engagement.sql
 
-# Vote-task gate: ballots wait for every team's approved entry (P17VG) unless
-# the game has ended, and a vote needs two approved entries; the dynamic team
-# set, close/reopen, and the read-only vote_is_open predicate are pinned
-# alongside.
-psqlq -f tests/vote-gate.sql
+# P-1529 quiz ballot: the switch, the final single ballot, the tally, the
+# window, and every reset path (run-sql.sh's concurrent duplicate below pins
+# the second submit as P17VB rather than a raw primary-key error).
+psqlq -f tests/vote-ballot.sql
+
+# P-1529 concurrent duplicate ballot: two sessions submit for the same person
+# on an open ballot. The loser's insert hits the vote_ballots primary key; the
+# migration maps that onto P17VB "already in" instead of a raw 23505.
+psqlq <<'SQL' >/dev/null
+select public.reset_game('{}'::jsonb, true);
+insert into public.teams (id, join_code, color) values
+  ('b2100000-0000-0000-0000-000000000001', 'QBR1', '#a61b1b'),
+  ('b2100000-0000-0000-0000-000000000002', 'QBR2', '#1e4e36');
+insert into public.categories (name, display_order) values ('ballot race', 1);
+insert into public.tasks (id, title, category, difficulty, points, votable) values
+  ('c2100000-0000-0000-0000-000000000001', 'Race ballot', 'ballot race', 'easy', 10, true);
+insert into public.people (id, name, name_key, team_id) values
+  ('a2100000-0000-0000-0000-000000000001', 'Ballot Racer', 'ballot racer',
+   'b2100000-0000-0000-0000-000000000001'),
+  ('a2100000-0000-0000-0000-000000000002', 'Ballot Rival', 'ballot rival',
+   'b2100000-0000-0000-0000-000000000002');
+update public.game_state
+  set game_start = now() - interval '5 minutes', ended_at = null, test_mode = false
+  where id = 1;
+insert into public.submissions (id, task_id, team_id, person_id, person_name) values
+  ('e2100000-0000-0000-0000-000000000001', 'c2100000-0000-0000-0000-000000000001',
+   'b2100000-0000-0000-0000-000000000002', 'a2100000-0000-0000-0000-000000000002',
+   'Ballot Rival');
+select public.open_votes();
+SQL
+race_ballot() {
+  psqlq -c "do \$\$
+begin
+  perform public.submit_ballot('a2100000-0000-0000-0000-000000000001',
+    jsonb_build_array(jsonb_build_object(
+      'bonusId', (select id from public.bonuses where config->>'task_id' = 'c2100000-0000-0000-0000-000000000001'),
+      'submissionId', 'e2100000-0000-0000-0000-000000000001')));
+  raise notice 'ballot race state=ok';
+exception when others then
+  raise notice 'ballot race state=%', sqlstate;
+end \$\$;"
+}
+rm -f "$root/ballot-open"
+psql -X -qAt -v ON_ERROR_STOP=1 <<SQL >"$root/ballot-winner.out" 2>&1 &
+begin;
+select public.submit_ballot('a2100000-0000-0000-0000-000000000001',
+  jsonb_build_array(jsonb_build_object(
+    'bonusId', (select id from public.bonuses where config->>'task_id' = 'c2100000-0000-0000-0000-000000000001'),
+    'submissionId', 'e2100000-0000-0000-0000-000000000001')));
+\! touch "$root/ballot-open"
+select pg_sleep(1);
+commit;
+SQL
+ballot_pid=$!
+for _ in $(seq 1 300); do [[ -f "$root/ballot-open" ]] && break; sleep 0.01; done
+[[ -f "$root/ballot-open" ]] || { echo "duplicate ballot race: the first submit never took its lock" >&2; exit 1; }
+race_ballot >"$root/ballot-loser.out" 2>&1 || true
+wait "$ballot_pid"
+if ! grep -q 'ballot race state=P17VB' "$root/ballot-loser.out"; then
+  echo "duplicate ballot race: expected SQLSTATE P17VB from the second submit, got:" >&2
+  cat "$root/ballot-loser.out" >&2
+  exit 1
+fi
+if [[ $(psqlq -c "select count(*) from public.vote_ballots") != 1 ]]; then
+  echo "duplicate ballot race: expected exactly 1 ballot row" >&2
+  exit 1
+fi
+echo "duplicate ballot race: the loser got P17VB"
+psqlq -c "select public.reset_game('{}'::jsonb, true)" >/dev/null
+
 psqlq -f tests/notifications.sql
 
 psqlq -f tests/test-mode.sql
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + scoring mechanic + reset wipe + stored-setup reset + feed engagement + vote task gate + notifications + test mode)"
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + scoring mechanic + reset wipe + stored-setup reset + feed engagement + quiz ballot + duplicate ballot race + notifications + test mode)"

@@ -49,6 +49,7 @@
     clockError,
     ended,
     limits,
+    votesOpenAt,
     onChanged,
     onreset = null,
   }: {
@@ -63,6 +64,8 @@
     clockError: boolean
     ended: boolean
     limits: GameLimits | null
+    /** P-1529: game_state.votes_open_at (ms epoch), the quiz-ballot switch. */
+    votesOpenAt: number | null
     onChanged: () => void | Promise<void>
     onreset?: ((message: string) => void) | null
   } = $props()
@@ -447,7 +450,15 @@
   {:else if section === 'tasks'}
     <TasksSection {supabase} {tasks} {categories} reloadSetup={loadSetup} {...sectionProps} />
   {:else if section === 'bonuses'}
-    <BonusesSection {supabase} {teams} {people} {submissions} {tasks} {bonuses} {...sectionProps} />
+    <BonusesSection
+      {supabase}
+      {teams}
+      {submissions}
+      {tasks}
+      {bonuses}
+      {votesOpenAt}
+      {...sectionProps}
+    />
   {:else if section === 'bugs'}
     <SectionShell title="Bug reports" {backLabel} onback={goBack}>
       {#snippet icon()}

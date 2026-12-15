@@ -27,15 +27,7 @@
         "categoryMeta": {}
       }
     },
-    "src/lib/engagement.ts": {
-      "exports": {
-        "voteBonusForTask": {}
-      }
-    },
     "src/lib/feed.ts": {
-      "exports": {
-        "fetchEndedAt": {}
-      },
       "types": {
         "BonusAwardRow": {}
       }

@@ -61,6 +61,7 @@
   let people = $state<{ id: string; name: string; team_id: string | null }[]>([])
   let gameStart = $state<number | null>(null)
   let endedAt = $state<number | null>(null)
+  let votesOpenAt = $state<number | null>(null)
   let limits = $state<GameLimits | null>(null)
   let clockError = $state(true)
   // Raw inputs, not the computed board: the board is derived with the
@@ -222,6 +223,7 @@
       clockError = false
       gameStart = gs.gameStart
       endedAt = gs.endedAt
+      votesOpenAt = gs.votesOpenAt
       limits = gs.limits
       if (!failed) {
         boardInputs = {
@@ -405,6 +407,7 @@
       {clockError}
       {ended}
       {limits}
+      {votesOpenAt}
       onChanged={load}
       {onreset}
     />

@@ -391,7 +391,7 @@ Deno.serve(async (req) => {
     const isPlayerAction =
       body.action === 'flag' ||
       body.action === 'join-person' ||
-      body.action === 'cast-vote' ||
+      body.action === 'submit-ballot' ||
       body.action === 'submit-bug-report' ||
       body.action === 'trivia-questions' ||
       body.action === 'submit-trivia' ||
@@ -549,35 +549,39 @@ Deno.serve(async (req) => {
       }
 
       // -------------------------------------------------------------
-      // P-1517: voting binds to the voter's person id — the name is not an
-      // identity, so the session's personId is the whole contract. The SQL
-      // function locks bonus/submission/person, checks eligibility, and
-      // upserts (one ballot per person per bonus until the bonus closes).
+      // P-1529: the quiz ballot — one request, every pick, final. The player
+      // action needs no host code (anon has no write path onto bonus_votes or
+      // vote_ballots); public.submit_ballot re-checks the open switch, the
+      // seated voter, one pick per task, every eligible task covered, no
+      // own-team pick, and that this person has not already submitted.
+      // P17VO ("voting is not open") and P17VB ("ballot rejected") ride along
+      // as `code` so the ballot screen can say which.
       // -------------------------------------------------------------
-      case 'cast-vote': {
-        const { bonusId, submissionId, personId } = body as {
-          bonusId?: unknown
-          submissionId?: unknown
-          personId?: unknown
-        }
-        if (!isUuid(bonusId)) return fail('bonusId must be a uuid')
-        if (!isUuid(submissionId)) return fail('submissionId must be a uuid')
+      case 'submit-ballot': {
+        const { personId, picks } = body as { personId?: unknown; picks?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
-
-        if (!(await consumeLimit(admin, 'cast-vote', 120, 60))) {
-          return fail('Too many votes — try again in a minute.', 429)
+        if (!Array.isArray(picks) || picks.length === 0) {
+          return fail('picks must be a non-empty list', 400)
         }
-
-        const { error } = await admin.rpc('cast_bonus_vote', {
-          p_bonus: bonusId,
-          p_submission: submissionId,
+        if (picks.length > 64) return fail('Too many picks on one ballot', 400)
+        for (const pick of picks) {
+          const p = (pick ?? {}) as { bonusId?: unknown; submissionId?: unknown }
+          if (!isUuid(p.bonusId) || !isUuid(p.submissionId)) {
+            return fail('each pick needs a bonusId and a submissionId')
+          }
+        }
+        if (!(await consumeLimit(admin, 'submit-ballot', 30, 60))) {
+          return fail('Too many ballots — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('submit_ballot', {
           p_person: personId,
+          p_picks: picks.map((pick) => {
+            const p = pick as { bonusId: string; submissionId: string }
+            return { bonusId: p.bonusId, submissionId: p.submissionId }
+          }),
         })
-        // P17VG (vote gate: not every team has entered yet / no second entry
-        // yet) rides along as `code` so the card can say "voting opens soon"
-        // instead of showing it as a bad ballot.
         if (error) return json({ ok: false, error: error.message, code: error.code ?? null }, 409)
-        return json({ ok: true, action: 'cast-vote', bonusId, submissionId, personId })
+        return json({ ok: true, action: 'submit-ballot', ...data })
       }
 
       // -------------------------------------------------------------
@@ -613,18 +617,22 @@ Deno.serve(async (req) => {
       }
 
       // -------------------------------------------------------------
-      // M6: closing a vote bonus tallies, awards, and deactivates in one
-      // SQL function (single transaction — no partial states).
+      // P-1529: the host's ballot switch. open-votes opens every votable
+      // task's round in one transaction (idempotent); close-votes awards
+      // every open round and closes the ballot.
       // -------------------------------------------------------------
-      case 'reopen-vote':
-      case 'close-vote': {
-        const { bonusId, round } = body
-        if (!isUuid(bonusId)) return fail('bonusId must be a uuid')
-        if (!isInt(round, 1) || round >= 2147483647) return fail('round must be a positive integer')
-        const rpc = body.action === 'close-vote' ? 'close_vote' : 'reopen_vote'
-        const { data, error } = await admin.rpc(rpc, { p_bonus: bonusId, p_round: round })
+      case 'open-votes': {
+        const { data, error } = await admin.rpc('open_votes')
         if (error) return fail(error.message, 409)
-        return json({ ok: true, action: body.action, ...data })
+        return json({ ok: true, action: 'open-votes', ...data })
+      }
+
+      case 'close-votes': {
+        const { data, error } = await admin.rpc('close_votes')
+        if (error) {
+          return json({ ok: false, error: error.message, code: error.code ?? null }, 409)
+        }
+        return json({ ok: true, action: 'close-votes', ...data })
       }
 
       case 'ping':

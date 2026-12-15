@@ -77,6 +77,13 @@ The complete verify lane list and setup contract are maintained in `scripts/veri
   configured player vote bonus supplies the award; otherwise the task gets a
   10-point vote bonus. Omit `votable` or set it to `false` to leave voting off.
   A full host reset restores this flag from the last seed, not from live edits.
+  A vote task keeps its normal task points; the round is only the "best entry"
+  award. Voting is one quiz-style ballot across every votable task (P-1529): the
+  host taps Open votes (`game_state.votes_open_at`), each seated player picks one
+  entry per task they can pick (no own-team entry, no skipping) and submits once,
+  final (`vote_ballots`); the host then closes it and every round is awarded at
+  once (plurality with the configured tiebreak, single-entry tasks auto-award).
+  There is no team-count gate.
 - If trivia seeding fails, the command exits nonzero; the game reset has
   already succeeded. Fix the error and run `scripts/seed-trivia.mjs` for
   a trivia-only reseed.

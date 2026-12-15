@@ -39,7 +39,7 @@ contains either — the host panel authenticates by sending the host code in the
 ## Actions
 
 Player actions (no host code): `flag` (feed button; only flips an **approved**
-submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
+submission to `flagged` — host-rejected stays rejected, C5), `submit-ballot`,
 `join-person`, `submit-bug-report`, and the P-1519 trivia actions
 `trivia-questions`, `submit-trivia`, and `respond-captain-offer`, plus the
 P-1521 draft action `draft-pick`, and the P-1514 feed actions `toggle-like`,
@@ -81,7 +81,7 @@ deletes per-game scoring data and narrator posts; `force=true` overrides the
 P-1526 export guard; see below), `export-results` and
 `acknowledge-results-export` (P-1526; see below),
 `set-limits`, `insert-bonus`, `update-bonus`,
-`award-bonus`, `award-computed`, `close-vote`, `reopen-vote`, `create-team`,
+`award-bonus`, `award-computed`, `open-votes`, `close-votes`, `create-team`,
 `update-team`, `delete-team` (blocked with members, submissions, or bonus
 awards; `force=true` clears the onboarding chain first — see P-1519 below),
 `set-team-count` (resize the team roster to 1–8: growing adds teams with fresh
@@ -223,20 +223,17 @@ auto-pick to handle stalls. Revisit a timeout after the event.
 created }` — `teamId` is the person's current team (null for a fresh
   join: pool players wait for the host draft; P-1518 removed the
   claim-player seating bridge).
-- `cast-vote { bonusId, submissionId, personId }` (C2): the only write path
-  onto `bonus_votes` (anon has no grants there). Validates the
-  bonus is a **vote** bonus and still **active** (closed → 409), the
-  submission exists and is approved, and the voter's team differs from the
-  submission's team. Upsert on `(bonus_id, person_id)` — changing your vote
-  replaces it, recorded at server `now()`; `voter_name` is a display
-  snapshot of `people.name`, never read back for identity. Ballots also wait
-  for the vote gate (`P17VG`): the task must be `votable`, every team needs one
-  approved submission on it (an ended game lifts that), and the task needs at
-  least two approved entries. The failure body carries `code` so the client can tell the
-  gate apart from a bad ballot; `rpc/vote_is_open(p_bonus)` is the same
-  predicate for read-only use, and `close_vote` with fewer than two approved
-  entries answers `{"awarded": false, "reason": "no contest"}` without awarding,
-  recording a decision, or closing the bonus.
+- `submit-ballot { personId, picks: [{ bonusId, submissionId }] }` (P-1529):
+  the only write path onto `bonus_votes`/`vote_ballots` (anon has no grants
+  there). One ballot per player, final: `public.submit_ballot` refuses a second
+  one, so there is no "change your vote" step. It requires the host's ballot
+  switch (`game_state.votes_open_at`), a seated voter, exactly one pick per
+  votable task that has an entry the player may pick (no skipping), approved
+  entries on the bonus's own task, and never the player's own team. Errcodes:
+  `P17VO` (voting is not open), `P17VB` (ballot rejected — own team, missing
+  pick, duplicate task, unknown vote, already submitted). The team-count gate
+  from the earlier spec is gone; `vote_is_open(p_bonus)` now just reports the
+  open switch plus the bonus being an active non-judged vote on a votable task.
 - Seating (P-1518 cutover): `claim-player` is gone. `people.team_id` is set
   by the host's seating/draft surface under the service role; the join flow
   never writes it.
@@ -283,11 +280,11 @@ created }` — `teamId` is the person's current team (null for a fresh
   with **409 / P17IX** unless `force: true`. The 409 carries
   `code: "results_not_exported"`. The fingerprint check runs under a share-row
   exclusive lock on the archive tables, so a concurrent write cannot slip in
-  between the check and the wipe. `wipe=true` additionally deletes
-  per-game scoring data (vote decisions, awards, votes, submissions, media
-  rows, narrator posts) in the same transaction; setup data (teams, roster,
-  tasks, bonuses) is never touched, and `bug_reports` rows survive every
-  reset (their task/team FKs are ON DELETE SET NULL).
+  between the check and the wipe. Both paths clear the ballot switch
+  (`game_state.votes_open_at`), `vote_ballots`, `bonus_votes`, `vote_decisions`,
+  and the awards from those decisions. `wipe=true` also deletes the remaining
+  awards, submissions, media rows, and narrator posts in the same transaction.
+  Setup data (teams, roster, tasks, bonuses) and `bug_reports` survive.
 - `export-results` (P-1526): calls the service-role `export_game_results()` RPC
   and returns `{ ok, action, results }`. `results` is the archive document
   (`schema_version: "1"`, raw rows, `fingerprint`; see AGENTS.md "Results
@@ -312,13 +309,21 @@ created }` — `teamId` is the person's current team (null for a fresh
   the lock. Point values are editable until a task has submissions (a
   task with submissions is frozen — 409 from `update-task`); teams,
   categories, and bonuses stay editable anytime.
-- `close-vote { bonusId, round }`: atomically records the result and replaces
-  the previous award, or removes it from scoring when no votes are eligible.
-  Plurality wins; ties use `config.tiebreak` (`earliest` default / `latest`),
-  then submission ID. Retrying the same closed round returns its stored result.
-- `reopen-vote { bonusId, round }`: opens the next round without changing the
-  prior score or clearing ballots. `round` is the bonus's current `vote_round`;
-  stale requests cannot close or reopen a later round.
+- `open-votes`: opens the ballot across every votable task — activates each
+  non-judged vote bonus, starts a new `vote_round`, sets
+  `game_state.votes_open_at`, and queues the P-1531 "Voting is open" alerts.
+  Idempotent: a second call reports what is already open.
+- `close-votes`: awards every open round in one transaction and clears the
+  switch. Plurality wins; ties use `config.tiebreak` (`earliest` default /
+  `latest`), then submission ID. A task with exactly one eligible entry is
+  auto-awarded (the owner's call for a ballot with no real choice); a task with
+  no eligible entries awards nothing. Each round's result comes back in
+  `results[]`, and the previous vote award is superseded, never stacked.
+- `close_vote(p_bonus, p_round)` / `reopen_vote(p_bonus, p_round)` remain
+  callable per bonus (service role) for a single round; the panel uses the
+  game-wide pair above. They are the test-fixture path for a second round on
+  one bonus (`tests/results-export.sql`, `tests/test-mode.sql`) — no client
+  caller, and `reopen_vote` survives only because those fixtures need it.
 - `award-bonus` / `award-computed` (C12): validate the submission is
   **approved**, belongs to the **award's team**, the bonus rule type matches
   (vote bonuses can only award their own task's submissions; sweeps are never
