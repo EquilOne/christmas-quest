@@ -1,5 +1,5 @@
 // Frostbyte — LLM narrator bot (P-1451, hardened per P-1453). Posts playful
-// game-status updates to the feed at clock ticks 15/30/45/60/75 and a
+// game-status updates to the feed every 10 game-clock minutes and a
 // game-over wrap-up (tick 0).
 //
 // Server-side standings (C6/C18): the function computes standings itself from
@@ -45,9 +45,9 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 
 // Numeric ticks are game-clock minutes; 0 is the 'over' (wrap-up) sentinel.
-const TICK_MINUTES = [15, 30, 45, 60, 75] as const
+const TICK_INTERVAL_MIN = 10
+const TEST_TICK_CAP_MIN = 120
 const OVER_TICK = 0
-const VALID_TICKS = new Set<number>([...TICK_MINUTES, OVER_TICK])
 
 // M18: a claim row with an empty body older than this is recyclable — the
 // generator that claimed it died before posting.
@@ -347,20 +347,24 @@ Deno.serve(async (req) => {
   const body = (await req.json().catch(() => null)) as { tick?: unknown } | null
   if (!body) return fail('JSON body required')
 
-  // Accept 15/30/45/60/75 as numbers, 'over' as the wrap-up sentinel, and
-  // 'watch' as the scheduler entry point. Any client-provided standings in
-  // the body are ignored — standings are computed server-side (C6).
+  // Any client-provided standings are ignored (C6).
   let tick: number | 'watch'
   if (body.tick === 'over') {
     tick = OVER_TICK
   } else if (body.tick === 'watch') {
     tick = 'watch'
-  } else if (typeof body.tick === 'number' && Number.isInteger(body.tick)) {
+  } else if (
+    typeof body.tick === 'number' &&
+    Number.isSafeInteger(body.tick) &&
+    body.tick > 0 &&
+    body.tick % TICK_INTERVAL_MIN === 0
+  ) {
     tick = body.tick
   } else {
-    return fail("tick must be 15/30/45/60/75, 'over', or 'watch'")
+    return fail(
+      `tick must be a positive safe integer multiple of ${TICK_INTERVAL_MIN}, 'over', or 'watch'`
+    )
   }
-  if (tick !== 'watch' && !VALID_TICKS.has(tick)) return fail('Unknown tick')
 
   const admin: SupabaseClient = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
     auth: { persistSession: false },
@@ -393,9 +397,14 @@ Deno.serve(async (req) => {
       if (endedAtMs != null) {
         return await runTick(admin, OVER_TICK, gs)
       }
-      const due = TICK_MINUTES.filter(
-        (t) => t <= elapsedMin && (gs.test_mode || t < gs.hard_limit_minutes)
-      )
+      const due: number[] = []
+      for (
+        let t = TICK_INTERVAL_MIN;
+        t <= elapsedMin && (gs.test_mode ? t <= TEST_TICK_CAP_MIN : t < gs.hard_limit_minutes);
+        t += TICK_INTERVAL_MIN
+      ) {
+        due.push(t)
+      }
       if (due.length) {
         const { data: posts, error } = await admin
           .from('narrator_posts')

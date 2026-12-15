@@ -554,13 +554,19 @@ async function layoutAndPick(browser, width, scheme) {
   const w = newWorld()
   const pat = await open(browser, w, { who: PAT, width, scheme, motion })
   const page = pat.page
+  const focused = page.locator(':focus')
+  const heading = liveHeading(page).and(page.locator('h1'))
+  const sam = button(page, 'Sam')
   try {
-    await liveHeading(page).waitFor()
+    await heading.and(focused).waitFor()
     await ownTeam(page).getByText('Pat (captain)', { exact: true }).waitFor()
     await teamRegion(page, 'Team Red')
       .getByText('Jules with a long surname (captain)', { exact: true })
       .waitFor()
-    await page.getByRole('heading', { name: 'Available players (3)' }).waitFor()
+    const pool = page.getByRole('region', { name: 'Available players (3)' })
+    await pool.waitFor()
+    assert.equal(await pool.getByRole('searchbox').count(), 0)
+    assert.equal(await pool.getByRole('button').count(), 3)
     await fit(page, width)
     const hostLink = page.getByRole('button', { name: 'Host setup', exact: true })
     const hostBox = await hostLink.boundingBox()
@@ -581,13 +587,8 @@ async function layoutAndPick(browser, width, scheme) {
         .locator('.pool-grid button')
         .evaluateAll((nodes) => nodes.every((node) => node.getBoundingClientRect().height >= 44))
     )
-    const search = page.getByRole('searchbox', { name: 'Search players' })
-    await search.fill('zz')
-    await wait(page, 'No matching players.')
-    await search.fill('sAM')
-    assert.equal(await page.locator('.pool-grid button').count(), 1)
     await page.keyboard.press('Tab')
-    assert.ok(await button(page, 'Sam').evaluate((el) => el === document.activeElement))
+    await sam.and(focused).waitFor()
     await page.keyboard.press('Enter')
     await page.getByRole('dialog', { name: 'Pick Sam for Team Blue?' }).waitFor()
     assert.ok(
@@ -598,7 +599,7 @@ async function layoutAndPick(browser, width, scheme) {
     await inViewport(dialogOf(page))
     await page.keyboard.press('Escape')
     await dialogOf(page).waitFor({ state: 'hidden' })
-    await page.waitForFunction(() => document.activeElement?.classList.contains('player'))
+    await sam.and(focused).waitFor()
     await page.keyboard.press('Enter')
     await dialogOf(page).waitFor()
     await page.keyboard.press('Tab')
@@ -611,8 +612,8 @@ async function layoutAndPick(browser, width, scheme) {
     await wait(page, 'Pat picked Sam for Team Blue.')
     await wait(page, 'Team Red is picking — Jules with a long surname')
     assert.equal(await page.getByText('Your turn: pick someone.', { exact: true }).count(), 0)
-    assert.equal(await button(page, 'Sam').count(), 0)
-    await page.waitForFunction(() => document.activeElement?.id === 'draft-search')
+    assert.equal(await sam.count(), 0)
+    await heading.and(focused).waitFor()
     const chip = ownTeam(page).getByRole('listitem').filter({ hasText: 'Sam' })
     assert.match(
       await chip.evaluate((el) => getComputedStyle(el).animationName),
@@ -620,8 +621,29 @@ async function layoutAndPick(browser, width, scheme) {
     )
     await fit(page, width)
     console.log(
-      `  ${width}px / 32px ${scheme}: layout, keyboard pick, announcement, ${motion} motion`
+      `  ${width}px / 32px ${scheme}: layout, keyboard pick, focus restoration, announcement, ${motion} motion`
     )
+  } finally {
+    await pat.dispose()
+  }
+}
+
+async function openerRemovedWhilePicking(browser) {
+  const w = newWorld()
+  const pat = await open(browser, w, { who: PAT })
+  const page = pat.page
+  try {
+    await liveHeading(page).waitFor()
+    await button(page, 'Sam').click()
+    await page.getByRole('dialog', { name: 'Pick Sam for Team Blue?' }).waitFor()
+    act(w, { action: 'draft-auto-pick', turnSeq: w.state.turn_seq })
+    await page
+      .locator('.pool-grid button')
+      .filter({ hasText: 'Sam' })
+      .waitFor({ state: 'detached' })
+    await page.keyboard.press('Escape')
+    await dialogOf(page).waitFor({ state: 'hidden' })
+    await liveHeading(page).and(page.locator('h1:focus')).waitFor()
   } finally {
     await pat.dispose()
   }
@@ -1011,6 +1033,10 @@ async function restartIssuesOffer(browser) {
 }
 
 const scenarios = [
+  [
+    'dialog dismissal focuses the page heading after its opener is removed',
+    openerRemovedWhilePicking,
+  ],
   ['host setup drives the whole draft', hostDrivesDraft],
   ['captain pick errors stay visible at 320px', captainErrorsAt320],
   ['held board read never traps the dialog', heldReadRecovers],

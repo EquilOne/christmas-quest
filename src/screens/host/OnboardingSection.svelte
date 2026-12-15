@@ -93,6 +93,7 @@
   })
 
   const ranked = $derived(onboarding != null && !['none', 'idle'].includes(onboarding.phase))
+  const canEditSmallTeam = $derived(onboarding?.phase === 'none' || onboarding?.phase === 'idle')
 
   $effect(() => {
     void scoresRetry
@@ -229,7 +230,7 @@
   function toggleSmallTeam(person: PlayerRow, input: HTMLInputElement) {
     const before = person.small_team
     const requested = input.checked
-    if (ctx.busy) {
+    if (!canEditSmallTeam || ctx.busy) {
       input.checked = before
       return
     }
@@ -250,21 +251,34 @@
   }
 </script>
 
-{#snippet playerRow(person: PlayerRow)}
-  <label class="player-row">
-    <input
-      type="checkbox"
-      checked={person.small_team}
-      disabled={ctx.busy}
-      onchange={(e) => toggleSmallTeam(person, e.currentTarget)}
-    />
-    <span class="player-text">
-      <strong>{person.name}</strong>
-      <span class="muted tiny">
-        {person.team_id ? ctx.teamLabel(person.team_id) : 'In the pool'} · small team (max 4)
-      </span>
+{#snippet playerText(person: PlayerRow)}
+  <span class="player-text">
+    <strong>{person.name}</strong>
+    <span class="muted tiny">
+      {person.team_id
+        ? ctx.teamLabel(person.team_id)
+        : 'In the pool'}{#if canEditSmallTeam || person.small_team}
+        {' · small team (max 4)'}{/if}
     </span>
-  </label>
+  </span>
+{/snippet}
+
+{#snippet playerRow(person: PlayerRow)}
+  {#if canEditSmallTeam}
+    <label class="player-row">
+      <input
+        type="checkbox"
+        checked={person.small_team}
+        disabled={ctx.busy}
+        onchange={(e) => toggleSmallTeam(person, e.currentTarget)}
+      />
+      {@render playerText(person)}
+    </label>
+  {:else}
+    <div class="player-row">
+      {@render playerText(person)}
+    </div>
+  {/if}
 {/snippet}
 
 <div class="card onboarding-card">
@@ -401,7 +415,6 @@
   {#each seated as person (person.id)}
     {@render playerRow(person)}
   {/each}
-  <p class="muted tiny">Small-team flags lock when the draft starts.</p>
 </div>
 
 <style>
@@ -451,12 +464,15 @@
   }
 
   .player-row {
+    min-block-size: var(--target-size);
+    padding: 4px 0;
+  }
+
+  label.player-row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     gap: 10px;
-    min-block-size: var(--target-size);
-    padding: 4px 0;
   }
 
   .player-row input {

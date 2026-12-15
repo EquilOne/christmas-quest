@@ -151,7 +151,6 @@ function blankFaults() {
     respondResult: null,
     skip: false,
     teamCount: 'ok',
-    smallTeamReject: null,
   }
 }
 function resetMockState() {
@@ -351,11 +350,6 @@ async function hostOp(body, fulfill) {
       })
     }
     case 'set-small-team': {
-      if (faults.smallTeamReject) {
-        const message = faults.smallTeamReject
-        faults.smallTeamReject = null
-        return fulfill({ ok: false, error: message }, 409)
-      }
       const row = peopleRows.get(body.personId)
       if (row) row.small_team = body.small === true
       return fulfill({
@@ -1171,8 +1165,9 @@ async function scenarioHost(env) {
   const { tag } = env
   const { context, page } = await open(env)
   try {
+    const longName = 'Maximilianusbartholomewjohnsonsmithington'
     peopleRows.set(PAT_ID, mkPerson(PAT_ID, 'Pat M.', { team_id: TEAM.id }))
-    peopleRows.set(LONG_ID, mkPerson(LONG_ID, 'Maximilianusbartholomewjohnsonsmithington'))
+    peopleRows.set(LONG_ID, mkPerson(LONG_ID, longName, { small_team: true }))
     await joinChase(page, tag)
     await page.getByRole('button', { name: 'Host setup' }).click()
     await page.locator('input[placeholder="Host code"]').waitFor()
@@ -1183,32 +1178,59 @@ async function scenarioHost(env) {
     await page.getByRole('heading', { name: 'Trivia & captains', level: 3 }).waitFor()
     await fits(page, `${tag}: section`)
 
-    const patRow = page.locator('label.player-row', { hasText: 'Pat M.' })
-    await patRow.waitFor()
-    faults.smallTeamReject = 'Small-team flags are locked after draft start'
-    await patRow.click()
-    await page.getByText('Small-team flags are locked after draft start').waitFor()
+    const card = page.locator('.onboarding-card')
+    const rows = card.locator('.player-row')
+    const patRow = rows.filter({ hasText: 'Pat M.' })
+    const patFlag = patRow.getByRole('checkbox')
+    await patFlag.waitFor()
+    check(`${tag}: the pre-draft checkbox starts unchecked`, !(await patFlag.isChecked()))
+    await patFlag.check()
+    await page.getByText('Pat M.: small team, max 4 players.', { exact: true }).waitFor()
+    check(`${tag}: an accepted write keeps the new value`, await patFlag.isChecked())
+    const edits = captured('set-small-team')
     check(
-      `${tag}: a rejected write restores the checkbox`,
-      !(await patRow.locator('input').isChecked())
+      `${tag}: one pre-draft write targets Pat`,
+      edits.length === 1 && edits[0].body.personId === PAT_ID && edits[0].body.small === true
     )
-    await patRow.click()
-    await sleep(900)
     check(
-      `${tag}: an accepted write keeps the new value`,
-      await patRow.locator('input').isChecked()
+      `${tag}: no obsolete lock footnote`,
+      (await card
+        .getByText('Small-team flags lock when the draft starts.', { exact: true })
+        .count()) === 0
     )
-    check(`${tag}: both small-team writes were sent`, captured('set-small-team').length === 2)
     await fits(page, `${tag}: long player name`)
+
+    async function checkLockedRows(phaseLabel) {
+      await card.getByText(phaseLabel, { exact: true }).waitFor()
+      check(
+        `${tag}: no checkboxes in ${phaseLabel}`,
+        (await card.locator('input[type="checkbox"]').count()) === 0
+      )
+      await patRow.getByText('Fixture Team · small team (max 4)', { exact: true }).waitFor()
+      await rows
+        .filter({ hasText: longName })
+        .getByText('In the pool · small team (max 4)', { exact: true })
+        .waitFor()
+      await rows.filter({ hasText: 'Chase K.' }).getByText('In the pool', { exact: true }).waitFor()
+      check(
+        `${tag}: text fills each player row in ${phaseLabel}`,
+        await rows.evaluateAll((nodes) =>
+          nodes.every((row) => row.firstElementChild?.clientWidth === row.clientWidth)
+        )
+      )
+      await fits(page, `${tag}: ${phaseLabel}`)
+    }
 
     await page.getByRole('button', { name: 'Open trivia' }).click()
     await page.locator('strong', { hasText: 'Trivia open' }).waitFor()
+    check(`${tag}: flags stay visible during trivia`, await patFlag.isChecked())
     check(
       `${tag}: no leaderboard before close`,
       (await page.getByRole('list', { name: 'Top trivia scores' }).count()) === 0
     )
+    teamCaptain = PAT_ID
     await page.getByRole('button', { name: 'Close trivia & choose captains' }).click()
-    await page.locator('strong', { hasText: 'Draft stage 1: Choose captains' }).waitFor()
+    await checkLockedRows('Draft stage 1: Choose captains')
     const scores = page.getByRole('list', { name: 'Top trivia scores' }).getByRole('listitem')
     await scores.last().waitFor()
     check(
@@ -1230,9 +1252,6 @@ async function scenarioHost(env) {
       skips.length === 2 && skips.at(-1).body.personId === CHASE_ID
     )
 
-    teamCaptain = PAT_ID
-    await patRow.click()
-    await sleep(900)
     await page
       .locator('.setup-row', { hasText: 'Fixture Team' })
       .filter({ hasText: 'Pat M.' })
@@ -1243,9 +1262,16 @@ async function scenarioHost(env) {
     await page.getByText('No eligible ranked candidates remain').waitFor()
     ob = { ...ob, candidatesExhausted: false }
 
+    ob = { ...ob, phase: 'draft' }
+    await checkLockedRows('Draft stage 2: Pick teammates')
+    ob = { ...ob, phase: 'complete' }
+    await checkLockedRows('Selection done')
+    check(`${tag}: no locked-phase writes`, captured('set-small-team').length === 1)
+
     await page.getByRole('button', { name: 'Restart captains' }).click()
     await page.getByText('Trivia reopened').waitFor()
     await page.getByRole('list', { name: 'Top trivia scores' }).waitFor({ state: 'detached' })
+    await patFlag.waitFor()
     check(`${tag}: restart sent once`, captured('restart-captains').length === 1)
 
     faults.teamCount = 'locked'

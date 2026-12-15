@@ -632,9 +632,10 @@ Deno.serve(async (req) => {
 
       // P-1550 (#41): post one narrator row with known-good content so the
       // admin panel can check the whole Frostbyte pipeline (feed card, in-app
-      // alert, push) without an LLM call. The lowest tick keeps every test
-      // insert unique per game without colliding with real ticks
-      // (0/15/30/45/60/75) or confusing the scheduler's due-tick check.
+      // alert, push) without an LLM call. Test ticks are allocated strictly
+      // below zero, one below the lowest existing row: they stay unique per
+      // game and can never claim wrap-up tick 0 or a positive game-clock tick,
+      // so a test post cannot suppress the wrap-up or a scheduled update.
       case 'frostbyte-test': {
         const { data: gs, error } = await admin
           .from('game_state')
@@ -651,7 +652,7 @@ Deno.serve(async (req) => {
           .order('tick', { ascending: true })
           .limit(1)
           .maybeSingle()
-        const tick = (lo?.tick ?? 0) - 1
+        const tick = Math.min(lo?.tick ?? 0, 0) - 1
         const { error: insertError } = await admin.from('narrator_posts').insert({
           tick,
           body: FROSTBYTE_TEST_BODY,
