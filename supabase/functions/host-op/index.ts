@@ -112,6 +112,15 @@ function isNum(v: unknown, min: number, max: number): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max
 }
 
+// P-1586: Frostbyte cadence, shared by every pre-game settings writer so the
+// bound can never drift between them.
+const FROSTBYTE_INTERVAL_ERROR =
+  'frostbyteIntervalMinutes must be a whole number of minutes between 1 and 60'
+
+function frostbyteIntervalPatch(v: unknown): number | string {
+  return isInt(v, 1) && v <= 60 ? v : FROSTBYTE_INTERVAL_ERROR
+}
+
 interface TaskDef {
   title: string
   description: string
@@ -362,6 +371,22 @@ function teamCountLocked(error: string): Response {
   return json({ ok: false, error, code: 'team_count_locked' }, 409)
 }
 
+// P-1573: a team-count change runs this BEFORE the guard clears onboarding.
+// A target that cannot seat the current roster (people + small_team flags,
+// draft capacity 5/4) is refused with the reason, so a wiped captain/draft
+// chain is never left behind an impossible resize. team_count_error returns
+// the message, or null when the target holds the roster; it also refuses a
+// zero target while the pool is non-empty, so delete-team cannot strand the
+// last team's players.
+async function rosterCapacityError(
+  admin: SupabaseClient,
+  target: number
+): Promise<Response | null> {
+  const { data, error } = await admin.rpc('team_count_error', { p_teams: target })
+  if (error) return fail(error.message, 400)
+  return typeof data === 'string' && data.length > 0 ? fail(data, 409) : null
+}
+
 function rpcFail(error: { code?: string; message: string }): Response {
   if (error.code === 'P17AU') return fail(error.message, 403)
   if (error.code === 'P0002') return fail(error.message, 404)
@@ -431,9 +456,10 @@ Deno.serve(async (req) => {
     const isPlayerAction =
       body.action === 'flag' ||
       body.action === 'join-person' ||
-      body.action === 'cast-vote' ||
+      body.action === 'submit-ballot' ||
       body.action === 'submit-bug-report' ||
       body.action === 'trivia-questions' ||
+      body.action === 'trivia-review' ||
       body.action === 'submit-trivia' ||
       body.action === 'respond-captain-offer' ||
       body.action === 'draft-pick' ||
@@ -589,35 +615,39 @@ Deno.serve(async (req) => {
       }
 
       // -------------------------------------------------------------
-      // P-1517: voting binds to the voter's person id — the name is not an
-      // identity, so the session's personId is the whole contract. The SQL
-      // function locks bonus/submission/person, checks eligibility, and
-      // upserts (one ballot per person per bonus until the bonus closes).
+      // P-1529: the quiz ballot — one request, every pick, final. The player
+      // action needs no host code (anon has no write path onto bonus_votes or
+      // vote_ballots); public.submit_ballot re-checks the open switch, the
+      // seated voter, one pick per task, every eligible task covered, no
+      // own-team pick, and that this person has not already submitted.
+      // P17VO ("voting is not open") and P17VB ("ballot rejected") ride along
+      // as `code` so the ballot screen can say which.
       // -------------------------------------------------------------
-      case 'cast-vote': {
-        const { bonusId, submissionId, personId } = body as {
-          bonusId?: unknown
-          submissionId?: unknown
-          personId?: unknown
-        }
-        if (!isUuid(bonusId)) return fail('bonusId must be a uuid')
-        if (!isUuid(submissionId)) return fail('submissionId must be a uuid')
+      case 'submit-ballot': {
+        const { personId, picks } = body as { personId?: unknown; picks?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
-
-        if (!(await consumeLimit(admin, 'cast-vote', 120, 60))) {
-          return fail('Too many votes — try again in a minute.', 429)
+        if (!Array.isArray(picks) || picks.length === 0) {
+          return fail('picks must be a non-empty list', 400)
         }
-
-        const { error } = await admin.rpc('cast_bonus_vote', {
-          p_bonus: bonusId,
-          p_submission: submissionId,
+        if (picks.length > 64) return fail('Too many picks on one ballot', 400)
+        for (const pick of picks) {
+          const p = (pick ?? {}) as { bonusId?: unknown; submissionId?: unknown }
+          if (!isUuid(p.bonusId) || !isUuid(p.submissionId)) {
+            return fail('each pick needs a bonusId and a submissionId')
+          }
+        }
+        if (!(await consumeLimit(admin, 'submit-ballot', 30, 60))) {
+          return fail('Too many ballots — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('submit_ballot', {
           p_person: personId,
+          p_picks: picks.map((pick) => {
+            const p = pick as { bonusId: string; submissionId: string }
+            return { bonusId: p.bonusId, submissionId: p.submissionId }
+          }),
         })
-        // P17VG (vote gate: not every team has entered yet / no second entry
-        // yet) rides along as `code` so the card can say "voting opens soon"
-        // instead of showing it as a bad ballot.
         if (error) return json({ ok: false, error: error.message, code: error.code ?? null }, 409)
-        return json({ ok: true, action: 'cast-vote', bonusId, submissionId, personId })
+        return json({ ok: true, action: 'submit-ballot', ...data })
       }
 
       // -------------------------------------------------------------
@@ -653,18 +683,22 @@ Deno.serve(async (req) => {
       }
 
       // -------------------------------------------------------------
-      // M6: closing a vote bonus tallies, awards, and deactivates in one
-      // SQL function (single transaction — no partial states).
+      // P-1529: the host's ballot switch. open-votes opens every votable
+      // task's round in one transaction (idempotent); close-votes awards
+      // every open round and closes the ballot.
       // -------------------------------------------------------------
-      case 'reopen-vote':
-      case 'close-vote': {
-        const { bonusId, round } = body
-        if (!isUuid(bonusId)) return fail('bonusId must be a uuid')
-        if (!isInt(round, 1) || round >= 2147483647) return fail('round must be a positive integer')
-        const rpc = body.action === 'close-vote' ? 'close_vote' : 'reopen_vote'
-        const { data, error } = await admin.rpc(rpc, { p_bonus: bonusId, p_round: round })
+      case 'open-votes': {
+        const { data, error } = await admin.rpc('open_votes')
         if (error) return fail(error.message, 409)
-        return json({ ok: true, action: body.action, ...data })
+        return json({ ok: true, action: 'open-votes', ...data })
+      }
+
+      case 'close-votes': {
+        const { data, error } = await admin.rpc('close_votes')
+        if (error) {
+          return json({ ok: false, error: error.message, code: error.code ?? null }, 409)
+        }
+        return json({ ok: true, action: 'close-votes', ...data })
       }
 
       case 'ping':
@@ -717,30 +751,6 @@ Deno.serve(async (req) => {
         if (error) return fail(error.message, 400)
         if (!data?.length) return fail('Submission not found', 404)
         return json({ ok: true, action: 'reject-submission', submissionId, status })
-      }
-
-      case 'set-captain': {
-        const { teamId, personId } = body as { teamId?: unknown; personId?: unknown }
-        if (!isUuid(teamId)) return fail('teamId must be a uuid')
-        if (personId !== null && !isUuid(personId)) return fail('personId must be a uuid or null')
-        if (personId !== null) {
-          const { data: person, error } = await admin
-            .from('people')
-            .select('id, team_id')
-            .eq('id', personId)
-            .maybeSingle()
-          if (error) return fail(error.message, 400)
-          if (!person) return fail('Person not found', 404)
-          if (person.team_id !== teamId) {
-            return fail('Captain must be a member of the team')
-          }
-        }
-        const { error } = await admin
-          .from('teams')
-          .update({ captain_person_id: personId })
-          .eq('id', teamId)
-        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
-        return json({ ok: true, action: 'set-captain', teamId, personId })
       }
 
       case 'rename-team': {
@@ -933,10 +943,11 @@ Deno.serve(async (req) => {
       }
 
       case 'set-limits': {
-        const { softLimitMinutes, hardLimitMinutes, testMode } = body as {
+        const { softLimitMinutes, hardLimitMinutes, testMode, frostbyteIntervalMinutes } = body as {
           softLimitMinutes?: unknown
           hardLimitMinutes?: unknown
           testMode?: unknown
+          frostbyteIntervalMinutes?: unknown
         }
         if (testMode !== undefined && typeof testMode !== 'boolean')
           return fail('testMode must be a boolean')
@@ -946,6 +957,11 @@ Deno.serve(async (req) => {
         if ((softLimitMinutes as number) >= (hardLimitMinutes as number)) {
           return fail('softLimitMinutes must be strictly less than hardLimitMinutes')
         }
+        const interval =
+          frostbyteIntervalMinutes === undefined
+            ? null
+            : frostbyteIntervalPatch(frostbyteIntervalMinutes)
+        if (typeof interval === 'string') return fail(interval)
         // P-1503: limits lock once the clock starts; editable again whenever
         // game_start is null (fresh game). DB trigger is the backstop.
         const { error, data } = await admin
@@ -954,10 +970,11 @@ Deno.serve(async (req) => {
             soft_limit_minutes: softLimitMinutes as number,
             hard_limit_minutes: hardLimitMinutes as number,
             ...(testMode !== undefined ? { test_mode: testMode } : {}),
+            ...(interval != null ? { frostbyte_interval_minutes: interval } : {}),
           })
           .eq('id', 1)
           .is('game_start', null)
-          .select('soft_limit_minutes, hard_limit_minutes, test_mode')
+          .select('soft_limit_minutes, hard_limit_minutes, test_mode, frostbyte_interval_minutes')
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Time limits are locked once the game starts', 409)
         return json({
@@ -966,6 +983,7 @@ Deno.serve(async (req) => {
           soft_limit_minutes: data?.[0]?.soft_limit_minutes,
           hard_limit_minutes: data?.[0]?.hard_limit_minutes,
           test_mode: data?.[0]?.test_mode,
+          frostbyte_interval_minutes: data?.[0]?.frostbyte_interval_minutes,
         })
       }
 
@@ -1193,6 +1211,14 @@ Deno.serve(async (req) => {
         if (!team) return fail('Team not found', 404)
         const blocked = await teamRemovalBlocker(admin, [team])
         if (blocked) return fail(blocked, 409)
+        const { count: teamTotal, error: countError } = await admin
+          .from('teams')
+          .select('id', { count: 'exact', head: true })
+        if (countError) return fail(countError.message, 400)
+        if (typeof teamTotal === 'number') {
+          const capacity = await rosterCapacityError(admin, teamTotal - 1)
+          if (capacity) return capacity
+        }
         const guard = await teamChangeGuard(admin, force === true)
         if (guard) return guard
         const { error: deleteError } = await admin.from('teams').delete().eq('id', teamId!)
@@ -1232,6 +1258,10 @@ Deno.serve(async (req) => {
         const victims = teams.slice(0, Math.max(0, teams.length - target))
         const artifacts = await teamRemovalBlocker(admin, victims, false)
         if (artifacts) return fail(`Can't shrink to ${target} teams — ${artifacts}`, 409)
+        // Capacity first, then the guard: an infeasible target must not clear
+        // the onboarding chain on its way to failing (P-1573).
+        const capacity = await rosterCapacityError(admin, target)
+        if (capacity) return capacity
         // Guard AFTER the teams fetch: a no-op resize (equal count) never
         // trips the onboarding lock, and the lock check sees the real roster.
         const guard = await teamChangeGuard(admin, force === true)
@@ -1643,6 +1673,19 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: 'trivia-questions', personId, ...questions })
       }
 
+      // P-1571: the person's own submitted attempt with the key resolved —
+      // the player-facing review (no host code, like trivia-questions).
+      case 'trivia-review': {
+        const { personId } = body as { personId?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!(await consumeLimit(admin, 'trivia-review', 60, 60))) {
+          return fail('Too many review fetches — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('get_trivia_review', { p_person: personId })
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'trivia-review', personId, ...(data as object) })
+      }
+
       case 'submit-trivia': {
         const { personId, answers } = body as { personId?: unknown; answers?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
@@ -1708,6 +1751,14 @@ Deno.serve(async (req) => {
         const { data, error } = await admin.rpc('get_trivia_scores')
         if (error) return fail(error.message, 400)
         return json({ ok: true, action: body.action, scores: data })
+      }
+
+      // P-1569 / P-1574: per-player completion and score for the host's
+      // Trivia & Captains list, ranked before the round closes.
+      case 'trivia-progress': {
+        const { data, error } = await admin.rpc('get_trivia_progress')
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: body.action, progress: data })
       }
 
       case 'start-draft':
@@ -1944,11 +1995,18 @@ Deno.serve(async (req) => {
       }
 
       case 'set-scoring-settings': {
-        const { softLimitMinutes, hardLimitMinutes, maxPenalty, testMode } = body as {
+        const {
+          softLimitMinutes,
+          hardLimitMinutes,
+          maxPenalty,
+          testMode,
+          frostbyteIntervalMinutes,
+        } = body as {
           softLimitMinutes?: unknown
           hardLimitMinutes?: unknown
           maxPenalty?: unknown
           testMode?: unknown
+          frostbyteIntervalMinutes?: unknown
         }
         if (testMode !== undefined && typeof testMode !== 'boolean')
           return fail('testMode must be a boolean')
@@ -1960,6 +2018,11 @@ Deno.serve(async (req) => {
         }
         if (!isInt(maxPenalty, 0)) return fail('maxPenalty must be an integer ≥ 0')
         if ((maxPenalty as number) > 1000) return fail('maxPenalty capped at 1000')
+        const interval =
+          frostbyteIntervalMinutes === undefined
+            ? null
+            : frostbyteIntervalPatch(frostbyteIntervalMinutes)
+        if (typeof interval === 'string') return fail(interval)
         const { error, data } = await admin
           .from('game_state')
           .update({
@@ -1967,10 +2030,13 @@ Deno.serve(async (req) => {
             hard_limit_minutes: hardLimitMinutes as number,
             max_penalty: maxPenalty as number,
             ...(testMode !== undefined ? { test_mode: testMode } : {}),
+            ...(interval != null ? { frostbyte_interval_minutes: interval } : {}),
           })
           .eq('id', 1)
           .is('game_start', null)
-          .select('soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode')
+          .select(
+            'soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode, frostbyte_interval_minutes'
+          )
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Scoring settings are locked once the game starts', 409)
         return json({
@@ -1980,6 +2046,7 @@ Deno.serve(async (req) => {
           hard_limit_minutes: data?.[0]?.hard_limit_minutes,
           max_penalty: data?.[0]?.max_penalty,
           test_mode: data?.[0]?.test_mode,
+          frostbyte_interval_minutes: data?.[0]?.frostbyte_interval_minutes,
         })
       }
 

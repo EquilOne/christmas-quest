@@ -119,6 +119,7 @@
       : draftScreen(draft, session.personId, session.teamId)
   )
   const draftSeatReady = $derived(seatReady(draft?.view, session.personId, session.teamId))
+  const draftVisible = $derived(draftMode !== null && draft !== undefined)
   let gameClock = $state.raw<GameState>()
   let clockLoadFailed = $state(false)
   let refreshGameClock: () => void = () => {}
@@ -140,7 +141,7 @@
     return saved !== `${start}:completed` && saved !== `${start}:skipped`
   })
   const checkingTutorial = $derived(tutorialKey !== null && !gameClock)
-  const tutorialBlocked = $derived(checkingTutorial || tutorialRequired)
+  const tutorialBlocked = $derived((checkingTutorial && !draftVisible) || tutorialRequired)
   const shellReady = $derived(joined && team !== null && !draftMode && !tutorialBlocked)
   const showShell = $derived(shellReady && screen !== 'detail')
 
@@ -902,7 +903,7 @@
       await tick()
       if (seq !== focusSeq || tutorialBlocked) return
       const heading = document.querySelector<HTMLElement>(
-        'main h1[tabindex="-1"], main h2[tabindex="-1"]'
+        'main h1[tabindex="-1"], main h2[tabindex="-1"], main #check-ins-heading'
       )
       if (heading) {
         window.scrollTo(0, 0)
@@ -1080,7 +1081,7 @@
   $effect(() => {
     if (ENV_MISSING) document.title = PHASE_TITLES.setup
     else if (tutorialRequired) document.title = PHASE_TITLES.tutorial
-    else if (checkingTutorial) document.title = PHASE_TITLES.loading
+    else if (checkingTutorial && !draftVisible) document.title = PHASE_TITLES.loading
     else if (hostSetup) document.title = PHASE_TITLES.hostSetup
     else if (!joined) document.title = PHASE_TITLES.welcome
     else if (draftMode && draft) document.title = routeTitle({ name: 'draft' })
@@ -1246,6 +1247,15 @@
   </div>
 {/snippet}
 
+{#snippet reviewAffordance()}
+  {#if session.personId && onboarding?.attempt?.submittedAt}
+    {#await import('./screens/ReviewAffordance.svelte') then m}
+      {@const Affordance = m.default}
+      <Affordance {supabase} personId={session.personId} attempt={onboarding?.attempt ?? null} />
+    {/await}
+  {/if}
+{/snippet}
+
 {#if showShell && !hostSetup}
   <header class="top-bar" class:pinned={pinHeader} bind:offsetHeight={topBarHeight}>
     <div class="brand">
@@ -1327,7 +1337,7 @@
   <main class="screen">
     <Tutorial limits={gameClock.limits} onfinish={finishTutorial} />
   </main>
-{:else if checkingTutorial}
+{:else if checkingTutorial && !draftVisible}
   <main class="screen">
     <div class="card center">
       {#if clockLoadFailed}
@@ -1397,6 +1407,7 @@
         oncontinue={finishDraft}
         onleave={leaveGame}
         onhostsetup={openHostSetup}
+        review={reviewAffordance}
       >
         {#snippet report()}{@render reportButton('join')}{/snippet}
         {#snippet notifications()}{@render notificationButton()}{/snippet}
@@ -1430,6 +1441,7 @@
         {#if onboarding?.attempt?.score != null && onboarding.attempt.total != null}
           <p role="status">Trivia score: {onboarding.attempt.score}/{onboarding.attempt.total}</p>
         {/if}
+        {@render reviewAffordance()}
         {#if personLoadFailed}
           <p class="error-box" role="alert">Can't reach the game. Showing the last known state.</p>
           <button class="btn btn-secondary" type="button" onclick={retryPerson}>Retry</button>

@@ -204,20 +204,37 @@ export async function flagSubmission(supabase: Supabase, submissionId: string): 
   await callFn(supabase, { action: 'flag', submissionId })
 }
 
-// Player action (M7): voting goes through the `cast-vote` host-op action —
-// anon has no write path onto bonus_votes, and ballots bind to the voter's
-// person id (P-1517). The SQL function validates the bonus is open, rejects
-// own-team votes, and upserts so a voter can change their vote until the
-// bonus closes. Server contract: host-op action
-// `cast-vote { bonusId, submissionId, personId }`.
-export async function castVote(
+// Player action (P-1529): the quiz ballot. anon has no write path onto
+// bonus_votes or vote_ballots, so the edge validates the session's person id,
+// calls public.submit_ballot (which re-checks every pick and refuses a second
+// ballot), and returns P17VO ("voting is not open") / P17VB ("ballot
+// rejected") as `code` so the screen can say which. Contract:
+// `submit-ballot { personId, picks: [{ bonusId, submissionId }] }`.
+export async function submitBallot(
   supabase: Supabase,
-  vote: { bonusId: string; submissionId: string; personId: string }
+  ballot: { personId: string; picks: { bonusId: string; submissionId: string }[] }
 ): Promise<void> {
-  await callFn(supabase, { action: 'cast-vote', ...vote })
+  await callFn(supabase, { action: 'submit-ballot', ...ballot })
 }
 
-export interface CloseVoteResult {
+export interface OpenVotesResult {
+  opened: number
+  votesOpenAt: string | null
+}
+
+/** Host action (P-1529): open the ballot across every votable task. */
+export async function openVotes(supabase: Supabase): Promise<OpenVotesResult> {
+  const res = await invoke(supabase, 'open-votes', {})
+  return {
+    opened: typeof res.opened === 'number' ? res.opened : 0,
+    votesOpenAt: typeof res.votesOpenAt === 'string' ? res.votesOpenAt : null,
+  }
+}
+
+interface VoteRoundResult {
+  bonusId: string
+  taskId: string
+  taskTitle: string
   awarded: boolean
   reason?: string
   submissionId?: string
@@ -225,27 +242,35 @@ export interface CloseVoteResult {
   votes?: number
 }
 
-export async function closeVote(
-  supabase: Supabase,
-  bonusId: string,
-  round: number
-): Promise<CloseVoteResult> {
-  const res = await invoke(supabase, 'close-vote', { bonusId, round })
+export interface CloseVotesResult {
+  closed: number
+  ballots: number
+  results: VoteRoundResult[]
+}
+
+function voteRound(row: unknown): VoteRoundResult {
+  const r = (row ?? {}) as Record<string, unknown>
   return {
-    awarded: Boolean(res.awarded),
-    reason: typeof res.reason === 'string' ? res.reason : undefined,
-    submissionId: typeof res.submissionId === 'string' ? res.submissionId : undefined,
-    teamId: typeof res.teamId === 'string' ? res.teamId : undefined,
-    votes: typeof res.votes === 'number' ? res.votes : undefined,
+    bonusId: String(r.bonusId ?? ''),
+    taskId: String(r.taskId ?? ''),
+    taskTitle: String(r.taskTitle ?? ''),
+    awarded: Boolean(r.awarded),
+    reason: typeof r.reason === 'string' ? r.reason : undefined,
+    submissionId: typeof r.submissionId === 'string' ? r.submissionId : undefined,
+    teamId: typeof r.teamId === 'string' ? r.teamId : undefined,
+    votes: typeof r.votes === 'number' ? r.votes : undefined,
   }
 }
 
-export async function reopenVote(
-  supabase: Supabase,
-  bonusId: string,
-  round: number
-): Promise<void> {
-  await invoke(supabase, 'reopen-vote', { bonusId, round })
+/** Host action (P-1529): close the ballot and award every round. */
+export async function closeVotes(supabase: Supabase): Promise<CloseVotesResult> {
+  const res = await invoke(supabase, 'close-votes', {})
+  const results = Array.isArray(res.results) ? res.results.map(voteRound) : []
+  return {
+    closed: typeof res.closed === 'number' ? res.closed : results.length,
+    ballots: typeof res.ballots === 'number' ? res.ballots : 0,
+    results,
+  }
 }
 
 // Player action (P-1517): joining = resume-or-create on the identity key.
@@ -292,14 +317,6 @@ export async function rejectSubmission(supabase: Supabase, submissionId: string)
 
 export async function approveSubmission(supabase: Supabase, submissionId: string): Promise<void> {
   await invoke(supabase, 'reject-submission', { submissionId, status: 'approved' })
-}
-
-export async function setCaptain(
-  supabase: Supabase,
-  teamId: string,
-  personId: string | null
-): Promise<void> {
-  await invoke(supabase, 'set-captain', { teamId, personId })
 }
 
 export async function renameTeam(supabase: Supabase, teamId: string, name: string): Promise<void> {
@@ -380,14 +397,20 @@ export interface GameLimits {
 // Host-configurable time limits. Editable pre-game only (409 once the clock
 // starts); to change them mid-cycle, restart via scoring-start, which carries
 // the new settings atomically with the fresh game_start and wipes the
-// previous game's records.
+// previous game's records. P-1586: the Frostbyte cadence rides the same lock.
 export async function setLimits(
   supabase: Supabase,
   soft: number,
   hard: number,
-  testMode?: boolean
+  testMode?: boolean,
+  frostbyteIntervalMinutes?: number
 ): Promise<void> {
-  await invoke(supabase, 'set-limits', { softLimitMinutes: soft, hardLimitMinutes: hard, testMode })
+  await invoke(supabase, 'set-limits', {
+    softLimitMinutes: soft,
+    hardLimitMinutes: hard,
+    testMode,
+    ...(frostbyteIntervalMinutes != null ? { frostbyteIntervalMinutes } : {}),
+  })
 }
 
 export interface InsertBonusInput {
@@ -616,16 +639,26 @@ export async function startGameClockWithMarker(
 }
 
 // Pre-game scoring settings (P-1527): soft/hard/maxPenalty under the same
-// lock as set-limits — editable only before the clock starts.
+// lock as set-limits — editable only before the clock starts. P-1586 adds the
+// Frostbyte cadence to the same atomic save.
 export async function setScoringSettings(
   supabase: Supabase,
-  settings: { soft: number; hard: number; maxPenalty: number; testMode: boolean }
+  settings: {
+    soft: number
+    hard: number
+    maxPenalty: number
+    testMode: boolean
+    frostbyteIntervalMinutes?: number
+  }
 ): Promise<void> {
   await invoke(supabase, 'set-scoring-settings', {
     softLimitMinutes: settings.soft,
     hardLimitMinutes: settings.hard,
     maxPenalty: settings.maxPenalty,
     testMode: settings.testMode,
+    ...(settings.frostbyteIntervalMinutes != null
+      ? { frostbyteIntervalMinutes: settings.frostbyteIntervalMinutes }
+      : {}),
   })
 }
 

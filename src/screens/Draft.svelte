@@ -27,6 +27,7 @@
     onhostsetup,
     notifications,
     report,
+    review,
   }: {
     supabase: Supabase
     store: DraftStore
@@ -41,6 +42,7 @@
     onhostsetup: () => void
     notifications: Snippet
     report: Snippet
+    review: Snippet
   } = $props()
 
   let blockedTurn = $state<number>()
@@ -266,6 +268,7 @@
   {#if attempt?.score != null && attempt.total != null}
     <p>Trivia score: {attempt.score}/{attempt.total}</p>
   {/if}
+  {@render review()}
   {#if mode === 'captains'}
     <h2>Stage 1: Choose captains</h2>
     <CaptainOffer

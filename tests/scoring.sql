@@ -17,9 +17,10 @@
 select public.reset_game('{}'::jsonb, true);
 select p1517_assert(
   (select soft_limit_minutes = 60 and hard_limit_minutes = 90 and max_penalty = 50
+     and frostbyte_interval_minutes = 10
      and start_lat is null and start_lng is null and start_accuracy is null
    from public.game_state where id = 1),
-  'reset seeds soft/hard/maxPenalty and clears the start marker');
+  'reset seeds soft/hard/maxPenalty + a 10-minute Frostbyte cadence and clears the start marker');
 
 update public.game_state
   set soft_limit_minutes = 45, hard_limit_minutes = 75, max_penalty = 60 where id = 1;
@@ -27,6 +28,16 @@ select p1517_assert(
   (select soft_limit_minutes = 45 and hard_limit_minutes = 75 and max_penalty = 60
    from public.game_state where id = 1),
   'all three scoring settings persist before the start');
+
+-- P-1586: the Frostbyte cadence is a bounded pre-game host setting.
+update public.game_state set frostbyte_interval_minutes = 5 where id = 1;
+select p1517_assert(
+  (select frostbyte_interval_minutes = 5 from public.game_state where id = 1),
+  'the Frostbyte cadence persists before the start');
+select p1517_fails('23514', '',
+  $f$update public.game_state set frostbyte_interval_minutes = 0 where id = 1$f$);
+select p1517_fails('23514', '',
+  $f$update public.game_state set frostbyte_interval_minutes = 61 where id = 1$f$);
 
 -- The marker lands atomically with game_start and persists.
 update public.game_state
@@ -46,6 +57,8 @@ select p1517_fails('P0001', 'locked once the game starts',
   $f$update public.game_state set soft_limit_minutes = 50 where id = 1$f$);
 select p1517_fails('P0001', 'locked once the game starts',
   $f$update public.game_state set hard_limit_minutes = 80 where id = 1$f$);
+select p1517_fails('P0001', 'locked once the game starts',
+  $f$update public.game_state set frostbyte_interval_minutes = 15 where id = 1$f$);
 -- A null check constraint still applies to the marker columns.
 select p1517_fails('23514', '',
   $f$update public.game_state set start_lat = 91 where id = 1$f$);
@@ -55,8 +68,9 @@ select public.reset_game('{}'::jsonb, true);
 select p1517_assert(
   (select start_lat is null and start_lng is null and start_accuracy is null
      and soft_limit_minutes = 60 and hard_limit_minutes = 90 and max_penalty = 50
+     and frostbyte_interval_minutes = 10
    from public.game_state where id = 1),
-  'reset clears the marker and restores the seeded settings');
+  'reset clears the marker, restores the seeded settings, and resets the Frostbyte cadence');
 
 -- ---------------------------------------------------------------------------
 -- haversine_m: the 150 m rule's math.

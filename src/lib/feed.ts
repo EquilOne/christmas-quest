@@ -5,6 +5,8 @@ import type { Database } from './database.types'
 import { flagSubmission as flagViaHostOp } from './host'
 import { effectiveBonusAwards, sweepBasePoints } from './bonuses'
 import { pagedAll, pagedTable, tableOrder } from './paged'
+import { DEFAULT_LIMITS, preciseTimestamp } from './game'
+import type { BallotWindow } from './ballot'
 import { fetchNarratorHistory, type NarratorPostRow } from './narrator'
 
 export type MediaRow = Database['public']['Tables']['media']['Row']
@@ -21,23 +23,64 @@ export interface FeedSnapshot {
   awards: BonusAwardRow[]
   narratorPosts: NarratorPostRow[]
   narratorGameStart: string | null
-  /** game_state.ended_at — the vote gate's "game over" escape (P-1529). */
-  endedAt: string | null
+  /** game_state.votes_open_at — the host's ballot switch (P-1529), ms epoch. */
+  votesOpenAt: number | null
+  /**
+   * The tally's game window (P-1529): the ballot requires a pick only for
+   * entries the tally can still count. Absent on a failed game_state read.
+   */
+  voteWindow?: BallotWindow | null
 }
 
-// The vote stack's gate reads ended_at, so the snapshot carries it. A failed
-// read is non-fatal and reads as "still running": that can only hide a stack
-// the server would accept, never show one it would reject.
-export async function fetchEndedAt(sb: Supabase): Promise<string | null> {
-  const { data } = await sb.from('game_state').select('ended_at').eq('id', 1).maybeSingle()
-  return data?.ended_at ?? null
+// The quiz ballot shows up only after the host taps Open votes, so the feed
+// snapshot carries that one flag plus the window its tally counts. A failed
+// read is non-fatal and reads as "closed": it can only hide the ballot entry
+// point, never invent one.
+async function fetchVoteSwitch(
+  sb: Supabase
+): Promise<{ votesOpenAt: number | null; window: BallotWindow | null }> {
+  const { data } = await sb
+    .from('game_state')
+    .select('votes_open_at, game_start, ended_at, hard_limit_minutes, test_mode')
+    .eq('id', 1)
+    .maybeSingle()
+  const raw = data?.votes_open_at
+  const at = raw ? preciseTimestamp(raw) : Number.NaN
+  const start = data?.game_start ? preciseTimestamp(data.game_start) : Number.NaN
+  const endedAt = data?.ended_at ? preciseTimestamp(data.ended_at) : Number.NaN
+  const hard = Number(data?.hard_limit_minutes)
+  return {
+    votesOpenAt: Number.isFinite(at) ? at : null,
+    window: {
+      start: Number.isFinite(start) ? start : null,
+      endedAt: Number.isFinite(endedAt) ? endedAt : null,
+      hardLimitMinutes: Number.isFinite(hard) ? hard : DEFAULT_LIMITS.hard,
+      testMode: data?.test_mode === true,
+    },
+  }
+}
+
+export interface MyBallot {
+  submittedAt: string
+  picks: number
+}
+
+// A player's final ballot (P-1529). Existence alone closes the ballot for
+// that person; the picks themselves live in bonus_votes.
+export async function fetchMyBallot(sb: Supabase, personId: string): Promise<MyBallot | null> {
+  const { data } = await sb
+    .from('vote_ballots')
+    .select('submitted_at, picks')
+    .eq('person_id', personId)
+    .maybeSingle()
+  return data ? { submittedAt: data.submitted_at, picks: data.picks } : null
 }
 
 export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | null> {
   // Every list read pages (keyset — see paged.ts; C20/#22). The narrator
   // fetch is deliberately non-fatal (M31): a narrator_posts failure yields an
   // empty list instead of failing the whole feed.
-  const [tasks, teams, subs, media, bonuses, awards, narrator, endedAt] = await Promise.all([
+  const [tasks, teams, subs, media, bonuses, awards, narrator, vote] = await Promise.all([
     pagedTable<TaskRow>(sb, 'tasks'),
     pagedTable<TeamRow>(sb, 'teams'),
     pagedAll<SubmissionRow>(() => sb.from('submissions').select('*'), tableOrder('submissions')),
@@ -45,7 +88,7 @@ export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | nu
     pagedAll<BonusRow>(() => sb.from('bonuses').select('*'), tableOrder('bonuses')),
     pagedAll<BonusAwardRow>(() => sb.from('bonus_awards').select('*'), tableOrder('bonus_awards')),
     fetchNarratorHistory(sb),
-    fetchEndedAt(sb),
+    fetchVoteSwitch(sb),
   ])
   if (tasks.error || teams.error || subs.error || media.error || bonuses.error || awards.error) {
     return null
@@ -59,7 +102,8 @@ export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | nu
     awards: awards.data ?? [],
     narratorPosts: narrator.posts,
     narratorGameStart: narrator.gameStart,
-    endedAt,
+    votesOpenAt: vote.votesOpenAt,
+    voteWindow: vote.window,
   }
 }
 
@@ -67,10 +111,6 @@ export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | nu
 export function mediaPublicUrl(sb: Supabase, m: Pick<MediaRow, 'type' | 'storage_path'>): string {
   const bucket = m.type === 'video' ? 'media' : 'images'
   return sb.storage.from(bucket).getPublicUrl(m.storage_path).data.publicUrl
-}
-
-export function submissionKey(s: Pick<SubmissionRow, 'team_id' | 'task_id'>): string {
-  return `${s.team_id}:${s.task_id}`
 }
 
 export interface FeedSubmission extends SubmissionRow {
@@ -83,11 +123,17 @@ export interface FeedThread {
   task: TaskRow
   submissions: FeedSubmission[]
   lastActivityAt: string
+  closed: boolean
 }
 
-// One card per (team, task). Every submission stays an individual row inside
-// the card; all media for the pair clusters in the same card.
-export function buildThreads(snap: FeedSnapshot): FeedThread[] {
+function compareCreated(a: { created_at: string; id: string }, b: typeof a): number {
+  return Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id)
+}
+
+export function buildThreads(
+  snap: FeedSnapshot,
+  rejectionTimes: Readonly<Record<string, string>> = {}
+): FeedThread[] {
   const taskById = new Map(snap.tasks.map((t) => [t.id, t]))
   const teamById = new Map(snap.teams.map((t) => [t.id, t]))
   const mediaBySub = new Map<string, MediaRow[]>()
@@ -97,37 +143,55 @@ export function buildThreads(snap: FeedSnapshot): FeedThread[] {
     else mediaBySub.set(m.submission_id, [m])
   }
 
-  const byKey = new Map<string, FeedThread>()
-  for (const s of snap.submissions) {
+  const threads: FeedThread[] = []
+  const latest = new Map<string, { epoch: number; thread: FeedThread }>()
+  for (const s of [...snap.submissions].sort(compareCreated)) {
     const task = taskById.get(s.task_id)
     const team = teamById.get(s.team_id)
     if (!task || !team) continue
-    const key = submissionKey(s)
-    let thread = byKey.get(key)
-    if (!thread) {
-      thread = { key, team, task, submissions: [], lastActivityAt: s.created_at }
-      byKey.set(key, thread)
+    const pair = `${s.team_id}:${s.task_id}`
+    let current = latest.get(pair)
+    if (!current || current.thread.closed) {
+      const epoch = current ? current.epoch + 1 : 0
+      const key = epoch === 0 ? pair : `${pair}:${epoch}`
+      const thread = {
+        key,
+        team,
+        task,
+        submissions: [],
+        lastActivityAt: s.created_at,
+        closed: false,
+      }
+      current = { epoch, thread }
+      latest.set(pair, current)
+      threads.push(thread)
     }
-    const media = mediaBySub.get(s.id) ?? []
+    const { thread } = current
+    const media = (mediaBySub.get(s.id) ?? []).sort(compareCreated)
     thread.submissions.push({ ...s, media })
-    if (s.created_at > thread.lastActivityAt) thread.lastActivityAt = s.created_at
-    for (const m of media) {
-      if (m.created_at > thread.lastActivityAt) thread.lastActivityAt = m.created_at
+    if (s.status === 'rejected') {
+      thread.closed = true
+      thread.lastActivityAt = rejectionTimes[s.id] ?? s.created_at
+    } else {
+      for (const at of [s.created_at, ...media.map((m) => m.created_at)]) {
+        if (Date.parse(at) > Date.parse(thread.lastActivityAt)) thread.lastActivityAt = at
+      }
     }
-  }
-
-  const threads = [...byKey.values()]
-  for (const t of threads) {
-    t.submissions.sort((a, b) => a.created_at.localeCompare(b.created_at))
   }
   return threads
 }
 
-// Rejected proof stays in the thread: a host's rejection is information,
-// not a deletion, so the media tile is tagged instead of filtered away. The
-// review note itself is never exposed (no column leaves the host surface).
-export function threadedSubmissions(submissions: FeedSubmission[]): FeedSubmission[] {
-  return submissions.filter((s) => s.media.length > 0)
+// A realtime INSERT carries no epoch: the same (team, task) pair may already
+// hold a closed rejected card, so the new row belongs to whichever thread the
+// chronological rebuild actually placed it in. Never construct the bare key.
+export function threadKeyForSubmission(
+  threads: readonly FeedThread[],
+  submissionId: string
+): string | null {
+  for (const thread of threads) {
+    if (thread.submissions.some((s) => s.id === submissionId)) return thread.key
+  }
+  return null
 }
 
 export function mediaTagFor(status: string): 'Rejected' | null {
@@ -225,7 +289,7 @@ export async function flagSubmission(sb: Supabase, id: string): Promise<FlagResu
 
 export interface FeedRealtimeHandlers {
   onSubmissionInsert: (row: SubmissionRow) => void
-  onSubmissionUpdate: (row: SubmissionRow) => void
+  onSubmissionUpdate: (row: SubmissionRow, committedAt: string) => void
   onMediaInsert: (row: MediaRow) => void
   onNarratorInsert: (row: NarratorPostRow) => void
   onNarratorUpdate: (row: NarratorPostRow) => void
@@ -267,7 +331,7 @@ export function subscribeFeed(sb: Supabase, h: FeedRealtimeHandlers): () => void
       const row = payload.new as unknown as SubmissionRow
       if (!row?.id) return
       if (payload.eventType === 'INSERT') h.onSubmissionInsert(row)
-      else if (payload.eventType === 'UPDATE') h.onSubmissionUpdate(row)
+      else if (payload.eventType === 'UPDATE') h.onSubmissionUpdate(row, payload.commit_timestamp)
     })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'media' }, (payload) => {
       const row = payload.new as unknown as MediaRow

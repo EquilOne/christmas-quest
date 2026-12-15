@@ -1,6 +1,7 @@
 // Frostbyte — LLM narrator bot (P-1451, hardened per P-1453). Posts playful
-// game-status updates to the feed every 10 game-clock minutes and a
-// game-over wrap-up (tick 0).
+// game-status updates to the feed every configured number of game-clock
+// minutes (host setting `game_state.frostbyte_interval_minutes`, default 10,
+// P-1586) and a game-over wrap-up (tick 0).
 //
 // Server-side standings (C6/C18): the function computes standings itself from
 // the DB with the service role — earliest approved submission per (team,
@@ -45,7 +46,11 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 
 // Numeric ticks are game-clock minutes; 0 is the 'over' (wrap-up) sentinel.
-const TICK_INTERVAL_MIN = 10
+// The cadence is a pre-game host setting (P-1586); 10 is the default and the
+// fallback for a missing or out-of-range row value.
+const DEFAULT_TICK_INTERVAL_MIN = 10
+const MIN_TICK_INTERVAL_MIN = 1
+const MAX_TICK_INTERVAL_MIN = 60
 const TEST_TICK_CAP_MIN = 120
 const OVER_TICK = 0
 
@@ -106,6 +111,17 @@ interface GameStateLite {
   hard_limit_minutes: number | null
   max_penalty?: number | null
   test_mode: boolean
+  frostbyte_interval_minutes?: number | null
+}
+
+// P-1586: the configured cadence, clamped to the host-setting range. A null,
+// non-integer, or out-of-range value falls back to 10 so a bad row can never
+// zero out the schedule or divide by zero.
+function tickInterval(gs: GameStateLite | null): number {
+  const value = Number(gs?.frostbyte_interval_minutes)
+  return Number.isInteger(value) && value >= MIN_TICK_INTERVAL_MIN && value <= MAX_TICK_INTERVAL_MIN
+    ? value
+    : DEFAULT_TICK_INTERVAL_MIN
 }
 
 async function computeStandings(
@@ -190,12 +206,14 @@ function userPrompt(tick: number, minute: number, standings: Standing[]): string
 }
 
 interface OpenRouterChoice {
+  finish_reason?: unknown
+  error?: unknown
   message?: { content?: unknown }
 }
 
 interface OpenRouterResponse {
   choices?: OpenRouterChoice[]
-  error?: { message?: unknown }
+  error?: unknown
 }
 
 async function generatePost(
@@ -211,7 +229,8 @@ async function generatePost(
     },
     body: JSON.stringify({
       model: OPENROUTER_MODEL,
-      max_tokens: 200,
+      max_tokens: 1024,
+      reasoning: { effort: 'low' },
       temperature: 0.9,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
@@ -222,7 +241,10 @@ async function generatePost(
   })
   if (!res.ok) return null
   const data = (await res.json().catch(() => null)) as OpenRouterResponse | null
-  const content = data?.choices?.[0]?.message?.content
+  if (data?.error != null || !Array.isArray(data?.choices)) return null
+  const choice = data.choices[0]
+  if (choice?.finish_reason !== 'stop' || choice.error != null) return null
+  const content = choice.message?.content
   if (typeof content !== 'string') return null
   const text = content.trim()
   if (text.length === 0 || text.length > 600) return null
@@ -347,25 +369,6 @@ Deno.serve(async (req) => {
   const body = (await req.json().catch(() => null)) as { tick?: unknown } | null
   if (!body) return fail('JSON body required')
 
-  // Any client-provided standings are ignored (C6).
-  let tick: number | 'watch'
-  if (body.tick === 'over') {
-    tick = OVER_TICK
-  } else if (body.tick === 'watch') {
-    tick = 'watch'
-  } else if (
-    typeof body.tick === 'number' &&
-    Number.isSafeInteger(body.tick) &&
-    body.tick > 0 &&
-    body.tick % TICK_INTERVAL_MIN === 0
-  ) {
-    tick = body.tick
-  } else {
-    return fail(
-      `tick must be a positive safe integer multiple of ${TICK_INTERVAL_MIN}, 'over', or 'watch'`
-    )
-  }
-
   const admin: SupabaseClient = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
     auth: { persistSession: false },
   })
@@ -374,11 +377,33 @@ Deno.serve(async (req) => {
     const { data: gs, error: gsErr } = await admin
       .from('game_state')
       .select(
-        'game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode'
+        'game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode, frostbyte_interval_minutes'
       )
       .eq('id', 1)
       .maybeSingle()
     if (gsErr) return fail(gsErr.message, 400)
+
+    const interval = tickInterval(gs)
+
+    // Any client-provided standings are ignored (C6).
+    let tick: number | 'watch'
+    if (body.tick === 'watch') {
+      tick = 'watch'
+    } else if (body.tick === 'over') {
+      tick = OVER_TICK
+    } else if (typeof body.tick === 'number' && Number.isSafeInteger(body.tick) && body.tick > 0) {
+      if (body.tick % interval !== 0) {
+        return fail(
+          `tick must be a positive safe integer multiple of ${interval}, 'over', or 'watch'`
+        )
+      }
+      tick = body.tick
+    } else {
+      return fail(
+        `tick must be a positive safe integer multiple of ${interval}, 'over', or 'watch'`
+      )
+    }
+
     if (!gs?.game_start) {
       if (tick === 'watch') return json({ ok: true, skipped: true, reason: 'clock not started' })
       return fail('Game clock has not started', 409)
@@ -399,9 +424,9 @@ Deno.serve(async (req) => {
       }
       const due: number[] = []
       for (
-        let t = TICK_INTERVAL_MIN;
+        let t = interval;
         t <= elapsedMin && (gs.test_mode ? t <= TEST_TICK_CAP_MIN : t < gs.hard_limit_minutes);
-        t += TICK_INTERVAL_MIN
+        t += interval
       ) {
         due.push(t)
       }

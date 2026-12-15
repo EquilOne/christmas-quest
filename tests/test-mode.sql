@@ -66,7 +66,9 @@ begin
 
   perform public.reopen_vote(ballot, 1);
   update public.game_state set ended_at = now() - interval '1 second' where id = 1;
-  perform p1517_assert(public.close_vote(ballot, 2) ->> 'reason' = 'no eligible votes',
+  -- The late entry is now past the end, so the ballot for it cannot pay: the
+  -- P-1529 single-entry rule awards the one entry still inside the window.
+  perform p1517_assert(public.close_vote(ballot, 2) ->> 'submissionId' = first_entry::text,
     'test mode still excludes entries after game end');
 
   perform public.host_clock_reset(false, true);
@@ -74,7 +76,7 @@ begin
     'clock reset turns off test mode');
   update public.game_state set game_start = started, ended_at = now() where id = 1;
   perform public.reopen_vote(ballot, 2);
-  perform p1517_assert(public.close_vote(ballot, 3) ->> 'reason' = 'no eligible votes',
+  perform p1517_assert(public.close_vote(ballot, 3) ->> 'submissionId' = first_entry::text,
     'timed mode does not count a vote for the same late entry');
 
   perform public.host_game_restart(true, 32.78, -96.80, null, p_test_mode => true);

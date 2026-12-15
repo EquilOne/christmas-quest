@@ -51,7 +51,14 @@ test('map surface has a dvh-capped rem floor and the empty state is outside it',
   const mapRules = [...map.matchAll(/(^|\n)\s*\.map-wrap \{([^}]*)\}/g)]
   assert.equal(mapRules.length, 1)
   assert.match(mapRules[0][2], /min-height: min\(12rem, 50dvh\);/)
-  assert.match(map, /<div class="map-wrap">\s*<div class="map-canvas" [^>]*><\/div>/)
+  // P-1583: the wrap publishes the measured control-row height the check-ins
+  // sheet lane insets itself from (bind:this sits between the class and the
+  // style directive), and the map canvas is its FIRST child — the bubble and
+  // the sheet lane follow it inside the wrap.
+  assert.match(
+    map,
+    /<div\s+class="map-wrap"[^>]*style:--map-controls-height="\{controlsHeight\}px"[^>]*>\s*<div class="map-canvas" [^>]*><\/div>/
+  )
   assert.match(map, /<p class="map-note muted" role="status">No check-ins yet/)
 })
 
@@ -430,9 +437,14 @@ test('feed posts are Instagram-style with edge-to-edge media', () => {
   const thread = feed.match(/\.thread \{([^}]*)\}/)
   assert.ok(thread, '.thread block')
   assert.match(thread[1], /padding: 0;/)
-  const cluster = feed.match(/\.media-cluster \{([^}]*)\}/)
-  assert.ok(cluster, '.media-cluster block')
-  assert.doesNotMatch(cluster[1], /padding/)
+  const strip = feed.match(/\.proof-carousel \{([^}]*)\}/)
+  assert.ok(strip, '.proof-carousel block')
+  assert.doesNotMatch(strip[1], /padding/)
+  const track = feed.match(/\.carousel-track \{([^}]*)\}/)
+  assert.ok(track, '.carousel-track block')
+  assert.match(track[1], /overflow-x: auto/)
+  assert.match(track[1], /scroll-snap-type: x mandatory/)
+  assert.doesNotMatch(track[1], /padding/)
   const photo = feed.match(/\.photo \{([^}]*)\}/)
   assert.ok(photo, '.photo block')
   assert.match(photo[1], /width: 100%;/)
@@ -550,4 +562,59 @@ test('joined top bar reaches host setup', () => {
   assert.match(appCss, /--inset-top: env\(safe-area-inset-top, 0px\)/)
   // Shell bars unmounting must not leave stale scroll-padding behind.
   assert.match(app, /if \(!showShell \|\| hostSetup\) return/)
+})
+
+// P-1568: Firefox Android reports 100dvh larger than the visible area while
+// its chrome animates, so the quiz card can end up taller than the space the
+// shell actually shows. The quiz stage must therefore scroll on its own and
+// never center content out of reach: a centered flex item that overflows is
+// clipped at BOTH edges (the top is unreachable), while auto margins center
+// the card only while it fits and top-align it as soon as it does not.
+test('trivia quiz stage scrolls instead of centering the card off screen', async () => {
+  const trivia = await readFile(resolve(repoRoot, 'src/screens/Trivia.svelte'), 'utf8')
+  const stage = trivia.match(/(^|\n)\s*\.stage \{([^}]*)\}/)
+  assert.ok(stage, '.stage rule')
+  assert.match(stage[2], /min-block-size: 0;/)
+  assert.match(stage[2], /overflow-y: auto;/)
+  assert.match(stage[2], /justify-content: flex-start;/)
+  assert.doesNotMatch(stage[2], /justify-content: center;/)
+  const card = trivia.match(/(^|\n)\s*\.card \{([^}]*)\}/)
+  assert.ok(card, '.card rule')
+  assert.match(card[2], /margin-block: auto;/)
+  // The options keep a 44px target and wrap long answers instead of clipping.
+  const option = trivia.match(/(^|\n)\s*\.option \{([^}]*)\}/)
+  assert.ok(option, '.option rule')
+  assert.match(option[2], /min-height: 56px;/)
+  assert.match(option[2], /overflow-wrap: anywhere;/)
+})
+
+// P-1571: the review verdict is text, not color: every row carries a visible
+// Correct/Wrong label next to its green/red surface, and a missed question
+// adds the gold correct answer.
+test('trivia review labels its verdicts and the correct answer', async () => {
+  // P-1571: the review list and its fetch are lazy chunks (a player only
+  // reaches them after a submission), loaded on demand by the panel that
+  // Trivia.svelte imports only once the attempt is final.
+  const review = await readFile(resolve(repoRoot, 'src/screens/TriviaReview.svelte'), 'utf8')
+  const panel = await readFile(resolve(repoRoot, 'src/screens/TriviaReviewPanel.svelte'), 'utf8')
+  const trivia = await readFile(resolve(repoRoot, 'src/screens/Trivia.svelte'), 'utf8')
+  assert.match(trivia, /import\('\.\/TriviaReviewPanel\.svelte'\)/)
+  assert.match(panel, /import\('\.\/TriviaReview\.svelte'\)/)
+  assert.match(panel, /import\('\.\.\/lib\/triviaReview'\)/)
+  assert.match(review, /No answer given/)
+  assert.match(review, /Your answer: \$\{q\.picked\}/)
+  assert.match(review, /<span aria-hidden="true">✓<\/span> Correct/)
+  assert.match(review, /<span aria-hidden="true">✗<\/span> Wrong/)
+  assert.match(review, /<span class="answer-correct">Answer: \{q\.correct\}<\/span>/)
+  const row = review.match(/(^|\n)\s*\.answer-row \{([^}]*)\}/)
+  assert.ok(row, '.answer-row rule')
+  assert.match(row[2], /border: 2px solid var\(--danger-text\);/)
+  const correct = review.match(/(^|\n)\s*\.answer-row\.correct \{([^}]*)\}/)
+  assert.ok(correct, '.answer-row.correct rule')
+  assert.match(correct[2], /border-color: var\(--success-text\);/)
+  const gold = [...review.matchAll(/\.answer-correct \{([^}]*)\}/g)].map((m) => m[1])
+  assert.ok(
+    gold.some((block) => /color: var\(--gold\);/.test(block)),
+    '.answer-correct carries the gold color'
+  )
 })

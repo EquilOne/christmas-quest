@@ -3,7 +3,7 @@
   import type { Supabase } from '../../lib/supabase'
   import { colorName, type TeamRow, type TaskRow } from '../../lib/config'
   import type { BonusRow, SubmissionRow } from '../../lib/scoring'
-  import { awardBonus, castVote, insertBonus, closeVote, reopenVote } from '../../lib/host'
+  import { awardBonus, closeVotes, insertBonus, openVotes } from '../../lib/host'
   import StarDarkIcon from '../../lib/icons/StarDarkIcon.svelte'
   import StarLightIcon from '../../lib/icons/StarLightIcon.svelte'
   import WarningDarkIcon from '../../lib/icons/WarningDarkIcon.svelte'
@@ -14,10 +14,10 @@
   let {
     supabase,
     teams,
-    people,
     submissions,
     tasks,
     bonuses,
+    votesOpenAt,
     onChanged,
     ctx,
     wrap,
@@ -28,10 +28,11 @@
   }: {
     supabase: Supabase
     teams: TeamRow[]
-    people: { id: string; name: string; team_id: string | null }[]
     submissions: SubmissionRow[]
     tasks: TaskRow[]
     bonuses: BonusRow[]
+    /** game_state.votes_open_at (ms epoch) — the host's quiz-ballot switch. */
+    votesOpenAt: number | null
     onChanged: () => void | Promise<void>
     ctx: HostCtx
     wrap: HostOps['wrap']
@@ -126,30 +127,36 @@
     )
   )
 
-  const doToggleVoting = (b: BonusRow) =>
-    wrap(async () => {
-      if (b.active) {
-        if (
-          !confirm(`Close voting on “${b.name}”? The official result replaces any previous award.`)
-        )
-          return
-        const result = await closeVote(supabase, b.id, b.vote_round)
-        onChanged()
-        done(
-          result.awarded
-            ? `Voting closed — ${ctx.teamLabel(result.teamId!)} wins “${b.name}” (${result.votes} vote${result.votes === 1 ? '' : 's'}).`
-            : result.reason === 'already closed'
-              ? 'Voting was already closed.'
-              : 'Voting closed — no eligible votes, no award.'
-        )
-      } else {
-        if (!confirm(`Open voting on “${b.name}”? The previous award stays until voting closes.`))
-          return
-        await reopenVote(supabase, b.id, b.vote_round)
-        onChanged()
-        done(`Voting open for “${b.name}”.`)
-      }
-    })
+  // P-1529: one ballot across every votable task. The host opens it once and
+  // closes it once; closing awards every round in a single transaction.
+  const votableVoteBonuses = $derived(voteBonuses.filter((b) => !isJudged(b) && votingEnabled(b)))
+  const votesOpen = $derived(votesOpenAt !== null)
+
+  const doOpenVotes = wrapOp(async () => {
+    if (
+      !confirm(
+        `Open voting on ${votableVoteBonuses.length} vote task(s)? Players fill one ballot, one set per task.`
+      )
+    )
+      return
+    const result = await openVotes(supabase)
+    onChanged()
+    done(
+      result.opened > 0
+        ? `Voting open on ${result.opened} task${result.opened === 1 ? '' : 's'}.`
+        : 'Voting was already open.'
+    )
+  })
+
+  const doCloseVotes = wrapOp(async () => {
+    if (!confirm('Close voting and award every vote task? Ballots close for everyone.')) return
+    const result = await closeVotes(supabase)
+    onChanged()
+    const winners = result.results.filter((r) => r.awarded).length
+    done(
+      `Voting closed — ${result.ballots} ballot${result.ballots === 1 ? '' : 's'}, ${winners} of ${result.closed} task${result.closed === 1 ? '' : 's'} awarded.`
+    )
+  })
 
   // Manual + judged awarding: pick bonus, team, optional submission.
   let awardBonusId = $state('')
@@ -198,51 +205,10 @@
     done(`Awarded “${bonus.name}” to ${ctx.teamLabel(awardTeamId)}.`)
   })
 
-  // -------------------------------------------------------------------------
-  // Host proxy vote (backstop for non-app members). The voter is a person
-  // id (P-1517) — the name is only a label.
-  // -------------------------------------------------------------------------
-  let proxyBonusId = $state('')
-  let proxyVoterId = $state('')
-  let proxySubmissionId = $state('')
-
   function votingEnabled(b: BonusRow): boolean {
     const taskId = voteTaskId(b)
     return taskId != null && taskById.get(taskId)?.votable === true
   }
-
-  const openVoteBonuses = $derived(
-    voteBonuses.filter((b) => b.active && !isJudged(b) && votingEnabled(b))
-  )
-  const proxyCandidates = $derived.by(() => {
-    const b = bonuses.find((x) => x.id === proxyBonusId)
-    const taskId = b ? voteTaskId(b) : undefined
-    if (!taskId) return []
-    return submissions.filter((s) => s.task_id === taskId && s.status === 'approved')
-  })
-
-  const doProxyVote = wrapOp(async () => {
-    if (!proxyBonusId || !proxySubmissionId || !proxyVoterId) {
-      fail('Pick a vote bonus, a submission, and a voter.')
-      return
-    }
-    const voter = people.find((p) => p.id === proxyVoterId)
-    const candidate = proxyCandidates.find((c) => c.id === proxySubmissionId)
-    if (candidate && voter?.team_id && voter.team_id === candidate.team_id) {
-      fail(`${voter.name} can't vote for their own team's submission.`)
-      return
-    }
-    // Votes bind to the voter's person id; the SQL function re-checks
-    // eligibility and upserts (one ballot per person per bonus).
-    await castVote(supabase, {
-      bonusId: proxyBonusId,
-      submissionId: proxySubmissionId,
-      personId: proxyVoterId,
-    })
-    proxyVoterId = ''
-    proxySubmissionId = ''
-    done(`Vote recorded for ${voter?.name ?? 'voter'}.`)
-  })
 
   function voteBonusTaskTitle(b: BonusRow): string {
     return taskById.get(voteTaskId(b) ?? '')?.title ?? 'unknown task'
@@ -297,33 +263,44 @@
 
   <div class="card form-stack">
     <h3 class="sub">Player voting</h3>
-    {#if voteBonuses.length === 0}
-      <p class="muted">No vote bonuses yet.</p>
+    {#if votableVoteBonuses.length === 0}
+      <p class="muted">No votable tasks yet — turn Votable on for a task first.</p>
     {:else}
-      {#each voteBonuses as b (b.id)}
-        <div class="bonus-row">
-          <div class="bonus-info">
-            <strong>{b.name}</strong>
-            <span class="muted tiny">
-              {voteBonusTaskTitle(b)}
-              {#if isJudged(b)}· judged{:else}· voted{/if}
-              · {!isJudged(b) && !votingEnabled(b) ? 'Votable off' : b.active ? 'OPEN' : 'closed'}
-            </span>
-          </div>
-          {#if !isJudged(b) && votingEnabled(b)}
-            <button
-              class="btn btn-sm btn-secondary"
-              type="button"
-              disabled={ctx.busy}
-              onclick={doToggleVoting(b)}
-            >
-              {b.active ? 'Close & award' : 'Open voting'}
-            </button>
-          {/if}
-        </div>
-      {/each}
+      <p class="muted tiny">
+        One ballot, one set per votable task. Players pick their favorite entry per task and submit
+        once — final. A task with a single entry is auto-awarded on close.
+      </p>
+      <ul class="ballot-tasks">
+        {#each votableVoteBonuses as b (b.id)}
+          <li>{voteBonusTaskTitle(b)}</li>
+        {/each}
+      </ul>
+      {#if votesOpen}
+        <button
+          class="btn btn-sm btn-primary"
+          type="button"
+          disabled={ctx.busy}
+          onclick={doCloseVotes}
+        >
+          Close votes &amp; award
+        </button>
+      {:else}
+        <button
+          class="btn btn-sm btn-secondary"
+          type="button"
+          disabled={ctx.busy}
+          onclick={doOpenVotes}
+        >
+          Open votes
+        </button>
+      {/if}
+      <p class="muted tiny">
+        {votesOpen ? 'Ballots are open now.' : 'Voting is closed.'}
+      </p>
     {/if}
+  </div>
 
+  <div class="card form-stack">
     <h3 class="sub">Award a bonus</h3>
     <label class="select-field">
       <span>Bonus to award</span>
@@ -365,51 +342,5 @@
     >
       Award
     </button>
-  </div>
-
-  <div class="card form-stack">
-    <h3 class="sub">Proxy vote</h3>
-    <p class="muted tiny">Vote for someone without the app.</p>
-    <label class="select-field">
-      <span>Bonus for proxy vote</span>
-      <select bind:value={proxyBonusId}>
-        <option value="">Open vote bonus…</option>
-        {#each openVoteBonuses as b (b.id)}
-          <option value={b.id}>{b.name} — {voteBonusTaskTitle(b)}</option>
-        {/each}
-      </select>
-    </label>
-    {#if proxyBonusId}
-      <label class="select-field">
-        <span>Submission for proxy vote</span>
-        <select bind:value={proxySubmissionId}>
-          <option value="">Submission…</option>
-          {#each proxyCandidates as c (c.id)}
-            <option value={c.id}>
-              {c.person_name} — {ctx.teamLabel(c.team_id)} — {taskById.get(c.task_id)?.title}
-            </option>
-          {/each}
-        </select>
-      </label>
-      <label class="select-field">
-        <span>Voter</span>
-        <select bind:value={proxyVoterId}>
-          <option value="">Who's voting?…</option>
-          {#each people as p (p.id)}
-            <option value={p.id}>
-              {p.name} · {p.team_id ? ctx.teamLabel(p.team_id) : 'In the pool'}
-            </option>
-          {/each}
-        </select>
-      </label>
-      <button
-        class="btn btn-sm btn-primary"
-        type="button"
-        disabled={ctx.busy || !proxySubmissionId || !proxyVoterId}
-        onclick={doProxyVote}
-      >
-        Vote
-      </button>
-    {/if}
   </div>
 </SectionShell>

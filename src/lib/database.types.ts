@@ -143,6 +143,7 @@ export type Database = {
       game_state: {
         Row: {
           ended_at: string | null;
+          frostbyte_interval_minutes: number;
           game_start: string | null;
           hard_limit_minutes: number;
           id: number;
@@ -154,10 +155,12 @@ export type Database = {
           start_lat: number | null;
           start_lng: number | null;
           test_mode: boolean;
+          votes_open_at: string | null;
         };
         ComputedFields: never;
         Insert: {
           ended_at?: string | null;
+          frostbyte_interval_minutes?: number;
           game_start?: string | null;
           hard_limit_minutes?: number;
           id?: number;
@@ -169,9 +172,11 @@ export type Database = {
           start_lat?: number | null;
           start_lng?: number | null;
           test_mode?: boolean;
+          votes_open_at?: string | null;
         };
         Update: {
           ended_at?: string | null;
+          frostbyte_interval_minutes?: number;
           game_start?: string | null;
           hard_limit_minutes?: number;
           id?: number;
@@ -183,6 +188,7 @@ export type Database = {
           start_lat?: number | null;
           start_lng?: number | null;
           test_mode?: boolean;
+          votes_open_at?: string | null;
         };
         Relationships: [];
       };
@@ -639,6 +645,33 @@ export type Database = {
             foreignKeyName: "teams_captain_person_id_fkey";
             columns: ["captain_person_id"];
             isOneToOne: false;
+            referencedRelation: "people";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      vote_ballots: {
+        Row: {
+          person_id: string;
+          picks: number;
+          submitted_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          person_id: string;
+          picks?: number;
+          submitted_at?: string;
+        };
+        Update: {
+          person_id?: string;
+          picks?: number;
+          submitted_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "vote_ballots_person_id_fkey";
+            columns: ["person_id"];
+            isOneToOne: true;
             referencedRelation: "people";
             referencedColumns: ["id"];
           },
@@ -1165,6 +1198,18 @@ export type Database = {
         Args: { p_bonus: string };
         Returns: boolean;
       };
+      submit_ballot: {
+        Args: { p_person: string; p_picks: Json };
+        Returns: Json;
+      };
+      open_votes: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
+      close_votes: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
       rename_person: {
         Args: { p_id: string; p_name: string; p_name_key: string };
         Returns: undefined;
@@ -1202,6 +1247,14 @@ export type Database = {
         Returns: Json;
       };
       get_trivia_questions: {
+        Args: { p_person: string };
+        Returns: Json;
+      };
+      get_trivia_progress: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      get_trivia_review: {
         Args: { p_person: string };
         Returns: Json;
       };

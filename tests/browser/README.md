@@ -23,7 +23,7 @@ engine. Each view must have one top-level main, with an h1 except on Map and
 a banner except on Join. Host Setup must have exactly one main and one banner.
 Chromium also checks native AX counts for main and banner.
 
-# Check-in map pills (P-1512)
+# Check-in map pills (P-1512) and the check-ins sheet (P-1583)
 
 `map-pills.browser.mjs` covers the Map screen's pills and details bubble on
 the same fixture build: 44px native-button targets across 320/360/393 at 32px
@@ -31,8 +31,85 @@ text in light and dark, tap and Enter/Space open one bubble, Escape and the
 close control return focus to the pill, the list selects coincident pins,
 the bubble never covers the selected pill, realtime changes to submissions,
 teams and tasks reconcile pills by id (a removed selected check-in closes the
-bubble and moves focus to the list heading), and the tile-failure fallback
-stays usable.
+bubble and moves focus to the check-ins toggle button `#check-ins-heading`),
+and the tile-failure fallback stays usable.
+
+P-1583 makes the check-ins list an overlay bottom sheet inside `.map-wrap`:
+a collapsed peek (handle + `Check-ins (N)`) that expands to at most 70dvh
+with an internal scrolling list; the collapsed list is `hidden` and `inert`.
+The toggle is the native button `#check-ins-heading` with
+`aria-expanded`/`aria-controls="map-check-in-list"`, and it toggles on click,
+Enter, Space, ArrowUp (open) and ArrowDown (close). A primary-pointer drag
+with 6px slop snaps the sheet open/closed and a sub-slop drag is a single
+toggle; `pointercancel` restores the pre-drag state. Leaflet's zoom control
+and attribution moved to a top control row above the sheet (the sheet lane
+paints above the map panes, the bubble above the sheet, the countdown pill
+above both — asserted relationally, see below) and stay reachable in both
+states, while a drag above the peek still pans the map without scrolling the
+page.
+
+The suite covers all of that, plus: the peek count following the live list;
+Escape order (an open bubble closes first, then the sheet collapses, focus
+ending on the toggle); a list selection collapsing the sheet, focusing the
+bubble and centering the selected pill in the visible band between the
+control row/bubble and the sheet; focus restoration from a list-opened
+bubble (toggle), a pill-opened bubble (pill) and a removed last check-in (the
+map canvas); sheet-vs-pill hit tests (the sheet paints over any pill it
+covers); internal list scroll (wheel, and CDP touch on Chromium) moving the
+list and not the page at 320 × 350 at 32px text; and mouse drag up/down,
+tap-vs-drag, and CDP touch drag + `touchCancel` on Chromium.
+
+## Countdown-pill clearance (P-1583 band fix)
+
+The peek's lane reserves the band
+`pill height + 20px - (viewport bottom gap above the nav)`, so in a normal
+pinned layout the collapsed peek must sit above the floating countdown pill,
+which the band used to miss entirely (`band=0` put the peek at 571–631 over
+the pill's 587–619). `runBandClearance` checks that at 393 × 700 at 16px and
+360 × 700 at 32px by **rect comparison**, never hit testing — the pill is
+`pointer-events: none`, so `elementFromPoint` can never see it:
+
+- `collapsed peek clears the countdown pill` — `peek.bottom <= pill.top + 1`
+- `collapsed peek clears the nav` — `peek.bottom <= nav.top`
+- `countdown pill stacks above the sheet` — relational: the pill's computed
+  `z-index` is greater than the sheet's effective layer (the sheet itself is
+  `z-index: auto`, so it resolves to its lane's layer). No layer constant is
+  asserted anywhere in the suite.
+- `countdown pill sits above the nav`, and the expanded sheet keeps the same
+  clearance
+
+The same file checks the other two layers relationally: the sheet paints above
+Leaflet's marker pane, and an open bubble paints above the sheet (`bubble >
+sheet`) — plus the pill/bubble rectangles all live in the map band between the
+control row, the bubble and the sheet. Exact z values (sheet lane, bubble,
+pill, nav) are implementation details and are never pinned by an assertion.
+
+The 393 × 700 tile-failure run also asserts every pill box stays inside the
+usable map band (below the control row, above the sheet, inside the viewport)
+once the fallback has re-fitted; Leaflet animates that re-fit, so the check
+first waits for the pill boxes to stop moving.
+
+Short-viewport behavior at 200% text:
+
+- At 320 × 350 the pill overlaps the peek's lower padding (the toggle's own
+  hit target and the label still resolve to the toggle), so the matrix
+  asserts nav clearance, the toggle/label hit, and no horizontal overflow
+  rather than full pill clearance.
+- At 393 × 350 with a pinned nav (200% text) the controls reserve and pill band
+  would leave the sheet lane at zero height. The map switches the sheet to a
+  tight layout: the peek drops its handle and padding, the bottom band clears
+  only the nav, and the expanded sheet uses the full lane (list ≈63px). The
+  `map-pills` suite asserts the collapsed peek clears the controls and nav
+  (zoom and attribution are reachable), the expanded list has real height, and
+  its first row is pointer-clickable and opens the bubble.
+
+`restyle.browser.mjs` also rides the Map screen: its fixture now gives the
+approved/flagged submissions coordinates (a null `lat`/`lng` dropped every
+check-in, which made the older list assertions vacuous), and its map block
+measures the collapsed peek against the countdown pill, then expands the sheet
+(tapping `#check-ins-heading`, since a collapsed list is `display:none` and
+reports zero rects) and checks that scrolling the list to the end keeps the
+last check-in above the pill.
 
 ```sh
 node tests/browser/map-pills.browser.mjs
@@ -125,8 +202,9 @@ node tests/browser/scrollbars.browser.mjs --browser chromium
   For a global install (`pnpm add -g playwright`), set
   `export PLAYWRIGHT_PATH="$(pnpm root -g)/playwright/index.mjs"`.
   The harness does not search global package installs automatically.
-- Chromium: system binary at `/usr/bin/chromium` (or bundle via
-  `pnpm dlx playwright install chromium` and drop the `executablePath`).
+- Chromium: Playwright's bundled build (`pnpm exec playwright install chromium`).
+  Both suites launch it by default; set `CHROME_BIN` to use a system binary
+  instead.
 - Firefox: Playwright's bundled browser (`pnpm dlx playwright install firefox`).
 - Supabase JS client and Leaflet are repo dependencies (already installed).
 
@@ -134,7 +212,9 @@ node tests/browser/scrollbars.browser.mjs --browser chromium
 
 ```sh
 # 1. Fixture build — the harness intercepts this URL (and mocks the REST
-#    tables, realtime websocket, and OSM tiles):
+#    tables, realtime websocket, and OSM tiles). QUEST_DEPLOY=0 keeps the
+#    default absolute base so the harness can serve the built assets:
+QUEST_DEPLOY=0 \
 VITE_SUPABASE_URL=http://127.0.0.1:46150 \
 VITE_SUPABASE_PUBLISHABLE_KEY=fixture-anon-key \
 pnpm build

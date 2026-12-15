@@ -149,9 +149,15 @@ const SUPABASE_ORIGIN = 'http://127.0.0.1:46150' // baked into the fixture build
 
 const widths = mutate ? [320] : [320, 360, 393]
 const viewportHeight = 350
+// width, height, root font px (32 = 200% text), color scheme, side notch
+// inset in px (0 = none), forced colors ('active' emulates forced-colors).
 const landmarkMatrix = [
   [320, 720, 16, 'light'],
   [320, 720, 32, 'dark'],
+  // P-1507: the extreme cell — 320px, 200% text, a 32px notch on each side —
+  // in both the theme the overlap was reported in and forced colors.
+  [320, 720, 32, 'light', 32],
+  [320, 720, 32, 'light', 32, 'active'],
   [360, 720, 16, 'light'],
   [393, 840, 16, 'dark'],
   [384, 800, 16, 'dark'],
@@ -229,13 +235,16 @@ async function openFixture(
   rootFont,
   colorScheme,
   failTiles = false,
-  captain = false
+  captain = false,
+  inset = 0,
+  forcedColors = null
 ) {
   const context = await browser.newContext({
     viewport: { width, height },
     isMobile: browserType === 'chromium',
     hasTouch: true,
     colorScheme,
+    ...(forcedColors ? { forcedColors } : {}),
     permissions: ['geolocation'],
     geolocation: { latitude: 47.6062, longitude: -122.3321, accuracy: 12 },
   })
@@ -419,7 +428,7 @@ async function openFixture(
 
   const page = await context.newPage()
   await page.addInitScript(
-    ({ team: t, rootFont }) => {
+    ({ team: t, rootFont, inset: notch }) => {
       if (!sessionStorage.getItem('shell-fixture-booted')) {
         sessionStorage.setItem('shell-fixture-booted', '1')
         localStorage.setItem(
@@ -434,9 +443,17 @@ async function openFixture(
       }
       document.addEventListener('DOMContentLoaded', () => {
         document.documentElement.style.fontSize = `${rootFont}px`
+        if (notch > 0) {
+          // P-1507: emulate a 32px side notch through the --inset-* seam in
+          // app.css (published from env(safe-area-inset-*)) so Firefox, which
+          // has no CDP safe-area override, runs the same cell.
+          const style = document.createElement('style')
+          style.textContent = `:root{--inset-top:${notch}px;--inset-right:${notch}px;--inset-bottom:${notch}px;--inset-left:${notch}px}`
+          document.head.append(style)
+        }
       })
     },
-    { team, rootFont }
+    { team, rootFont, inset }
   )
   await page.goto(origin)
   await page.locator('.task-open').last().waitFor()
@@ -828,7 +845,7 @@ async function auditLandmarks(page, cdp, label, heading, banners = 1) {
   }
 }
 
-async function auditShellControls(page, label, standardText) {
+async function auditShellControls(page, label, standardText, inset = 0) {
   await page.getByRole('button', { name: 'Game menu' }).click()
   const geometry = await page.evaluate(() => {
     const rect = (selector) => document.querySelector(selector).getBoundingClientRect()
@@ -844,6 +861,16 @@ async function auditShellControls(page, label, standardText) {
     const targets = [...document.querySelectorAll('.top-actions button')].map((button) =>
       button.getBoundingClientRect()
     )
+    // P-1507: the wordmark must reflow before it reaches the Game menu button.
+    // Its box can stay inside .brand while its line boxes paint over the
+    // button, so measure the rendered line rects, not the element rect.
+    const brand = document.querySelector('.brand-name')
+    const button = document.querySelector('.menu-toggle').getBoundingClientRect()
+    const brandLines = (() => {
+      const range = document.createRange()
+      range.selectNodeContents(brand)
+      return [...range.getClientRects()]
+    })()
     return {
       overflow: document.documentElement.scrollWidth > innerWidth,
       menuFits: menu.left >= 0 && menu.right <= innerWidth,
@@ -853,6 +880,13 @@ async function auditShellControls(page, label, standardText) {
         lines.every(({ left, right }) => left >= box.left && right <= box.right),
       separatorInline: rect('.nav-report span').right <= box.left,
       oneRow: nav.every(({ top, bottom }) => top >= nav[0].top && bottom <= nav[0].bottom),
+      wordmarkRight: brandLines.length ? Math.max(...brandLines.map((line) => line.right)) : 0,
+      menuLeft: button.left,
+      barPaddingLeft: parseFloat(getComputedStyle(document.querySelector('.top-bar')).paddingLeft),
+      wordmarkOverlapsMenu: brandLines.some(
+        (line) =>
+          line.right > button.left + 0.5 && line.top < button.bottom && line.bottom > button.top
+      ),
     }
   })
   check(`${label}: shell controls fit the viewport`, !geometry.overflow && geometry.menuFits)
@@ -861,6 +895,16 @@ async function auditShellControls(page, label, standardText) {
     `${label}: report wraps within its button beside the separator`,
     geometry.reportFits && geometry.separatorInline
   )
+  check(
+    `${label}: wordmark stops before the Game menu button (${geometry.wordmarkRight} vs ${geometry.menuLeft})`,
+    !geometry.wordmarkOverlapsMenu && geometry.wordmarkRight <= geometry.menuLeft
+  )
+  if (inset > 0) {
+    check(
+      `${label}: the ${inset}px notch reaches the top bar (${geometry.barPaddingLeft})`,
+      Math.abs(geometry.barPaddingLeft - (16 + inset)) <= 0.5
+    )
+  }
   if (standardText) check(`${label}: bottom bar is inline at standard text size`, geometry.oneRow)
 }
 
@@ -973,9 +1017,14 @@ async function runAdminNavigation(browserType, browser) {
 
     await page.getByRole('button', { name: /^Teams & Rosters\b/ }).click()
     await page.getByRole('heading', { name: 'Teams & Rosters', level: 2, exact: true }).waitFor()
-    for (const name of ['Teams', 'Captains', 'Join names']) {
+    for (const name of ['Teams', 'Join names']) {
       await page.getByRole('heading', { name, level: 3, exact: true }).waitFor()
     }
+    check(
+      'no manual captain appointment control on the combined page',
+      (await page.getByRole('heading', { name: 'Captains', level: 3, exact: true }).count()) ===
+        0 && (await page.getByLabel(/Captain for/).count()) === 0
+    )
     check('the combined page has one back button', (await back.count()) === 1)
 
     await back.click()
@@ -1056,14 +1105,34 @@ async function runCaptainGating(browserType, browser) {
   }
 }
 
-async function runLandmarks(browserType, browser, w, h, font, theme) {
-  const { context, page, cdp } = await openFixture(browserType, browser, w, h, font, theme)
-  const label = `${w}x${h} ${font}px ${theme}`
+async function runLandmarks(
+  browserType,
+  browser,
+  w,
+  h,
+  font,
+  theme,
+  inset = 0,
+  forcedColors = null
+) {
+  const { context, page, cdp } = await openFixture(
+    browserType,
+    browser,
+    w,
+    h,
+    font,
+    theme,
+    false,
+    false,
+    inset,
+    forcedColors
+  )
+  const label = `${w}x${h} ${font}px ${theme}${inset ? ` +${inset}px inset` : ''}${forcedColors ? ' forced-colors' : ''}`
   try {
     const audit = (view, heading, banners) =>
       auditLandmarks(page, cdp, `${view} (${label})`, heading, banners)
     await audit('Tasks', 'Tasks')
-    await auditShellControls(page, label, font === 16)
+    await auditShellControls(page, label, font === 16, inset)
     await audit('Tasks with game menu open', 'Tasks')
     await page.keyboard.press('Escape')
     await page.locator('.task-open').first().click()
@@ -1247,6 +1316,12 @@ async function runViewport(browserType, browser, w) {
     )
   })
   check(`all empty-state text visible outside the map (${w})`, noteVisible)
+  // P-1583: no check-ins means no sheet — an empty peek would eat map floor
+  // and break the 55% contract above.
+  check(
+    `no check-ins sheet without check-ins (${w})`,
+    (await page.locator('.check-ins').count()) === 0
+  )
 
   const x = Math.round(w / 2)
 

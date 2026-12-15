@@ -49,6 +49,8 @@
     clockError,
     ended,
     limits,
+    frostbyteInterval,
+    votesOpenAt,
     onChanged,
     onreset = null,
   }: {
@@ -63,6 +65,9 @@
     clockError: boolean
     ended: boolean
     limits: GameLimits | null
+    frostbyteInterval: number | null
+    /** P-1529: game_state.votes_open_at (ms epoch), the quiz-ballot switch. */
+    votesOpenAt: number | null
     onChanged: () => void | Promise<void>
     onreset?: ((message: string) => void) | null
   } = $props()
@@ -318,7 +323,7 @@
         id: 'teams',
         icon: MedalIcon,
         title: 'Teams & Rosters',
-        blurb: 'Team setup, captains, and player names',
+        blurb: 'Team setup and player names',
       },
       {
         id: 'tasks',
@@ -429,7 +434,16 @@
       {#snippet icon()}
         <ClockIcon />
       {/snippet}
-      <ClockSection {supabase} {gameStart} {clockError} {ended} {limits} {onreset} {...hostProps} />
+      <ClockSection
+        {supabase}
+        {gameStart}
+        {clockError}
+        {ended}
+        {limits}
+        {frostbyteInterval}
+        {onreset}
+        {...hostProps}
+      />
       <FrostbyteCard {supabase} {gameStart} {...hostProps} />
       <DraftHostCard {supabase} />
       <OnboardingSection {supabase} {teams} {people} {...hostProps} />
@@ -447,7 +461,15 @@
   {:else if section === 'tasks'}
     <TasksSection {supabase} {tasks} {categories} reloadSetup={loadSetup} {...sectionProps} />
   {:else if section === 'bonuses'}
-    <BonusesSection {supabase} {teams} {people} {submissions} {tasks} {bonuses} {...sectionProps} />
+    <BonusesSection
+      {supabase}
+      {teams}
+      {submissions}
+      {tasks}
+      {bonuses}
+      {votesOpenAt}
+      {...sectionProps}
+    />
   {:else if section === 'bugs'}
     <SectionShell title="Bug reports" {backLabel} onback={goBack}>
       {#snippet icon()}

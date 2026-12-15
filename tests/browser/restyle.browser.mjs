@@ -151,8 +151,12 @@ const sub = (n, teamId, taskId, status) => ({
   status,
   revision: 1,
   created_at: minutesAgo(30 + n),
-  lat: null,
-  lng: null,
+  // P-1583: the Map screen builds a check-in per approved/flagged submission
+  // with coordinates; a null lat/lng dropped every row, which made the map
+  // coverage (and its sheet assertions) vacuous. Distinct points also spread
+  // the pills so their boxes are separately measurable.
+  lat: 51.5 + n * 0.001,
+  lng: -0.12 - n * 0.001,
 })
 const media = (n, submissionId) => ({
   id: `${String(n).padStart(8, '0')}-4444-4444-8444-444444444444`,
@@ -197,7 +201,10 @@ function buildTables(points, extraTeams = 0) {
   return {
     teams: [team, otherTeam, ...extras],
     people,
-    tasks: [task(1), task(2), task(3)],
+    // 24 tasks: three carry the fixture's submissions and the rest are open
+    // work. The long list gives the Tasks screen enough scroll range for its
+    // info pill to reach the sticky threshold (a 3-task page barely scrolls).
+    tasks: Array.from({ length: 24 }, (_, i) => task(i + 1)),
     // Threads are one per (team, task): two photos, no photos, one photo, one photo.
     submissions,
     media: mediaRows,
@@ -438,6 +445,8 @@ async function feedCheck(page, width, theme, label, rootFont = 16) {
           const r = p.getBoundingClientRect()
           return { left: r.left, right: r.right, width: r.width }
         }),
+        slides: card.querySelectorAll('.slide').length,
+        track: Boolean(card.querySelector('.carousel-track')),
         content: box,
         time: Boolean(card.querySelector('.thread-time')),
         flag: Boolean(card.querySelector('.flag-btn')),
@@ -455,33 +464,30 @@ async function feedCheck(page, width, theme, label, rootFont = 16) {
       `${tag}: approved rows keep the flag action`,
       card.badges.some((b) => b.startsWith('approved')) === card.flag
     )
+    // P-1580: every card with media renders one pooled strip, and every slide
+    // spans the full card width (a slide can sit off-screen in the track, so
+    // only the width is measured against the card).
+    const span = card.content.right - card.content.left
+    check(`${tag}: media implies one pooled strip`, card.slides > 0 === card.track)
+    check(`${tag}: a slide per photo`, card.slides === card.photos.length)
     for (const p of card.photos) {
       check(
-        `${tag}: photo bleeds to the card edges (l=${p.left} c=${card.content.left})`,
-        p.left >= card.content.left - 1
-      )
-      check(
-        `${tag}: photo bleeds to the card edges (r=${p.right} c=${card.content.right})`,
-        p.right <= card.content.right + 1
+        `${tag}: each slide spans the card width (${p.width} vs ${span})`,
+        Math.abs(p.width - span) <= 2
       )
     }
   }
-  const singles = s.filter((c) => c.photos.length === 1)
-  const doubles = s.filter((c) => c.photos.length === 2)
-  check(`${tag}: two single-photo threads`, singles.length === 2)
-  check(`${tag}: one 2-up thread`, doubles.length === 1)
-  for (const card of singles) {
-    const span = card.content.right - card.content.left
-    check(
-      `${tag}: single photo spans the full card width (${card.photos[0].width} vs ${span})`,
-      Math.abs(card.photos[0].width - span) <= 2
-    )
-  }
-  const span = doubles[0].content.right - doubles[0].content.left
+  const twoSlide = s.filter((c) => c.slides === 2)
+  const oneSlide = s.filter((c) => c.slides === 1)
+  const noSlide = s.filter((c) => c.slides === 0)
+  check(`${tag}: one two-slide thread`, twoSlide.length === 1)
+  check(`${tag}: two single-slide threads`, oneSlide.length === 2)
+  check(`${tag}: one media-less thread`, noSlide.length === 1)
+  const firstPhoto = s.find((c) => c.photos.length > 0)?.photos[0]
+  const firstCard = s.find((c) => c.photos.length > 0)
   check(
-    `${tag}: 2-up tiles split the card`,
-    doubles[0].photos.every((p) => p.width < span) &&
-      doubles[0].photos.every((p) => p.width > span * 0.35)
+    `${tag}: the strip starts at the card's left edge (${firstPhoto?.left} vs ${firstCard?.content.left})`,
+    firstPhoto && firstCard && firstPhoto.left >= firstCard.content.left - 1
   )
 
   // Rejected proof stays in the thread: its photo renders, tagged "Rejected"
@@ -721,8 +727,14 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
   }
   // Host setup still scrolls: the setup bar pins to the viewport top, the
   // scoreboard header scrolls away with the page, and "Back to game" stays
-  // clickable at any offset.
-  await page.evaluate(() => window.scrollTo(0, 600))
+  // clickable at any offset. The admin gate is short at 200% text, so scroll
+  // to the document end and assert the header follows the scroll exactly
+  // (in flow, not sticky) instead of a fixed 600px offset it cannot reach.
+  await page.evaluate(() => window.scrollTo(0, 0))
+  const headerTop0 = await page.evaluate(
+    () => document.querySelector('main.screen-body .header').getBoundingClientRect().top
+  )
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await page.waitForTimeout(160)
   const scrolled = await page.evaluate(() => {
     const box = (el) => {
@@ -747,11 +759,15 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
       backHit: Boolean(back && atPoint && (atPoint === back || back.contains(atPoint))),
       barVar: document.documentElement.style.getPropertyValue('--setup-bar-height'),
       scrollY: window.scrollY,
+      scrollMax: document.documentElement.scrollHeight - innerHeight,
       scrollPadTop: getComputedStyle(document.documentElement).scrollPaddingTop,
       scrollPadBottom: getComputedStyle(document.documentElement).scrollPaddingBottom,
     }
   })
-  check(`${tag}: host setup page scrolls away (${scrolled.scrollY})`, scrolled.scrollY > 0)
+  check(
+    `${tag}: setup page reached its scroll end (${scrolled.scrollY}/${scrolled.scrollMax})`,
+    scrolled.scrollY >= scrolled.scrollMax - 1
+  )
   check(
     `${tag}: setup bar pins to the viewport top (${scrolled.bar?.top})`,
     scrolled.bar !== null && Math.abs(scrolled.bar.top) <= 1
@@ -760,10 +776,23 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
     `${tag}: setup bar height published (${scrolled.barVar} vs ${scrolled.bar?.height})`,
     scrolled.barVar !== '' && Math.abs(parseFloat(scrolled.barVar) - scrolled.bar.height) <= 1
   )
-  check(
-    `${tag}: header scrolls away past the setup bar (${scrolled.header?.top} vs ${scrolled.bar?.bottom})`,
-    scrolled.header.bottom <= 1
-  )
+  // The admin gate at 100% text can fit the viewport exactly (scrollMax 0);
+  // only when the page overflows does the header have to scroll away.
+  if (scrolled.scrollMax > 0) {
+    check(`${tag}: host setup page scrolls away (${scrolled.scrollY})`, scrolled.scrollY > 0)
+    // In flow: the header must rise by exactly the scroll distance. A sticky
+    // or fixed header (the regression this guards) would stay under the bar.
+    check(
+      `${tag}: header scrolls away past the setup bar (${scrolled.header?.top} vs ${headerTop0}-${scrolled.scrollY}, bar ${scrolled.bar?.bottom})`,
+      Math.abs(scrolled.header.top - (headerTop0 - scrolled.scrollY)) <= 1 &&
+        scrolled.header.top < scrolled.bar.bottom - 1
+    )
+  } else {
+    check(
+      `${tag}: setup page fits the viewport with the header under the bar (${scrolled.scrollY}, header ${scrolled.header?.top})`,
+      scrolled.scrollY === 0 && Math.abs(scrolled.header.top - headerTop0) <= 1
+    )
+  }
   check(
     `${tag}: back button is on screen (${scrolled.back?.top}…${scrolled.back?.bottom})`,
     scrolled.back !== null &&
@@ -1030,7 +1059,7 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   )
   check(
     `${tag} tasks: collapsed pill shows only the count (${collapsedPill?.label})`,
-    collapsedPill?.label === 'Fixture Team: 2 of 3 tasks done'
+    collapsedPill?.label === 'Fixture Team: 2 of 24 tasks done'
   )
   await page.locator('.tasks-pill .pill-toggle').click()
   await page.waitForFunction(
@@ -1046,7 +1075,7 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   )
   check(
     `${tag} tasks: expanded pill adds the category counts (${openPill?.label})`,
-    /Sightings 2\/3$/.test(openPill?.label ?? '')
+    /Sightings 2\/24$/.test(openPill?.label ?? '')
   )
   await page.locator('.tasks-pill .pill-toggle').click()
   await page.waitForFunction(
@@ -1055,7 +1084,7 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   const recollapsed = await pillState()
   check(
     `${tag} tasks: pill collapses back to the count (${recollapsed?.label})`,
-    recollapsed?.label === 'Fixture Team: 2 of 3 tasks done'
+    recollapsed?.label === 'Fixture Team: 2 of 24 tasks done'
   )
 
   // The notch inset flows through the --inset-top token seam the restyle
@@ -1228,32 +1257,97 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     Math.abs(parseFloat(scoresGeometry.scrollPadTop) - (scoresTopBar + 5)) <= 1
   )
 
-  // The pill also rides the Map screen; its check-in list clears the pill.
+  // The pill also rides the Map screen. P-1583 turned the check-in list into an
+  // overlay bottom sheet: collapsed it is a peek that must clear the countdown
+  // pill, and its list is `display:none` there — so item rects are zero unless
+  // the sheet is expanded first, and a "last item clears the pill" assertion
+  // taken collapsed is vacuous.
   await page.getByRole('button', { name: 'Map', exact: true }).click()
   await page.locator('.map-screen').waitFor()
-  const map = await page.evaluate(() => {
+  const sheetToggle = page.locator('#check-ins-heading')
+  await sheetToggle.waitFor()
+  // The map band is published from a ResizeObserver, so the sheet's rect can
+  // move once after mount: measure a stable box.
+  const settleSheet = async () => {
+    let prev = null
+    for (let i = 0; i < 40; i++) {
+      const cur = await page.evaluate(() => {
+        const r = document.querySelector('.check-ins')?.getBoundingClientRect()
+        return r ? `${r.top.toFixed(1)}|${r.bottom.toFixed(1)}` : null
+      })
+      if (cur !== null && cur === prev) return
+      prev = cur
+      await page.waitForTimeout(50)
+    }
+  }
+  await settleSheet()
+  const peek = await page.evaluate(() => {
     const pill = document.querySelector('.pill')?.getBoundingClientRect()
-    const list = document.querySelector('.check-in-list')
-    const items = [...document.querySelectorAll('.check-in-item')]
-    if (!pill) return null
-    if (list) list.scrollTop = list.scrollHeight
-    const last = items[items.length - 1]
+    const sheetRect = document.querySelector('.check-ins')?.getBoundingClientRect()
+    const shell = document.querySelector('#app').getBoundingClientRect()
+    if (!pill || !sheetRect) return null
     return {
       pillTop: pill.top,
+      peekBottom: sheetRect.bottom,
       pillCentre: pill.left + pill.width / 2,
-      shellCentre:
-        document.querySelector('#app').getBoundingClientRect().left +
-        document.querySelector('#app').getBoundingClientRect().width / 2,
-      itemBottom: last ? last.getBoundingClientRect().bottom : null,
+      shellCentre: shell.left + shell.width / 2,
+      peekHeight: sheetRect.height,
     }
   })
   check(
-    `${tag} map: pill rides the map screen`,
-    map !== null && Math.abs(map.pillCentre - map.shellCentre) <= 1
+    `${tag} map: pill rides the map screen (${peek?.pillCentre} vs ${peek?.shellCentre})`,
+    peek !== null && Math.abs(peek.pillCentre - peek.shellCentre) <= 1
   )
   check(
-    `${tag} map: last check-in clears the pill (${map?.itemBottom} vs ${map?.pillTop})`,
-    map.itemBottom === null || map.itemBottom <= map.pillTop
+    `${tag} map: collapsed peek clears the pill (${peek?.peekBottom} vs ${peek?.pillTop})`,
+    peek !== null && peek.peekHeight > 0 && peek.peekBottom <= peek.pillTop + 1
+  )
+  // Expanded, the list is real geometry: scrolling it to the end must never put
+  // the last check-in under the floating pill.
+  await sheetToggle.click()
+  await page.waitForFunction(() => {
+    const list = document.querySelector('#map-check-in-list')
+    return (
+      document.querySelector('#check-ins-heading')?.getAttribute('aria-expanded') === 'true' &&
+      list !== null &&
+      !list.hidden &&
+      getComputedStyle(list).display !== 'none'
+    )
+  })
+  await page.waitForTimeout(250)
+  await settleSheet()
+  const map = await page.evaluate(() => {
+    const pill = document.querySelector('.pill').getBoundingClientRect()
+    const list = document.querySelector('#map-check-in-list')
+    const sheetRect = document.querySelector('.check-ins').getBoundingClientRect()
+    list.scrollTop = list.scrollHeight
+    const items = [...document.querySelectorAll('.check-in-item')]
+    const last = items[items.length - 1]
+    return {
+      pillTop: pill.top,
+      sheetBottom: sheetRect.bottom,
+      itemCount: items.length,
+      itemBottom: last ? last.getBoundingClientRect().bottom : null,
+      itemHeight: last ? last.getBoundingClientRect().height : null,
+      listScrollable: list.scrollHeight > list.clientHeight,
+      listScrolled: list.scrollTop > 0,
+    }
+  })
+  check(
+    `${tag} map: expanded sheet lists the check-ins with real geometry (${map.itemCount} items, last ${map.itemHeight}px tall)`,
+    map.itemCount > 0 && map.itemHeight !== null && map.itemHeight > 0
+  )
+  check(
+    `${tag} map: an overflowing list really scrolls inside the sheet (scrollable ${map.listScrollable}, scrolled ${map.listScrolled})`,
+    !map.listScrollable || map.listScrolled
+  )
+  check(
+    `${tag} map: last check-in clears the pill (${map.itemBottom} vs ${map.pillTop})`,
+    map.itemBottom !== null && map.itemBottom <= map.pillTop
+  )
+  check(
+    `${tag} map: expanding grows the sheet upward, never under the pill (peek ${peek.peekBottom.toFixed(1)} -> expanded ${map.sheetBottom.toFixed(1)} vs pill ${map.pillTop.toFixed(1)})`,
+    Math.abs(map.sheetBottom - peek.peekBottom) <= 1 && map.sheetBottom <= map.pillTop + 1
   )
   if (shotBase && SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/${shotBase}-map.png` })
 }
@@ -1400,9 +1494,14 @@ try {
           await page.waitForFunction(
             () => document.querySelectorAll('.standings-pill .ranked li').length === 3
           )
-          // Scroll past the (unpinned) top bar so the pill is actually
-          // pinned, then scroll both scrollers to their ends.
-          await page.evaluate(() => window.scrollTo(0, 200))
+          // Scroll past the pill's sticky threshold so it is actually pinned
+          // (a fixed 200px offset can be short of it at 200% text), then
+          // scroll both scrollers to their ends.
+          const pinTarget = await page.evaluate(() => {
+            const pill = document.querySelector('.standings-pill')
+            return pill.getBoundingClientRect().top + window.scrollY + 40
+          })
+          await page.evaluate((y) => window.scrollTo(0, y), pinTarget)
           await page.waitForTimeout(150)
           const m = await page.evaluate(() => {
             const pill = document.querySelector('.standings-pill')
@@ -1432,8 +1531,12 @@ try {
           })
           const probeTag = `${label} ${theme} 320px 32px`
           check(
+            `${probeTag}: the sticky threshold was reached (scrolled ${m.scrolled} of ${Math.round(pinTarget)})`,
+            m.scrolled >= pinTarget - 1
+          )
+          check(
             `${probeTag}: pill is pinned under the bar with its gap (${m.pillTop} vs ${m.topBar}, scrolled ${m.scrolled})`,
-            m.scrolled > 100 && m.pillTop - m.topBar > 1 && m.pillTop - m.topBar <= 11
+            m.pillTop - m.topBar > 1 && m.pillTop - m.topBar <= 11
           )
           check(
             `${probeTag}: pill never outgrows the viewport (${m.pillTop}+${m.pillHeight} of ${m.viewport})`,

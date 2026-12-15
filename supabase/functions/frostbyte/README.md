@@ -1,9 +1,10 @@
 # Frostbyte — narrator Edge Function
 
 LLM narrator bot (Linear P-1451, hardened per P-1453). Posts game-status
-updates to `narrator_posts` every 10 game-clock minutes (10, 20, 30, …) and a game-over
-wrap-up (`tick: "over"`, stored as tick 0). The feed renders these via
-realtime.
+updates to `narrator_posts` every configured number of game-clock minutes
+(`game_state.frostbyte_interval_minutes`, host setting, default 10, 1–60;
+P-1586) and a game-over wrap-up (`tick: "over"`, stored as tick 0). The feed
+renders these via realtime.
 
 ## Invoke
 
@@ -31,11 +32,13 @@ fires the wrap-up once `ended_at` is set. Keep an unlocked Host Panel open at
 base camp; it invokes the watcher every 30s. Player feeds don't invoke it.
 
 In a timed game, only ticks strictly below the hard limit are eligible, even
-when the watcher catches up late. With a 90-minute hard limit, expect up to
-8 periodic posts plus the wrap-up (9 LLM calls without retries, up from 6).
+when the watcher catches up late. At the default 10-minute interval a
+90-minute hard limit allows 8 periodic posts plus the wrap-up (9 LLM calls
+without retries); a custom interval posts at its own multiples and stops at
+the last multiple below the bound.
 Test mode ignores the hard limit but schedules only through minute 120
-inclusive: two hours covers an ordinary rehearsal and limits catch-up to 12
-periodic ticks even if a test game is left running overnight. After minute
+inclusive: two hours covers an ordinary rehearsal and limits catch-up even if
+a test game is left running overnight. After minute
 120, the watcher can still finish missed ticks from that window, but no new
 periodic ticks become due. The wrap-up still fires when the host ends the game.
 
@@ -73,8 +76,14 @@ force` is the restart entry point in host-op).
   update failure) deletes the claim row so the tick can be retried later. An
   LLM error posts nothing — no canned fallback lines; the next tick still
   tries.
+- **OpenRouter responses**: the request uses a 1024-token completion budget
+  and `reasoning: { effort: "low" }` to leave room for the post. Only a choice
+  with `finish_reason: "stop"` and non-empty text up to 600 characters after
+  trimming can be posted. A top-level or first-choice error rejects the response
+  even on HTTP 200.
 - **Validation**: use `"watch"`, `"over"`, or a positive safe integer multiple
-  of 10. Direct numeric calls require a running game and that the elapsed
+  of the configured interval (default 10; a null/out-of-range row value falls
+  back to 10). Direct numeric calls require a running game and that the elapsed
   clock (server time) has reached the tick; the scheduler limits apply only
   to `"watch"`. `"over"` requires `ended_at` and is stored as tick 0. Existing
   rows from the old cadence stay in the feed, and shared ticks are not reposted.
@@ -96,5 +105,5 @@ OPENROUTER_API_KEY=test OPENROUTER_BASE_URL=http://127.0.0.1:8999/v1 \
   supabase functions serve frostbyte
 ```
 
-Mock returns `{"choices":[{"message":{"content":"..."}}]}` (200) or e.g. 401 to
-exercise the error path.
+Mock returns `{"choices":[{"finish_reason":"stop","message":{"content":"..."}}]}`
+(200) or e.g. 401 to exercise the error path.

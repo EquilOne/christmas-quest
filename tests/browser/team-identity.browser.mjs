@@ -884,6 +884,37 @@ const SCENARIOS = {
         'Santa Bby’s Save renames the right person',
         call?.body.personId === FREE_ONE && call.body.name === 'Santa Baby'
       )
+
+      const supplementary = '𐐀'.repeat(21)
+      const renameInput = roster.getByRole('textbox', { name: 'Name for Santa Bby', exact: true })
+      await renameInput.fill(supplementary)
+      check(
+        'supplementary-plane rename keeps all 21 code points',
+        (await renameInput.inputValue()) === supplementary
+      )
+      check(
+        'supplementary-plane rename enables Save',
+        !(await roster
+          .getByRole('button', { name: 'Save name for Santa Bby', exact: true })
+          .isDisabled())
+      )
+
+      const newNameInput = roster.getByPlaceholder("New person's name")
+      await newNameInput.fill(supplementary)
+      check(
+        'supplementary-plane add keeps all 21 code points',
+        (await newNameInput.inputValue()) === supplementary
+      )
+      const addButton = roster.getByRole('button', { name: 'Add person', exact: true })
+      check('supplementary-plane add enables Add', !(await addButton.isDisabled()))
+      await addButton.click()
+      let joinCall
+      for (let i = 0; i < 40; i++) {
+        joinCall = hostCalls.findLast((c) => c.body.action === 'join-person')
+        if (joinCall) break
+        await page.waitForTimeout(25)
+      }
+      check('supplementary-plane add sends the full name', joinCall?.body.name === supplementary)
     } finally {
       await context.close()
     }

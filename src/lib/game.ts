@@ -10,6 +10,10 @@ import type { Supabase } from './supabase'
 export const DECAY_START_MIN = 60
 export const HARD_STOP_MIN = 90
 export const DEFAULT_MAX_PENALTY = 50
+// P-1586: Frostbyte's mid-game cadence is a host setting on game_state.
+export const DEFAULT_FROSTBYTE_INTERVAL_MIN = 10
+export const MIN_FROSTBYTE_INTERVAL_MIN = 1
+export const MAX_FROSTBYTE_INTERVAL_MIN = 60
 
 export interface GameLimits {
   soft: number
@@ -61,12 +65,28 @@ export function preciseTimestamp(value: string): number {
   return Date.parse(value) + (tail ? Number(`0.${tail}`) : 0)
 }
 
+/** Validated Frostbyte cadence from a game_state row. A missing, non-integer,
+ * or out-of-range value reads as the 10-minute default, so the narrator and
+ * the host panel always agree on the schedule. */
+function frostbyteIntervalFromRow(row: { frostbyte_interval_minutes?: unknown }): number {
+  const value = Number(row.frostbyte_interval_minutes)
+  return Number.isInteger(value) &&
+    value >= MIN_FROSTBYTE_INTERVAL_MIN &&
+    value <= MAX_FROSTBYTE_INTERVAL_MIN
+    ? value
+    : DEFAULT_FROSTBYTE_INTERVAL_MIN
+}
+
 export interface GameState {
   gameStart: number | null
   /** Game end timestamp (host pressed "End game"); ms epoch, null while running. */
   endedAt: number | null
+  /** P-1529: the host's quiz-ballot switch; ms epoch, null = voting closed. */
+  votesOpenAt: number | null
   testMode: boolean
   limits: GameLimits
+  /** Game-clock minutes between Frostbyte narrator posts (default 10). */
+  frostbyteInterval: number
   /** Host phone position captured at clock start (the return-task anchor). */
   startMarker: StartMarker | null
   status: 'ok' | 'error'
@@ -77,7 +97,7 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
     const { data, error } = await supabase
       .from('game_state')
       .select(
-        'game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode, start_lat, start_lng, start_accuracy'
+        'game_start, ended_at, votes_open_at, soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode, start_lat, start_lng, start_accuracy, frostbyte_interval_minutes'
       )
       .limit(1)
       .maybeSingle()
@@ -85,21 +105,26 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
       return {
         gameStart: null,
         endedAt: null,
+        votesOpenAt: null,
         testMode: false,
         limits: DEFAULT_LIMITS,
+        frostbyteInterval: DEFAULT_FROSTBYTE_INTERVAL_MIN,
         startMarker: null,
         status: 'error',
       }
     const start = data.game_start ? preciseTimestamp(data.game_start) : NaN
     const end = data.ended_at ? preciseTimestamp(data.ended_at) : NaN
+    const votesAt = data.votes_open_at ? preciseTimestamp(data.votes_open_at) : NaN
     const markerLat = Number(data?.start_lat)
     const markerLng = Number(data?.start_lng)
     const markerAccuracy = Number(data?.start_accuracy)
     return {
       gameStart: Number.isFinite(start) ? start : null,
       endedAt: Number.isFinite(end) ? end : null,
+      votesOpenAt: Number.isFinite(votesAt) ? votesAt : null,
       testMode: data.test_mode === true,
       limits: limitsFromRow(data),
+      frostbyteInterval: frostbyteIntervalFromRow(data),
       startMarker:
         data?.start_lat != null &&
         data?.start_lng != null &&
@@ -117,8 +142,10 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
     return {
       gameStart: null,
       endedAt: null,
+      votesOpenAt: null,
       testMode: false,
       limits: DEFAULT_LIMITS,
+      frostbyteInterval: DEFAULT_FROSTBYTE_INTERVAL_MIN,
       startMarker: null,
       status: 'error',
     }

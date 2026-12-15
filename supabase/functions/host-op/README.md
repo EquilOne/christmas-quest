@@ -39,9 +39,11 @@ contains either — the host panel authenticates by sending the host code in the
 ## Actions
 
 Player actions (no host code): `flag` (feed button; only flips an **approved**
-submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
+submission to `flagged` — host-rejected stays rejected, C5), `submit-ballot`,
 `join-person`, `submit-bug-report`, and the P-1519 trivia actions
-`trivia-questions`, `submit-trivia`, and `respond-captain-offer`, plus the
+`trivia-questions`, `trivia-review` (P-1571: a person's submitted attempt with
+the key resolved; the id is client-asserted), `submit-trivia`, and
+`respond-captain-offer`, plus the
 P-1521 draft action `draft-pick`, and the P-1514 feed actions `toggle-like`,
 `toggle-comment-like`, `toggle-emoji-reaction`, `add-comment`, and
 `delete-comment` (see below).
@@ -73,7 +75,7 @@ player path; offline that demotion fails and the deadline lapses — that
 residual is the aligned TTL enforcement and is surfaced to the host.
 
 Host actions (host code required): `ping`, `reject-submission`,
-`set-captain`, `rename-team`, `clock-start` (marker-less first start only —
+`rename-team`, `clock-start` (marker-less first start only —
 `force` is refused because a restart WIPES and must go through
 `scoring-start`; M21 narrator claims are keyed per `game_start`, so a restart
 never collides with old claims), `clock-stop`, `clock-reset` (`wipe=true` also
@@ -82,7 +84,7 @@ P-1526 export guard; see below), `export-results` and
 `acknowledge-results-export` (P-1526; see below), `archive-media` (P-1566;
 see below),
 `set-limits`, `insert-bonus`, `update-bonus`,
-`award-bonus`, `award-computed`, `close-vote`, `reopen-vote`, `create-team`,
+`award-bonus`, `award-computed`, `open-votes`, `close-votes`, `create-team`,
 `update-team`, `delete-team` (blocked with members, submissions, or bonus
 awards; `force=true` clears the onboarding chain first — see P-1519 below),
 `set-team-count` (resize the team roster to 1–8: growing adds teams with fresh
@@ -95,6 +97,8 @@ person's `people.small_team` flag — shapes the draft's 4-max/5-max sizing),
 `update-task`, `delete-task`, `replace-tasks`, the P-1527 scoring actions
 `scoring-start`, `set-scoring-settings`, `set-task-flags`, the P-1519 trivia actions
 `start-trivia`, `close-trivia`, `get-trivia-scores`, `restart-captains`,
+`trivia-progress` (P-1569/P-1574: per-player trivia completion and score,
+ranked before the round closes),
 `skip-current-offer` (`personId`, passes that pending offer and advances the queue), the draft actions
 `start-draft`, `draft-skip`, `draft-auto-pick`, the bug-report triage
 actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`,
@@ -108,6 +112,12 @@ the lowest free tick so repeated tests never collide).
 Captain offers have no deadline. `advance_offers()` fills openings with the
 next ranked candidates after the round closes or a player passes or is skipped.
 The onboarding read can also top up offers if an offered player is deleted.
+A full offer loop (every ranked candidate offered once, every offer resolved)
+that leaves captain slots unfilled loops back through the same order; the
+third loop seats the highest-ranked players still in the pool instead of
+offering again, so an all-refuse round always converges with no host action.
+`get_onboarding_state` exposes `offerLoop` and `autoCaptains`
+(`{personId, teamId}[]`, from the `auto`/`system` log rows) for the host panel.
 Global lock order (all writers): game_state → draft_state → trivia_attempts →
 captain_offers → teams → people — resets and polls block, never deadlock.
 
@@ -136,6 +146,21 @@ captain_offers → teams → people — resets and polls block, never deadlock.
   and `draft_order` is materialized. The host can then start stage 2 and lock the pool.
 - `get-trivia-scores` → host-only `scores` array of `{personId, name, rank, score, total}`,
   ordered by persisted rank. Empty before close or when nobody submitted.
+- `trivia-progress` (P-1569/P-1574) → host-only `progress` array of
+  `{personId, name, teamId, smallTeam, submitted, score, total, rank, place}`,
+  one entry per person (seated or in the pool), ordered exactly like
+  `close_trivia`'s ranking (score desc, elapsed asc, submitted asc,
+  person_id) with unplayed players last. `place` is available BEFORE the host
+  closes the round, `rank` fills in after it. The host panel polls it with the
+  rest of the section, so a player finishing shows up without a reload.
+- `trivia-review { personId }` (P-1571) → player action (no host code): the
+  named person's submitted attempt resolved against the private key, one entry
+  per active question with `{id, ordinal, prompt, picked, correct, isCorrect}`
+  plus `{cycle, score, total}`. Refused (409) until that attempt is submitted.
+  This is the only path on which the key leaves SQL — never the key table,
+  never before the attempt is final. The person id is client-asserted like
+  every other player action, so one player can read another submitted player's
+  review; that is the accepted trust model (AGENTS.md), not a scoping bug.
 - `restart-captains` → explicit recovery for `candidatesExhausted` (fewer
   ranked players than captainless teams — surfaced in
   `get_onboarding_state`) or a botched draft: seats, offers, and attempts
@@ -147,9 +172,12 @@ captain_offers → teams → people — resets and polls block, never deadlock.
   (clock stopped, pending evidence reservations cleared, chain cleared —
   one transaction, questions kept), then the mutation proceeds — the host
   reopens the round with `start-trivia`. A missing team 404s BEFORE any
-  destructive clear. `reset_game` is the sanctioned full reseed and sets a
-  transaction-local marker so the guard steps aside for exactly its own
-  transaction.
+  destructive clear. A team count (or a delete) that cannot seat the current
+  roster is refused by `team_count_error` BEFORE the destructive clear, with
+  the reason (players, small-team count, minimum teams), so onboarding is
+  never wiped behind an impossible resize. `reset_game` is the sanctioned
+  full reseed and sets a transaction-local marker so the guard steps aside
+  for exactly its own transaction.
 - Seeding: `scripts/seed-trivia.mjs` posts `config/trivia.json` to
   `rpc/reset_trivia` — answers travel in the checked-in file (accepted
   spoiler risk for a family party) but never leave SQL at runtime.
@@ -206,10 +234,10 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   (`created_at`, then `id`), logged `auto`/`host`. If none is legal, returns
   409 `no_legal_pick`; use `draft-skip` to advance.
 - `set-small-team { personId, small }` (host): available before draft start.
-  Once started, flags are frozen and changes return 409. `set-captain`
-  changes are refused during offers and draft, and `delete-person` cannot
-  remove a captain or member of the active draft pool. To make these
-  changes, first use `restart-captains`.
+  Once started, flags are frozen and changes return 409. Captains are set
+  only by trivia offers/auto-assignment and the draft; there is no manual
+  appointment action. `delete-person` cannot remove a captain or member of
+  the active draft pool. To change these, first use `restart-captains`.
 - Completion: when every pool player is seated the phase flips to
   `complete` with a `complete` log entry; the pool snapshot is kept for
   audit. `restart-captains`, `reset_trivia`, and `reset_game` clear the
@@ -224,20 +252,17 @@ auto-pick to handle stalls. Revisit a timeout after the event.
 created }` — `teamId` is the person's current team (null for a fresh
   join: pool players wait for the host draft; P-1518 removed the
   claim-player seating bridge).
-- `cast-vote { bonusId, submissionId, personId }` (C2): the only write path
-  onto `bonus_votes` (anon has no grants there). Validates the
-  bonus is a **vote** bonus and still **active** (closed → 409), the
-  submission exists and is approved, and the voter's team differs from the
-  submission's team. Upsert on `(bonus_id, person_id)` — changing your vote
-  replaces it, recorded at server `now()`; `voter_name` is a display
-  snapshot of `people.name`, never read back for identity. Ballots also wait
-  for the vote gate (`P17VG`): the task must be `votable`, every team needs one
-  approved submission on it (an ended game lifts that), and the task needs at
-  least two approved entries. The failure body carries `code` so the client can tell the
-  gate apart from a bad ballot; `rpc/vote_is_open(p_bonus)` is the same
-  predicate for read-only use, and `close_vote` with fewer than two approved
-  entries answers `{"awarded": false, "reason": "no contest"}` without awarding,
-  recording a decision, or closing the bonus.
+- `submit-ballot { personId, picks: [{ bonusId, submissionId }] }` (P-1529):
+  the only write path onto `bonus_votes`/`vote_ballots` (anon has no grants
+  there). One ballot per player, final: `public.submit_ballot` refuses a second
+  one, so there is no "change your vote" step. It requires the host's ballot
+  switch (`game_state.votes_open_at`), a seated voter, exactly one pick per
+  votable task that has an entry the player may pick (no skipping), approved
+  entries on the bonus's own task, and never the player's own team. Errcodes:
+  `P17VO` (voting is not open), `P17VB` (ballot rejected — own team, missing
+  pick, duplicate task, unknown vote, already submitted). The team-count gate
+  from the earlier spec is gone; `vote_is_open(p_bonus)` now just reports the
+  open switch plus the bonus being an active non-judged vote on a votable task.
 - Seating (P-1518 cutover): `claim-player` is gone. `people.team_id` is set
   by the host's seating/draft surface under the service role; the join flow
   never writes it.
@@ -284,11 +309,11 @@ created }` — `teamId` is the person's current team (null for a fresh
   with **409 / P17IX** unless `force: true`. The 409 carries
   `code: "results_not_exported"`. The fingerprint check runs under a share-row
   exclusive lock on the archive tables, so a concurrent write cannot slip in
-  between the check and the wipe. `wipe=true` additionally deletes
-  per-game scoring data (vote decisions, awards, votes, submissions, media
-  rows, narrator posts) in the same transaction; setup data (teams, roster,
-  tasks, bonuses) is never touched, and `bug_reports` rows survive every
-  reset (their task/team FKs are ON DELETE SET NULL).
+  between the check and the wipe. Both paths clear the ballot switch
+  (`game_state.votes_open_at`), `vote_ballots`, `bonus_votes`, `vote_decisions`,
+  and the awards from those decisions. `wipe=true` also deletes the remaining
+  awards, submissions, media rows, and narrator posts in the same transaction.
+  Setup data (teams, roster, tasks, bonuses) and `bug_reports` survive.
 - `export-results` (P-1526): calls the service-role `export_game_results()` RPC
   and returns `{ ok, action, results }`. `results` is the archive document
   (`schema_version: "1"`, raw rows, `fingerprint`; see AGENTS.md "Results
@@ -346,13 +371,21 @@ created }` — `teamId` is the person's current team (null for a fresh
   the lock. Point values are editable until a task has submissions (a
   task with submissions is frozen — 409 from `update-task`); teams,
   categories, and bonuses stay editable anytime.
-- `close-vote { bonusId, round }`: atomically records the result and replaces
-  the previous award, or removes it from scoring when no votes are eligible.
-  Plurality wins; ties use `config.tiebreak` (`earliest` default / `latest`),
-  then submission ID. Retrying the same closed round returns its stored result.
-- `reopen-vote { bonusId, round }`: opens the next round without changing the
-  prior score or clearing ballots. `round` is the bonus's current `vote_round`;
-  stale requests cannot close or reopen a later round.
+- `open-votes`: opens the ballot across every votable task — activates each
+  non-judged vote bonus, starts a new `vote_round`, sets
+  `game_state.votes_open_at`, and queues the P-1531 "Voting is open" alerts.
+  Idempotent: a second call reports what is already open.
+- `close-votes`: awards every open round in one transaction and clears the
+  switch. Plurality wins; ties use `config.tiebreak` (`earliest` default /
+  `latest`), then submission ID. A task with exactly one eligible entry is
+  auto-awarded (the owner's call for a ballot with no real choice); a task with
+  no eligible entries awards nothing. Each round's result comes back in
+  `results[]`, and the previous vote award is superseded, never stacked.
+- `close_vote(p_bonus, p_round)` / `reopen_vote(p_bonus, p_round)` remain
+  callable per bonus (service role) for a single round; the panel uses the
+  game-wide pair above. They are the test-fixture path for a second round on
+  one bonus (`tests/results-export.sql`, `tests/test-mode.sql`) — no client
+  caller, and `reopen_vote` survives only because those fixtures need it.
 - `award-bonus` / `award-computed` (C12): validate the submission is
   **approved**, belongs to the **award's team**, the bonus rule type matches
   (vote bonuses can only award their own task's submissions; sweeps are never

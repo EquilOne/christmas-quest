@@ -8,7 +8,7 @@ import { isReactionEmoji } from '../../supabase/functions/_shared/reaction-emoji
 // P-1515: feed engagement client (likes + comments). Every host-op call for
 // engagement lives here so a P-1514 review tweak (payload shape, limits,
 // error codes) lands in one file. Likes/comments never touch scoring; the
-// vote path reuses host.ts castVote.
+// vote path is the quiz ballot (P-1529) in ballot.ts + host.ts submitBallot.
 // Server contract (P-1514 host-op):
 //   toggle-like  { personId, submissionId } → { liked, count }
 //   add-comment  { personId, submissionId, body } → { comment }
@@ -41,70 +41,6 @@ export interface CommentView {
   personId: string
   authorName: string
   authorTeamId: string | null
-}
-
-// Structural inputs (not the full feed snapshot) so the pure helpers stay
-// unit-testable without dragging the feed module in.
-export interface VoteBonusLike {
-  id: string
-  rule_type: string
-  active: boolean
-  config: unknown
-}
-
-export interface SubmissionLike {
-  id: string
-  task_id: string
-  team_id: string
-  status: string
-}
-
-function configOf(bonus: VoteBonusLike): Record<string, unknown> | null {
-  const c = bonus.config
-  return c && typeof c === 'object' ? (c as Record<string, unknown>) : null
-}
-
-function judged(bonus: VoteBonusLike): boolean {
-  // Mirrors cast_bonus_vote: `b.config->>'judged' = 'true'`.
-  const j = configOf(bonus)?.judged
-  return j === true || j === 'true'
-}
-
-/**
- * An open player vote: rule_type vote, still active, not judged. With a taskId
- * the bonus must also target that task.
- */
-export function isOpenVoteBonus(bonus: VoteBonusLike, taskId?: string): boolean {
-  if (bonus.rule_type !== 'vote' || !bonus.active || judged(bonus)) return false
-  return taskId === undefined || configOf(bonus)?.task_id === taskId
-}
-
-/** The open, non-judged vote bonus targeting a task, if any. */
-export function voteBonusForTask(bonuses: VoteBonusLike[], taskId: string): VoteBonusLike | null {
-  return bonuses.find((b) => isOpenVoteBonus(b, taskId)) ?? null
-}
-
-/** The open, non-judged vote bonus targeting this submission's task, if any. */
-export function voteBonusForSubmission(
-  bonuses: VoteBonusLike[],
-  submission: SubmissionLike
-): VoteBonusLike | null {
-  return voteBonusForTask(bonuses, submission.task_id)
-}
-
-/**
- * Mirrors cast_bonus_vote eligibility: the submission must be approved, and
- * the voter must be seated on a DIFFERENT team (a pool player with no team
- * is rejected server-side, so they see Like instead of Vote).
- */
-export function isVoteEligible(
-  bonus: VoteBonusLike | null,
-  submission: SubmissionLike,
-  viewerTeamId: string | null
-): boolean {
-  if (!bonus || submission.status !== 'approved') return false
-  if (!viewerTeamId || viewerTeamId === submission.team_id) return false
-  return true
 }
 
 export interface LikeState {
@@ -415,17 +351,6 @@ export async function fetchPeopleNames(
   )
   for (const r of rows.data ?? []) people.set(r.id, { name: r.name, teamId: r.team_id })
   return people
-}
-
-/** Ballot state for the viewer: bonus_id → submission_id. */
-export async function fetchMyVotes(sb: Supabase, personId: string): Promise<Map<string, string>> {
-  const votes = new Map<string, string>()
-  const rows = await pagedAll<{ id: string; bonus_id: string; submission_id: string }>(
-    () => sb.from('bonus_votes').select('id,bonus_id,submission_id').eq('person_id', personId),
-    tableOrder('bonus_votes')
-  )
-  for (const r of rows.data ?? []) votes.set(r.bonus_id, r.submission_id)
-  return votes
 }
 
 export function toCommentViews(

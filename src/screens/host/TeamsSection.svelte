@@ -6,7 +6,7 @@
   import { getOnboardingState } from '../../lib/trivia'
   import { assignFreeAgentAsHost } from '../../lib/teamIdentity'
   import TeamIdentityForm from '../TeamIdentityForm.svelte'
-  import { setCaptain, createTeam, deleteTeam, setTeamCount } from '../../lib/host'
+  import { createTeam, deleteTeam, setTeamCount } from '../../lib/host'
   import type { HostCtx, HostOps } from './context'
 
   let {
@@ -37,43 +37,6 @@
   }
 
   // -------------------------------------------------------------------------
-  // Captains.
-  // -------------------------------------------------------------------------
-  const membersByTeam = $derived.by(() => {
-    const map = new Map<string, { id: string; name: string }[]>()
-    for (const p of people) {
-      if (!p.team_id) continue
-      const list = map.get(p.team_id)
-      if (list) list.push({ id: p.id, name: p.name })
-      else map.set(p.team_id, [{ id: p.id, name: p.name }])
-    }
-    return map
-  })
-
-  let captainPick = $state<Record<string, string>>({})
-
-  const doSetCaptain = (teamId: string) =>
-    wrap(async () => {
-      const personId = captainPick[teamId] ?? null
-      const person = people.find((p) => p.id === personId)
-      const current = teamById.get(teamId)?.captain_person_id
-      if (personId === current) return
-      if (
-        current &&
-        personId &&
-        !confirm(
-          `Make ${person?.name ?? 'this person'} captain? This replaces the current captain.`
-        )
-      ) {
-        return
-      }
-      await setCaptain(supabase, teamId, personId)
-      captainPick = { ...captainPick, [teamId]: '' }
-      onChanged()
-      done(`Captain set for ${ctx.teamLabel(teamId)}.`)
-    })
-
-  // -------------------------------------------------------------------------
   // Teams.
   // -------------------------------------------------------------------------
   let newTeamColor = $state<TeamColor>(TEAM_COLORS[0])
@@ -82,8 +45,6 @@
   // Team count bounds mirror the set-team-count validation in host-op.
   const MIN_TEAMS = 1
   const MAX_TEAMS = 8
-
-  const teamById = $derived(new Map(teams.map((t) => [t.id, t])))
 
   const doCreateTeam = wrapOp(async () => {
     await createTeam(supabase, { color: newTeamColor, name: newTeamName.trim() || null })
@@ -218,39 +179,6 @@
     </div>
   </div>
 
-  <h3 class="sub">Captains</h3>
-  {#each teams as team (team.id)}
-    {@const members = membersByTeam.get(team.id) ?? []}
-    <div class="captain-row">
-      <span class="dot" style="background: {colorHex(team)}"></span>
-      <span class="team-name">{colorName(team)}</span>
-      {#if members.length === 0}
-        <span class="muted tiny">no members yet</span>
-      {:else}
-        <label class="select-field">
-          <span>Captain for {colorName(team)}</span>
-          <select bind:value={captainPick[team.id]}>
-            <option value="">
-              {team.captain_person_id
-                ? (people.find((p) => p.id === team.captain_person_id)?.name ?? 'Current captain')
-                : 'Pick captain…'}
-            </option>
-            {#each members as m (m.id)}
-              <option value={m.id}>{m.name}</option>
-            {/each}
-          </select>
-        </label>
-        <button
-          class="btn btn-sm btn-secondary"
-          type="button"
-          disabled={ctx.busy || !captainPick[team.id]}
-          onclick={doSetCaptain(team.id)}
-        >
-          Set
-        </button>
-      {/if}
-    </div>
-  {/each}
   {#if phase === 'complete' && freeAgents.length > 0}
     <h3 class="sub">Free agents</h3>
     {#each freeAgents as agent (agent.id)}

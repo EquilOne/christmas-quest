@@ -60,6 +60,13 @@ let teamPatchRows: unknown[] | null = null
 // team-mutation guard tests).
 let onboardingPhase = 'idle'
 
+// P-1573: the roster-capacity message the mock's team_count_error returns
+// (NULL when the target seats the roster).
+let teamCountCapacityError: string | null = null
+// delete-team's last-team guard: the one existing team and the total count.
+let teamDeleteTarget: { id: string; name: string | null; color: string } | null = null
+let teamTotalCount: number | null = null
+
 // Whether the mock reports a live game clock (locks team mutations).
 let onboardingClockRunning = false
 // P-1527 restart: the RPC error to surface (P17IX guard matrix) and ids.
@@ -77,8 +84,8 @@ const commentLikes = new Set<string>()
 // P-1551 emoji reactions: one emoji per (submission, person).
 const emojiReactions = new Map<string, string>()
 let commentDeleteError: { message: string; code: string } | null = null
-// Switchable ballot failure (P17VG vote gate -> code passthrough).
-let voteError: { message: string; code: string } | null = null
+// Switchable ballot failure (P-1529 P17VO/P17VB -> code passthrough).
+let ballotError: { message: string; code: string } | null = null
 let deniedLimitKey: string | null = null
 let personArtifact: 'reactions' | 'comments' | null = null
 // P-1550: frostbyte-test fixture state — the clock (null = not started) and
@@ -88,6 +95,9 @@ let frostbyteClock: string | null = null
 // while game_start is set and ended_at is not.
 let frostbyteEndedAt: string | null = null
 let narratorTicks: number[] = []
+// P-1586: when set, the game_state PATCH mock behaves like the locked table —
+// `.is('game_start', null)` matches nothing, so the edge must answer 409.
+let gameStateStarted = false
 const COMMENT_ID = '44444444-4444-4444-4444-444444444444'
 // Sentinel the mock answers with P0002 so edge → 404 mapping is exercised.
 const UNKNOWN = '00000000-0000-0000-0000-000000000000'
@@ -264,10 +274,33 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
       },
     ])
   }
-  if (url.pathname === '/rest/v1/rpc/cast_bonus_vote') {
-    record('cast_bonus_vote', req.body ? await req.json() : null)
-    if (voteError) return json(voteError, 400)
-    return new Response(null, { status: 204 })
+  if (url.pathname === '/rest/v1/rpc/submit_ballot') {
+    record('submit_ballot', req.body ? await req.json() : null)
+    if (ballotError) return json(ballotError, 400)
+    return json({ picks: 2, tasks: 2 })
+  }
+  if (url.pathname === '/rest/v1/rpc/open_votes') {
+    record('open_votes', req.body ? await req.json() : null)
+    return json({ opened: 2, votesOpenAt: '2026-12-23T21:00:00.000000+00:00' })
+  }
+  if (url.pathname === '/rest/v1/rpc/close_votes') {
+    record('close_votes', req.body ? await req.json() : null)
+    if (ballotError) return json(ballotError, 400)
+    return json({
+      closed: 2,
+      ballots: 3,
+      results: [
+        {
+          awarded: true,
+          submissionId: UUID,
+          teamId: UUID,
+          votes: 2,
+          bonusId: UUID,
+          taskId: UUID,
+          taskTitle: 'Best decoration',
+        },
+      ],
+    })
   }
   if (url.pathname === '/rest/v1/rpc/rename_person') {
     record('rename_person', req.body ? await req.json() : null)
@@ -280,6 +313,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/game_state' && req.method === 'PATCH') {
     const patch = await req.json()
     record('game_state.update', patch)
+    if (gameStateStarted) return json([])
     return json([{ id: 1, ...patch }])
   }
   // P-1550: frostbyte-test reads the clock and takes the lowest free tick.
@@ -374,6 +408,10 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('clear_onboarding_for_team_change', req.body ? await req.json() : null)
     return json({ cleared: true })
   }
+  if (url.pathname === '/rest/v1/rpc/team_count_error') {
+    record('team_count_error', req.body ? await req.json() : null)
+    return json(teamCountCapacityError)
+  }
   if (url.pathname === '/rest/v1/rpc/restart_captains') {
     record('restart_captains', null)
     if (triviaError) return json(triviaError, 400)
@@ -461,6 +499,34 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('get_trivia_scores', null)
     return json([{ personId: UUID, name: 'Chase', rank: 1, score: 6, total: 8 }])
   }
+  if (url.pathname === '/rest/v1/rpc/get_trivia_review') {
+    record('get_trivia_review', req.body ? await req.json() : null)
+    if (triviaError) return json(triviaError, 400)
+    return json({
+      cycle: 1,
+      score: 6,
+      total: 8,
+      questions: [
+        { id: UUID, ordinal: 1, prompt: 'P', picked: 'A', correct: 'A', isCorrect: true },
+      ],
+    })
+  }
+  if (url.pathname === '/rest/v1/rpc/get_trivia_progress') {
+    record('get_trivia_progress', null)
+    return json([
+      {
+        personId: UUID,
+        name: 'Chase',
+        teamId: null,
+        smallTeam: false,
+        submitted: true,
+        score: 6,
+        total: 8,
+        rank: null,
+        place: 1,
+      },
+    ])
+  }
   if (url.pathname === '/rest/v1/rpc/skip_current_offer') {
     record('skip_current_offer', await req.json())
     if (triviaError) return json(triviaError, 400)
@@ -473,6 +539,18 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     return json([])
   }
   if (url.pathname === '/rest/v1/teams') {
+    if (req.method === 'HEAD' && teamTotalCount != null)
+      return new Response(null, { headers: { 'content-range': `*/${teamTotalCount}` } })
+    if (
+      req.method === 'GET' &&
+      teamDeleteTarget &&
+      url.searchParams.get('select') === 'id,name,color' &&
+      url.searchParams.get('id') === `eq.${teamDeleteTarget.id}`
+    ) {
+      return (req.headers.get('accept') ?? '').includes('vnd.pgrst.object')
+        ? json(teamDeleteTarget)
+        : json([teamDeleteTarget])
+    }
     if (req.method === 'PATCH' && teamPatchRows) {
       record('teams.update', req.body ? await req.json() : null)
       return json(teamPatchRows)
@@ -503,11 +581,12 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (shrinkArtifact && ['/rest/v1/submissions', '/rest/v1/bonus_awards'].includes(url.pathname)) {
     return json(url.pathname.endsWith(shrinkArtifact) ? [{ id: UUID }] : [])
   }
+  if (url.pathname === '/rest/v1/people' && req.method === 'GET') return json([])
   if (url.pathname === '/rest/v1/people' && req.method === 'PATCH') {
     const patch = req.body ? await req.json() : {}
     record('people.update', patch)
     // P17TC from the small-team guard surfaces as a 400 from PostgREST; the
-    // edge maps it to 409 (same path as set-captain/delete-person).
+    // edge maps it to 409 (same path as delete-person).
     if (draftError) return json(draftError, 400)
     // A "missing" person id exercises the empty-update → 404 path.
     if (url.searchParams.get('id') === 'eq.00000000-0000-0000-0000-000000000000') return json([])
@@ -549,8 +628,11 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/submission_comments') {
     return json(personArtifact === 'comments' ? [{ id: UUID }] : [])
   }
-  if (['/rest/v1/submissions', '/rest/v1/bonus_votes'].includes(url.pathname)) return json([])
-  return json({ message: `unexpected mock path ${url.pathname}` }, 500)
+  if (
+    ['/rest/v1/submissions', '/rest/v1/bonus_awards', '/rest/v1/bonus_votes'].includes(url.pathname)
+  )
+    return json([])
+  return json({ message: `unexpected mock path ${req.method} ${url.pathname}?${url.search}` }, 500)
 })
 
 async function waitForEdge(): Promise<void> {
@@ -913,7 +995,16 @@ Deno.test(
 
     await t.step('join-person: rejected shapes never reach the RPC', async () => {
       captured.length = 0
-      for (const bad of ['👍', 'Bob\u200b', 'x'.repeat(41), '   ']) {
+      for (const bad of [
+        '👍',
+        'Bob\u200b',
+        'Ada\tL',
+        'Ada\nL',
+        'Ada\rL',
+        'Ada\u0001L',
+        'x'.repeat(41),
+        '   ',
+      ]) {
         const { status, body } = await post(JSON.stringify({ action: 'join-person', name: bad }))
         eq(status, 400)
         ok(String(body.error).includes('1–40'))
@@ -921,44 +1012,91 @@ Deno.test(
       eq(captured.length, 0)
     })
 
-    await t.step('cast-vote: personId only — voterKey is gone from the API', async () => {
+    await t.step('submit-ballot: player action, picks forwarded verbatim', async () => {
       captured.length = 0
       const { status, body } = await post(
         JSON.stringify({
-          action: 'cast-vote',
-          bonusId: UUID,
-          submissionId: UUID,
+          action: 'submit-ballot',
           personId: UUID,
+          picks: [{ bonusId: UUID, submissionId: UUID }],
         })
       )
       eq(status, 200)
       eq(body.ok, true)
+      eq(body.picks, 2)
       eq(captured.length, 1)
-      eq(captured[0].kind, 'cast_bonus_vote')
-      deq(captured[0].body, { p_bonus: UUID, p_submission: UUID, p_person: UUID })
+      eq(captured[0].kind, 'submit_ballot')
+      deq(captured[0].body, {
+        p_person: UUID,
+        p_picks: [{ bonusId: UUID, submissionId: UUID }],
+      })
     })
 
-    await t.step('cast-vote: the P17VG vote gate rides along as code', async () => {
-      voteError = {
-        message: 'Voting opens when every team has entered — or when the game ends',
-        code: 'P17VG',
+    await t.step('submit-ballot: malformed picks never reach the RPC', async () => {
+      captured.length = 0
+      for (const picks of [[], [{ bonusId: UUID }], [{ bonusId: 'nope', submissionId: UUID }]]) {
+        const { status } = await post(
+          JSON.stringify({ action: 'submit-ballot', personId: UUID, picks })
+        )
+        eq(status, 400)
       }
+      eq(captured.length, 0)
+    })
+
+    await t.step('submit-ballot: the P17VO/P17VB ballot errors ride along as code', async () => {
+      ballotError = { message: 'Voting is not open', code: 'P17VO' }
       try {
         const { status, body } = await post(
           JSON.stringify({
-            action: 'cast-vote',
-            bonusId: UUID,
-            submissionId: UUID,
+            action: 'submit-ballot',
             personId: UUID,
+            picks: [{ bonusId: UUID, submissionId: UUID }],
           })
         )
         eq(status, 409)
         eq(body.ok, false)
-        eq(body.code, 'P17VG')
-        ok(String(body.error).includes('every team'))
+        eq(body.code, 'P17VO')
+        ok(String(body.error).includes('not open'))
       } finally {
-        voteError = null
+        ballotError = null
       }
+      ballotError = { message: 'Your ballot is already in', code: 'P17VB' }
+      try {
+        const { body } = await post(
+          JSON.stringify({
+            action: 'submit-ballot',
+            personId: UUID,
+            picks: [{ bonusId: UUID, submissionId: UUID }],
+          })
+        )
+        eq(body.code, 'P17VB')
+      } finally {
+        ballotError = null
+      }
+    })
+
+    await t.step('open-votes / close-votes: host-gated ballot switch', async () => {
+      const denied = await post(JSON.stringify({ action: 'open-votes' }))
+      eq(denied.status, 401)
+
+      captured.length = 0
+      const opened = await post(JSON.stringify({ action: 'open-votes' }), {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-ballot',
+      })
+      eq(opened.status, 200)
+      eq(opened.body.opened, 2)
+      eq(captured[0].kind, 'open_votes')
+
+      const closed = await post(JSON.stringify({ action: 'close-votes' }), {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-ballot',
+      })
+      eq(closed.status, 200)
+      eq(closed.body.closed, 2)
+      eq(closed.body.ballots, 3)
+      eq(closed.body.results[0].awarded, true)
+      eq(captured[1].kind, 'close_votes')
     })
 
     await t.step('rename-person: host-gated, pre-game only, name+key in one call', async () => {
@@ -967,6 +1105,13 @@ Deno.test(
         JSON.stringify({ action: 'rename-person', personId: UUID, name: 'New Name' })
       )
       eq(denied.status, 401)
+
+      const bad = await post(
+        JSON.stringify({ action: 'rename-person', personId: UUID, name: 'Ada\tL' }),
+        { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-c' }
+      )
+      eq(bad.status, 400)
+      eq(captured.length, 0)
 
       const { status, body } = await post(
         JSON.stringify({ action: 'rename-person', personId: UUID, name: '  Émilie Q. ' }),
@@ -1225,6 +1370,56 @@ Deno.test(
       }
     )
 
+    // P-1569/P-1574: host-only per-player completion read.
+    await t.step('trivia-progress requires the host code and returns per-player rows', async () => {
+      captured.length = 0
+      const request = JSON.stringify({ action: 'trivia-progress' })
+      eq((await post(request)).status, 401)
+      eq(captured.length, 0)
+      const { status, body } = await post(request, {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-t',
+      })
+      eq(status, 200)
+      deq(body.progress, [
+        {
+          personId: UUID,
+          name: 'Chase',
+          teamId: null,
+          smallTeam: false,
+          submitted: true,
+          score: 6,
+          total: 8,
+          rank: null,
+          place: 1,
+        },
+      ])
+      deq(captured, [{ kind: 'get_trivia_progress', body: null }])
+    })
+
+    // P-1571: the player review stays ungated and passes the person through.
+    await t.step('trivia-review: player action, personId forwarded, P17TC → 409', async () => {
+      captured.length = 0
+      const bad = await post(JSON.stringify({ action: 'trivia-review', personId: 'nope' }))
+      eq(bad.status, 400)
+      eq(captured.length, 0)
+      const { status, body } = await post(
+        JSON.stringify({ action: 'trivia-review', personId: UUID })
+      )
+      eq(status, 200)
+      eq(body.score, 6)
+      eq(body.questions.length, 1)
+      deq(captured, [{ kind: 'get_trivia_review', body: { p_person: UUID } }])
+      triviaError = { message: 'Submit your answers before the review', code: 'P17TC' }
+      try {
+        const refused = await post(JSON.stringify({ action: 'trivia-review', personId: UUID }))
+        eq(refused.status, 409)
+        ok(String(refused.body.error).includes('Submit your answers'))
+      } finally {
+        triviaError = null
+      }
+    })
+
     await t.step('P17TC state conflicts map to 409, validation stays 400', async () => {
       triviaError = { message: 'Trivia is closed (phase: offers)', code: 'P17TC' }
       try {
@@ -1357,6 +1552,52 @@ Deno.test(
       } finally {
         shrinkArtifact = null
         onboardingClockRunning = false
+      }
+    })
+
+    await t.step('infeasible team count is refused before onboarding is cleared', async () => {
+      onboardingPhase = 'offers'
+      teamCountCapacityError =
+        '10 players (4 small-team) need at least 3 teams — 2 would seat at most 9'
+      try {
+        for (const force of [false, true]) {
+          captured.length = 0
+          const reply = await post(JSON.stringify({ action: 'set-team-count', count: 2, force }), {
+            'x-host-code': HOST_CODE,
+          })
+          eq(reply.status, 409)
+          eq(reply.body.error, teamCountCapacityError)
+          eq(reply.body.code, undefined)
+          deq(captured.find((c) => c.kind === 'team_count_error')?.body, { p_teams: 2 })
+          ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+        }
+      } finally {
+        teamCountCapacityError = null
+        onboardingPhase = 'idle'
+      }
+    })
+
+    await t.step('delete-team refuses to leave a non-empty pool with zero teams', async () => {
+      teamDeleteTarget = { id: UUID, name: 'Only team', color: '#a61b1b' }
+      teamTotalCount = 1
+      teamCountCapacityError =
+        '3 players (0 small-team) need at least 1 team — 0 would seat at most 0'
+      try {
+        for (const force of [false, true]) {
+          captured.length = 0
+          const reply = await post(JSON.stringify({ action: 'delete-team', teamId: UUID, force }), {
+            'x-host-code': HOST_CODE,
+            'x-host-instance': 'inst-t',
+          })
+          eq(reply.status, 409)
+          eq(reply.body.error, teamCountCapacityError)
+          deq(captured.find((c) => c.kind === 'team_count_error')?.body, { p_teams: 0 })
+          ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+        }
+      } finally {
+        teamDeleteTarget = null
+        teamTotalCount = null
+        teamCountCapacityError = null
       }
     })
 
@@ -1545,7 +1786,7 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
     }
   })
 
-  await t.step('captain, participant, and flag guards map to 409', async () => {
+  await t.step('participant and flag guards map to 409', async () => {
     const setSmall = { action: 'set-small-team', personId: UUID, small: true }
     eq((await post(JSON.stringify(setSmall))).status, 401)
     const updated = await post(JSON.stringify(setSmall), host)
@@ -1553,17 +1794,26 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
     eq(updated.body.smallTeam, true)
     draftError = { message: 'Locked — use restart-captains first', code: 'P17TC' }
     try {
-      for (const payload of [
-        setSmall,
-        { action: 'set-captain', teamId: UUID, personId: null },
-        { action: 'delete-person', personId: UUID },
-      ]) {
+      for (const payload of [setSmall, { action: 'delete-person', personId: UUID }]) {
         const blocked = await post(JSON.stringify(payload), host)
         eq(blocked.status, 409)
         ok(blocked.body.error.includes('restart-captains'))
       }
     } finally {
       draftError = null
+    }
+  })
+
+  await t.step('set-captain is not a host action', async () => {
+    for (const payload of [
+      { action: 'set-captain', teamId: UUID, personId: null },
+      { action: 'set-captain', teamId: UUID, personId: UUID },
+    ]) {
+      const denied = await post(JSON.stringify(payload))
+      eq(denied.status, 401)
+      const { status, body } = await post(JSON.stringify(payload), host)
+      eq(status, 400)
+      ok(String(body.error).includes('Unknown action'))
     }
   })
 })
@@ -2336,6 +2586,58 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
         const call = captured.find((c) => c.kind === 'game_state.update')
         eq((call?.body as { test_mode: boolean }).test_mode, testMode)
       }
+    }
+  })
+
+  await t.step('set-limits and set-scoring-settings carry the Frostbyte cadence', async () => {
+    for (const [action, fields] of [
+      ['set-scoring-settings', { softLimitMinutes: 60, hardLimitMinutes: 90, maxPenalty: 50 }],
+      ['set-limits', { softLimitMinutes: 60, hardLimitMinutes: 90 }],
+    ] as const) {
+      for (const bad of [0, 61, 7.5, '10', null]) {
+        captured.length = 0
+        const res = await post(
+          JSON.stringify({ action, ...fields, frostbyteIntervalMinutes: bad }),
+          host
+        )
+        eq(res.status, 400)
+        ok(String(res.body.error).includes('frostbyteIntervalMinutes'))
+        ok(!captured.some((c) => c.kind === 'game_state.update'))
+      }
+      captured.length = 0
+      const { status, body } = await post(
+        JSON.stringify({ action, ...fields, frostbyteIntervalMinutes: 5 }),
+        host
+      )
+      eq(status, 200)
+      eq(body.frostbyte_interval_minutes, 5)
+      const call = captured.find((c) => c.kind === 'game_state.update')
+      eq((call?.body as { frostbyte_interval_minutes: number }).frostbyte_interval_minutes, 5)
+      // Omitting it leaves the column alone (older callers stay valid).
+      captured.length = 0
+      const omitted = await post(JSON.stringify({ action, ...fields }), host)
+      eq(omitted.status, 200)
+      const call2 = captured.find((c) => c.kind === 'game_state.update')
+      eq((call2?.body as Record<string, unknown>).frostbyte_interval_minutes, undefined)
+    }
+  })
+
+  await t.step('the cadence save is locked once the clock starts', async () => {
+    gameStateStarted = true
+    try {
+      for (const [action, fields] of [
+        ['set-scoring-settings', { softLimitMinutes: 60, hardLimitMinutes: 90, maxPenalty: 50 }],
+        ['set-limits', { softLimitMinutes: 60, hardLimitMinutes: 90 }],
+      ] as const) {
+        const { status, body } = await post(
+          JSON.stringify({ action, ...fields, frostbyteIntervalMinutes: 15 }),
+          host
+        )
+        eq(status, 409)
+        ok(String(body.error).includes('locked once the game starts'))
+      }
+    } finally {
+      gameStateStarted = false
     }
   })
 

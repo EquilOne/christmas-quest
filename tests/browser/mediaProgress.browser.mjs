@@ -410,7 +410,7 @@ try {
           server.closeAllConnections()
         }),
         'fixture shutdown',
-        5000
+        15_000
       )
     }
   }

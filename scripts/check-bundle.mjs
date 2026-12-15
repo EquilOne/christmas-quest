@@ -26,6 +26,12 @@ const deferred = [
     'CaptainOffer',
     'TaskDetail',
     'VideoCapture',
+    // P-1571: the submitted review list is only reachable after a submission,
+    // and the entry chunk has no room for it (P-1511 budget). The affordance
+    // and the panel keep the same state and fetch out of the entry graph.
+    'TriviaReview',
+    'TriviaReviewPanel',
+    'ReviewAffordance',
   ].map((name) => new RegExp(`^src/screens/${name}\\.svelte(?:\\?|$)`)),
 ]
 

@@ -4,6 +4,12 @@
   import { HostOpError, setTeamCount, type SetTeamCountResult } from '../../lib/host'
   import { serializeRefresh } from '../../lib/refresh'
   import {
+    MAX_TEAMS,
+    SMALL_TEAM_SIZE,
+    derivedTeamCount,
+    minimumTeams,
+  } from '../../lib/teamCapacity'
+  import {
     getOnboardingState,
     fetchTriviaScores,
     startTrivia,
@@ -13,6 +19,14 @@
     setSmallTeam,
     type OnboardingState,
   } from '../../lib/trivia'
+  import {
+    fetchTriviaProgress,
+    nextTriviaProgress,
+    sortPlayersByTrivia,
+    triviaHostRow,
+    triviaProgressSummary,
+    type TriviaProgressRow,
+  } from '../../lib/triviaProgress'
   import type { HostCtx, HostOps } from './context'
 
   let {
@@ -48,8 +62,6 @@
     rank: number
   }
 
-  const MAX_TEAMS = 8
-
   let onboarding = $state<OnboardingState | null>(null)
   let players = $state<PlayerRow[]>([])
   let pendingOffers = $state<PendingOffer[]>([])
@@ -57,11 +69,13 @@
   let scores = $state<Awaited<ReturnType<typeof fetchTriviaScores>> | null>(null)
   let scoresError = $state<string | null>(null)
   let scoresRetry = $state(0)
+  let progress = $state<TriviaProgressRow[] | null>(null)
+  let progressError = $state<string | null>(null)
   let teamCountInput = $state<number | null>(null)
   let countTouched = $state(false)
 
   const refresh = serializeRefresh(async () => {
-    const [stateRes, playersRes, offersRes] = await Promise.all([
+    const [stateRes, playersRes, offersRes, progressRes] = await Promise.all([
       getOnboardingState(supabase),
       supabase.from('people').select('id, name, team_id, small_team').order('name'),
       supabase
@@ -69,13 +83,26 @@
         .select('id, person_id, rank')
         .eq('status', 'pending')
         .order('rank'),
+      // P-1569/P-1574: per-player completion and score. Polled with the rest
+      // of the section, so a player finishing shows up without a reload.
+      fetchTriviaProgress(supabase).then(
+        (rows) => ({ rows, error: null as string | null }),
+        (e: unknown) => ({
+          rows: null,
+          error: e instanceof Error ? e.message : "Couldn't load trivia completion.",
+        })
+      ),
     ])
     if (stateRes) {
       onboarding = stateRes
-      if (!countTouched) teamCountInput = stateRes.teamCount ?? teams.length
+      if (!countTouched)
+        teamCountInput =
+          recommendationFor(playersRes.data ?? []) ?? stateRes.teamCount ?? teams.length
     }
     if (playersRes.data) players = playersRes.data
     if (offersRes.data) pendingOffers = offersRes.data
+    progress = nextTriviaProgress(progress, progressRes.rows)
+    progressError = progressRes.error
     loadError =
       stateRes && !playersRes.error && !offersRes.error
         ? null
@@ -138,8 +165,29 @@
 
   const liveTeams = $derived(onboarding?.teamCount ?? teams.length)
   const captainless = $derived(teams.filter((t) => !t.captain_person_id).length)
-  const pool = $derived(players.filter((p) => !p.team_id))
-  const seated = $derived(players.filter((p) => p.team_id))
+  const progressRows = $derived(progress ?? [])
+  const progressByPerson = $derived(new Map(progressRows.map((row) => [row.personId, row])))
+  // P-1569: Pool and Seats read as ONE ranking (the whole point is seeing who
+  // leads before captains are chosen), so both are sorted together by place
+  // with unplayed players last rather than each group being sorted on its own.
+  const rankedPlayers = $derived(sortPlayersByTrivia(players, progressByPerson))
+  const roundOpen = $derived(onboarding?.cycle != null)
+  // Nothing has ever loaded: the count and badges would claim everyone is
+  // unplayed, so they stay hidden until the first successful read.
+  const progressKnown = $derived(progress !== null)
+  const doneCount = $derived(triviaProgressSummary(progressRows))
+
+  function recommendationFor(roster: { small_team: boolean }[]): number | null {
+    return derivedTeamCount(roster.length, roster.filter((p) => p.small_team).length)
+  }
+
+  const flagged = $derived(players.filter((p) => p.small_team).length)
+  const recommended = $derived(recommendationFor(players))
+  const floor = $derived(minimumTeams(players.length, flagged))
+  const overridden = $derived(
+    teamCountInput != null && recommended != null && teamCountInput !== recommended
+  )
+  const infeasible = $derived(teamCountInput != null && teamCountInput < floor)
 
   function nameOf(personId: string | null): string | null {
     if (!personId) return null
@@ -232,6 +280,16 @@
     done(forced ? `${summary} Reopen trivia when ready.` : summary)
   })
 
+  function useRecommended() {
+    if (recommended == null) return
+    teamCountInput = recommended
+    countTouched = false
+  }
+
+  function onCountInput() {
+    countTouched = teamCountInput !== recommended
+  }
+
   function toggleSmallTeam(person: PlayerRow, input: HTMLInputElement) {
     const before = person.small_team
     const requested = input.checked
@@ -257,6 +315,7 @@
 </script>
 
 {#snippet playerText(person: PlayerRow)}
+  {@const standing = triviaHostRow(progressByPerson.get(person.id))}
   <span class="player-text">
     <strong>{person.name}</strong>
     <span class="muted tiny">
@@ -265,6 +324,23 @@
         : 'In the pool'}{#if canEditSmallTeam || person.small_team}
         {' · small team (max 4)'}{/if}
     </span>
+    {#if roundOpen && progressKnown}
+      <span class="trivia-standing" class:done={standing.done}>
+        {#if standing.done}
+          <span class="trivia-place">{standing.rankLabel}</span>
+          <span class="trivia-score">— {standing.scoreLabel}</span>
+        {/if}
+        <span
+          class="trivia-badge"
+          class:done={standing.done}
+          aria-label={standing.done
+            ? `${person.name}: trivia done`
+            : `${person.name}: trivia not finished`}
+        >
+          {standing.done ? '✓ Done' : '✗ Not played yet'}
+        </span>
+      </span>
+    {/if}
   </span>
 {/snippet}
 
@@ -294,7 +370,15 @@
       · round {onboarding.cycle}{/if}
     · {liveTeams} team{liveTeams === 1 ? '' : 's'}
     · {captainless} without a captain
+    {#if onboarding?.phase === 'offers' && onboarding.offerLoop != null}
+      · offer loop {onboarding.offerLoop} of 3{/if}
   </p>
+  {#if onboarding?.autoCaptains && onboarding.autoCaptains.length > 0}
+    <p class="muted tiny" role="status">
+      Auto-assigned captains (third offer loop):
+      {onboarding.autoCaptains.map((c) => nameOf(c.personId) ?? 'Player').join(', ')}.
+    </p>
+  {/if}
   {#if onboarding?.candidatesExhausted}
     <p class="warn-box" role="status">
       No eligible ranked candidates remain. Restart captain selection (everyone replays trivia) or
@@ -381,6 +465,20 @@
   {/if}
 
   <h4 class="sub">Team count</h4>
+  <p class="muted tiny" aria-live="polite">
+    {#if recommended == null}
+      No players yet — the count stays as set ({liveTeams}).
+    {:else}
+      Recommended: {players.length} players + {flagged} small-team ÷ {SMALL_TEAM_SIZE} =
+      <strong>{recommended} team{recommended === 1 ? '' : 's'}</strong>
+      {#if overridden}· overriding with {teamCountInput}{:else}· following the roster{/if}
+    {/if}
+  </p>
+  {#if infeasible}
+    <p class="warn-box" role="status">
+      {players.length} players need at least {floor} teams — {teamCountInput} is too few.
+    </p>
+  {/if}
   <div class="setup-row count-row">
     <input
       type="number"
@@ -388,7 +486,7 @@
       max={MAX_TEAMS}
       aria-label="Team count"
       bind:value={teamCountInput}
-      oninput={() => (countTouched = true)}
+      oninput={onCountInput}
     />
     <button
       class="btn btn-sm btn-secondary"
@@ -398,9 +496,22 @@
     >
       Apply
     </button>
+    {#if recommended != null && teamCountInput !== recommended}
+      <button
+        class="btn btn-sm btn-secondary"
+        type="button"
+        disabled={ctx.busy}
+        onclick={useRecommended}
+      >
+        Use recommended
+      </button>
+    {/if}
     <span class="muted tiny">Live: {liveTeams}</span>
   </div>
-  <p class="muted tiny">Force required during offers, draft, or play.</p>
+  <p class="muted tiny">
+    Applying a lower count is refused when the roster no longer fits. Force required during offers,
+    draft, or play.
+  </p>
 
   <h4 class="sub">Captains</h4>
   {#each teams as team (team.id)}
@@ -415,13 +526,17 @@
   {/each}
 
   <h4 class="sub">Pool and seats</h4>
+  {#if progressError}
+    <p class="error-box" role="alert">{progressError}</p>
+  {/if}
   {#if players.length === 0}
     <p class="muted tiny">No players yet.</p>
+  {:else if roundOpen && progressKnown}
+    <p class="muted tiny trivia-done-count" role="status">
+      {doneCount.done} of {doneCount.total} players finished trivia · ranked by score, unplayed last
+    </p>
   {/if}
-  {#each pool as person (person.id)}
-    {@render playerRow(person)}
-  {/each}
-  {#each seated as person (person.id)}
+  {#each rankedPlayers as person (person.id)}
     {@render playerRow(person)}
   {/each}
 </div>
@@ -462,6 +577,11 @@
     flex: 0 0 auto;
   }
 
+  .count-row .btn {
+    max-inline-size: 100%;
+    white-space: normal;
+  }
+
   .warn-box {
     background: var(--warn-bg);
     color: var(--warn-text);
@@ -495,5 +615,45 @@
     flex-direction: column;
     min-inline-size: 0;
     overflow-wrap: anywhere;
+  }
+
+  /* P-1569/P-1574: rank + score + completion badge, one wrapping line so a
+     320px row never breaks the layout. */
+  .trivia-standing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 6px;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  .trivia-place {
+    font-weight: 700;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .trivia-score {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .trivia-badge {
+    padding: 0 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    font-weight: 600;
+  }
+
+  .trivia-badge.done {
+    border-color: var(--success-text);
+    background: var(--success-bg);
+    color: var(--success-text);
+  }
+
+  .trivia-standing:not(.done) .trivia-badge {
+    color: var(--danger-text);
+    border-color: var(--danger-text);
+    background: var(--danger-bg);
   }
 </style>

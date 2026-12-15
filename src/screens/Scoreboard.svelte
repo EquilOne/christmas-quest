@@ -61,7 +61,9 @@
   let people = $state<{ id: string; name: string; team_id: string | null }[]>([])
   let gameStart = $state<number | null>(null)
   let endedAt = $state<number | null>(null)
+  let votesOpenAt = $state<number | null>(null)
   let limits = $state<GameLimits | null>(null)
+  let frostbyteInterval = $state<number | null>(null)
   let clockError = $state(true)
   // Raw inputs, not the computed board: the board is derived with the
   // ticking clock so the return penalty visibly accrues every second
@@ -222,7 +224,9 @@
       clockError = false
       gameStart = gs.gameStart
       endedAt = gs.endedAt
+      votesOpenAt = gs.votesOpenAt
       limits = gs.limits
+      frostbyteInterval = gs.frostbyteInterval
       if (!failed) {
         boardInputs = {
           teams,
@@ -405,6 +409,8 @@
       {clockError}
       {ended}
       {limits}
+      {frostbyteInterval}
+      {votesOpenAt}
       onChanged={load}
       {onreset}
     />
