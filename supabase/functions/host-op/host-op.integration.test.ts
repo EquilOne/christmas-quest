@@ -84,10 +84,53 @@ let personArtifact: 'reactions' | 'comments' | null = null
 // P-1550: frostbyte-test fixture state — the clock (null = not started) and
 // the ticks already posted for this game.
 let frostbyteClock: string | null = null
+// P-1566: the same clock row's end marker; the media sweep refuses to run
+// while game_start is set and ended_at is not.
+let frostbyteEndedAt: string | null = null
 let narratorTicks: number[] = []
 const COMMENT_ID = '44444444-4444-4444-4444-444444444444'
 // Sentinel the mock answers with P0002 so edge → 404 mapping is exercised.
 const UNKNOWN = '00000000-0000-0000-0000-000000000000'
+
+// P-1566/P-1567: per-bucket storage objects for the media sweep. Paths are
+// bucket-relative and the sweep drives the real storage-js client, so these
+// routes see its exact list/move requests. Kept OUT of `captured` so the
+// existing action assertions stay exact.
+const storageObjects = new Map<string, Map<string, { size: number; mimetype: string }>>()
+const storageMoves: { bucketId: string; sourceKey: string; destinationKey: string }[] = []
+let storageFailMoves = new Set<string>()
+
+function storageBucket(bucket: string): Map<string, { size: number; mimetype: string }> {
+  let objects = storageObjects.get(bucket)
+  if (!objects) {
+    objects = new Map()
+    storageObjects.set(bucket, objects)
+  }
+  return objects
+}
+
+function resetStorage(): void {
+  storageObjects.clear()
+  storageMoves.length = 0
+  storageFailMoves = new Set()
+}
+
+// Storage list semantics: names relative to the prefix, a folder entry for a
+// shared parent (no id), an object entry with size/mimetype metadata.
+function storageList(bucket: string, prefix: string) {
+  const entries = new Map<string, { name: string; id: string | null; metadata: unknown }>()
+  for (const [path, meta] of storageBucket(bucket)) {
+    if (prefix && !path.startsWith(`${prefix}/`)) continue
+    const rest = prefix ? path.slice(prefix.length + 1) : path
+    const slash = rest.indexOf('/')
+    if (slash === -1) entries.set(rest, { name: rest, id: `id-${rest}`, metadata: meta })
+    else {
+      const folder = rest.slice(0, slash)
+      entries.set(folder, { name: folder, id: null, metadata: null })
+    }
+  }
+  return [...entries.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
 
 function json(v: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(v), {
@@ -109,6 +152,26 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     }
     record(`push_${req.method}`, pushBody ?? Object.fromEntries(url.searchParams))
     return new Response(null, { status: 204 })
+  }
+  if (url.pathname.startsWith('/storage/v1/object/list/')) {
+    const bucket = url.pathname.slice('/storage/v1/object/list/'.length)
+    const payload = req.body ? await req.json() : {}
+    const prefix = typeof payload.prefix === 'string' ? payload.prefix : ''
+    const limit = typeof payload.limit === 'number' ? payload.limit : 100
+    const offset = typeof payload.offset === 'number' ? payload.offset : 0
+    return json(storageList(bucket, prefix).slice(offset, offset + limit))
+  }
+  if (url.pathname === '/storage/v1/object/move') {
+    const payload = req.body ? await req.json() : {}
+    const objects = storageBucket(payload.bucketId)
+    const object = objects.get(payload.sourceKey)
+    if (storageFailMoves.has(payload.sourceKey) || !object) {
+      return json({ statusCode: '404', error: 'not_found', message: 'Object not found' }, 404)
+    }
+    objects.delete(payload.sourceKey)
+    objects.set(payload.destinationKey, object)
+    storageMoves.push(payload)
+    return json({ message: 'Successfully moved' })
   }
   if (url.pathname === '/rest/v1/rpc/consume_rate_limit') {
     const key = req.body ? (await req.json())?.p_key : null
@@ -222,7 +285,8 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   // P-1550: frostbyte-test reads the clock and takes the lowest free tick.
   if (url.pathname === '/rest/v1/game_state' && req.method === 'GET') {
     const object = (req.headers.get('accept') ?? '').includes('vnd.pgrst.object')
-    const row = frostbyteClock == null ? null : { game_start: frostbyteClock }
+    const row =
+      frostbyteClock == null ? null : { game_start: frostbyteClock, ended_at: frostbyteEndedAt }
     return object ? json(row) : json(row ? [row] : [])
   }
   if (url.pathname === '/rest/v1/narrator_posts' && req.method === 'GET') {
@@ -2915,6 +2979,223 @@ Deno.test('host-op edge routing: P-1550 frostbyte-test', async (t) => {
     )
     ok(!narratorTicks.includes(0), 'wrap-up tick 0 is still free')
     eq(narratorTicks.filter((tick) => tick === 10).length, 1, 'game ticks are untouched')
+  })
+})
+
+Deno.test('host-op edge routing: P-1566/P-1567 media archive sweep', async (t) => {
+  await waitForEdge()
+  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-media' }
+
+  await t.step('a running game refuses the sweep', async () => {
+    resetStorage()
+    frostbyteClock = '2026-12-23T18:00:00Z'
+    frostbyteEndedAt = null
+    storageBucket('images').set('evidence/live/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    try {
+      const { status, body } = await post(JSON.stringify({ action: 'archive-media' }), host)
+      eq(status, 409)
+      eq(body.code, 'game_running')
+      eq(body.ok, false)
+      ok(String(body.error).includes('after the game ends'), String(body.error))
+      eq(storageMoves.length, 0, 'no blob may move while the game runs')
+      ok(
+        storageBucket('images').has('evidence/live/photo.jpg'),
+        'live feed and task URLs keep their evidence'
+      )
+    } finally {
+      frostbyteClock = null
+      frostbyteEndedAt = null
+    }
+  })
+
+  await t.step('an ended game sweeps normally', async () => {
+    resetStorage()
+    frostbyteClock = '2026-12-23T18:00:00Z'
+    frostbyteEndedAt = '2026-12-23T19:40:00Z'
+    storageBucket('images').set('evidence/aaa/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    try {
+      const { status, body } = await post(JSON.stringify({ action: 'archive-media' }), host)
+      eq(status, 200)
+      eq(body.moved, 1)
+    } finally {
+      frostbyteClock = null
+      frostbyteEndedAt = null
+    }
+  })
+
+  await t.step('archive-media is host-only', async () => {
+    resetStorage()
+    storageBucket('images').set('evidence/aaa/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    const denied = await post(JSON.stringify({ action: 'archive-media' }))
+    eq(denied.status, 401)
+    eq(storageMoves.length, 0)
+    ok(storageBucket('images').has('evidence/aaa/photo.jpg'), 'nothing moved without the code')
+  })
+
+  await t.step('moves every evidence blob into one dated folder', async () => {
+    resetStorage()
+    storageBucket('images').set('evidence/aaa/photo.jpg', { size: 2048, mimetype: 'image/jpeg' })
+    storageBucket('media').set('evidence/bbb/video', { size: 4096, mimetype: 'video/webm' })
+
+    const { status, body } = await post(JSON.stringify({ action: 'archive-media' }), host)
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.action, 'archive-media')
+    eq(body.moved, 2)
+    eq(body.failed.length, 0)
+    ok(
+      /^archive\/\d{4}-\d{2}-\d{2}T\d{4}Z$/.test(String(body.folder)),
+      `dated archive folder: ${body.folder}`
+    )
+    deq(storageMoves.map((move) => `${move.bucketId}:${move.destinationKey}`).sort(), [
+      `images:${body.folder}/evidence/aaa/photo.jpg`,
+      `media:${body.folder}/evidence/bbb/video`,
+    ])
+    // The response is the phone download list: both buckets, sizes, and types.
+    deq(
+      body.files.map((file: { bucket: string; path: string; size: number }) => [
+        file.bucket,
+        file.path,
+        file.size,
+      ]),
+      [
+        ['images', `${body.folder}/evidence/aaa/photo.jpg`, 2048],
+        ['media', `${body.folder}/evidence/bbb/video`, 4096],
+      ]
+    )
+
+    // A second sweep moves nothing and still returns the archived list, so a
+    // retried download tap is safe.
+    const again = await post(JSON.stringify({ action: 'archive-media' }), host)
+    eq(again.status, 200)
+    eq(again.body.moved, 0)
+    eq(again.body.folder, body.folder)
+    eq(again.body.files.length, 2)
+    eq(storageMoves.length, 2)
+  })
+
+  await t.step('an earlier game folder is never in the download list', async () => {
+    resetStorage()
+    const old = 'archive/2026-11-01T1200Z'
+    storageBucket('images').set(`${old}/evidence/old/photo.jpg`, {
+      size: 10,
+      mimetype: 'image/jpeg',
+    })
+    storageBucket('images').set('evidence/new/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+
+    const { status, body } = await post(JSON.stringify({ action: 'archive-media' }), host)
+    eq(status, 200)
+    eq(body.moved, 1)
+    deq(
+      body.files.map((file: { path: string }) => file.path),
+      [`${body.folder}/evidence/new/photo.jpg`],
+      'only the reported folder'
+    )
+  })
+
+  await t.step('a restart (scoring-start force) sweeps the wiped game', async () => {
+    resetStorage()
+    storageBucket('media').set('evidence/ggg/video', { size: 10, mimetype: 'video/webm' })
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'scoring-start',
+        force: true,
+        bypassExportGuard: true,
+        startLat: 51.5,
+        startLng: -0.12,
+        softLimitMinutes: 60,
+        hardLimitMinutes: 90,
+      }),
+      host
+    )
+    eq(status, 200)
+    eq(body.restarted, true)
+    eq(body.media.moved, 1)
+    ok(/^archive\/\d{4}-\d{2}-\d{2}T\d{4}Z$/.test(String(body.media.folder)), 'dated folder')
+    eq(storageMoves.length, 1)
+    eq(storageMoves[0].sourceKey, 'evidence/ggg/video')
+  })
+
+  await t.step('a rejected move is reported without failing the sweep', async () => {
+    resetStorage()
+    storageBucket('images').set('evidence/aaa/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    storageBucket('images').set('evidence/bbb/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    storageFailMoves.add('evidence/bbb/photo.jpg')
+
+    const { status, body } = await post(JSON.stringify({ action: 'archive-media' }), host)
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.moved, 1)
+    eq(body.failed.length, 1)
+    eq(body.failed[0].path, 'evidence/bbb/photo.jpg')
+    eq(body.failed[0].bucket, 'images')
+    ok(String(body.failed[0].error).includes('Object not found'), 'the storage error text is kept')
+    ok(
+      storageBucket('images').has('evidence/bbb/photo.jpg'),
+      'the rejected object stays for the next sweep'
+    )
+  })
+
+  await t.step('reset-game archives media after the reset commits', async () => {
+    resetStorage()
+    storageBucket('images').set('evidence/ccc/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    captured.length = 0
+    storedResetError = null
+
+    const { status, body } = await post(JSON.stringify({ action: 'reset-game' }), host)
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.phase, 'idle')
+    eq(captured.length, 1, 'the reset RPC still runs exactly once')
+    eq(captured[0].kind, 'reset_stored_game')
+    eq(body.media.moved, 1)
+    eq(body.media.files.length, 1)
+    ok(/^archive\/\d{4}-\d{2}-\d{2}T\d{4}Z$/.test(String(body.media.folder)), 'dated folder')
+    eq(storageMoves.length, 1)
+    eq(storageMoves[0].sourceKey, 'evidence/ccc/photo.jpg')
+  })
+
+  await t.step('a guarded reset (P17IX) leaves the bucket untouched', async () => {
+    resetStorage()
+    storageBucket('images').set('evidence/ddd/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    storedResetError = {
+      message:
+        'Results were not exported after the game ended — export first, or call reset with force',
+      code: 'P17IX',
+    }
+    try {
+      const { status, body } = await post(JSON.stringify({ action: 'reset-game' }), host)
+      eq(status, 409)
+      eq(body.code, 'results_not_exported')
+      eq(body.media, undefined, 'a refused reset must not touch the media buckets')
+      eq(storageMoves.length, 0)
+      ok(
+        storageBucket('images').has('evidence/ddd/photo.jpg'),
+        'live posts keep their evidence when the reset is refused'
+      )
+    } finally {
+      storedResetError = null
+    }
+  })
+
+  await t.step('clock-reset with wipe archives the orphaned evidence', async () => {
+    resetStorage()
+    storageBucket('media').set('evidence/eee/video', { size: 10, mimetype: 'video/webm' })
+    clockResetError = null
+
+    const { status, body } = await post(JSON.stringify({ action: 'clock-reset', wipe: true }), host)
+    eq(status, 200)
+    eq(body.wiped, true)
+    eq(body.media.moved, 1)
+    eq(storageMoves.length, 1)
+
+    // Without the wipe the clock clears but the submissions still point at
+    // their evidence, so nothing moves.
+    storageBucket('media').set('evidence/fff/video', { size: 10, mimetype: 'video/webm' })
+    const noWipe = await post(JSON.stringify({ action: 'clock-reset' }), host)
+    eq(noWipe.status, 200)
+    eq(noWipe.body.media, null)
+    eq(storageMoves.length, 1)
   })
 })
 

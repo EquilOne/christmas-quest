@@ -6,13 +6,12 @@
     stopGameClock,
     setScoringSettings,
     resetStoredGame,
-    exportResults,
-    acknowledgeResultsExport,
     HostOpError,
   } from '../../lib/host'
   import { captureStartPosition } from '../../lib/media'
   import { DEFAULT_LIMITS, type GameLimits } from '../../lib/game'
-  import { downloadResults } from '../../lib/results'
+  import type { MediaArchiveResult } from '../../lib/mediaArchive'
+  import ExportControls from './ExportControls.svelte'
   import ClockDarkIcon from '../../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../../lib/icons/ClockLightIcon.svelte'
   import FinishFlagDarkIcon from '../../lib/icons/FinishFlagDarkIcon.svelte'
@@ -66,6 +65,8 @@
   }
 
   const minutes = $derived(ctx.minutes)
+  // P-1566: the sweep may only run once the clock has stopped.
+  const clockRunning = $derived(gameStart != null && !ended)
   const activeLimits = $derived(limits ?? DEFAULT_LIMITS)
   let coarseStartLocation = $state(false)
 
@@ -196,14 +197,10 @@
   let resetDialog = $state<HTMLDialogElement | null>(null)
   let resetGuarded = $state(false)
   let resetGuardMessage = $state<string | null>(null)
-  let dialogExportError = $state<string | null>(null)
-  let dialogExportNotice = $state<string | null>(null)
 
   function openReset() {
     resetGuarded = false
     resetGuardMessage = null
-    dialogExportError = null
-    dialogExportNotice = null
     resetDialog?.showModal()
   }
 
@@ -212,41 +209,20 @@
     // the next open starts clean.
     resetGuarded = false
     resetGuardMessage = null
-    dialogExportError = null
-    dialogExportNotice = null
   }
 
-  async function exportAndDownload(): Promise<string> {
-    const doc = await exportResults(supabase)
-    const name = downloadResults(doc)
-    await acknowledgeResultsExport(supabase, doc.fingerprint)
+  // P-1526: an acknowledged results download satisfies the reset guard, so
+  // the dialog drops straight to the plain reset button.
+  function onResultsExported() {
     resetGuarded = false
     resetGuardMessage = null
-    return doc.scoreboard
-      ? `Results saved to ${name}. A reset is allowed now.`
-      : `Results saved to ${name}, but the standings could not be computed.`
-  }
-
-  const doExport = wrapOp(async () => {
-    done(await exportAndDownload())
-  })
-
-  function exportFromDialog() {
-    dialogExportError = null
-    dialogExportNotice = null
-    void wrap(async () => {
-      try {
-        dialogExportNotice = await exportAndDownload()
-      } catch (e) {
-        dialogExportError = e instanceof Error ? e.message : 'Export failed.'
-      }
-    })()
   }
 
   function runReset(force: boolean) {
     void wrap(async () => {
+      let media: MediaArchiveResult | null = null
       try {
-        await resetStoredGame(supabase, force)
+        media = await resetStoredGame(supabase, force)
       } catch (e) {
         // P-1526 guard: results_not_exported keeps the dialog open for export or force.
         if (e instanceof HostOpError && e.status === 409 && e.code === 'results_not_exported') {
@@ -261,7 +237,10 @@
       // The people rows no longer exist: sign this device out and land on the
       // join screen (the host code survives, #16). Without the callback the
       // panel just refreshes in place.
-      const message = 'Game reset — everyone rejoins at the start.'
+      const archived = media?.moved
+        ? ` ${media.moved} media file(s) archived to ${media.folder}.`
+        : ''
+      const message = `Game reset — everyone rejoins at the start.${archived}`
       if (onreset) onreset(message)
       else {
         await onChanged()
@@ -387,9 +366,7 @@
   <div class="card">
     <h3 class="sub">Results</h3>
     <p class="muted tiny">Export JSON before resetting an ended game.</p>
-    <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doExport}>
-      Export results
-    </button>
+    <ExportControls {supabase} {ctx} {wrap} {clockRunning} onexported={onResultsExported} />
   </div>
   <div class="card reset-card">
     <h3 class="sub">New game</h3>
@@ -419,8 +396,7 @@
       {resetGuardMessage ?? 'Results were not exported after the game ended.'}
     </p>
   {/if}
-  {#if dialogExportNotice}<p class="notice" role="status">{dialogExportNotice}</p>{/if}
-  {#if dialogExportError}<p class="error-box">{dialogExportError}</p>{/if}
+  <ExportControls {supabase} {ctx} {wrap} {clockRunning} onexported={onResultsExported} />
   <div class="dialog-actions">
     <!-- svelte-ignore a11y_autofocus -->
     <button
@@ -430,14 +406,6 @@
       onclick={() => resetDialog?.close()}
     >
       Cancel
-    </button>
-    <button
-      class="btn btn-sm btn-secondary"
-      type="button"
-      disabled={ctx.busy}
-      onclick={exportFromDialog}
-    >
-      Export results
     </button>
     {#if resetGuarded}
       <button

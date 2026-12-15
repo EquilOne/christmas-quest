@@ -13,6 +13,12 @@ import {
   validateTeamIdentity,
 } from '../_shared/team-identity.ts'
 import { withScoreboard, type ResultsDocument } from '../_shared/results.ts'
+import {
+  archiveMedia,
+  type MediaArchive,
+  type MediaBucket,
+  type StoragePort,
+} from './media-archive.ts'
 import { parsePushSubscription, pushEndpoint } from '../_shared/push-subscription.ts'
 import { isReactionEmoji } from '../_shared/reaction-emoji.ts'
 
@@ -364,6 +370,40 @@ function rpcFail(error: { code?: string; message: string }): Response {
     return json({ ok: false, error: error.message, ...(code ? { code } : {}) }, 409)
   }
   return fail(error.message, 400)
+}
+
+// P-1566/P-1567: the sweep runs on the service-role storage client so the
+// host's phone never has to list or move a bucket. Storage errors surface per
+// object inside the summary instead of failing the call.
+function storagePort(admin: SupabaseClient): StoragePort {
+  return {
+    async listPage(bucket: MediaBucket, prefix: string, offset: number, limit: number) {
+      const { data, error } = await admin.storage
+        .from(bucket)
+        .list(prefix, { limit, offset, sortBy: { column: 'name', order: 'asc' } })
+      if (error) throw new Error(error.message)
+      return (data ?? []).map((entry) => ({
+        name: entry.name,
+        id: (entry as { id?: string | null }).id ?? null,
+        metadata: (entry.metadata ?? null) as { size?: number; mimetype?: string } | null,
+      }))
+    },
+    async move(bucket: MediaBucket, from: string, to: string) {
+      const { error } = await admin.storage.from(bucket).move(from, to)
+      if (error) throw new Error(error.message)
+    },
+  }
+}
+
+// Best effort: a sweep failure must never turn a successful reset into an
+// error response (the blobs stay where they are and the next sweep takes
+// them), so the summary rides in the reset response as `media`.
+async function sweepMedia(admin: SupabaseClient): Promise<MediaArchive | { error: string }> {
+  try {
+    return await archiveMedia(storagePort(admin))
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
 }
 
 Deno.serve(async (req) => {
@@ -794,7 +834,42 @@ Deno.serve(async (req) => {
           if (error.code === 'P0002') return fail(error.message, 404)
           return fail(error.message, 400)
         }
-        return json({ ok: true, action: 'reset-game', forced: force, ...(data as object) })
+        // P-1566: archive the media AFTER the reset commits, never before it.
+        // The sweep is bucket-only, so it does not need the media rows the
+        // wipe just dropped, and a refused reset (409 above) leaves live
+        // posts' evidence where their rows still point.
+        const media = await sweepMedia(admin)
+        return json({ ok: true, action: 'reset-game', forced: force, ...(data as object), media })
+      }
+
+      case 'archive-media': {
+        // P-1567: the Download media button. Also reachable on its own, so a
+        // host can sweep/download without resetting anything.
+        //
+        // P-1566: never while the game runs. Moving evidence mid-game breaks
+        // every feed and task URL for the rest of the game, and the results
+        // card is on screen from the moment the clock starts, so a stray tap
+        // is one press away. The clock row is authoritative (not the UI), and
+        // the reset/restart sweeps call sweepMedia directly — they run after
+        // the wipe commits, when the clock is already cleared.
+        const { data: gs, error: clockError } = await admin
+          .from('game_state')
+          .select('game_start, ended_at')
+          .eq('id', 1)
+          .maybeSingle()
+        if (clockError) return fail('Could not read the game clock', 400)
+        if (gs?.game_start && !gs?.ended_at) {
+          return json(
+            {
+              ok: false,
+              error: 'Media can only be archived after the game ends — stop the clock first.',
+              code: 'game_running',
+            },
+            409
+          )
+        }
+        const media = await archiveMedia(storagePort(admin))
+        return json({ ok: true, action: 'archive-media', ...media })
       }
 
       case 'clock-reset': {
@@ -820,7 +895,10 @@ Deno.serve(async (req) => {
           if (/No game to reset/.test(error.message)) return fail(error.message, 409)
           return fail(error.message, 400)
         }
-        return json({ ok: true, action: 'clock-reset', wiped: wipe, forced: force })
+        // P-1566: a wipe orphans the evidence blobs, so archive them to the
+        // dated folder before returning (same post-commit rule as reset-game).
+        const media = wipe ? await sweepMedia(admin) : null
+        return json({ ok: true, action: 'clock-reset', wiped: wipe, forced: force, media })
       }
 
       case 'export-results': {
@@ -1824,12 +1902,19 @@ Deno.serve(async (req) => {
             if (error.code === 'P17XR') return fail(error.message, 409)
             return fail(error.message, 400)
           }
+          // P-1566: the restart wiped the old game's submissions and media
+          // rows, so sweep the orphaned blobs into their own dated folder
+          // before returning (same post-commit rule as reset-game: a refused
+          // restart never reaches here, and a sweep failure is reported, never
+          // fatal).
+          const media = await sweepMedia(admin)
           return json({
             ok: true,
             action: 'scoring-start',
             restarted: true,
             wiped: true,
             ...(data as object),
+            media,
           })
         }
         const { data, error } = await admin

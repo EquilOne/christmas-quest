@@ -79,7 +79,8 @@ Host actions (host code required): `ping`, `reject-submission`,
 never collides with old claims), `clock-stop`, `clock-reset` (`wipe=true` also
 deletes per-game scoring data and narrator posts; `force=true` overrides the
 P-1526 export guard; see below), `export-results` and
-`acknowledge-results-export` (P-1526; see below),
+`acknowledge-results-export` (P-1526; see below), `archive-media` (P-1566;
+see below),
 `set-limits`, `insert-bonus`, `update-bonus`,
 `award-bonus`, `award-computed`, `close-vote`, `reopen-vote`, `create-team`,
 `update-team`, `delete-team` (blocked with members, submissions, or bonus
@@ -300,6 +301,39 @@ created }` — `teamId` is the person's current team (null for a fresh
   `results_fingerprint` only if the fingerprint matches. A mismatch is
   **409** with `code: "results_changed"` and stamps nothing. The fingerprint is
   an md5 of the archive document, minus `exported_at` and `fingerprint`.
+- `archive-media` (P-1566/P-1567): sweeps the `images` and `media` buckets into
+  one dated folder and returns the download list. Everything outside
+  `archive/` is moved, its path preserved:
+  `evidence/<submissionId>/photo.jpg` becomes
+  `archive/<YYYY-MM-DD>T<HHMM>Z/evidence/<submissionId>/photo.jpg`. The sweep
+  is storage-only (no DB rows read or written), so it also backfills orphans
+  from earlier games and aborted uploads, and it stays correct after the reset
+  wipe has dropped the media rows. **It refuses while the game is running**
+  (`game_state.game_start` set, `ended_at` null → **409** `code:
+"game_running"`): moving evidence mid-game breaks every feed and task URL,
+  and the Results card is on screen from the moment the clock starts. The
+  internal reset/restart sweeps bypass this check because they run after their
+  transaction has cleared the clock. Idempotent by construction: each move
+  empties its source, so a second call moves nothing and reports the newest
+  existing folder. Response:
+  `{ ok, action, folder, moved, failed, files }` where `files` is the objects
+  of the reported `folder` only (`bucket`, `path`, `size`, `contentType`) —
+  earlier games' archive folders are never listed. `folder` is null when
+  nothing was archived; when nothing needed moving it is an existing folder,
+  preferring a stamp both buckets hold so the list cannot drop a bucket.
+  **Partial failures never fail the call**: a missing, rejected, or
+  half-uploaded object lands in `failed` with the storage error, the rest of
+  the sweep continues, and the object stays where it was for the next run.
+  A folder too deep to list is reported in `failed` instead of being skipped
+  silently. There is no bulk move in Storage, so it is one `move` per object
+  (five in flight).
+  `reset-game`, `clock-reset` with `wipe=true`, and a `scoring-start` restart
+  (`force=true`) run the same sweep AFTER the SQL transaction commits and
+  return its summary as `media`; a sweep failure there is reported in that
+  field and never turns a successful reset into an error. A refused reset
+  (P17IX, 409) sweeps nothing, so live posts keep their evidence. Media is not
+  part of the results archive and is not covered by the P-1526 guard: the
+  guard protects the JSON record of the game.
 - `set-limits { softLimitMinutes, hardLimitMinutes }` (P-1503): allowed only
   while `game_state.game_start` is null — the update is filtered on
   `game_start IS NULL`, so a started clock returns **409** ("Time limits are
