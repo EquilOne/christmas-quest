@@ -12,9 +12,13 @@ import {
   needsTrim,
   captureReviewBounds,
   openCameraPreview,
+  scaledVideoSize,
   startCameraRecorder,
+  trimFilmstrip,
+  trimVideo,
   type IsTypeSupported,
 } from '../src/lib/capture'
+import { verifyTrimmedBlob } from '../src/lib/trim-media'
 
 const allSupported: IsTypeSupported = () => true
 const noneSupported: IsTypeSupported = () => false
@@ -80,6 +84,15 @@ test('clampTrim enforces a minimum window', () => {
   assert.equal(clampTrim(0, 0, NaN), null)
   const tiny = clampTrim(5, 5, 20)!
   assert.ok(tiny.end - tiny.start >= MIN_TRIM_SECONDS)
+})
+
+test('scaled video size fits the 720px edge with even dimensions and a 2px floor', () => {
+  assert.deepEqual(scaledVideoSize(160, 90), { width: 160, height: 90 })
+  assert.deepEqual(scaledVideoSize(1281, 721), { width: 720, height: 404 })
+  assert.deepEqual(scaledVideoSize(721, 1281), { width: 404, height: 720 })
+  assert.deepEqual(scaledVideoSize(1000, 999), { width: 720, height: 718 })
+  assert.deepEqual(scaledVideoSize(1, 1), { width: 2, height: 2 })
+  assert.deepEqual(scaledVideoSize(3, 1), { width: 2, height: 2 })
 })
 
 test('mandatory-trim gate blocks takes over the output cap', () => {
@@ -287,3 +300,36 @@ for (const event of ['visibilitychange', 'pagehide'] as const) {
     assert.equal(await (await take.done)?.text(), 'video')
   })
 }
+
+test('trimVideo rejects invalid endpoints before attempting media I/O', async () => {
+  const file = new Blob(['not a video'])
+  for (const [start, end] of [
+    [-1, 2],
+    [2, 2],
+    [2, 1],
+    [NaN, 2],
+    [0, Infinity],
+  ]) {
+    await assert.rejects(trimVideo(file, start, end), /Choose a valid clip to trim/)
+  }
+})
+
+test('pre-aborted trim and filmstrip reject with the signal reason and report no progress', async () => {
+  const file = new Blob(['not a video'])
+  const reason = new DOMException('Edit was cancelled', 'AbortError')
+  const signal = AbortSignal.abort(reason)
+  const progress: number[] = []
+  await assert.rejects(
+    trimVideo(file, 0, 1, { signal, onProgress: (value) => progress.push(value) }),
+    (error) => error === reason
+  )
+  await assert.rejects(trimFilmstrip(file, [0.5], signal), (error) => error === reason)
+  assert.deepEqual(progress, [])
+})
+
+test('output validation rejects empty data and a blob one byte over 50 MiB', async () => {
+  const mib = new Blob([new Uint8Array(1024 * 1024)])
+  const oversized = new Blob([...Array(50).fill(mib), 'x'], { type: 'video/webm' })
+  await assert.rejects(async () => verifyTrimmedBlob(new Blob()), /Couldn't trim that video/)
+  await assert.rejects(async () => verifyTrimmedBlob(oversized), /over 50 MB/)
+})

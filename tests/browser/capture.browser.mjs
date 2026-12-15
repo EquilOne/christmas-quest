@@ -45,7 +45,7 @@ export async function probeCapture(elapsed, metadata) {
   const response = await fetch('/fixtures/header29-actual32.webm')
   if (!response.ok) throw new Error('Capture fixture fetch failed')
   const raw = await response.blob()
-  const trimmed = new Blob(['trimmed capture'], { type: 'video/webm' })
+  const trimmed = await (await fetch('/fixtures/finite-30s.mp4')).blob()
   fixture = { raw, trimmed, elapsed, metadata, trimRange: null }
   const delivered = []
   const target = document.querySelector('#capture-fixture')
@@ -62,7 +62,8 @@ export async function probeCapture(elapsed, metadata) {
     record.click()
     const stop = await enabledButton(target, 'Stop')
     stop.click()
-    const use = await enabledButton(target, 'Use ')
+    const mustTrim = metadata === null || elapsed > 30 || metadata > 30
+    const use = await enabledButton(target, mustTrim ? 'Preview trimmed clip' : 'Use this video')
     const rerecord = await enabledButton(target, '↺ Re-record')
     const capture = target.querySelector('.capture')
     const preview = capture.querySelector('video')
@@ -80,6 +81,7 @@ export async function probeCapture(elapsed, metadata) {
       fontSize: getComputedStyle(document.documentElement).fontSize,
     }
     use.click()
+    if (mustTrim) (await enabledButton(target, 'Use trimmed clip')).click()
     await tick()
     return {
       delivered,

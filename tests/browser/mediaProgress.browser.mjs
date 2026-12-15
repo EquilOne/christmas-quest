@@ -6,16 +6,18 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium, firefox } from 'playwright'
 import { compile } from 'svelte/compiler'
+import { trimChecks } from './fixtures/trim-checks.mjs'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const engine = process.argv[2] ?? 'chromium'
 const launcher = { chromium, firefox }[engine]
 if (!launcher) throw new Error('Expected chromium or firefox')
 
+let active = 'startup'
 const watchdog = setTimeout(() => {
-  console.error('Media browser suite exceeded 60s')
+  console.error(`Media browser suite exceeded 240s during: ${active}`)
   process.exit(1)
-}, 60_000).unref()
+}, 240_000).unref()
 
 async function bounded(promise, label, ms = 10_000) {
   let timer
@@ -32,6 +34,7 @@ async function bounded(promise, label, ms = 10_000) {
 }
 
 const stubPath = (name) => `fixture-stub:${name}`
+active = 'building the fixture bundle'
 const { outputFiles } = await build({
   absWorkingDir: repoRoot,
   entryPoints: [join(repoRoot, 'tests/browser/mediaProgress.fixture.mjs')],
@@ -60,10 +63,15 @@ const { outputFiles } = await build({
           const real = JSON.stringify(join(repoRoot, 'src/lib', name))
           const contents = {
             media: `
+import * as real from ${real}
 export * from ${real}
 export const calls = []
 let scenario = null
-export const videoDurationSeconds = async (file) => file.name === 'long.mp4' ? 31 : 10
+// Named fixture files use the real duration reader so trim fixtures get
+// their true media duration; the legacy test files keep their fixed answers.
+export const videoDurationSeconds = async (file, ...args) =>
+  file.name === 'trim-fixture.webm' ? real.videoDurationSeconds(file, ...args)
+  : file.name === 'long.mp4' ? 31 : 10
 export function setScenario(next) {
   scenario = next
 }
@@ -74,8 +82,13 @@ export async function submitEvidence(sb, evidence, options = {}) {
   await scenario(call)
 }`,
             capture: `
+import * as real from ${real}
 export * from ${real}
 export const captureSupported = () => globalThis.__media.recording !== 'unsupported'
+export function trimVideo(blob, start, end, options) {
+  const run = globalThis.__trimCase?.encode
+  return run ? run(blob, start, end, options) : real.trimVideo(blob, start, end, options)
+}
 export const openCameraPreview = async () => {
   if (globalThis.__media.recording === 'error') throw new Error('no camera')
   const stream = await navigator.mediaDevices.getUserMedia({ video: true })
@@ -157,18 +170,26 @@ function check(name, value, detail) {
     `${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`
   )
 }
-
 try {
   await bounded(once(server.listen(0, '127.0.0.1'), 'listening'), 'fixture server')
   const origin = `http://127.0.0.1:${server.address().port}`
-  browser = await launcher.launch({ headless: true, timeout: 15_000 })
-  const page = await bounded(browser.newPage({ viewport: { width: 320, height: 720 } }), 'new page')
-  page.setDefaultTimeout(5000)
-  const probe = (name) =>
-    bounded(
+  active = 'launching the browser'
+  browser = await launcher.launch({ headless: true, timeout: 60_000 })
+  const page = await bounded(
+    browser.newPage({ viewport: { width: 320, height: 720 } }),
+    'new page',
+    30_000
+  )
+  // Two-core hosts take several seconds to compile the fixture bundle and
+  // start each engine; these limits stay far below the watchdog.
+  page.setDefaultTimeout(10_000)
+  const probe = (name) => {
+    active = name
+    return bounded(
       page.evaluate((name) => window.fixture[name](), name),
       name
     )
+  }
   const pageErrors = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await page.addInitScript(() => {
@@ -367,10 +388,20 @@ try {
     spacing
   )
 
+  await trimChecks(page, engine, async (name, run) => {
+    active = name
+    try {
+      await bounded(run(), name, 15_000)
+      check(name, true)
+    } catch (error) {
+      check(name, false, error.stack)
+    }
+  })
+
   check('no page errors', pageErrors.length === 0, pageErrors)
 } finally {
   try {
-    if (browser) await bounded(browser.close(), 'browser shutdown', 5000)
+    if (browser) await bounded(browser.close(), 'browser shutdown', 30_000)
   } finally {
     if (server.listening) {
       await bounded(
