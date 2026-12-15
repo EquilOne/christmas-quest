@@ -412,7 +412,7 @@ select p1517_assert((select count(*) from jsonb_array_elements(public.get_trivia
   'an unplayed player has no pre-close place');
 alter table public.captain_offers add column expires_at timestamptz not null;
 select p1517_fails('23502', 'null value in column "expires_at"', 'select public.close_trivia()');
-\ir ../supabase/migrations/20270114000002_captain_offer_default.sql
+\ir ../supabase/migrations/20270116000001_captain_offer_default.sql
 select p1517_assert((public.close_trivia() ->> 'ranked') = '5', 'close ranks 5 submissions');
 select p1517_assert((select phase from public.draft_state) = 'offers', 'close advances to offers');
 select p1517_assert((select rank from public.trivia_attempts
