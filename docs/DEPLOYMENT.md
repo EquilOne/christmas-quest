@@ -225,7 +225,10 @@ Verify with curl (use your project ref; no auth needed for these two endpoints �
    pnpm build
    ```
    ✅ Verify: both pass. The env-present build is **~540 kB / ~158 kB gzip** (supabase-js + leaflet bundled). If you see a deceptively small bundle (~100 kB range), the `.env` wasn't picked up — env-less builds tree-shake supabase-js. Confirm `dist/` contains the URL by `grep -l "<project-ref>" dist/assets/*`.
-   Optionally set `VITE_BUILD_ID` to a release or commit identifier (1–64 letters, digits, dots, underscores or hyphens) for bug reports. A production build otherwise uses the hashed JavaScript asset name.
+3. Sentry release and source maps:
+   - `VITE_SENTRY_DSN` is required for deploys (the `QUEST_DEPLOY` guard enforces it). Paste the project's **Default DSN** from Sentry → Project Settings into `.env`; it is public-by-design, but never commit `.env`.
+   - Set `VITE_BUILD_ID` to a release/commit identifier (e.g. `git rev-parse --short HEAD`; 1–64 letters, digits, dots, underscores or hyphens). The app sends it as Sentry's `release` and the build names the uploaded source maps to match; without it both fall back to `christmas-quest-unknown`. Bug reports use it too; a production build otherwise uses the hashed JavaScript asset name.
+   - To upload hidden source maps, set `SENTRY_AUTH_TOKEN` in the **build-time environment only** (e.g. in the gitignored `.env`, never committed). Without it, builds succeed locally and simply skip the upload.
 
 ---
 

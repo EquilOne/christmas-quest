@@ -6,8 +6,9 @@ import { gzipSync } from 'node:zlib'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const dist = resolve(root, process.argv[2] ?? 'dist')
 const { entry, chunks } = JSON.parse(readFileSync(join(dist, '.vite/chunks.json'), 'utf8'))
-const rawLimit = 400_000
-const gzipLimit = 120_000
+// The static @sentry/svelte import is part of the initial bundle.
+const rawLimit = 580_000
+const gzipLimit = 185_000
 const svgLimit = 32_000
 const deferred = [
   /\/node_modules\/leaflet\//,
