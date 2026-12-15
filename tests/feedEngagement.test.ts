@@ -1,7 +1,8 @@
-// Unit tests for src/lib/engagement.ts (P-1515): the pure vote-vs-like
-// eligibility rules, like-state building, comment ordering, and body
-// validation. The host-op wrappers need a live Edge Function, so they are
-// covered by tests/browser/feed-engagement.browser.mjs instead.
+// Unit tests for src/lib/engagement.ts (P-1515): like-state building, reaction
+// tallies, comment ordering, and body validation. The vote rules moved to the
+// quiz ballot (P-1529) and are pinned in tests/ballot.test.ts. The host-op
+// wrappers need a live Edge Function, so they are covered by
+// tests/browser/feed-engagement.browser.mjs instead.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { HostOpError } from '../src/lib/host'
@@ -11,96 +12,19 @@ import {
   commentCodePoints,
   friendlyEngagementError,
   isValidCommentBody,
-  isVoteEligible,
   sortCommentsOldestFirst,
   toCommentViews,
   topReactions,
-  voteBonusForSubmission,
   withMyReaction,
   type CommentRow,
   type EmojiReactionRow,
   type ReactionRow,
-  type SubmissionLike,
-  type VoteBonusLike,
 } from '../src/lib/engagement'
 
 const RED = '11111111-4321-4321-4321-432143214321'
-const SNOW = '22222222-4321-4321-4321-432143214321'
-const TASK_A = 'aaaaaaaa-0000-4000-8000-000000000001'
-const TASK_B = 'bbbbbbbb-0000-4000-8000-000000000002'
-
-const bonus = (over: Partial<VoteBonusLike> = {}): VoteBonusLike => ({
-  id: 'bonus-1',
-  rule_type: 'vote',
-  active: true,
-  config: { task_id: TASK_A },
-  ...over,
-})
-
-const sub = (over: Partial<SubmissionLike> = {}): SubmissionLike => ({
-  id: 'sub-1',
-  task_id: TASK_A,
-  team_id: SNOW,
-  status: 'approved',
-  ...over,
-})
-
-test('voteBonusForSubmission: open non-judged vote bonus on the task wins', () => {
-  const found = voteBonusForSubmission([bonus()], sub())
-  assert.equal(found?.id, 'bonus-1')
-})
-
-test('voteBonusForSubmission: judged / inactive / wrong-task / wrong-rule bonuses are skipped', () => {
-  assert.equal(
-    voteBonusForSubmission([bonus({ config: { task_id: TASK_A, judged: true } })], sub()),
-    null
-  )
-  assert.equal(
-    voteBonusForSubmission([bonus({ config: { task_id: TASK_A, judged: 'true' } })], sub()),
-    null
-  )
-  assert.equal(voteBonusForSubmission([bonus({ active: false })], sub()), null)
-  assert.equal(voteBonusForSubmission([bonus({ config: { task_id: TASK_B } })], sub()), null)
-  assert.equal(voteBonusForSubmission([bonus({ rule_type: 'manual' })], sub()), null)
-  assert.equal(voteBonusForSubmission([bonus({ config: null })], sub()), null)
-  // judged: false is open, like the server's `->>'judged' = 'true'` check.
-  assert.equal(
-    voteBonusForSubmission([bonus({ config: { task_id: TASK_A, judged: false } })], sub())?.id,
-    'bonus-1'
-  )
-})
-
-test('isVoteEligible: approved + rival team qualifies; everything else falls back to Like', () => {
-  const b = bonus()
-  assert.equal(isVoteEligible(b, sub(), RED), true)
-  assert.equal(isVoteEligible(b, sub({ team_id: RED }), RED), false) // own team
-  assert.equal(isVoteEligible(b, sub({ status: 'pending' }), RED), false)
-  assert.equal(isVoteEligible(b, sub({ status: 'flagged' }), RED), false)
-  assert.equal(isVoteEligible(b, sub({ status: 'rejected' }), RED), false)
-  assert.equal(isVoteEligible(b, sub(), null), false) // pool player, no team
-  assert.equal(isVoteEligible(null, sub(), RED), false)
-})
-
-test('voteBonusForSubmission: the first matching open bonus wins (server accepts any)', () => {
-  const first = bonus({ id: 'first' })
-  const second = bonus({ id: 'second' })
-  assert.equal(voteBonusForSubmission([first, second], sub())?.id, 'first')
-  // A closed/judged first entry is skipped in favour of the next open one.
-  assert.equal(
-    voteBonusForSubmission(
-      [bonus({ id: 'judged', config: { task_id: TASK_A, judged: true } }), second],
-      sub()
-    )?.id,
-    'second'
-  )
-  assert.equal(
-    voteBonusForSubmission([bonus({ id: 'off', active: false }), second], sub())?.id,
-    'second'
-  )
-})
 
 const reaction = (submission_id: string, person_id: string): ReactionRow => ({
-  id: `${submission_id}-${person_id}`,
+  id: `${submission_id}:${person_id}`,
   submission_id,
   person_id,
   created_at: '2026-12-23T12:00:00Z',

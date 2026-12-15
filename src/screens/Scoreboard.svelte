@@ -61,6 +61,7 @@
   let people = $state<{ id: string; name: string; team_id: string | null }[]>([])
   let gameStart = $state<number | null>(null)
   let endedAt = $state<number | null>(null)
+  let votesOpenAt = $state<number | null>(null)
   let limits = $state<GameLimits | null>(null)
   let frostbyteInterval = $state<number | null>(null)
   let clockError = $state(true)
@@ -223,6 +224,7 @@
       clockError = false
       gameStart = gs.gameStart
       endedAt = gs.endedAt
+      votesOpenAt = gs.votesOpenAt
       limits = gs.limits
       frostbyteInterval = gs.frostbyteInterval
       if (!failed) {
@@ -408,6 +410,7 @@
       {ended}
       {limits}
       {frostbyteInterval}
+      {votesOpenAt}
       onChanged={load}
       {onreset}
     />

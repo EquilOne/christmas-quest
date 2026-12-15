@@ -30,16 +30,12 @@
     type GameState,
   } from '../lib/game'
   import { colorName, type TaskRow, type TeamInfo, type SubmissionRow } from '../lib/config'
-  import { castVote } from '../lib/host'
   import { firstMoverPoints } from '../lib/scoring'
   import { completedTaskPoints, taskBadgeState } from '../lib/taskBadge'
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
-  import type { BonusRow } from '../lib/bonuses'
   import type { Supabase } from '../lib/supabase'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
-  import BallotDarkIcon from '../lib/icons/BallotDarkIcon.svelte'
-  import BallotLightIcon from '../lib/icons/BallotLightIcon.svelte'
   import ClockDarkIcon from '../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../lib/icons/ClockLightIcon.svelte'
   import FinishFlagDarkIcon from '../lib/icons/FinishFlagDarkIcon.svelte'
@@ -78,7 +74,6 @@
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
-  const BallotIcon = $derived(darkScheme.current ? BallotDarkIcon : BallotLightIcon)
   const ClockIcon = $derived(darkScheme.current ? ClockDarkIcon : ClockLightIcon)
   const FinishFlagIcon = $derived(darkScheme.current ? FinishFlagDarkIcon : FinishFlagLightIcon)
   const LocationPinIcon = $derived(darkScheme.current ? LocationPinDarkIcon : LocationPinLightIcon)
@@ -108,15 +103,6 @@
   let done = $state(false)
   let restoredVideo = $state(false)
 
-  // M7 voting: open vote bonus for this task + its candidate submissions.
-  let voteBonuses = $state<BonusRow[]>([])
-  let candidates = $state<SubmissionRow[]>([])
-  let teamsById = $state(new Map<string, TeamInfo>())
-  let myVotes = $state<Record<string, string>>({})
-  let voteBusy = $state(false)
-  let voteError = $state<string | null>(null)
-  let voteNotice = $state<string | null>(null)
-
   let photoInput = $state<HTMLInputElement | null>(null)
   let cameraInput = $state<HTMLInputElement | null>(null)
   let videoInput = $state<HTMLInputElement | null>(null)
@@ -131,6 +117,39 @@
   const canCapture = captureSupported()
   const useInAppPhotoCamera = stillCaptureSupported() && needsInAppPhotoCamera(navigator.userAgent)
 
+  // The badge tells the player whether their team already cleared this task.
+  // Approved rows only; submitting is still allowed (a resubmission is a
+  // duplicate, not a second score).
+  let approvedForTask = $state<SubmissionRow[]>([])
+  $effect(() => {
+    let aliveEffect = true
+    const taskId = task.id
+    const loadApproved = serializeRefresh(async () => {
+      const res = await pagedAll<SubmissionRow>(
+        () =>
+          supabase.from('submissions').select('*').eq('task_id', taskId).eq('status', 'approved'),
+        tableOrder('submissions')
+      )
+      if (!aliveEffect || res.error) return
+      approvedForTask = res.data
+    })
+    const channel = supabase
+      .channel(`task-approved:${taskId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'submissions', filter: `task_id=eq.${taskId}` },
+        () => void loadApproved()
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') void loadApproved()
+      })
+    void loadApproved()
+    return () => {
+      aliveEffect = false
+      void supabase.removeChannel(channel)
+    }
+  })
+
   const minutes = $derived(elapsedMinutes(gameStart, now))
   const notStarted = $derived(gameStart == null || gameStart > now)
   const gameEnded = $derived(endedAt !== null)
@@ -143,9 +162,13 @@
   const earnedPoints = $derived(
     !clockLoaded || clockError
       ? undefined
-      : completedTaskPoints([task], candidates.filter(isOwnTeam), gameStart, limits, endedAt).get(
-          task.id
-        )
+      : completedTaskPoints(
+          [task],
+          approvedForTask.filter((s) => s.team_id === team.id),
+          gameStart,
+          limits,
+          endedAt
+        ).get(task.id)
   )
   const badge = $derived(taskBadgeState(earnedPoints, hardStopped, gameStart, minutes, limits))
 
@@ -210,111 +233,6 @@
       unsub()
     }
   })
-
-  // M7: load the open vote bonus for this task and its candidates. Reads only
-  // — vote writes route through the cast-vote host-op action.
-  $effect(() => {
-    let aliveEffect = true
-    const taskId = task.id
-    const loadVotes = serializeRefresh(async () => {
-      const [bonusRes, subRes, votesRes, teamsRes] = await Promise.all([
-        pagedAll<BonusRow>(
-          () =>
-            supabase
-              .from('bonuses')
-              .select('*')
-              .eq('rule_type', 'vote')
-              .eq('active', true)
-              .eq('config->>task_id', taskId),
-          tableOrder('bonuses')
-        ),
-        pagedAll<SubmissionRow>(
-          () =>
-            supabase.from('submissions').select('*').eq('task_id', taskId).eq('status', 'approved'),
-          tableOrder('submissions')
-        ),
-        pagedAll<{ id: string; created_at: string; bonus_id: string; submission_id: string }>(
-          // Ballots bind to the person (P-1517) — "my votes" is person_id.
-          () =>
-            supabase
-              .from('bonus_votes')
-              .select('id, created_at, bonus_id, submission_id')
-              .eq('person_id', personId),
-          tableOrder('bonus_votes')
-        ),
-        pagedAll<TeamInfo>(
-          () => supabase.from('teams').select('id,join_code,color,name'),
-          tableOrder('teams')
-        ),
-      ])
-      if (!aliveEffect) return
-      if (!subRes.error) candidates = subRes.data
-      if (!teamsRes.error) teamsById = new Map(teamsRes.data.map((t) => [t.id, t]))
-      if (!bonusRes.error && !subRes.error && !votesRes.error) {
-        const open = await Promise.all(
-          bonusRes.data.map((b) => supabase.rpc('vote_is_open', { p_bonus: b.id }))
-        )
-        if (!aliveEffect) return
-        voteBonuses = bonusRes.data.filter((_, i) => open[i].data === true)
-        myVotes = Object.fromEntries(votesRes.data.map((v) => [v.bonus_id, v.submission_id]))
-      }
-    })
-    const channel = supabase
-      .channel(`task-votes:${taskId}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'tasks', filter: `id=eq.${taskId}` },
-        loadVotes
-      )
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'teams' }, loadVotes)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'game_state' }, loadVotes)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bonuses' }, loadVotes)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'submissions', filter: `task_id=eq.${taskId}` },
-        loadVotes
-      )
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bonus_votes' }, loadVotes)
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') void loadVotes()
-      })
-    void loadVotes()
-    return () => {
-      aliveEffect = false
-      void supabase.removeChannel(channel)
-    }
-  })
-
-  function isOwnTeam(s: SubmissionRow): boolean {
-    return s.team_id === team.id
-  }
-
-  function teamLabelFor(teamId: string): string {
-    const t = teamsById.get(teamId)
-    return t ? colorName(t) : 'Another team'
-  }
-
-  async function vote(bonusId: string, s: SubmissionRow): Promise<void> {
-    if (voteBusy) return
-    voteBusy = true
-    voteError = null
-    voteNotice = null
-    try {
-      await castVote(supabase, {
-        bonusId,
-        submissionId: s.id,
-        personId,
-      })
-      myVotes[bonusId] = s.id
-      voteNotice = 'Vote saved.'
-    } catch (e) {
-      voteError =
-        e instanceof Error
-          ? e.message
-          : "Couldn't record the vote — check your connection and try again."
-    }
-    voteBusy = false
-  }
 
   function onPhotoPick(e: Event) {
     const input = e.target as HTMLInputElement
@@ -547,44 +465,6 @@
       <p class="muted">Game hasn't started.</p>
     {/if}
   </div>
-
-  {#if voteBonuses.length > 0}
-    {#if voteNotice}<p class="vote-note">{voteNotice}</p>{/if}
-    {#if voteError}<p class="error-box">{voteError}</p>{/if}
-  {/if}
-  {#each voteBonuses as voteBonus (voteBonus.id)}
-    <div class="card">
-      <h2 class="vote-title"><BallotIcon /> {voteBonus.name}</h2>
-      <p class="muted tiny">Change your vote until voting closes.</p>
-      {#each candidates as s (s.id)}
-        <div class="vote-row">
-          <span class="vote-who">
-            {s.person_name}
-            {#if !isOwnTeam(s)}
-              <span class="vote-team">{teamLabelFor(s.team_id)}</span>
-            {/if}
-          </span>
-          <button
-            class="btn btn-secondary"
-            type="button"
-            disabled={voteBusy || isOwnTeam(s)}
-            aria-pressed={myVotes[voteBonus.id] === s.id}
-            onclick={() => vote(voteBonus.id, s)}
-          >
-            {#if isOwnTeam(s)}
-              Your team
-            {:else if myVotes[voteBonus.id] === s.id}
-              <ApprovedIcon /> Voted
-            {:else}
-              Vote
-            {/if}
-          </button>
-        </div>
-      {:else}
-        <p class="muted tiny">No approved submissions yet.</p>
-      {/each}
-    </div>
-  {/each}
 
   {#if done}
     <div class="card center">
@@ -873,54 +753,5 @@
     font-size: 0.8rem;
     margin: 0;
     text-align: center;
-  }
-
-  .vote-title {
-    margin: 0;
-    font-size: 1.05rem;
-  }
-
-  .vote-note {
-    margin: 0;
-    background: var(--success-bg);
-    color: var(--success-text);
-    border: 1px solid var(--success-text);
-    border-radius: 10px;
-    padding: 8px 12px;
-    font-size: 0.85rem;
-    font-weight: 600;
-  }
-
-  .vote-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 10px 0;
-    border-bottom: 1px dashed var(--border);
-    flex-wrap: wrap;
-  }
-
-  .vote-row:last-child {
-    border-bottom: none;
-  }
-
-  .vote-who {
-    font-weight: 600;
-    min-width: 0;
-    overflow-wrap: break-word;
-  }
-
-  .vote-team {
-    margin-inline-start: 6px;
-    color: var(--muted);
-    font-size: 0.85rem;
-    font-weight: 500;
-  }
-
-  .vote-row .btn {
-    width: auto;
-    min-height: var(--target-size);
-    padding: 0 16px;
   }
 </style>

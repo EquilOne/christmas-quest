@@ -84,8 +84,8 @@ const commentLikes = new Set<string>()
 // P-1551 emoji reactions: one emoji per (submission, person).
 const emojiReactions = new Map<string, string>()
 let commentDeleteError: { message: string; code: string } | null = null
-// Switchable ballot failure (P17VG vote gate -> code passthrough).
-let voteError: { message: string; code: string } | null = null
+// Switchable ballot failure (P-1529 P17VO/P17VB -> code passthrough).
+let ballotError: { message: string; code: string } | null = null
 let deniedLimitKey: string | null = null
 let personArtifact: 'reactions' | 'comments' | null = null
 // P-1550: frostbyte-test fixture state — the clock (null = not started) and
@@ -274,10 +274,33 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
       },
     ])
   }
-  if (url.pathname === '/rest/v1/rpc/cast_bonus_vote') {
-    record('cast_bonus_vote', req.body ? await req.json() : null)
-    if (voteError) return json(voteError, 400)
-    return new Response(null, { status: 204 })
+  if (url.pathname === '/rest/v1/rpc/submit_ballot') {
+    record('submit_ballot', req.body ? await req.json() : null)
+    if (ballotError) return json(ballotError, 400)
+    return json({ picks: 2, tasks: 2 })
+  }
+  if (url.pathname === '/rest/v1/rpc/open_votes') {
+    record('open_votes', req.body ? await req.json() : null)
+    return json({ opened: 2, votesOpenAt: '2026-12-23T21:00:00.000000+00:00' })
+  }
+  if (url.pathname === '/rest/v1/rpc/close_votes') {
+    record('close_votes', req.body ? await req.json() : null)
+    if (ballotError) return json(ballotError, 400)
+    return json({
+      closed: 2,
+      ballots: 3,
+      results: [
+        {
+          awarded: true,
+          submissionId: UUID,
+          teamId: UUID,
+          votes: 2,
+          bonusId: UUID,
+          taskId: UUID,
+          taskTitle: 'Best decoration',
+        },
+      ],
+    })
   }
   if (url.pathname === '/rest/v1/rpc/rename_person') {
     record('rename_person', req.body ? await req.json() : null)
@@ -989,44 +1012,91 @@ Deno.test(
       eq(captured.length, 0)
     })
 
-    await t.step('cast-vote: personId only — voterKey is gone from the API', async () => {
+    await t.step('submit-ballot: player action, picks forwarded verbatim', async () => {
       captured.length = 0
       const { status, body } = await post(
         JSON.stringify({
-          action: 'cast-vote',
-          bonusId: UUID,
-          submissionId: UUID,
+          action: 'submit-ballot',
           personId: UUID,
+          picks: [{ bonusId: UUID, submissionId: UUID }],
         })
       )
       eq(status, 200)
       eq(body.ok, true)
+      eq(body.picks, 2)
       eq(captured.length, 1)
-      eq(captured[0].kind, 'cast_bonus_vote')
-      deq(captured[0].body, { p_bonus: UUID, p_submission: UUID, p_person: UUID })
+      eq(captured[0].kind, 'submit_ballot')
+      deq(captured[0].body, {
+        p_person: UUID,
+        p_picks: [{ bonusId: UUID, submissionId: UUID }],
+      })
     })
 
-    await t.step('cast-vote: the P17VG vote gate rides along as code', async () => {
-      voteError = {
-        message: 'Voting opens when every team has entered — or when the game ends',
-        code: 'P17VG',
+    await t.step('submit-ballot: malformed picks never reach the RPC', async () => {
+      captured.length = 0
+      for (const picks of [[], [{ bonusId: UUID }], [{ bonusId: 'nope', submissionId: UUID }]]) {
+        const { status } = await post(
+          JSON.stringify({ action: 'submit-ballot', personId: UUID, picks })
+        )
+        eq(status, 400)
       }
+      eq(captured.length, 0)
+    })
+
+    await t.step('submit-ballot: the P17VO/P17VB ballot errors ride along as code', async () => {
+      ballotError = { message: 'Voting is not open', code: 'P17VO' }
       try {
         const { status, body } = await post(
           JSON.stringify({
-            action: 'cast-vote',
-            bonusId: UUID,
-            submissionId: UUID,
+            action: 'submit-ballot',
             personId: UUID,
+            picks: [{ bonusId: UUID, submissionId: UUID }],
           })
         )
         eq(status, 409)
         eq(body.ok, false)
-        eq(body.code, 'P17VG')
-        ok(String(body.error).includes('every team'))
+        eq(body.code, 'P17VO')
+        ok(String(body.error).includes('not open'))
       } finally {
-        voteError = null
+        ballotError = null
       }
+      ballotError = { message: 'Your ballot is already in', code: 'P17VB' }
+      try {
+        const { body } = await post(
+          JSON.stringify({
+            action: 'submit-ballot',
+            personId: UUID,
+            picks: [{ bonusId: UUID, submissionId: UUID }],
+          })
+        )
+        eq(body.code, 'P17VB')
+      } finally {
+        ballotError = null
+      }
+    })
+
+    await t.step('open-votes / close-votes: host-gated ballot switch', async () => {
+      const denied = await post(JSON.stringify({ action: 'open-votes' }))
+      eq(denied.status, 401)
+
+      captured.length = 0
+      const opened = await post(JSON.stringify({ action: 'open-votes' }), {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-ballot',
+      })
+      eq(opened.status, 200)
+      eq(opened.body.opened, 2)
+      eq(captured[0].kind, 'open_votes')
+
+      const closed = await post(JSON.stringify({ action: 'close-votes' }), {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-ballot',
+      })
+      eq(closed.status, 200)
+      eq(closed.body.closed, 2)
+      eq(closed.body.ballots, 3)
+      eq(closed.body.results[0].awarded, true)
+      eq(captured[1].kind, 'close_votes')
     })
 
     await t.step('rename-person: host-gated, pre-game only, name+key in one call', async () => {

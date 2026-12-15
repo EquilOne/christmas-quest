@@ -5,6 +5,8 @@ import type { Database } from './database.types'
 import { flagSubmission as flagViaHostOp } from './host'
 import { effectiveBonusAwards, sweepBasePoints } from './bonuses'
 import { pagedAll, pagedTable, tableOrder } from './paged'
+import { DEFAULT_LIMITS, preciseTimestamp } from './game'
+import type { BallotWindow } from './ballot'
 import { fetchNarratorHistory, type NarratorPostRow } from './narrator'
 
 export type MediaRow = Database['public']['Tables']['media']['Row']
@@ -21,23 +23,64 @@ export interface FeedSnapshot {
   awards: BonusAwardRow[]
   narratorPosts: NarratorPostRow[]
   narratorGameStart: string | null
-  /** game_state.ended_at — the vote gate's "game over" escape (P-1529). */
-  endedAt: string | null
+  /** game_state.votes_open_at — the host's ballot switch (P-1529), ms epoch. */
+  votesOpenAt: number | null
+  /**
+   * The tally's game window (P-1529): the ballot requires a pick only for
+   * entries the tally can still count. Absent on a failed game_state read.
+   */
+  voteWindow?: BallotWindow | null
 }
 
-// The vote stack's gate reads ended_at, so the snapshot carries it. A failed
-// read is non-fatal and reads as "still running": that can only hide a stack
-// the server would accept, never show one it would reject.
-export async function fetchEndedAt(sb: Supabase): Promise<string | null> {
-  const { data } = await sb.from('game_state').select('ended_at').eq('id', 1).maybeSingle()
-  return data?.ended_at ?? null
+// The quiz ballot shows up only after the host taps Open votes, so the feed
+// snapshot carries that one flag plus the window its tally counts. A failed
+// read is non-fatal and reads as "closed": it can only hide the ballot entry
+// point, never invent one.
+async function fetchVoteSwitch(
+  sb: Supabase
+): Promise<{ votesOpenAt: number | null; window: BallotWindow | null }> {
+  const { data } = await sb
+    .from('game_state')
+    .select('votes_open_at, game_start, ended_at, hard_limit_minutes, test_mode')
+    .eq('id', 1)
+    .maybeSingle()
+  const raw = data?.votes_open_at
+  const at = raw ? preciseTimestamp(raw) : Number.NaN
+  const start = data?.game_start ? preciseTimestamp(data.game_start) : Number.NaN
+  const endedAt = data?.ended_at ? preciseTimestamp(data.ended_at) : Number.NaN
+  const hard = Number(data?.hard_limit_minutes)
+  return {
+    votesOpenAt: Number.isFinite(at) ? at : null,
+    window: {
+      start: Number.isFinite(start) ? start : null,
+      endedAt: Number.isFinite(endedAt) ? endedAt : null,
+      hardLimitMinutes: Number.isFinite(hard) ? hard : DEFAULT_LIMITS.hard,
+      testMode: data?.test_mode === true,
+    },
+  }
+}
+
+export interface MyBallot {
+  submittedAt: string
+  picks: number
+}
+
+// A player's final ballot (P-1529). Existence alone closes the ballot for
+// that person; the picks themselves live in bonus_votes.
+export async function fetchMyBallot(sb: Supabase, personId: string): Promise<MyBallot | null> {
+  const { data } = await sb
+    .from('vote_ballots')
+    .select('submitted_at, picks')
+    .eq('person_id', personId)
+    .maybeSingle()
+  return data ? { submittedAt: data.submitted_at, picks: data.picks } : null
 }
 
 export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | null> {
   // Every list read pages (keyset — see paged.ts; C20/#22). The narrator
   // fetch is deliberately non-fatal (M31): a narrator_posts failure yields an
   // empty list instead of failing the whole feed.
-  const [tasks, teams, subs, media, bonuses, awards, narrator, endedAt] = await Promise.all([
+  const [tasks, teams, subs, media, bonuses, awards, narrator, vote] = await Promise.all([
     pagedTable<TaskRow>(sb, 'tasks'),
     pagedTable<TeamRow>(sb, 'teams'),
     pagedAll<SubmissionRow>(() => sb.from('submissions').select('*'), tableOrder('submissions')),
@@ -45,7 +88,7 @@ export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | nu
     pagedAll<BonusRow>(() => sb.from('bonuses').select('*'), tableOrder('bonuses')),
     pagedAll<BonusAwardRow>(() => sb.from('bonus_awards').select('*'), tableOrder('bonus_awards')),
     fetchNarratorHistory(sb),
-    fetchEndedAt(sb),
+    fetchVoteSwitch(sb),
   ])
   if (tasks.error || teams.error || subs.error || media.error || bonuses.error || awards.error) {
     return null
@@ -59,7 +102,8 @@ export async function fetchFeedSnapshot(sb: Supabase): Promise<FeedSnapshot | nu
     awards: awards.data ?? [],
     narratorPosts: narrator.posts,
     narratorGameStart: narrator.gameStart,
-    endedAt,
+    votesOpenAt: vote.votesOpenAt,
+    voteWindow: vote.window,
   }
 }
 

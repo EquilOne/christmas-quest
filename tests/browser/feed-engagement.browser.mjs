@@ -8,33 +8,26 @@
 //   - the redesigned card: Like/Comments/React/Flag on one line in that order, the
 //     review-state badge inline with the poster name and pushed to the card
 //     edge, and 44px targets throughout;
-//   - vote cards: gold border only when the task has an open non-judged vote
-//     bonus AND the P-1529 gate is open (every team entered, two approved
-//     entries; own team, pending, judged, inactive and bonus-less rows stay
-//     normal cards);
-//   - the vote gate: with one approved entry the card is an ordinary thread
-//     (no gold, no ballot, nothing disabled or locked), approving a second
-//     entry opens the stack live, closing the bonus hides it, and a team
-//     added/deleted without an entry closes/reopens it — all without a reload;
-//   - the vote carousel: scroll-snap track, dots/arrows only for multiple
-//     candidates, keyboard scrolling, the overlay Vote button balloting for
-//     the DISPLAYED slide, the voted slide/target following the selection
-//     across slides, a single candidate with no chrome, and a media-less vote
-//     card falling back to a card-level ballot;
+//   - vote cards are gone (P-1529 moved voting to the quiz ballot): every
+//     thread renders as an ordinary card, including threads whose task has an
+//     open vote bonus;
 //   - like toggle + live count, optimistic busy state, server reconcile, and
 //     the 429 revert + retry hint;
 //   - comment add/list/delete, oldest-first, author-only delete, 429/error
 //     messages in the aria-live region, empty state, IME-safe native submit;
 //   - comment likes (P-1545): count + toggle per comment, server-backed
 //     persistence across a reload, and a remote like arriving live;
-//   - realtime postgres_changes updates the like count and comment list, and
-//     closing/reopening a vote flips the card without a reload;
+//   - realtime postgres_changes updates the like count and comment list;
 //   - aria-expanded/pressed, accessible names containing the visible labels,
-//     focus on expand/delete/vote, and 320/360 @32px light/dark with no
-//     horizontal overflow.
+//     focus on expand/delete, and 320/360 @32px light/dark with no horizontal
+//     overflow.
 //
-// FEED_SCREENSHOT_DIR=<dir> writes the 390px dark design shots (normal card,
-// vote card with the overlay ballot, carousel on slide 2) and skips the
+// The quiz ballot itself (entry point, sets, per-set picking, previews, final
+// submit) is covered by tests/ballot.test.ts, tests/vote-ballot.sql, and
+// tests/browser/ballot.browser.mjs (a player-driven harness: this file stays
+// on the feed surfaces and is not run by `mise run verify`).
+//
+// FEED_SCREENSHOT_DIR=<dir> writes the 390px dark design shots and skips the
 // 320/360 matrix.
 //
 // Fixture build (env intercepted by the harness; Vite base is './'):
@@ -160,8 +153,8 @@ function check(name, value) {
 //   sub-red-*      the viewer's own team on each vote task: the P-1529 gate
 //                  needs EVERY team entered before a stack may render, so the
 //                  reds hold one approved entry per open vote task.
-//   sub-gate       the only approved entry on the gated vote task — the stack
-//                  stays hidden until a second team enters (voteGateChecks).
+//   sub-gate       the only approved entry on the gated vote task — an
+//                  ordinary card with no ballot chrome.
 // ---------------------------------------------------------------------------
 const RED = '11111111-4321-4321-4321-432143214321'
 const SNOW = '22222222-4321-4321-4321-432143214321'
@@ -1689,85 +1682,6 @@ async function badgeChecks(page, tag, inline) {
 // Gold border + overlay ballot only where a ballot is possible: the P-1529
 // gate is open (open non-judged vote bonus, every team entered, two approved
 // entries) AND this card holds an approved rival-team submission.
-async function voteCardChecks(page, tag) {
-  const gold = rgbOf(await goldToken(page))
-  const borders = await page.evaluate(() =>
-    [...document.querySelectorAll('.thread[data-thread-key]')].map((card) => ({
-      key: card.dataset.threadKey,
-      vote: card.classList.contains('vote-card'),
-      color: getComputedStyle(card).borderTopColor,
-    }))
-  )
-  const byKey = Object.fromEntries(borders.map((b) => [b.key, b]))
-  check(
-    `${tag}: the open-vote card is gold`,
-    byKey[VOTE_THREAD].vote && byKey[VOTE_THREAD].color === gold
-  )
-  for (const key of [
-    PLAIN_THREAD,
-    `${SNOW}:${TASK_JUDGED}`,
-    `${SNOW}:${TASK_INACTIVE}`,
-    `${RED}:${TASK_PLAIN}`,
-    // Own-team entries on an open vote task: gate open, viewer not eligible.
-    `${RED}:${TASK_VOTE}`,
-    // One approved entry and a live vote bonus: the P-1529 gate keeps it shut.
-    GATE_THREAD,
-  ]) {
-    check(
-      `${tag}: ${key} is a normal card (no gold, no vote)`,
-      !byKey[key].vote && byKey[key].color !== gold
-    )
-  }
-  // 18 submissions (13 original + 4 duplicate/rejection rows + the 7-slide
-  // card): every row keeps its Like, including the ballotable ones.
-  check(`${tag}: every row keeps a Like button`, (await page.locator('.like-btn').count()) === 18)
-  // Ballots: the carousel overlay, the single-candidate overlay, the media-less card.
-  check(
-    `${tag}: three vote buttons (carousel, single, media-less)`,
-    (await page.locator('.vote-btn').count()) === 3
-  )
-  const overlay = page.locator(`.thread[data-thread-key="${VOTE_THREAD}"] .vote-overlay .vote-btn`)
-  check(`${tag}: the ballot sits over the candidate image`, (await overlay.count()) === 1)
-  const overlayBox = await page.evaluate((key) => {
-    const card = document.querySelector(`.thread[data-thread-key="${key}"]`)
-    const img = card.querySelector('.carousel-track .photo').getBoundingClientRect()
-    const btn = card.querySelector('.vote-overlay .vote-btn').getBoundingClientRect()
-    return {
-      imgBottom: img.bottom,
-      imgRight: img.right,
-      btnBottom: btn.bottom,
-      btnRight: btn.right,
-      btnTop: btn.top,
-      imgTop: img.top,
-    }
-  }, VOTE_THREAD)
-  check(
-    `${tag}: overlay button is bottom-right of the image`,
-    overlayBox.btnBottom <= overlayBox.imgBottom &&
-      overlayBox.btnRight <= overlayBox.imgRight + 1 &&
-      overlayBox.btnBottom > overlayBox.imgBottom - 90 &&
-      overlayBox.btnTop >= overlayBox.imgTop
-  )
-  check(
-    `${tag}: vote aria-pressed starts false`,
-    (await overlay.getAttribute('aria-pressed')) === 'false'
-  )
-  check(
-    `${tag}: accessible name contains the visible "Vote"`,
-    ((await overlay.getAttribute('aria-label')) ?? '').includes('Vote')
-  )
-  // The scrim only intercepts the button: the photo underneath still opens
-  // the viewer.
-  await page
-    .locator(`.thread[data-thread-key="${VOTE_THREAD}"] .carousel-track .photo-btn`)
-    .first()
-    .click()
-  await page.locator('dialog.viewer[open]').waitFor({ timeout: 5000 })
-  await page.locator('.viewer-close').click()
-  await page.locator('dialog.viewer[open]').waitFor({ state: 'detached', timeout: 5000 })
-  check(`${tag}: tapping the candidate image still opens the viewer`, true)
-}
-
 // The title header scrolls away with the page; the standings ride a floating
 // pill that pins under the app top bar with a gap (one standings surface,
 // P-1529, P-1557). Collapsed it names the leader; expanded it lists the top
@@ -2014,311 +1928,10 @@ async function stickyChecks(page, tag) {
   await page.waitForTimeout(100)
 }
 
-async function carouselChecks(page, tag) {
-  const card = page.locator(`.thread[data-thread-key="${VOTE_THREAD}"]`)
-  const track = card.locator('.carousel-track')
-  await track.scrollIntoViewIfNeeded()
-  const snap = await track.evaluate((el) => getComputedStyle(el).scrollSnapType)
-  check(
-    `${tag}: track snaps horizontally (${snap})`,
-    snap.startsWith('x') && snap.includes('mandatory')
-  )
-  check(`${tag}: one slide per candidate photo`, (await card.locator('.slide').count()) === 3)
-  check(`${tag}: a dot per slide`, (await card.locator('.car-dot').count()) === 3)
-  check(
-    `${tag}: prev/next arrows for multiple candidates`,
-    (await card.locator('.car-arrow').count()) === 2
-  )
-  check(
-    `${tag}: slide 1 is announced as 1 of 3`,
-    ((await card.locator('.slide').first().getAttribute('aria-label')) ?? '').includes('1 of 3')
-  )
-  check(`${tag}: track is keyboard reachable`, (await track.getAttribute('tabindex')) === '0')
-  check(
-    `${tag}: carousel role + roledescription`,
-    (await track.getAttribute('aria-roledescription')) === 'carousel' &&
-      (await track.getAttribute('role')) === 'group'
-  )
-
-  const overlay = card.locator('.vote-overlay .vote-btn')
-  check(
-    `${tag}: ballot starts on the first candidate`,
-    ((await overlay.getAttribute('aria-label')) ?? '').includes("Matt's")
-  )
-
-  // Keyboard scrolling moves the displayed slide and the ballot with it.
-  await track.focus()
-  await page.keyboard.press('ArrowRight')
-  await page.waitForFunction(
-    (key) =>
-      document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`) ===
-      document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[1],
-    VOTE_THREAD,
-    { timeout: 5000 }
-  )
-  check(`${tag}: ArrowRight advances to slide 2`, true)
-  check(
-    `${tag}: dot 2 is current`,
-    (await card.locator('.car-dot').nth(1).getAttribute('aria-current')) === 'true'
-  )
-  check(
-    `${tag}: slide 2 still ballots Matt (same submission, second photo)`,
-    ((await overlay.getAttribute('aria-label')) ?? '').includes("Matt's")
-  )
-
-  // A swipe (here: a horizontal scroll that lands on slide 3) re-targets the
-  // ballot to that slide's submission.
-  await track.evaluate((el) => el.scrollTo({ left: el.clientWidth * 2, behavior: 'auto' }))
-  await page.waitForFunction(
-    (key) => {
-      const card = document.querySelector(`.thread[data-thread-key="${key}"]`)
-      const dots = card.querySelectorAll('.car-dot')
-      return dots[2]?.getAttribute('aria-current') === 'true'
-    },
-    VOTE_THREAD,
-    { timeout: 5000 }
-  )
-  const slide3Label = (await overlay.getAttribute('aria-label')) ?? ''
-  check(
-    `${tag}: swipe to slide 3 re-targets the ballot (${slide3Label})`,
-    slide3Label.includes("Pat's") && slide3Label.includes('Vote')
-  )
-
-  // Vote for the DISPLAYED slide.
-  await overlay.click()
-  await page.waitForFunction(
-    (key) =>
-      document
-        .querySelector(`.thread[data-thread-key="${key}"] .vote-overlay .vote-btn`)
-        ?.getAttribute('aria-pressed') === 'true',
-    VOTE_THREAD,
-    { timeout: 5000 }
-  )
-  check(
-    `${tag}: ballot records the displayed submission`,
-    db.bonus_votes.some(
-      (v) => v.bonus_id === 'b-open' && v.submission_id === SUB_VOTE2 && v.person_id === ME
-    )
-  )
-  const votedLabel = (await overlay.getAttribute('aria-label')) ?? ''
-  check(`${tag}: voted accessible name contains visible "Voted"`, votedLabel.includes('Voted'))
-  check(
-    `${tag}: focus returns to the ballot`,
-    await page.evaluate(() => document.activeElement?.classList.contains('vote-btn') ?? false)
-  )
-  check(
-    `${tag}: the chosen slide carries the voted edge`,
-    await card
-      .locator('.slide')
-      .nth(2)
-      .evaluate((el) => el.classList.contains('voted'))
-  )
-  check(
-    `${tag}: unchosen slides are unmarked`,
-    !(await card
-      .locator('.slide')
-      .nth(0)
-      .evaluate((el) => el.classList.contains('voted')))
-  )
-
-  // Changing the vote re-targets both the ballot row and the edge marker.
-  await track.focus()
-  await page.keyboard.press('Home')
-  await page.waitForFunction(
-    (key) =>
-      document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`) ===
-      document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[0],
-    VOTE_THREAD,
-    { timeout: 5000 }
-  )
-  check(`${tag}: Home returns to slide 1`, true)
-  check(
-    `${tag}: an unvoted slide shows Vote, not Voted`,
-    !((await overlay.getAttribute('aria-label')) ?? '').includes('Voted')
-  )
-  await overlay.click()
-  await page.waitForFunction(
-    (key) => {
-      const card = document.querySelector(`.thread[data-thread-key="${key}"]`)
-      return card.querySelector('.slide')?.classList.contains('voted')
-    },
-    VOTE_THREAD,
-    { timeout: 5000 }
-  )
-  check(
-    `${tag}: re-voting moves the ballot to the new slide`,
-    db.bonus_votes.filter((v) => v.bonus_id === 'b-open' && v.person_id === ME).length === 1 &&
-      db.bonus_votes.some((v) => v.bonus_id === 'b-open' && v.submission_id === SUB_VOTEABLE)
-  )
-  const notice = await page
-    .locator(`li.row[data-submission-id="${SUB_VOTEABLE}"] .row-msg`)
-    .first()
-    .textContent()
-  check(
-    `${tag}: vote notice explains changeability`,
-    notice?.trim() === 'Vote saved; change it before voting closes.'
-  )
-
-  // Single candidate: gold card + overlay ballot, no carousel chrome.
-  const single = page.locator(`.thread[data-thread-key="${SINGLE_THREAD}"]`)
-  await single.scrollIntoViewIfNeeded()
-  check(
-    `${tag}: single candidate keeps the ballot`,
-    (await single.locator('.vote-overlay .vote-btn').count()) === 1
-  )
-  check(
-    `${tag}: single candidate hides dots and arrows`,
-    (await single.locator('.car-dot').count()) === 0 &&
-      (await single.locator('.car-arrow').count()) === 0
-  )
-  check(
-    `${tag}: single candidate renders one slide`,
-    (await single.locator('.slide').count()) === 1
-  )
-
-  // No candidate media: the ballot falls back under the rows.
-  const bare = page.locator(`.thread[data-thread-key="${BARE_THREAD}"]`)
-  await bare.scrollIntoViewIfNeeded()
-  check(
-    `${tag}: media-less vote card keeps a ballot`,
-    (await bare.locator('.card-vote .vote-btn').count()) === 1
-  )
-  check(
-    `${tag}: media-less vote card renders no carousel`,
-    (await bare.locator('.carousel-track').count()) === 0
-  )
-}
-
 // P-1529: the vote stack waits for the server gate (public.vote_is_open), and
 // follows the data live — a second approved entry opens it, closing the bonus
 // or seating a team without an entry shuts it again, all without a reload.
 // While shut the card is an ordinary thread: nothing locked, nothing disabled.
-async function voteGateChecks(page, tag) {
-  const gold = rgbOf(await goldToken(page))
-  const gated = page.locator(`.thread[data-thread-key="${GATE_THREAD}"]`)
-  await gated.scrollIntoViewIfNeeded()
-
-  check(
-    `${tag}: one approved entry shows no ballot`,
-    (await gated.locator('.vote-btn').count()) === 0
-  )
-  check(
-    `${tag}: one approved entry keeps the proof strip but no ballot chrome`,
-    (await gated.locator('.carousel-track').count()) === 1 &&
-      (await gated.locator('.car-dot').count()) === 0 &&
-      (await gated.locator('.vote-overlay').count()) === 0
-  )
-  check(
-    `${tag}: the gated card is not gold`,
-    (await gated.evaluate((el) => getComputedStyle(el).borderTopColor)) !== gold
-  )
-  // Exactly like any other task: its proof renders in the pooled strip and
-  // its row keeps the same controls.
-  check(
-    `${tag}: the gated card renders its normal thread media`,
-    (await gated.locator('.carousel-track .photo').count()) === 1
-  )
-  check(
-    `${tag}: the gated card keeps its row controls`,
-    (await gated.locator('li.row .like-btn').count()) === 1 &&
-      (await gated.locator('li.row button[aria-controls^="thread-"]').count()) === 1
-  )
-  const gatedState = await gated.evaluate((el) => ({
-    text: (el.textContent ?? '').toLowerCase(),
-    disabled: el.querySelectorAll('[disabled], [aria-disabled="true"]').length,
-  }))
-  check(
-    `${tag}: the gated card shows no "voting opens later" placeholder`,
-    !gatedState.text.includes('voting opens') && !gatedState.text.includes('vote opens')
-  )
-  check(`${tag}: the gate disables nothing`, gatedState.disabled === 0)
-
-  // The rival's first entry on the task is approved: every team is in, the
-  // contest has two entries, so the stack appears on the live INSERT.
-  const second = {
-    id: SUB_GATE_RIVAL,
-    team_id: RED,
-    task_id: TASK_GATE,
-    person_id: ME,
-    person_name: 'Ada',
-    status: 'approved',
-    lat: null,
-    lng: null,
-    created_at: '2026-12-23T11:05:00Z',
-    revision: 1,
-  }
-  db.submissions.push(second)
-  deliverActivity('submissions', 'INSERT', second)
-  await page.locator(`.thread[data-thread-key="${RED}:${TASK_GATE}"]`).waitFor()
-  check(
-    `${tag}: both teams entered but Votable is off`,
-    (await gated.locator('.vote-btn').count()) === 0
-  )
-
-  const task = db.tasks.find((t) => t.id === TASK_GATE)
-  task.votable = true
-  deliverActivity('tasks', 'UPDATE', task)
-  await page.waitForFunction(
-    (key) => {
-      const el = document.querySelector(`.thread[data-thread-key="${key}"]`)
-      return Boolean(el && el.classList.contains('vote-card') && el.querySelector('.vote-btn'))
-    },
-    GATE_THREAD,
-    { timeout: 5000 }
-  )
-  check(`${tag}: a votable task with every team entered opens the stack without a reload`, true)
-
-  // Closing the bonus shuts it again (a close writes no award row, so only the
-  // bonuses subscription can report it).
-  const gate = db.bonuses.find((b) => b.id === 'b-gate')
-  gate.active = false
-  deliverActivity('bonuses', 'UPDATE', gate)
-  await page.waitForFunction(
-    (key) => {
-      const el = document.querySelector(`.thread[data-thread-key="${key}"]`)
-      return Boolean(el && !el.classList.contains('vote-card') && !el.querySelector('.vote-btn'))
-    },
-    GATE_THREAD,
-    { timeout: 5000 }
-  )
-  check(`${tag}: closing the vote hides the stack again`, true)
-
-  // The team set is part of the gate: a team seated with no entry on the task
-  // closes every open stack, and deleting it reopens them — both live, so the
-  // feed must be watching teams.
-  const late = {
-    id: NEW_TEAM,
-    join_code: 'NEW1',
-    color: '#14532d',
-    name: 'Late Team',
-    captain_person_id: null,
-    created_at: '2026-12-23T11:30:00Z',
-  }
-  db.teams.push(late)
-  deliverActivity('teams', 'INSERT', late)
-  await page.waitForFunction(
-    (key) => {
-      const el = document.querySelector(`.thread[data-thread-key="${key}"]`)
-      return Boolean(el && !el.classList.contains('vote-card') && !el.querySelector('.vote-btn'))
-    },
-    VOTE_THREAD,
-    { timeout: 8000 }
-  )
-  check(`${tag}: a new team with no entry closes the open stack live`, true)
-
-  db.teams = db.teams.filter((t) => t.id !== NEW_TEAM)
-  deliverActivity('teams', 'DELETE', { id: NEW_TEAM })
-  await page.waitForFunction(
-    (key) => {
-      const el = document.querySelector(`.thread[data-thread-key="${key}"]`)
-      return Boolean(el && el.classList.contains('vote-card') && el.querySelector('.vote-btn'))
-    },
-    VOTE_THREAD,
-    { timeout: 8000 }
-  )
-  check(`${tag}: deleting that team reopens it live`, true)
-}
-
 async function likeChecks(page, tag) {
   const target = page.locator(`li.row[data-submission-id="${SUB_OTHER}"] .like-btn`)
   const before = (await target.textContent()).trim()
@@ -2616,60 +2229,6 @@ async function commentLikeChecks(page, tag) {
     { timeout: 5000 }
   )
   check(`${tag}: a remote like updates the count live`, true)
-}
-
-// C1: bonus closes and reopens arrive on the feed channel and must flip the
-// card without a page reload — and only that card.
-async function bonusChecks(page, tag) {
-  const card = page.locator(`.thread[data-thread-key="${VOTE_THREAD}"]`)
-  const single = page.locator(`.thread[data-thread-key="${SINGLE_THREAD}"]`)
-  const gold = rgbOf(await goldToken(page))
-  check(`${tag}: open vote bonus offers a ballot`, (await card.locator('.vote-btn').count()) === 1)
-  check(
-    `${tag}: single-candidate card is gold too`,
-    (await single.evaluate((el) => getComputedStyle(el).borderTopColor)) === gold
-  )
-
-  // Host closes the vote with no winner: active=false and NO award row, so
-  // only a bonuses subscription can report it.
-  const open = db.bonuses.find((b) => b.id === 'b-open')
-  open.active = false
-  deliverActivity('bonuses', 'UPDATE', open)
-  await page.waitForFunction(
-    (key) => {
-      const el = document.querySelector(`.thread[data-thread-key="${key}"]`)
-      return Boolean(el && !el.classList.contains('vote-card') && !el.querySelector('.vote-btn'))
-    },
-    VOTE_THREAD,
-    { timeout: 5000 }
-  )
-  check(`${tag}: a closed vote drops the gold border and the ballot`, true)
-  check(
-    `${tag}: the closed card keeps its rows and media`,
-    (await card.locator('li.row').count()) === 3 &&
-      (await card.locator('.carousel-track .photo').count()) === 3
-  )
-  check(
-    `${tag}: other vote cards are untouched`,
-    (await single.locator('.vote-overlay .vote-btn').count()) === 1
-  )
-
-  // Reopen: the same card becomes votable again, still showing the ballot.
-  open.active = true
-  deliverActivity('bonuses', 'UPDATE', open)
-  await page.waitForFunction(
-    (key) => {
-      const el = document.querySelector(`.thread[data-thread-key="${key}"]`)
-      return Boolean(el && el.classList.contains('vote-card') && el.querySelector('.vote-btn'))
-    },
-    VOTE_THREAD,
-    { timeout: 5000 }
-  )
-  check(`${tag}: reopened vote restores the gold card and ballot`, true)
-  check(
-    `${tag}: the reopened card still shows the recorded vote`,
-    (await card.locator('.vote-btn').getAttribute('aria-pressed')) === 'true'
-  )
 }
 
 // C2: re-opening a thread always re-reads, and an older response can never
@@ -3214,29 +2773,6 @@ async function screenshotShots(page, dir) {
   await page.screenshot({ path: join(dir, 'feed-sticky-scrolled-390-dark.png') })
   await page.evaluate(() => window.scrollTo(0, 0))
   await shoot(page.locator(`.thread[data-thread-key="${PLAIN_THREAD}"]`), 'feed-normal-card')
-  const vote = page.locator(`.thread[data-thread-key="${VOTE_THREAD}"]`)
-  await shoot(vote, 'feed-vote-card')
-  const track = vote.locator('.carousel-track')
-  await track.focus()
-  await page.keyboard.press('ArrowRight')
-  await page.waitForFunction(
-    (key) =>
-      document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`) ===
-      document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[1],
-    VOTE_THREAD,
-    { timeout: 5000 }
-  )
-  await page.waitForTimeout(150)
-  await vote.screenshot({ path: join(dir, 'feed-carousel-slide-2-390-dark.png') })
-  // Back to the first slide so the checks below start from slide 1.
-  await track.evaluate((el) => el.scrollTo({ left: 0, behavior: 'auto' }))
-  await page.waitForFunction(
-    (key) =>
-      document.querySelector(`.thread[data-thread-key="${key}"] .car-dot[aria-current="true"]`) ===
-      document.querySelectorAll(`.thread[data-thread-key="${key}"] .car-dot`)[0],
-    VOTE_THREAD,
-    { timeout: 5000 }
-  )
 }
 
 async function bonusEventChecks(page, tag) {
@@ -3255,32 +2791,6 @@ async function bonusEventChecks(page, tag) {
 
 // Cross-team vote candidates on TaskDetail name their team; the viewer's own
 // candidate keeps the button's "Your team" and adds no team label.
-async function taskDetailVoteChecks(page, tag) {
-  await page.getByRole('button', { name: 'Tasks', exact: true }).click()
-  const card = page.getByRole('button', { name: /^Vote Task\b/ })
-  await card.waitFor()
-  await card.click()
-  await page.getByRole('heading', { name: 'Vote Task', level: 1 }).waitFor()
-  const voteCard = page
-    .locator('.card')
-    .filter({ has: page.locator('.vote-title') })
-    .first()
-  await voteCard.locator('.vote-row').first().waitFor()
-  const rival = voteCard.locator('.vote-row').filter({ hasText: 'Matt' }).first()
-  check(
-    `${tag}: rival vote row names its team`,
-    (await rival.locator('.vote-team').textContent())?.trim() === 'Snow Owls'
-  )
-  const own = voteCard.locator('.vote-row').filter({ hasText: 'Ada' }).first()
-  check(
-    `${tag}: own vote row omits the team label`,
-    (await own.locator('.vote-team').count()) === 0
-  )
-  await page.getByRole('button', { name: '← Back to tasks' }).click()
-  await page.getByRole('button', { name: 'Feed', exact: true }).click()
-  await page.locator('[data-thread-key]').first().waitFor()
-}
-
 async function runAll(browserType, browser) {
   const widths = screenshotDir
     ? [{ width: 390, rootFont: 16 }]
@@ -3328,20 +2838,15 @@ async function runAll(browserType, browser) {
         }
         await badgeChecks(page, `${tag} badge`, rootFont <= 16 && width >= 390)
         await bonusEventChecks(page, `${tag} bonus-event`)
-        await voteCardChecks(page, `${tag} vote-card`)
         if (screenshotDir) await screenshotShots(page, screenshotDir)
-        await carouselChecks(page, `${tag} carousel`)
         await likeChecks(page, `${tag} like`)
         await like429Checks(page, `${tag} like-429`)
         await commentChecks(page, `${tag} comments`)
         await comment429Checks(page, `${tag} comment-429`)
         await commentLikeChecks(page, `${tag} comment-like`)
-        await bonusChecks(page, `${tag} bonus`)
         await threadRaceChecks(page, `${tag} thread-race`)
         await realtimeChecks(page, `${tag} realtime`)
-        await voteGateChecks(page, `${tag} vote-gate`)
         await actionBehaviorChecks(page, `${tag} actions`)
-        await taskDetailVoteChecks(page, `${tag} task-vote`)
         await poolingChecks(page, `${tag} pooling`)
         await poolingRealtimeChecks(page, `${tag} pooling`)
         console.log(`  ✓ ${tag}`)

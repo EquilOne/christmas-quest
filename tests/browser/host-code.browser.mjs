@@ -177,6 +177,10 @@ const BONUSES = [
 ]
 
 // Minimal REST surface for the setup-mode scoreboard + host panel mount.
+// The ballot switch is swappable so a scenario can move between closed and
+// open voting (P-1529).
+let fixtureVotesOpenAt = null
+
 function restBody(path, url) {
   // Keyset paging (pagedAll) issues an or= cursor filter for later pages;
   // serve it empty, exactly like the other fixture harnesses.
@@ -194,6 +198,8 @@ function restBody(path, url) {
       return BONUSES
     case '/rest/v1/bonus_awards':
       return []
+    case '/rest/v1/vote_ballots':
+      return []
     case '/rest/v1/categories':
       return [{ name: 'sightings', display_order: 1 }]
     case '/rest/v1/bug_reports':
@@ -207,6 +213,7 @@ function restBody(path, url) {
           soft_limit_minutes: 60,
           hard_limit_minutes: 90,
           max_penalty: 50,
+          votes_open_at: fixtureVotesOpenAt,
           results_exported_at: null,
         },
       ]
@@ -390,7 +397,7 @@ async function scenarioSeededLive(env) {
   }
 }
 
-// GH #48: proxy voters and submission pickers name both person and team.
+// GH #48: award pickers name both person and team.
 async function scenarioBonusLabels(env) {
   const { tag } = env
   const seed = { code: HOST_CODE, expiresAt: Date.now() + HOUR - 60_000 }
@@ -400,28 +407,6 @@ async function scenarioBonusLabels(env) {
     await menuHeading(page).waitFor()
     await page.getByRole('button', { name: /Bonuses/ }).click()
     await page.getByRole('heading', { name: 'Bonuses & awards', level: 2 }).waitFor()
-
-    const proxySelect = page
-      .locator('label.select-field', { hasText: 'Bonus for proxy vote' })
-      .locator('select')
-    await proxySelect.selectOption(BONUSES[0].id)
-    const submissionSelect = page
-      .locator('label.select-field', { hasText: 'Submission for proxy vote' })
-      .locator('select')
-    const submissionOptions = await submissionSelect.locator('option').allTextContents()
-    check(
-      `${tag}: proxy submission options name person and team`,
-      submissionOptions.includes('Rival Rita — Second Team — Votable task') &&
-        submissionOptions.includes('Own Olive — Fixture Team — Votable task')
-    )
-    const voterSelect = page.locator('label.select-field', { hasText: 'Voter' }).locator('select')
-    const voterOptions = await voterSelect.locator('option').allTextContents()
-    check(
-      `${tag}: proxy voter options name the live team or the pool`,
-      voterOptions.includes('Alice · Fixture Team') &&
-        voterOptions.includes('Bob · Second Team') &&
-        voterOptions.includes('Pool · In the pool')
-    )
 
     await page
       .locator('label.select-field', { hasText: 'Bonus to award' })
@@ -445,11 +430,67 @@ async function scenarioBonusLabels(env) {
   }
 }
 
+// P-1529: the host drives one quiz ballot across every votable task. Voting
+// starts only on Open votes (never automatically), and while it is open the
+// panel offers the single Close votes & award action.
+async function scenarioBallotSwitch(env) {
+  const { tag } = env
+  const seed = { code: HOST_CODE, expiresAt: Date.now() + HOUR - 60_000 }
+  const openBonuses = async (page) => {
+    await openHostSetup(page)
+    await menuHeading(page).waitFor()
+    await page.getByRole('button', { name: /Bonuses/ }).click()
+    await page.getByRole('heading', { name: 'Bonuses & awards', level: 2 }).waitFor()
+  }
+
+  fixtureVotesOpenAt = null
+  try {
+    const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme, seed)
+    try {
+      await openBonuses(page)
+      check(
+        `${tag}: voting starts closed`,
+        (await page.getByRole('button', { name: 'Open votes', exact: true }).count()) === 1
+      )
+      check(
+        `${tag}: the panel lists the votable task on the ballot`,
+        (await page.locator('.ballot-tasks li').allTextContents()).includes('Votable task')
+      )
+    } finally {
+      await context.close()
+    }
+  } finally {
+    fixtureVotesOpenAt = null
+  }
+
+  // The host has opened the ballot: the panel switches to closing it.
+  fixtureVotesOpenAt = new Date().toISOString()
+  try {
+    const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme, seed)
+    try {
+      await openBonuses(page)
+      check(
+        `${tag}: an open ballot offers close & award`,
+        (await page.getByRole('button', { name: 'Close votes & award', exact: true }).count()) === 1
+      )
+      check(
+        `${tag}: no open action while it is already open`,
+        (await page.getByRole('button', { name: 'Open votes', exact: true }).count()) === 0
+      )
+    } finally {
+      await context.close()
+    }
+  } finally {
+    fixtureVotesOpenAt = null
+  }
+}
+
 const scenarios = [
   ['unlock, reload, return', scenarioUnlockReloadReturn],
   ['expired entry', scenarioExpired],
   ['seeded live entry', scenarioSeededLive],
   ['bonus picker labels', scenarioBonusLabels],
+  ['ballot switch', scenarioBallotSwitch],
 ]
 
 let failed = 0

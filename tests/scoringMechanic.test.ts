@@ -10,7 +10,7 @@ import { decayedPoints, teamLatePenalty, limitsFromRow, DEFAULT_LIMITS } from '.
 import { computeScoreboard, firstMoverPoints } from '../src/lib/scoring'
 import { completedTaskPoints, taskBadgeState } from '../src/lib/taskBadge'
 import { teamStandingFor, teamStandingsFor } from '../src/lib/teamStanding'
-import type { BonusRow, TaskRow, TeamRow, SubmissionRow } from '../src/lib/scoring'
+import type { BonusRow, BonusAwardRow, TaskRow, TeamRow, SubmissionRow } from '../src/lib/scoring'
 
 const LIMITS = { soft: 60, hard: 90, maxPenalty: 50 }
 const START = Date.UTC(2026, 11, 23, 18, 0, 0)
@@ -530,4 +530,104 @@ test('retirement: a legacy-shaped first_team row pays nothing', () => {
   assert.equal(a.bonusLines.length, 1)
   assert.equal(a.bonusLines[0].source, 'first_mover')
   assert.equal(a.bonusTotal, 10)
+})
+
+// --- P-1529: vote tasks keep normal task points -----------------------------
+
+const voteBonus = (points = 10): BonusRow => ({
+  id: 'vote',
+  name: 'Best entry',
+  description: '',
+  points,
+  rule_type: 'vote',
+  active: false,
+  vote_round: 1,
+  config: {},
+})
+
+const voteAward = (over: Partial<BonusAwardRow> = {}): BonusAwardRow => ({
+  id: 'award',
+  bonus_id: 'vote',
+  team_id: 'a',
+  submission_id: 's1',
+  awarded_at: new Date(START + 80 * MIN).toISOString(),
+  is_vote: true,
+  superseded_at: null,
+  ...over,
+})
+
+const voteScores = (submissions: SubmissionRow[], bonusAwards: BonusAwardRow[]) =>
+  computeScoreboard({
+    teams: [team('a'), team('b')],
+    tasks: [task('t1', 50)],
+    submissions,
+    bonuses: [voteBonus()],
+    bonusAwards,
+    gameStart: START,
+    endedAt: null,
+    limits: LIMITS,
+    now: START + 81 * MIN,
+  }).scores
+
+test('vote task: a votable task pays its normal points once per team', () => {
+  // Two teams entered the vote task, and team a's second member submitted the
+  // same task again: the task line stays one per team, at full (soft-window)
+  // points — being votable changes nothing about the base score.
+  const scores = voteScores(
+    [
+      submission('s1', 't1', 'a', 30),
+      submission('s2', 't1', 'a', 40),
+      submission('s3', 't1', 'b', 45),
+    ],
+    []
+  )
+  const a = scores.find((s) => s.teamId === 'a')!
+  const b = scores.find((s) => s.teamId === 'b')!
+  assert.equal(a.taskLines.length, 1)
+  assert.equal(a.base, 50)
+  assert.equal(b.taskLines.length, 1)
+  assert.equal(b.base, 50)
+})
+
+test('vote award: the winning entry is paid the bonus once, never its task points again', () => {
+  const scores = voteScores(
+    [submission('s1', 't1', 'a', 30), submission('s3', 't1', 'b', 45)],
+    [voteAward()]
+  )
+  const a = scores.find((s) => s.teamId === 'a')!
+  const b = scores.find((s) => s.teamId === 'b')!
+  // Same task points as every other team, plus exactly one vote bonus line.
+  assert.equal(a.base, 50)
+  assert.equal(a.bonusLines.length, 1)
+  assert.equal(a.bonusLines[0].points, 10)
+  assert.equal(a.bonusTotal, 10)
+  assert.equal(a.total, 60)
+  // Losing a vote costs nothing: team b keeps its normal task points.
+  assert.equal(b.base, 50)
+  assert.equal(b.bonusTotal, 0)
+  assert.equal(b.total, 50)
+})
+
+test('vote award: only the current round counts (superseded rows pay nothing)', () => {
+  const scores = voteScores(
+    [submission('s1', 't1', 'a', 30), submission('s3', 't1', 'b', 45)],
+    [
+      // A reopen/close cycle supersedes the first winner's row and awards again.
+      voteAward({
+        id: 'award-1',
+        awarded_at: new Date(START + 70 * MIN).toISOString(),
+        superseded_at: new Date(START + 80 * MIN).toISOString(),
+      }),
+      voteAward({
+        id: 'award-2',
+        team_id: 'b',
+        submission_id: 's3',
+        awarded_at: new Date(START + 80 * MIN).toISOString(),
+      }),
+    ]
+  )
+  const a = scores.find((s) => s.teamId === 'a')!
+  const b = scores.find((s) => s.teamId === 'b')!
+  assert.equal(a.bonusTotal, 0)
+  assert.equal(b.bonusTotal, 10)
 })

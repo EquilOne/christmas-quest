@@ -84,6 +84,8 @@ export interface GameState {
   gameStart: number | null
   /** Game end timestamp (host pressed "End game"); ms epoch, null while running. */
   endedAt: number | null
+  /** P-1529: the host's quiz-ballot switch; ms epoch, null = voting closed. */
+  votesOpenAt: number | null
   testMode: boolean
   limits: GameLimits
   /** Game-clock minutes between Frostbyte narrator posts (default 10). */
@@ -98,7 +100,7 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
     const { data, error } = await supabase
       .from('game_state')
       .select(
-        'game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode, start_lat, start_lng, start_accuracy, frostbyte_interval_minutes'
+        'game_start, ended_at, votes_open_at, soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode, start_lat, start_lng, start_accuracy, frostbyte_interval_minutes'
       )
       .limit(1)
       .maybeSingle()
@@ -106,6 +108,7 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
       return {
         gameStart: null,
         endedAt: null,
+        votesOpenAt: null,
         testMode: false,
         limits: DEFAULT_LIMITS,
         frostbyteInterval: DEFAULT_FROSTBYTE_INTERVAL_MIN,
@@ -114,12 +117,14 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
       }
     const start = data.game_start ? preciseTimestamp(data.game_start) : NaN
     const end = data.ended_at ? preciseTimestamp(data.ended_at) : NaN
+    const votesAt = data.votes_open_at ? preciseTimestamp(data.votes_open_at) : NaN
     const markerLat = Number(data?.start_lat)
     const markerLng = Number(data?.start_lng)
     const markerAccuracy = Number(data?.start_accuracy)
     return {
       gameStart: Number.isFinite(start) ? start : null,
       endedAt: Number.isFinite(end) ? end : null,
+      votesOpenAt: Number.isFinite(votesAt) ? votesAt : null,
       testMode: data.test_mode === true,
       limits: limitsFromRow(data),
       frostbyteInterval: frostbyteIntervalFromRow(data),
@@ -140,6 +145,7 @@ export async function getGameState(supabase: Supabase): Promise<GameState> {
     return {
       gameStart: null,
       endedAt: null,
+      votesOpenAt: null,
       testMode: false,
       limits: DEFAULT_LIMITS,
       frostbyteInterval: DEFAULT_FROSTBYTE_INTERVAL_MIN,
