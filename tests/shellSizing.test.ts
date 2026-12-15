@@ -551,3 +551,55 @@ test('joined top bar reaches host setup', () => {
   // Shell bars unmounting must not leave stale scroll-padding behind.
   assert.match(app, /if \(!showShell \|\| hostSetup\) return/)
 })
+
+// P-1568: Firefox Android reports 100dvh larger than the visible area while
+// its chrome animates, so the quiz card can end up taller than the space the
+// shell actually shows. The quiz stage must therefore scroll on its own and
+// never center content out of reach: a centered flex item that overflows is
+// clipped at BOTH edges (the top is unreachable), while auto margins center
+// the card only while it fits and top-align it as soon as it does not.
+test('trivia quiz stage scrolls instead of centering the card off screen', async () => {
+  const trivia = await readFile(resolve(repoRoot, 'src/screens/Trivia.svelte'), 'utf8')
+  const stage = trivia.match(/(^|\n)\s*\.stage \{([^}]*)\}/)
+  assert.ok(stage, '.stage rule')
+  assert.match(stage[2], /min-block-size: 0;/)
+  assert.match(stage[2], /overflow-y: auto;/)
+  assert.match(stage[2], /justify-content: flex-start;/)
+  assert.doesNotMatch(stage[2], /justify-content: center;/)
+  const card = trivia.match(/(^|\n)\s*\.card \{([^}]*)\}/)
+  assert.ok(card, '.card rule')
+  assert.match(card[2], /margin-block: auto;/)
+  // The options keep a 44px target and wrap long answers instead of clipping.
+  const option = trivia.match(/(^|\n)\s*\.option \{([^}]*)\}/)
+  assert.ok(option, '.option rule')
+  assert.match(option[2], /min-height: 56px;/)
+  assert.match(option[2], /overflow-wrap: anywhere;/)
+})
+
+// P-1571: the review verdict is text, not color: every row carries a visible
+// Correct/Wrong label next to its green/red surface, and a missed question
+// adds the gold correct answer.
+test('trivia review labels its verdicts and the correct answer', async () => {
+  // P-1571: the review list is its own lazy chunk (a player only reaches it
+  // after a submission), and Trivia.svelte loads it on demand.
+  const review = await readFile(resolve(repoRoot, 'src/screens/TriviaReview.svelte'), 'utf8')
+  const trivia = await readFile(resolve(repoRoot, 'src/screens/Trivia.svelte'), 'utf8')
+  assert.match(trivia, /void import\('\.\/TriviaReview\.svelte'\)/)
+  assert.match(trivia, /await import\('\.\.\/lib\/triviaReview'\)/)
+  assert.match(review, /No answer given/)
+  assert.match(review, /Your answer: \$\{q\.picked\}/)
+  assert.match(review, /<span aria-hidden="true">✓<\/span> Correct/)
+  assert.match(review, /<span aria-hidden="true">✗<\/span> Wrong/)
+  assert.match(review, /<span class="answer-correct">Answer: \{q\.correct\}<\/span>/)
+  const row = review.match(/(^|\n)\s*\.answer-row \{([^}]*)\}/)
+  assert.ok(row, '.answer-row rule')
+  assert.match(row[2], /border: 2px solid var\(--danger-text\);/)
+  const correct = review.match(/(^|\n)\s*\.answer-row\.correct \{([^}]*)\}/)
+  assert.ok(correct, '.answer-row.correct rule')
+  assert.match(correct[2], /border-color: var\(--success-text\);/)
+  const gold = [...review.matchAll(/\.answer-correct \{([^}]*)\}/g)].map((m) => m[1])
+  assert.ok(
+    gold.some((block) => /color: var\(--gold\);/.test(block)),
+    '.answer-correct carries the gold color'
+  )
+})

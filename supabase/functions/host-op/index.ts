@@ -394,6 +394,7 @@ Deno.serve(async (req) => {
       body.action === 'cast-vote' ||
       body.action === 'submit-bug-report' ||
       body.action === 'trivia-questions' ||
+      body.action === 'trivia-review' ||
       body.action === 'submit-trivia' ||
       body.action === 'respond-captain-offer' ||
       body.action === 'draft-pick' ||
@@ -1564,6 +1565,19 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: 'trivia-questions', personId, ...questions })
       }
 
+      // P-1571: the person's own submitted attempt with the key resolved —
+      // the player-facing review (no host code, like trivia-questions).
+      case 'trivia-review': {
+        const { personId } = body as { personId?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!(await consumeLimit(admin, 'trivia-review', 60, 60))) {
+          return fail('Too many review fetches — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('get_trivia_review', { p_person: personId })
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'trivia-review', personId, ...(data as object) })
+      }
+
       case 'submit-trivia': {
         const { personId, answers } = body as { personId?: unknown; answers?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
@@ -1629,6 +1643,14 @@ Deno.serve(async (req) => {
         const { data, error } = await admin.rpc('get_trivia_scores')
         if (error) return fail(error.message, 400)
         return json({ ok: true, action: body.action, scores: data })
+      }
+
+      // P-1569 / P-1574: per-player completion and score for the host's
+      // Trivia & Captains list, ranked before the round closes.
+      case 'trivia-progress': {
+        const { data, error } = await admin.rpc('get_trivia_progress')
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: body.action, progress: data })
       }
 
       case 'start-draft':

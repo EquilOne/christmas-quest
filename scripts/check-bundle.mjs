@@ -22,6 +22,9 @@ const deferred = [
     'CaptainOffer',
     'TaskDetail',
     'VideoCapture',
+    // P-1571: the submitted review list is only reachable after a submission,
+    // and the entry chunk has no room for it (P-1511 budget).
+    'TriviaReview',
   ].map((name) => new RegExp(`^src/screens/${name}\\.svelte(?:\\?|$)`)),
 ]
 

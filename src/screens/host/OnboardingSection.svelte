@@ -13,6 +13,14 @@
     setSmallTeam,
     type OnboardingState,
   } from '../../lib/trivia'
+  import {
+    fetchTriviaProgress,
+    nextTriviaProgress,
+    sortPlayersByTrivia,
+    triviaHostRow,
+    triviaProgressSummary,
+    type TriviaProgressRow,
+  } from '../../lib/triviaProgress'
   import type { HostCtx, HostOps } from './context'
 
   let {
@@ -57,11 +65,13 @@
   let scores = $state<Awaited<ReturnType<typeof fetchTriviaScores>> | null>(null)
   let scoresError = $state<string | null>(null)
   let scoresRetry = $state(0)
+  let progress = $state<TriviaProgressRow[] | null>(null)
+  let progressError = $state<string | null>(null)
   let teamCountInput = $state<number | null>(null)
   let countTouched = $state(false)
 
   const refresh = serializeRefresh(async () => {
-    const [stateRes, playersRes, offersRes] = await Promise.all([
+    const [stateRes, playersRes, offersRes, progressRes] = await Promise.all([
       getOnboardingState(supabase),
       supabase.from('people').select('id, name, team_id, small_team').order('name'),
       supabase
@@ -69,6 +79,15 @@
         .select('id, person_id, rank')
         .eq('status', 'pending')
         .order('rank'),
+      // P-1569/P-1574: per-player completion and score. Polled with the rest
+      // of the section, so a player finishing shows up without a reload.
+      fetchTriviaProgress(supabase).then(
+        (rows) => ({ rows, error: null as string | null }),
+        (e: unknown) => ({
+          rows: null,
+          error: e instanceof Error ? e.message : "Couldn't load trivia completion.",
+        })
+      ),
     ])
     if (stateRes) {
       onboarding = stateRes
@@ -76,6 +95,8 @@
     }
     if (playersRes.data) players = playersRes.data
     if (offersRes.data) pendingOffers = offersRes.data
+    progress = nextTriviaProgress(progress, progressRes.rows)
+    progressError = progressRes.error
     loadError =
       stateRes && !playersRes.error && !offersRes.error
         ? null
@@ -137,8 +158,17 @@
 
   const liveTeams = $derived(onboarding?.teamCount ?? teams.length)
   const captainless = $derived(teams.filter((t) => !t.captain_person_id).length)
-  const pool = $derived(players.filter((p) => !p.team_id))
-  const seated = $derived(players.filter((p) => p.team_id))
+  const progressRows = $derived(progress ?? [])
+  const progressByPerson = $derived(new Map(progressRows.map((row) => [row.personId, row])))
+  // P-1569: Pool and Seats read as ONE ranking (the whole point is seeing who
+  // leads before captains are chosen), so both are sorted together by place
+  // with unplayed players last rather than each group being sorted on its own.
+  const rankedPlayers = $derived(sortPlayersByTrivia(players, progressByPerson))
+  const roundOpen = $derived(onboarding?.cycle != null)
+  // Nothing has ever loaded: the count and badges would claim everyone is
+  // unplayed, so they stay hidden until the first successful read.
+  const progressKnown = $derived(progress !== null)
+  const doneCount = $derived(triviaProgressSummary(progressRows))
 
   function nameOf(personId: string | null): string | null {
     if (!personId) return null
@@ -251,6 +281,7 @@
 </script>
 
 {#snippet playerRow(person: PlayerRow)}
+  {@const standing = triviaHostRow(progressByPerson.get(person.id))}
   <label class="player-row">
     <input
       type="checkbox"
@@ -263,6 +294,23 @@
       <span class="muted tiny">
         {person.team_id ? ctx.teamLabel(person.team_id) : 'In the pool'} · small team (max 4)
       </span>
+      {#if roundOpen && progressKnown}
+        <span class="trivia-standing" class:done={standing.done}>
+          {#if standing.done}
+            <span class="trivia-place">{standing.rankLabel}</span>
+            <span class="trivia-score">— {standing.scoreLabel}</span>
+          {/if}
+          <span
+            class="trivia-badge"
+            class:done={standing.done}
+            aria-label={standing.done
+              ? `${person.name}: trivia done`
+              : `${person.name}: trivia not finished`}
+          >
+            {standing.done ? '✓ Done' : '✗ Not played yet'}
+          </span>
+        </span>
+      {/if}
     </span>
   </label>
 {/snippet}
@@ -392,13 +440,17 @@
   {/each}
 
   <h4 class="sub">Pool and seats</h4>
+  {#if progressError}
+    <p class="error-box" role="alert">{progressError}</p>
+  {/if}
   {#if players.length === 0}
     <p class="muted tiny">No players yet.</p>
+  {:else if roundOpen && progressKnown}
+    <p class="muted tiny trivia-done-count" role="status">
+      {doneCount.done} of {doneCount.total} players finished trivia · ranked by score, unplayed last
+    </p>
   {/if}
-  {#each pool as person (person.id)}
-    {@render playerRow(person)}
-  {/each}
-  {#each seated as person (person.id)}
+  {#each rankedPlayers as person (person.id)}
     {@render playerRow(person)}
   {/each}
   <p class="muted tiny">Small-team flags lock when the draft starts.</p>
@@ -470,5 +522,45 @@
     flex-direction: column;
     min-inline-size: 0;
     overflow-wrap: anywhere;
+  }
+
+  /* P-1569/P-1574: rank + score + completion badge, one wrapping line so a
+     320px row never breaks the layout. */
+  .trivia-standing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 6px;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  .trivia-place {
+    font-weight: 700;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .trivia-score {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .trivia-badge {
+    padding: 0 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    font-weight: 600;
+  }
+
+  .trivia-badge.done {
+    border-color: var(--success-text);
+    background: var(--success-bg);
+    color: var(--success-text);
+  }
+
+  .trivia-standing:not(.done) .trivia-badge {
+    color: var(--danger-text);
+    border-color: var(--danger-text);
+    background: var(--danger-bg);
   }
 </style>

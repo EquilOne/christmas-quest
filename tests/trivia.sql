@@ -4,7 +4,9 @@
 -- the private answer key is anon-invisible AND not in the realtime
 -- publication, exactly-8-per-round, one attempt with idempotent-equal /
 -- refused-different submissions, person-scoped score after submission,
--- rank and host leaderboard only after close, deterministic ranking including
+-- rank and host leaderboard only after close, the player-scoped key-resolved
+-- review (P-1571) and the host completion/score progress read (P-1569/P-1574),
+-- deterministic ranking including
 -- an exact tie, captain offers without deadlines,
 -- transactional accept/pass returning STATUS objects (no raises for
 -- onboarding state), idempotent starts, teams locked during offers/draft
@@ -162,6 +164,26 @@ select p1517_assert(has_function_privilege('service_role', 'public.get_trivia_sc
   and not has_function_privilege('authenticated', 'public.get_trivia_scores()', 'execute'),
   'the trivia leaderboard is service_role only');
 
+-- P-1569/P-1571: both new reads are service_role only — the host progress
+-- list and the player's key-resolved review never reach anon.
+select p1517_assert(
+  has_function_privilege('service_role', 'public.get_trivia_progress()', 'execute')
+  and not has_function_privilege('anon', 'public.get_trivia_progress()', 'execute')
+  and not has_function_privilege('authenticated', 'public.get_trivia_progress()', 'execute'),
+  'trivia progress is service_role only');
+select p1517_assert(
+  has_function_privilege('service_role', 'public.get_trivia_review(uuid)', 'execute')
+  and not has_function_privilege('anon', 'public.get_trivia_review(uuid)', 'execute')
+  and not has_function_privilege('authenticated', 'public.get_trivia_review(uuid)', 'execute'),
+  'the trivia review is service_role only');
+-- P-1571: the review is SECURITY INVOKER and calls this matcher, so service_role
+-- needs execute on it; anon still cannot reach it (the key stays unreadable).
+select p1517_assert(
+  has_function_privilege('service_role', 'public.norm_option_match(text, text)', 'execute')
+  and not has_function_privilege('anon', 'public.norm_option_match(text, text)', 'execute')
+  and not has_function_privilege('authenticated', 'public.norm_option_match(text, text)', 'execute'),
+  'the option matcher is reachable by service_role and no one else');
+
 set role anon;
 select p1517_fails('42501', '', 'select * from public.trivia_answer_key');
 select p1517_fails('42501', '', 'select * from public.trivia_attempts');
@@ -194,6 +216,32 @@ select p1517_assert(not exists (
     jsonb_array_elements(g->'questions') q
   where q ? 'answer'),
   'served questions never carry an answer field');
+
+-- P-1571: the key-resolved review exists ONLY for a submitted attempt.
+select p1517_fails('P17TC', 'Submit your answers',
+  $f$select public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid)$f$);
+select p1517_fails('P17TC', 'Fetch the questions before the review',
+  $f$select public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000006'::uuid)$f$);
+set role anon;
+select p1517_fails('42501', '', 'select public.get_trivia_review(''aaaaaaaa-0000-0000-0000-000000000001''::uuid)');
+select p1517_fails('42501', '', 'select public.get_trivia_progress()');
+reset role;
+
+-- P-1569/P-1574: before anyone plays, the host progress read lists every
+-- player as unplayed (no place, no score) in name order. Scoped to this
+-- suite's six people — earlier suites leave their own rows behind.
+select p1517_assert((select jsonb_agg(entry - 'personId' order by position)
+  from jsonb_array_elements(public.get_trivia_progress()) with ordinality as p(entry, position)
+  where entry ->> 'name' in ('Ada', 'Ben', 'Cleo', 'Dov', 'Eve', 'Finn'))
+  = '[
+    {"name":"Ada","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":8,"rank":null,"place":null},
+    {"name":"Ben","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":8,"rank":null,"place":null},
+    {"name":"Cleo","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":8,"rank":null,"place":null},
+    {"name":"Dov","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":8,"rank":null,"place":null},
+    {"name":"Eve","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":8,"rank":null,"place":null},
+    {"name":"Finn","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":8,"rank":null,"place":null}
+  ]'::jsonb,
+  'host progress starts with every player unplayed and no scores');
 
 select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000002'::uuid);
 select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000003'::uuid);
@@ -245,6 +293,40 @@ select p1517_assert(:'ada_submit'::jsonb = (select jsonb_build_object(
     from public.trivia_attempts where person_id = 'aaaaaaaa-0000-0000-0000-000000000001'),
   'fresh submit returns only the timestamp, status and aggregate result');
 
+-- P-1571: Ada's review resolves the key for her own submitted attempt only.
+select p1517_assert(public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid)
+    - 'questions'
+    = '{"cycle": 1, "score": 8, "total": 8}'::jsonb,
+  'the review reports the cycle, score and total');
+select p1517_assert((select count(*) from jsonb_array_elements(
+    public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'questions')) = 8,
+  'the review carries one entry per active question');
+select p1517_assert((select bool_and((q ->> 'isCorrect')::boolean
+      and q ->> 'correct' is not null and q ->> 'picked' is not null)
+    from jsonb_array_elements(
+      public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'questions') q),
+  'a perfect attempt reviews as eight correct picks with the key resolved');
+select p1517_assert((select q ->> 'correct'
+    from jsonb_array_elements(
+      public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'questions') q
+    where (q ->> 'ordinal')::int = 2) = 'Bravo'
+  and (select q ->> 'prompt'
+    from jsonb_array_elements(
+      public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'questions') q
+    where (q ->> 'ordinal')::int = 2) = 'P2',
+  'the review entry carries the question text and its correct option');
+-- The review runs SECURITY INVOKER, so it must work as the role host-op calls
+-- it with — the function grant alone is not enough (P-1571: the key matcher
+-- inside it had no service_role grant and every review 400ed).
+set role service_role;
+select p1517_assert(
+  public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'score' = '8'::jsonb,
+  'service_role can execute the review (no permission denied on the key matcher)');
+reset role;
+-- Someone else's unsubmitted attempt is still refused.
+select p1517_fails('P17TC', 'Submit your answers',
+  $f$select public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000002'::uuid)$f$);
+
 set role anon;
 select p1517_assert((public.get_onboarding_state(
     'aaaaaaaa-0000-0000-0000-000000000002'::uuid) -> 'attempt') - 'startedAt'
@@ -280,6 +362,26 @@ select p1517_assert((public.get_onboarding_state(
   'a submitted poll includes a zero score');
 reset role;
 
+-- P-1571: a partial score reviews the picks against the key — the wrong ones
+-- carry the picked option AND the correct one, the right ones just match.
+select p1517_assert((select count(*) from jsonb_array_elements(
+    public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000002'::uuid) -> 'questions') q
+    where (q ->> 'isCorrect')::boolean) = 6,
+  'Ben reviews six correct of eight');
+select p1517_assert((select q ->> 'picked'
+    from jsonb_array_elements(
+      public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000002'::uuid) -> 'questions') q
+    where (q ->> 'ordinal')::int = 7) <> 'Charlie'
+  and (select q ->> 'correct'
+    from jsonb_array_elements(
+      public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000002'::uuid) -> 'questions') q
+    where (q ->> 'ordinal')::int = 7) = 'Charlie'
+  and (select q ->> 'isCorrect'
+    from jsonb_array_elements(
+      public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000002'::uuid) -> 'questions') q
+    where (q ->> 'ordinal')::int = 7) = 'false',
+  'a wrong pick reviews as wrong with the correct option resolved');
+
 -- Changed answers are refused — one attempt per person.
 select p1517_fails('P17TC', 'one attempt per person',
   $f$select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid, pg_temp._answers_for(7))$f$);
@@ -297,6 +399,17 @@ update public.trivia_attempts set submitted_at = now(), elapsed_ms = 5000
 
 select p1517_assert(public.get_trivia_scores() = '[]'::jsonb,
   'no leaderboard before the round closes');
+-- P-1569: `place` already ranks submitted players before the close, while the
+-- persisted `rank` is still null and the unplayed player has no place at all.
+select p1517_assert((select jsonb_agg(
+    (entry ->> 'place') || '/' || coalesce(entry ->> 'rank', 'null') order by position)
+  from jsonb_array_elements(public.get_trivia_progress()) with ordinality as p(entry, position)
+  where entry ->> 'name' in ('Ada', 'Ben', 'Cleo', 'Dov', 'Eve', 'Finn'))
+  = '["1/null","2/null","3/null","4/null","5/null",null]'::jsonb,
+  'host progress ranks by place before the close, with rank still null');
+select p1517_assert((select count(*) from jsonb_array_elements(public.get_trivia_progress()) p
+    where p ->> 'name' = 'Finn' and p -> 'place' = 'null'::jsonb) = 1,
+  'an unplayed player has no pre-close place');
 select p1517_assert((public.close_trivia() ->> 'ranked') = '5', 'close ranks 5 submissions');
 select p1517_assert((select phase from public.draft_state) = 'offers', 'close advances to offers');
 select p1517_assert((select rank from public.trivia_attempts
@@ -326,6 +439,28 @@ select p1517_assert((public.get_onboarding_state(
     'aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'attempt') - 'startedAt' - 'submittedAt'
     = '{"score": 8, "total": 8, "rank": 1}'::jsonb,
   'onboarding state adds the scoped rank after close');
+
+-- P-1569/P-1574: after close the host progress read keeps the same order in
+-- `place` and fills the persisted `rank`; the unplayed player sorts last.
+select p1517_assert((select jsonb_agg(entry ->> 'name' order by position)
+  from jsonb_array_elements(public.get_trivia_progress()) with ordinality as p(entry, position)
+  where entry ->> 'name' in ('Ada', 'Ben', 'Cleo', 'Dov', 'Eve', 'Finn'))
+  = '["Ada","Ben","Cleo","Dov","Eve","Finn"]'::jsonb,
+  'host progress ranks submitted players first, unplayed last');
+select p1517_assert((select jsonb_agg(
+    (entry ->> 'place') || '/' || (entry ->> 'rank') order by position)
+  from jsonb_array_elements(public.get_trivia_progress()) with ordinality as p(entry, position)
+  where entry ->> 'name' in ('Ada', 'Ben', 'Cleo', 'Dov', 'Eve', 'Finn'))
+  = '["1/1","2/2","3/3","4/4","5/5",null]'::jsonb,
+  'host progress place matches the persisted rank and stays null when unplayed');
+select p1517_assert((select entry -> 'submitted'
+  from jsonb_array_elements(public.get_trivia_progress()) with ordinality as p(entry, position)
+  where entry ->> 'name' = 'Finn') = 'false'::jsonb,
+  'an unplayed player reports submitted false');
+select p1517_assert((select entry ->> 'score'
+  from jsonb_array_elements(public.get_trivia_progress()) with ordinality as p(entry, position)
+  where entry ->> 'name' = 'Ada') = '8',
+  'host progress carries the submitted score');
 
 -- Identical retry AFTER close still returns the persisted submission (the
 -- idempotency check precedes any phase rejection); changed answers refuse.
@@ -601,6 +736,18 @@ select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
 select p1517_assert((select score from public.trivia_attempts
     where person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 8,
   '1 and 1.0 normalize to the same option (numeric-aware scoring)');
+-- P-1571: an attempt submitted with NO answers reviews as unanswered — every
+-- question carries a null pick and a false verdict, and the score stays 0.
+select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000004'::uuid);
+select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000004'::uuid, '{}'::jsonb);
+select p1517_assert(public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000004'::uuid)
+    - 'questions' = '{"cycle": 1, "score": 0, "total": 8}'::jsonb
+  and (select count(*) from jsonb_array_elements(
+      public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000004'::uuid) -> 'questions')) = 8
+  and (select count(*) from jsonb_array_elements(
+      public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000004'::uuid) -> 'questions') q
+    where q -> 'picked' <> 'null'::jsonb or (q ->> 'isCorrect')::boolean) = 0,
+  'an attempt submitted with no answers reviews every question as unanswered');
 
 -- ---------------------------------------------------------------------------
 -- Re-closing does not change pending offers.

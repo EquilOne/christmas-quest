@@ -5,6 +5,14 @@
 // alternating light and dark; keyboard-only trivia runs too. Layout checks
 // compare documentElement.scrollWidth with clientWidth.
 //
+// P-1571 review (question + pick + key, green/red/gold, text verdicts) and
+// P-1568 short-height reachability (420/350/260px tall viewports and a
+// viewport-locked shell, quiz and review both scrollable) run as their own
+// scenarios; the host scenario covers the P-1569/P-1574 ranked pool with
+// per-player completion. The mock proves the rendered state and the requests;
+// it cannot prove the real Firefox Android chrome behavior — the locked-shell
+// case simulates it by pinning #app's height.
+//
 // Fixture build (the harness intercepts Supabase; Vite base is './'):
 //   VITE_SUPABASE_URL=http://127.0.0.1:46150 \
 //   VITE_SUPABASE_PUBLISHABLE_KEY=fixture-anon-key \
@@ -127,6 +135,14 @@ let ob = blankOnboarding()
 let teamCaptain = null
 let capturedOps = []
 let faults = blankFaults()
+// P-1569/P-1574: host progress rows keyed by person id ({submitted, score,
+// place}); people with no entry are unplayed.
+let progressState = new Map()
+
+// The fixture answer key is Red for every question, so a pick that is not
+// "Red" reviews as wrong and the computed score stays coherent with the
+// review the screen renders.
+const CORRECT_OPTION = 'Red'
 
 function blankOnboarding() {
   return {
@@ -152,6 +168,7 @@ function blankFaults() {
     skip: false,
     teamCount: 'ok',
     smallTeamReject: null,
+    review: false,
   }
 }
 function resetMockState() {
@@ -160,8 +177,27 @@ function resetMockState() {
   teamCaptain = null
   capturedOps = []
   faults = blankFaults()
+  progressState = new Map()
 }
 const captured = (kind) => capturedOps.filter((c) => c.kind === kind)
+const reviewScore = (answers) => QUESTIONS.filter((q) => answers[q.id] === CORRECT_OPTION).length
+// Every known person, with the completion state the scenario set for them.
+const progressRows = () =>
+  [...peopleRows.values()].map((p) => {
+    const entry = progressState.get(p.id)
+    const submitted = entry?.submitted === true
+    return {
+      personId: p.id,
+      name: p.name,
+      teamId: p.team_id,
+      smallTeam: p.small_team === true,
+      submitted,
+      score: submitted ? (entry.score ?? 0) : null,
+      total: QUESTIONS.length,
+      rank: null,
+      place: submitted ? (entry.place ?? null) : null,
+    }
+  })
 const mkPerson = (id, name, extra = {}) => ({
   id,
   name,
@@ -250,8 +286,13 @@ async function hostOp(body, fulfill) {
         return fulfill({ ok: false, error: message }, 409)
       }
       const submittedAt = new Date().toISOString()
-      const result = { submittedAt, score: 6, total: QUESTIONS.length }
-      ob = { ...ob, attempt: { startedAt: ob.attempt?.startedAt ?? submittedAt, ...result } }
+      const score = reviewScore(body.answers ?? {})
+      const result = { submittedAt, score, total: QUESTIONS.length }
+      ob = {
+        ...ob,
+        answers: body.answers ?? {},
+        attempt: { startedAt: ob.attempt?.startedAt ?? submittedAt, ...result },
+      }
       return fulfill({
         ok: true,
         action: body.action,
@@ -260,6 +301,37 @@ async function hostOp(body, fulfill) {
         ...result,
       })
     }
+    // P-1571: the player's own key-resolved review. Refused before submission,
+    // exactly like the SQL contract.
+    case 'trivia-review': {
+      if (faults.review || !ob.attempt?.submittedAt) {
+        return fulfill({ ok: false, error: 'Submit your answers before the review' }, 409)
+      }
+      const answers = ob.answers ?? {}
+      const questions = QUESTIONS.map((q) => {
+        const picked = typeof answers[q.id] === 'string' ? answers[q.id] : null
+        return {
+          id: q.id,
+          ordinal: q.ordinal,
+          prompt: q.prompt,
+          picked,
+          correct: CORRECT_OPTION,
+          isCorrect: picked === CORRECT_OPTION,
+        }
+      })
+      return fulfill({
+        ok: true,
+        action: body.action,
+        personId: body.personId,
+        cycle: ob.cycle,
+        score: reviewScore(answers),
+        total: QUESTIONS.length,
+        questions,
+      })
+    }
+    // P-1569/P-1574: host-only per-player completion and score.
+    case 'trivia-progress':
+      return fulfill({ ok: true, action: body.action, progress: progressRows() })
     case 'respond-captain-offer': {
       await pause(faults.respondDelayMs)
       if (faults.respond > 0) {
@@ -663,7 +735,9 @@ async function scenarioTrivia(env) {
         `${tag}: progress reads ${n} / 8`,
         (await page.getByText(`Question ${n} / 8`, { exact: true }).count()) === 1
       )
-      await page.getByRole('button', { name: n === 3 ? 'Green' : 'Red', exact: true }).click()
+      await page
+        .getByRole('button', { name: n === 3 ? 'Green' : n === 5 ? 'Blue' : 'Red', exact: true })
+        .click()
       await page.waitForFunction(
         (t) => document.querySelector('.sr-only')?.textContent === t,
         `Answer ${n} saved.`
@@ -706,6 +780,13 @@ async function scenarioTrivia(env) {
     await page.getByRole('button', { name: 'Send my answers' }).click()
     await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
     await score.waitFor()
+    // P-1571: the completion screen carries the review under the score.
+    await page.getByRole('heading', { name: 'Your answers' }).waitFor()
+    check(
+      `${tag}: the review lists all eight questions with the two wrong picks`,
+      (await page.locator('.answer-row').count()) === 8 &&
+        (await page.locator('.answer-row:not(.correct)').count()) === 2
+    )
     check(`${tag}: successful submission clears the draft`, (await readDraft(page)) === null)
     await page.getByText('Waiting for others.', { exact: true }).waitFor()
     await fits(page, `${tag}: waiting`)
@@ -719,7 +800,7 @@ async function scenarioTrivia(env) {
     check(`${tag}: the edited answer is in the payload`, answers[QUESTIONS[2].id] === 'Blue')
     check(
       `${tag}: the other answers match the picks`,
-      QUESTIONS.every((q, i) => i === 2 || answers[q.id] === 'Red')
+      QUESTIONS.every((q, i) => answers[q.id] === ([2, 4].includes(i) ? 'Blue' : 'Red'))
     )
     faults.state = 0
     await page.evaluate(
@@ -1017,6 +1098,278 @@ async function scenarioKeyboard(env) {
   }
 }
 
+async function scenarioReview(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    ob = { ...ob, phase: 'idle' }
+    await joinChase(page, tag)
+    // Q1 wrong (Green), every other question right (Red).
+    await answerAll(page, (n) => (n === 1 ? 'Green' : 'Red'))
+    await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
+    await page.getByRole('button', { name: 'Send my answers' }).click()
+
+    // P-1571: completion is the review — score, then every question with the
+    // player's pick, the verdict, and the correct answer for the misses.
+    await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
+    await page
+      .getByRole('status')
+      .filter({ hasText: /^Score: 7\/8$/ })
+      .waitFor()
+    await page.getByRole('heading', { name: 'Your answers' }).waitFor()
+    const rows = page.locator('.answer-row')
+    check(`${tag}: review lists all eight questions`, (await rows.count()) === 8)
+    check(
+      `${tag}: seven rows are correct`,
+      (await page.locator('.answer-row.correct').count()) === 7
+    )
+    check(
+      `${tag}: one row is wrong`,
+      (await page.locator('.answer-row:not(.correct)').count()) === 1
+    )
+
+    const first = rows.nth(0)
+    check(
+      `${tag}: the wrong row names the picked option`,
+      (await first.locator('.answer-pick').innerText()).includes('Your answer: Green')
+    )
+    check(
+      `${tag}: the wrong row is labelled in text, not only in color`,
+      /Wrong/.test(await first.locator('.answer-verdict').innerText())
+    )
+    check(
+      `${tag}: the wrong row carries the correct answer`,
+      /Answer: Red/.test(await first.locator('.answer-correct').innerText())
+    )
+    const second = rows.nth(1)
+    check(
+      `${tag}: the right row is labelled Correct with no correction`,
+      /Correct/.test(await second.locator('.answer-verdict').innerText()) &&
+        (await second.locator('.answer-correct').count()) === 0
+    )
+    check(
+      `${tag}: both verdicts are visible text`,
+      /Correct/.test(await second.innerText()) && /Wrong/.test(await first.innerText())
+    )
+    await fits(page, `${tag}: review`)
+    check(
+      `${tag}: waiting copy stays on the review screen`,
+      (await page.getByText('Waiting for others.', { exact: true }).count()) === 1
+    )
+
+    // The review survives a reload (it is server state, not a local draft).
+    const before = captured('trivia-review').length
+    await page.reload()
+    await page.getByRole('heading', { name: 'Your answers' }).waitFor()
+    check(
+      `${tag}: reload restores seven correct rows`,
+      (await page.locator('.answer-row.correct').count()) === 7
+    )
+    check(`${tag}: reload refetches the review`, captured('trivia-review').length > before)
+
+    // A failed review fetch keeps the screen usable with a retry.
+    faults.review = true
+    await page.reload()
+    await page.getByText('Submit your answers before the review').waitFor()
+    faults.review = false
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await page.getByRole('heading', { name: 'Your answers' }).waitFor()
+
+    // P-1571: the quiz screen unmounts when the host closes the round, so the
+    // review has to survive the phase change. Draft mode 'captains' wins over
+    // the pool card, so the affordance rides on the draft screen.
+    const beforeClose = captured('trivia-review').length
+    ob = { ...ob, phase: 'offers', offer: null }
+    await page.getByRole('heading', { name: 'Stage 1: Choose captains' }).waitFor()
+    await page.getByText('Trivia score: 7/8', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Review your answers' }).click()
+    await page.getByRole('heading', { name: 'Your answers' }).waitFor()
+    check(
+      `${tag}: the draft screen reopens the review with the wrong row marked`,
+      (await page.locator('.answer-row:not(.correct)').count()) === 1
+    )
+    check(
+      `${tag}: opening it from the draft fetches the review`,
+      captured('trivia-review').length > beforeClose
+    )
+    await fits(page, `${tag}: draft review`)
+
+    // P-1571: restart_captains keeps the cycle, so the cache key includes the
+    // submission identity — the next round refetches instead of reusing it.
+    const beforeRestart = captured('trivia-review').length
+    ob = {
+      ...ob,
+      attempt: {
+        startedAt: '2026-12-15T00:08:00.000Z',
+        submittedAt: '2026-12-15T00:09:00.000Z',
+        score: 8,
+        total: 8,
+      },
+      answers: Object.fromEntries(QUESTIONS.map((q) => [q.id, CORRECT_OPTION])),
+    }
+    await page.getByText('Trivia score: 8/8', { exact: true }).waitFor()
+    check(
+      `${tag}: the previous round's review is not left on screen`,
+      (await page.getByRole('heading', { name: 'Your answers' }).count()) === 0
+    )
+    await page.getByRole('button', { name: 'Review your answers' }).click()
+    await page.getByRole('heading', { name: 'Your answers' }).waitFor()
+    check(
+      `${tag}: a restart refetches the review instead of reusing the cache`,
+      captured('trivia-review').length > beforeRestart
+    )
+    check(
+      `${tag}: the restarted review shows the new attempt`,
+      (await page.locator('.answer-row').count()) === 8 &&
+        (await page.locator('.answer-row.correct').count()) === 8
+    )
+    await fits(page, `${tag}: restarted review`)
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioShortHeight(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    ob = { ...ob, phase: 'idle' }
+    await joinChase(page, tag)
+
+    // A quiz card taller than the visible height must stay fully scrollable:
+    // nothing is painted outside the document's scroll range, the first option
+    // is never above the fold, and the last one is reachable.
+    for (const height of [420, 350, 260]) {
+      await page.setViewportSize({ width: env.width, height })
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await waitQuestion(page, 1)
+      const top = await page.evaluate(() => {
+        const button = document.querySelector('.option')
+        const bar = document.querySelector('.onboarding-actions')
+        return {
+          optionTop: button?.getBoundingClientRect().top ?? -1,
+          barTop: bar?.getBoundingClientRect().top ?? -1,
+        }
+      })
+      check(
+        `${tag} h${height}: the first option is not above the viewport (${top.optionTop})`,
+        top.optionTop >= 0
+      )
+      check(`${tag} h${height}: Leave/Report stay at the top (${top.barTop})`, top.barTop >= 0)
+      const clipped = await page.evaluate(() => {
+        const limit = document.scrollingElement.scrollHeight + 1
+        return [...document.querySelectorAll('body *')]
+          .filter((el) => {
+            const b = el.getBoundingClientRect()
+            return b.width > 0 && b.height > 0 && b.bottom + window.scrollY > limit
+          })
+          .slice(0, 3)
+          .map(
+            (el) =>
+              `${el.tagName.toLowerCase()}.${String(el.getAttribute('class') ?? '').split(' ')[0]}`
+          )
+      })
+      check(
+        `${tag} h${height}: no content is painted outside the scroll range (${clipped.join(' ')})`,
+        clipped.length === 0
+      )
+      const bottom = await page.evaluate(() => {
+        window.scrollTo(0, document.scrollingElement.scrollHeight)
+        const options = [...document.querySelectorAll('.option')]
+        const last = options[options.length - 1].getBoundingClientRect()
+        const footer = document.querySelector('.report-footer')?.getBoundingClientRect()
+        return {
+          lastTop: last.top,
+          lastBottom: last.bottom,
+          footerBottom: footer ? footer.bottom : -1,
+          innerHeight: window.innerHeight,
+        }
+      })
+      check(
+        `${tag} h${height}: the last option scrolls into view (${bottom.lastTop}-${bottom.lastBottom} of ${bottom.innerHeight})`,
+        bottom.lastTop >= 0 && bottom.lastBottom <= bottom.innerHeight + 0.5
+      )
+      check(
+        `${tag} h${height}: the report controls are reachable (${bottom.footerBottom})`,
+        bottom.footerBottom > 0 && bottom.footerBottom <= bottom.innerHeight + 0.5
+      )
+      await fits(page, `${tag} h${height}: quiz`)
+      await page.evaluate(() => window.scrollTo(0, 0))
+    }
+
+    // Firefox Android can hold the shell at a viewport-locked height while its
+    // chrome animates (the reported clipping). Simulate that: a shell shorter
+    // than the card must scroll the quiz INSIDE the stage.
+    await page.setViewportSize({ width: env.width, height: 350 })
+    await page.addStyleTag({ content: '#app { height: 320px; overflow: hidden }' })
+    await page.evaluate(() => {
+      const stage = document.querySelector('.stage')
+      stage.scrollTop = 0
+    })
+    const locked = await page.evaluate(() => {
+      const stage = document.querySelector('.stage')
+      return {
+        overflowY: getComputedStyle(stage).overflowY,
+        justifyContent: getComputedStyle(stage).justifyContent,
+        scrollHeight: stage.scrollHeight,
+        clientHeight: stage.clientHeight,
+      }
+    })
+    check(`${tag}: a locked shell leaves the quiz scrollable`, locked.overflowY === 'auto')
+    check(
+      `${tag}: the quiz is top-aligned, never centered out of reach (${locked.justifyContent})`,
+      !/center/.test(locked.justifyContent)
+    )
+    check(
+      `${tag}: the stage overflows and scrolls (${locked.scrollHeight} > ${locked.clientHeight})`,
+      locked.scrollHeight > locked.clientHeight
+    )
+    const inside = await page.evaluate(() => {
+      const stage = document.querySelector('.stage')
+      stage.scrollTop = stage.scrollHeight
+      const options = [...document.querySelectorAll('.option')]
+      const last = options[options.length - 1].getBoundingClientRect()
+      return { top: last.top, bottom: last.bottom, innerHeight: window.innerHeight }
+    })
+    check(
+      `${tag}: the last option is reachable inside a locked shell (${inside.top}-${inside.bottom} of ${inside.innerHeight})`,
+      inside.top >= 0 && inside.bottom <= inside.innerHeight + 0.5
+    )
+
+    // The submitted review uses the same stage: its last row must reach too.
+    await answerAll(page)
+    await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
+    await page.getByRole('button', { name: 'Send my answers' }).click()
+    await page.getByRole('heading', { name: 'Your answers' }).waitFor()
+    await page.evaluate(() => {
+      const stage = document.querySelector('.stage')
+      stage.scrollTop = stage.scrollHeight
+    })
+    const lastRow = await page.evaluate(() => {
+      const rows = document.querySelectorAll('.answer-row')
+      const b = rows[rows.length - 1].getBoundingClientRect()
+      const stage = document.querySelector('.stage')
+      return {
+        top: b.top,
+        bottom: b.bottom,
+        height: b.height,
+        innerHeight: window.innerHeight,
+        viewport: stage.clientHeight,
+      }
+    })
+    // A row can be taller than the scroll box at 200% text; what matters is
+    // that its end is inside the viewport once scrolled to the end.
+    check(
+      `${tag}: the last review row is reachable (${lastRow.top}-${lastRow.bottom} of ${lastRow.innerHeight})`,
+      lastRow.bottom <= lastRow.innerHeight + 0.5 &&
+        lastRow.bottom > 0 &&
+        (lastRow.top >= 0 || lastRow.height > lastRow.viewport)
+    )
+  } finally {
+    await context.close()
+  }
+}
+
 async function scenarioAccept(env, viaRealtime) {
   const { tag } = env
   const { context, page, getDeliver } = await open(env)
@@ -1049,10 +1402,13 @@ async function scenarioAccept(env, viaRealtime) {
       (team) => JSON.parse(localStorage.getItem('csh-session')).teamId === team,
       TEAM.id
     )
-    check(
-      `${tag}: the seated captain stays in stage 1`,
-      await page.getByRole('heading', { name: 'Stage 1: Choose captains' }).isVisible()
-    )
+    // Seating hands the session a teamId, and the tutorial gate then checks the
+    // game clock, so "Checking the game clock…" shows for one round trip (84 to
+    // 525 ms measured) before stage 1 returns. Wait for it instead of sampling
+    // one instant: the ejection this guards against never comes back.
+    const stageOne = page.getByRole('heading', { name: 'Stage 1: Choose captains' })
+    await stageOne.waitFor({ timeout: 5000 })
+    check(`${tag}: the seated captain stays in stage 1`, await stageOne.isVisible())
     ob = { ...ob, phase: 'draft' }
     await page.getByRole('heading', { name: 'Stage 2: Pick teammates' }).waitFor()
     await page.getByText('Captains are set. Waiting for the host to start picks.').waitFor()
@@ -1183,6 +1539,42 @@ async function scenarioHost(env) {
     await page.getByRole('heading', { name: 'Trivia & captains', level: 3 }).waitFor()
     await fits(page, `${tag}: section`)
 
+    // P-1569/P-1574: Pool and seats read as ONE ranking by trivia score (the
+    // host sees who leads before captains are chosen), so a seated captain can
+    // sort above or below a pool player; the unplayed player is always last.
+    // The section polls, so a player finishing appears without a reload.
+    progressState = new Map([
+      [PAT_ID, { submitted: true, score: 8, place: 1 }],
+      [CHASE_ID, { submitted: true, score: 6, place: 2 }],
+    ])
+    await page.getByText('2 of 3 players finished trivia').waitFor()
+    const progressRowsUi = page.locator('label.player-row')
+    check(`${tag}: one row per player`, (await progressRowsUi.count()) === 3)
+    const ranked = await progressRowsUi.allInnerTexts()
+    check(
+      `${tag}: the seated captain ranks 1st at 8/8, above the pool`,
+      ranked[0].includes('Pat M.') && /1st/.test(ranked[0]) && /8\/8/.test(ranked[0])
+    )
+    check(
+      `${tag}: the pool player follows in place order at 2nd`,
+      ranked[1].includes('Chase K.') && /2nd/.test(ranked[1]) && /6\/8/.test(ranked[1])
+    )
+    check(
+      `${tag}: the unplayed player sorts last with a marker`,
+      ranked[2].includes('Maximilianus') && /Not played yet/.test(ranked[2])
+    )
+    check(
+      `${tag}: completion is text, not only color`,
+      (await page.locator('.trivia-badge.done').count()) === 2
+    )
+    progressState.set(LONG_ID, { submitted: true, score: 4, place: 3 })
+    await page.getByText('3 of 3 players finished trivia').waitFor()
+    check(
+      `${tag}: a finishing player updates live with their place`,
+      /3rd/.test(await page.locator('label.player-row', { hasText: 'Maximilianus' }).innerText())
+    )
+    await fits(page, `${tag}: ranked pool`)
+
     const patRow = page.locator('label.player-row', { hasText: 'Pat M.' })
     await patRow.waitFor()
     faults.smallTeamReject = 'Small-team flags are locked after draft start'
@@ -1281,6 +1673,8 @@ const SCENARIOS = [
   ['trivia-round-reset', scenarioRoundReset],
   ['trivia-draft-invalidation', scenarioDraftInvalidation],
   ['trivia-keyboard', scenarioKeyboard],
+  ['trivia-review', scenarioReview],
+  ['trivia-short-height', scenarioShortHeight],
   ['offer-accept-realtime', (env) => scenarioAccept(env, true)],
   ['offer-accept-poll', (env) => scenarioAccept(env, false)],
   ['offer-pass-retry', scenarioPassRetry],
@@ -1297,6 +1691,8 @@ const CHROMIUM_RUNS = [
 const FIREFOX_SCENARIOS = new Set([
   'trivia',
   'trivia-keyboard',
+  'trivia-review',
+  'trivia-short-height',
   'offer-accept-poll',
   'host-controls',
 ])

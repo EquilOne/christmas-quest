@@ -1,12 +1,14 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
+  import type { Component } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { supabase, ENV_MISSING } from './lib/supabase'
   import { draftScreen, seatReady, watchDraft, type DraftStore } from './lib/draft.svelte'
   import { session, setSession, clearSession } from './lib/session.svelte'
   import { fetchTeam } from './lib/join'
   import { getGameState, subscribeGameState, type GameState } from './lib/game'
-  import { getOnboardingState, type OnboardingState } from './lib/trivia'
+  import { getOnboardingState, triviaReviewKey, type OnboardingState } from './lib/trivia'
+  import type { TriviaReview } from './lib/triviaReview'
   import { serializeRefresh } from './lib/refresh'
   import {
     PHASE_TITLES,
@@ -119,6 +121,23 @@
       : draftScreen(draft, session.personId, session.teamId)
   )
   const draftSeatReady = $derived(seatReady(draft?.view, session.personId, session.teamId))
+  // P-1571: once the host closes the round the quiz screen unmounts, so the
+  // pool card and the draft screen keep the submitted review one tap away. The
+  // list, the parser and the fetch are all lazy chunks — nothing loads until
+  // the button is pressed. The cache is keyed by person plus submission
+  // identity (the cycle survives a restart), so a new round or another player
+  // on the device can never show a stale review.
+  const reviewKey = $derived(triviaReviewKey(session.personId, onboarding?.attempt ?? null))
+  let reviewCache = $state<{
+    key: string
+    view: Component<{ review: TriviaReview }>
+    review: TriviaReview
+  } | null>(null)
+  let reviewOpenKey = $state<string | null>(null)
+  let reviewError = $state<{ key: string; message: string } | null>(null)
+  const reviewShown = $derived(reviewCache?.key === reviewKey ? reviewCache : null)
+  const reviewOpen = $derived(reviewKey !== null && reviewOpenKey === reviewKey)
+  const reviewFailure = $derived(reviewError?.key === reviewKey ? reviewError.message : null)
   let gameClock = $state.raw<GameState>()
   let clockLoadFailed = $state(false)
   let refreshGameClock: () => void = () => {}
@@ -725,6 +744,32 @@
     }
   })
 
+  // P-1571: reopen the submitted review from the pool card or the draft screen.
+  // The component and the fetch module are dynamic imports, so the entry chunk
+  // is unchanged; a failed chunk or RPC leaves a message and the button can be
+  // pressed again.
+  async function openReview() {
+    const key = reviewKey
+    const personId = session.personId
+    if (!key || !personId) return
+    reviewOpenKey = key
+    reviewError = null
+    if (reviewShown) return
+    try {
+      if (!supabase) return
+      const [{ default: ReviewView }, { fetchTriviaReview }] = await Promise.all([
+        import('./screens/TriviaReview.svelte'),
+        import('./lib/triviaReview'),
+      ])
+      const review = await fetchTriviaReview(supabase, personId)
+      // The session or the round may have moved on while the request ran.
+      if (reviewKey !== key) return
+      reviewCache = { key, view: ReviewView, review }
+    } catch {
+      if (reviewKey === key) reviewError = { key, message: "Couldn't load your answers." }
+    }
+  }
+
   const waitingCopy = $derived.by(() => {
     switch (onboarding?.phase) {
       case 'draft':
@@ -1246,6 +1291,25 @@
   </div>
 {/snippet}
 
+{#snippet reviewAffordance()}
+  {#if reviewKey}
+    <button class="text-link-button" type="button" onclick={openReview}>
+      Review your answers
+    </button>
+    {#if reviewOpen}
+      {#if reviewFailure}
+        <p class="error-box" role="alert">{reviewFailure}</p>
+        <button class="btn btn-secondary" type="button" onclick={openReview}>Try again</button>
+      {:else if reviewShown}
+        {@const Review = reviewShown.view}
+        <Review review={reviewShown.review} />
+      {:else}
+        <p class="muted tiny" role="status">Loading your answers…</p>
+      {/if}
+    {/if}
+  {/if}
+{/snippet}
+
 {#if showShell && !hostSetup}
   <header class="top-bar" class:pinned={pinHeader} bind:offsetHeight={topBarHeight}>
     <div class="brand">
@@ -1397,6 +1461,7 @@
         oncontinue={finishDraft}
         onleave={leaveGame}
         onhostsetup={openHostSetup}
+        review={reviewAffordance}
       >
         {#snippet report()}{@render reportButton('join')}{/snippet}
         {#snippet notifications()}{@render notificationButton()}{/snippet}
@@ -1430,6 +1495,7 @@
         {#if onboarding?.attempt?.score != null && onboarding.attempt.total != null}
           <p role="status">Trivia score: {onboarding.attempt.score}/{onboarding.attempt.total}</p>
         {/if}
+        {@render reviewAffordance()}
         {#if personLoadFailed}
           <p class="error-box" role="alert">Can't reach the game. Showing the last known state.</p>
           <button class="btn btn-secondary" type="button" onclick={retryPerson}>Retry</button>

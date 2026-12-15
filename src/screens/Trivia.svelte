@@ -8,10 +8,12 @@
     type TriviaQuestion,
     type TriviaSubmission,
   } from '../lib/trivia'
+  import type { TriviaReview } from '../lib/triviaReview'
   import ElfDarkIcon from '../lib/icons/ElfDarkIcon.svelte'
   import ElfLightIcon from '../lib/icons/ElfLightIcon.svelte'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
   import { MediaQuery } from 'svelte/reactivity'
+  import type { Component } from 'svelte'
 
   let {
     supabase,
@@ -49,6 +51,14 @@
   let booted = false
   let draftRound: string | null = null
 
+  // P-1571: the post-submit review (question, this player's pick, the correct
+  // option). Loaded once the server reports the attempt submitted, so a reload
+  // or a return from another screen restores it.
+  let review = $state<TriviaReview | null>(null)
+  let reviewError = $state<string | null>(null)
+  let reviewLoading = $state(false)
+  let reviewLoadedFor = $state<string | null>(null)
+
   const draftKey = $derived(`cq:trivia-draft:${personId}`)
   const question = $derived(questions[step] ?? null)
   const total = $derived(questions.length)
@@ -68,6 +78,49 @@
       void load()
     }
   })
+
+  // P-1571: the review list is its own lazy chunk — a player only sees it after
+  // a submission, so it must not weigh on the trivia screen's first paint.
+  let ReviewView = $state<Component<{ review: TriviaReview }> | null>(null)
+
+  $effect(() => {
+    if (!review || ReviewView) return
+    void import('./TriviaReview.svelte')
+      .then((m) => {
+        ReviewView = m.default
+      })
+      .catch(() => {
+        // A chunk that fails to load must not leave "Loading your answers…" up
+        // forever; the error branch carries a retry.
+        reviewError = "Couldn't load your answers."
+      })
+  })
+
+  $effect(() => {
+    // `submitted` arrives from the server poll; `submission` is the local
+    // success. Either one means the attempt is final, so the review loads even
+    // while polling is down.
+    const done = submitted || submission !== undefined
+    if (!done || reviewLoadedFor === personId) return
+    reviewLoadedFor = personId
+    void loadReview()
+  })
+
+  async function loadReview() {
+    if (reviewLoading) return
+    reviewLoading = true
+    reviewError = null
+    try {
+      // The parser + fetch module is its own chunk too: the quiz path never
+      // touches it, and only a submitted player ever asks for it.
+      const { fetchTriviaReview } = await import('../lib/triviaReview')
+      review = await fetchTriviaReview(supabase, personId)
+    } catch (e) {
+      reviewError = e instanceof Error ? e.message : "Couldn't load your answers."
+    } finally {
+      reviewLoading = false
+    }
+  }
 
   $effect(() => {
     void view
@@ -238,6 +291,14 @@
       {#if score != null && scoreTotal != null}
         <p role="status">Score: {score}/{scoreTotal}</p>
       {/if}
+      {#if reviewError}
+        <p class="error-box" role="alert">{reviewError}</p>
+        <button class="btn btn-secondary" type="button" onclick={loadReview}>Try again</button>
+      {:else if review == null || ReviewView == null}
+        <p class="muted tiny" role="status">Loading your answers…</p>
+      {:else}
+        <ReviewView {review} />
+      {/if}
       <p class="muted">Waiting for others.</p>
     </div>
   {:else if view === 'quiz' && question}
@@ -311,10 +372,17 @@
 
 <style>
   .stage {
-    flex: 1;
+    flex: 1 1 auto;
+    /* P-1568: Firefox Android recomputes 100dvh as its chrome hides, so the
+       document can end up shorter than the quiz. The stage is its own scroller
+       with content-independent centering: the card centers only while it fits
+       (auto margins collapse to 0 on overflow), so the first option is never
+       pushed above the viewport and the last one is always scrollable to. */
+    min-block-size: 0;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: flex-start;
     padding: max(24px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
       max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
   }
@@ -322,6 +390,8 @@
   .card {
     width: min(100%, 26rem);
     margin-inline: auto;
+    /* Centers in the leftover stage space, top-aligns when there is none. */
+    margin-block: auto;
     overflow-wrap: anywhere;
   }
 
