@@ -11,6 +11,9 @@ const gzipLimit = 120_000
 const svgLimit = 32_000
 const deferred = [
   /\/node_modules\/leaflet\//,
+  // Mediabunny is a large, lazily imported trim engine: it must stay in its own
+  // chunk and out of the initial graph.
+  /\/node_modules\/mediabunny\//,
   /^src\/lib\/(?:NotificationSettings\.svelte|web-push\.ts)$/,
   ...[
     'Map',
@@ -43,6 +46,17 @@ for (const pattern of deferred) {
   if (!owners.length) errors.push(`Missing deferred module: ${pattern}`)
   for (const [file] of owners) {
     if (initial.has(file)) errors.push(`${file}: initial JS includes ${pattern}`)
+  }
+}
+
+// Isolation: the trim engine must never be pulled into the capture screen's
+// chunk (that would load it with the first video capture, not on trim).
+const mediabunny = /\/node_modules\/mediabunny\//
+for (const [file, chunk] of Object.entries(chunks)) {
+  if (!chunk.modules.some((id) => mediabunny.test(id))) continue
+  const mediaScreens = chunk.modules.filter((id) => /^src\/screens\/VideoCapture\.svelte/.test(id))
+  if (mediaScreens.length) {
+    errors.push(`${file}: Mediabunny is bundled with ${mediaScreens.join(', ')}`)
   }
 }
 
