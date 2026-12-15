@@ -1,1 +1,0 @@
-import{by as c,aq as o,bz as b,bA as i,bB as d}from"./index-Bfft1Dac.js";function q(e,n,f){c(()=>{var r=o(()=>n(e,f==null?void 0:f())||{});if(f&&(r!=null&&r.update)){var a=!1,t={};b(()=>{var s=f();i(s),a&&d(t,s)&&(t=s,r.update(s))}),a=!0}if(r!=null&&r.destroy)return()=>r.destroy()})}export{q as a};
