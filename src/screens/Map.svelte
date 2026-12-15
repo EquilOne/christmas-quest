@@ -29,8 +29,12 @@
 
   const BUBBLE_ID = 'map-bubble'
   const BUBBLE_TITLE_ID = 'map-bubble-title'
-  const BUBBLE_INSET = 8
+  const MAP_GAP = 8
   const SELECTED_Z_OFFSET = 1000
+  const DRAG_SLOP = 6
+  const MIN_FIT_BAND = 48
+  const MIN_SHEET_NORMAL_HEIGHT = 96
+  const PILL_INSET = 22
 
   type Pill = {
     marker: L.Marker
@@ -40,6 +44,7 @@
   }
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  const reducedMotion = new MediaQuery('prefers-reduced-motion: reduce')
   const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
   const CloseIcon = $derived(darkScheme.current ? CloseDarkIcon : CloseLightIcon)
 
@@ -49,9 +54,20 @@
   let connected = $state(false)
   let tilesFailed = $state(false)
   let selectedId = $state<string | null>(null)
+  let selectedFromList = false
   let now = $state(Date.now())
   let bubbleEl = $state<HTMLElement | null>(null)
-  let listHeadingEl = $state<HTMLElement | null>(null)
+  let sheetLaneEl: HTMLDivElement
+  let sheetEl: HTMLElement | undefined = $state()
+  let sheetToggle: HTMLButtonElement | undefined = $state()
+  let sheetOpen = $state(false)
+  let dragHeight = $state<number | null>(null)
+  let drag: { id: number; x: number; y: number; height: number } | null = null
+  let suppressClickUntil = 0
+  let controlsEl: HTMLElement | null = null
+  let controlsHeight = $state(0)
+  let sheetTight = $state(false)
+  let wrapEl: HTMLDivElement | undefined = $state()
 
   // The viewer's own position — display-only, never used to validate anything
   // and never persisted. Requested while the map screen is open.
@@ -78,18 +94,21 @@
     if (!s) {
       loadError = !snap
       loading = false
+      await tick()
+      fitOnce()
       return
     }
     const focusedId = focusedCheckInId()
     const next = buildCheckIns(s, teamId)
+    const focusLost = focusedId !== null && !next.some((c) => c.id === focusedId)
+    const toggleLost = next.length === 0 && document.activeElement === sheetToggle
+    if (selectedId !== null && !next.some((c) => c.id === selectedId)) selectedId = null
+    if (next.length === 0) setSheetOpen(false)
     snap = s
     loading = false
-    if (selectedId !== null && !next.some((c) => c.id === selectedId)) selectedId = null
-    if (focusedId !== null && !next.some((c) => c.id === focusedId)) {
-      await tick()
-      const fallback = listHeadingEl ?? mapEl
-      fallback?.focus({ preventScroll: true })
-    }
+    await tick()
+    fitOnce()
+    if (focusLost || toggleLost) focusSheetOrMap()
   })
 
   $effect(() => {
@@ -115,6 +134,20 @@
     return () => clearInterval(t)
   })
 
+  // The tile-failure fallback (and its recovery) changes the map's usable
+  // height after the one-shot fit, which would strand pills above the control
+  // row or behind the sheet. Refit once per transition; ordinary resizes stay
+  // with invalidateSize so a user's pan is never fought.
+  let lastTilesFailed = false
+  $effect(() => {
+    const failed = tilesFailed
+    if (failed === lastTilesFailed) return
+    lastTilesFailed = failed
+    if (!map) return
+    didFitBounds = false
+    fitOnce()
+  })
+
   const teamPaths = $derived(snap ? buildTeamPaths(snap) : [])
   const startMarker = $derived(snap?.startMarker ?? null)
   const checkIns = $derived(snap ? buildCheckIns(snap, teamId) : [])
@@ -131,6 +164,7 @@
 
   function fitOnce(): void {
     if (!map || didFitBounds || (snap === null && !loadError)) return
+    syncMapBand()
     map.invalidateSize({ animate: false })
     const pts: [number, number][] = checkIns.map((c) => [c.lat, c.lng])
     // The start marker is part of the frame: it is the return-task anchor.
@@ -138,7 +172,23 @@
     if (pts.length) {
       didFitBounds = true
       if (userPos) pts.push(userPos)
-      map.fitBounds(L.latLngBounds(pts), { padding: [32, 32] })
+      const size = map.getSize()
+      const { top, bottom } = mapBounds()
+      // Fit into the usable band between the control row and the sheet when
+      // it is tall enough to hold pills; otherwise fall back to even padding
+      // so a tiny band cannot zoom the map out into a pile of pills.
+      if (bottom - top >= MIN_FIT_BAND) {
+        // Inset by half a pill so the whole pill box (not just its centre)
+        // lands inside the band, shrinking the inset on a short band.
+        const inset = Math.min(PILL_INSET, Math.max(0, (bottom - top - 16) / 2))
+        map.fitBounds(L.latLngBounds(pts), {
+          paddingTopLeft: [32, top + inset],
+          paddingBottomRight: [32, size.y - bottom + inset],
+          animate: !reducedMotion.current,
+        })
+      } else {
+        map.fitBounds(L.latLngBounds(pts), { padding: [32, 32], animate: !reducedMotion.current })
+      }
     } else if (userPos) {
       didFitBounds = true
       map.setView(userPos, 16)
@@ -149,7 +199,6 @@
     if (!map || !pathLayer) return
     pathLayer.clearLayers()
     for (const path of teamPaths) addTeamPath(path)
-    fitOnce()
   }
 
   // P-1527 start marker (additive): the host phone's clock-start position.
@@ -231,7 +280,6 @@
       pills.delete(id)
     }
     for (const [id, pill] of pills) syncPillState(id, pill)
-    fitOnce()
   }
 
   function addPill(c: CheckIn, sig: string): void {
@@ -294,7 +342,9 @@
     )
   }
 
-  async function openCheckIn(id: string): Promise<void> {
+  async function openCheckIn(id: string, fromList = false): Promise<void> {
+    setSheetOpen(false)
+    selectedFromList = fromList
     selectedId = id
     await tick()
     if (selectedId !== id) return
@@ -305,18 +355,143 @@
 
   function revealCheckIn(c: CheckIn): void {
     if (!map) return
-    const inset = bubbleEl ? bubbleEl.offsetHeight + BUBBLE_INSET : 0
-    map.panTo(map.unproject(map.project([c.lat, c.lng]).subtract([0, inset / 2])))
+    const { top, bottom } = mapBounds()
+    const center = (top + bottom) / 2
+    map.panTo(map.unproject(map.project([c.lat, c.lng]).add([0, map.getSize().y / 2 - center])), {
+      animate: !reducedMotion.current,
+    })
+  }
+
+  // The countdown pill floats above the pinned nav. The sheet only has to
+  // clear it by however much the pill overlaps the map's bottom: nothing when
+  // the map already ends well above the nav (the fallback shrinking the map),
+  // pill + gap when the map abuts the nav, and overlap + pill + gap when a
+  // short screen pushes the map under the nav. An unpinned shell reserves
+  // nothing: the fixed pill can then overlap the peek's lower padding (e.g.
+  // 320x350 at 200% text), with the toggle text and its taps still clear.
+  function syncMapBand(): void {
+    if (!wrapEl || !mapEl) return
+    const root = getComputedStyle(document.documentElement)
+    const navHeight = parseFloat(root.getPropertyValue('--bottom-nav-height')) || 0
+    const pillHeight = parseFloat(root.getPropertyValue('--countdown-pill-height')) || 0
+    const mapRect = mapEl.getBoundingClientRect()
+    const gap = navHeight ? window.innerHeight - navHeight - mapRect.bottom : 0
+    const overlap = navHeight ? Math.max(0, -gap) : 0
+    const band = navHeight ? Math.max(0, Math.round(pillHeight + 20 - gap)) : 0
+    const controlsReserve = (controlsEl?.offsetHeight ?? 0) + MAP_GAP
+    const tight = mapRect.height - controlsReserve - band < MIN_SHEET_NORMAL_HEIGHT
+    const tightBand = Math.min(band, Math.ceil(overlap))
+    wrapEl.style.setProperty('--map-bottom-band', `${tight ? tightBand : band}px`)
+    sheetTight = tight
+  }
+
+  function mapBounds(): { top: number; bottom: number } {
+    const canvas = mapEl!.getBoundingClientRect()
+    const top =
+      Math.max(
+        controlsEl?.getBoundingClientRect().bottom ?? canvas.top,
+        bubbleEl?.getBoundingClientRect().bottom ?? canvas.top
+      ) -
+      canvas.top +
+      MAP_GAP
+    const bottom =
+      (sheetEl?.getBoundingClientRect().top ?? sheetLaneEl.getBoundingClientRect().bottom) -
+      canvas.top -
+      MAP_GAP
+    return { top, bottom }
+  }
+
+  function focusSheetOrMap(): void {
+    if (sheetToggle) {
+      sheetToggle.focus({ preventScroll: true })
+      return
+    }
+    // Leaflet makes its container focusable for arrow-key panning; keep the
+    // fallback focusable even if that handler is ever turned off.
+    if (mapEl && mapEl.tabIndex < 0) mapEl.tabIndex = 0
+    mapEl?.focus({ preventScroll: true })
   }
 
   function closeCheckIn(): void {
     const id = selectedId
     selectedId = null
-    if (id !== null) pillButton(id)?.focus({ preventScroll: true })
+    const source = id !== null && !selectedFromList ? pillButton(id) : null
+    if (source) source.focus({ preventScroll: true })
+    else focusSheetOrMap()
   }
 
   function onWindowKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Escape' && selectedId !== null) closeCheckIn()
+    if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]')) return
+    if (selectedId !== null) closeCheckIn()
+    else if (sheetOpen) {
+      setSheetOpen(false)
+      focusSheetOrMap()
+    } else return
+    e.preventDefault()
+  }
+
+  function setSheetOpen(open: boolean): void {
+    if (drag && sheetToggle?.hasPointerCapture(drag.id)) sheetToggle.releasePointerCapture(drag.id)
+    drag = null
+    dragHeight = null
+    if (sheetOpen === open) return
+    sheetOpen = open
+    if (open || !sheetEl) return
+    if (sheetEl.contains(document.activeElement) && document.activeElement !== sheetToggle) {
+      focusSheetOrMap()
+    }
+  }
+
+  function expandedHeight(sheet: HTMLElement): number {
+    const cap = parseFloat(getComputedStyle(sheet).maxHeight)
+    return Number.isFinite(cap) ? Math.min(sheetLaneEl.clientHeight, cap) : sheetLaneEl.clientHeight
+  }
+
+  function onSheetClick(e: MouseEvent): void {
+    // A touch drag delivers no click, so the suppression expires instead of
+    // waiting for one; a real tap clears it on pointerdown first.
+    if (e.detail > 0 && performance.now() < suppressClickUntil) {
+      suppressClickUntil = 0
+      return
+    }
+    setSheetOpen(!sheetOpen)
+  }
+
+  function onSheetKeydown(e: KeyboardEvent): void {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+    e.preventDefault()
+    setSheetOpen(e.key === 'ArrowUp')
+  }
+
+  function startSheetDrag(e: PointerEvent): void {
+    if (!e.isPrimary || e.button !== 0 || drag || !sheetEl || !sheetToggle) return
+    suppressClickUntil = 0
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, height: sheetEl.offsetHeight }
+    sheetToggle.setPointerCapture(e.pointerId)
+  }
+
+  function moveSheetDrag(e: PointerEvent): void {
+    if (!drag || e.pointerId !== drag.id) return
+    const delta = drag.y - e.clientY
+    if (dragHeight === null && Math.hypot(e.clientX - drag.x, delta) < DRAG_SLOP) return
+    suppressClickUntil = performance.now() + 500
+    dragHeight = drag.height + delta
+  }
+
+  function endSheetDrag(e: PointerEvent): void {
+    if (!drag || e.pointerId !== drag.id) return
+    if (e.type === 'pointerup') moveSheetDrag(e)
+    else suppressClickUntil = 0
+    let open = sheetOpen
+    if (e.type === 'pointerup' && dragHeight !== null && sheetToggle && sheetEl) {
+      const peek = sheetToggle.offsetHeight + sheetEl.clientTop
+      const full = expandedHeight(sheetEl)
+      const threshold = Math.max(DRAG_SLOP, Math.min(56, (full - peek) / 2))
+      const delta = dragHeight - drag.height
+      if (delta >= threshold) open = true
+      else if (delta <= -threshold) open = false
+    }
+    setSheetOpen(open)
   }
 
   function renderUserMarker(): void {
@@ -384,11 +559,17 @@
     if (!mapEl) return
     map = L.map(mapEl, {
       zoomControl: false,
-      attributionControl: true,
     })
-    const resize = new ResizeObserver(() => map?.invalidateSize())
+    map.attributionControl.setPosition('topleft')
+    L.control.zoom({ position: 'topright' }).addTo(map)
+    controlsEl = mapEl.querySelector<HTMLElement>('.leaflet-control-container')
+    const resize = new ResizeObserver(() => {
+      controlsHeight = controlsEl?.offsetHeight ?? 0
+      syncMapBand()
+      map?.invalidateSize({ animate: false })
+    })
     resize.observe(mapEl)
-    L.control.zoom({ position: 'bottomright' }).addTo(map)
+    if (controlsEl) resize.observe(controlsEl)
     tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       // m14: attribution must link to OSM's copyright page, not plain text.
@@ -404,6 +585,12 @@
       if (tilesFailed) tilesFailed = false
     })
     tileLayer.addTo(map)
+    controlsHeight = controlsEl?.offsetHeight ?? 0
+    // The shell publishes the nav height and the pill height on the root
+    // style; re-measure the overlap whenever either changes.
+    const shell = new MutationObserver(() => syncMapBand())
+    shell.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
+    syncMapBand()
     pathLayer = L.layerGroup().addTo(map)
     pillLayer = L.layerGroup().addTo(map)
     renderStartMarker()
@@ -412,6 +599,7 @@
     startGeolocation()
     return () => {
       resize.disconnect()
+      shell.disconnect()
       stopGeolocation()
       for (const pill of pills.values()) unmountPillIcon(pill)
       pills.clear()
@@ -449,8 +637,13 @@
 
 <svelte:window onkeydown={onWindowKeydown} />
 
-<div class="map-wrap">
-  <div class="map-canvas" bind:this={mapEl} aria-label="Christmas Quest map"></div>
+<div
+  class="map-wrap"
+  class:sheet-tight={sheetTight}
+  bind:this={wrapEl}
+  style:--map-controls-height="{controlsHeight}px"
+>
+  <div class="map-canvas" bind:this={mapEl} role="region" aria-label="Christmas Quest map"></div>
   {#if selected}
     {@const Icon = categoryIcon(selected.category, darkScheme.current)}
     <div
@@ -498,6 +691,76 @@
       </dl>
     </div>
   {/if}
+  <div class="sheet-lane" bind:this={sheetLaneEl}>
+    {#if hasCheckIns && !loading && !loadError}
+      <section
+        class="check-ins"
+        class:expanded={sheetOpen}
+        class:instant={dragHeight !== null || selectedId !== null}
+        style:--drag-height={dragHeight === null ? null : `${dragHeight}px`}
+        aria-labelledby="check-ins-heading"
+        bind:this={sheetEl}
+      >
+        <h2>
+          <button
+            class="check-ins-toggle"
+            id="check-ins-heading"
+            type="button"
+            aria-expanded={sheetOpen}
+            aria-controls="map-check-in-list"
+            bind:this={sheetToggle}
+            onclick={onSheetClick}
+            onkeydown={onSheetKeydown}
+            onpointerdown={startSheetDrag}
+            onpointermove={moveSheetDrag}
+            onpointerup={endSheetDrag}
+            onpointercancel={endSheetDrag}
+            onlostpointercapture={endSheetDrag}
+          >
+            <span class="sheet-handle" aria-hidden="true"></span>
+            Check-ins ({checkIns.length})
+          </button>
+        </h2>
+        <ul
+          class="check-in-list"
+          id="map-check-in-list"
+          hidden={!sheetOpen && dragHeight === null}
+          inert={!sheetOpen}
+        >
+          {#each newestFirst as c (c.id)}
+            {@const Icon = categoryIcon(c.category, darkScheme.current)}
+            <li>
+              <button
+                class="check-in-item"
+                type="button"
+                data-check-in={c.id}
+                aria-current={c.id === selectedId ? 'true' : undefined}
+                onclick={() => openCheckIn(c.id, true)}
+              >
+                <span
+                  class="ci-team"
+                  style="--c:{c.teamHex};--team-ink:{teamInk(c.teamHex)}"
+                  aria-hidden="true"
+                >
+                  {c.teamInitial}
+                </span>
+                <span class="ci-body">
+                  <span class="ci-task"><Icon /> {c.taskTitle}</span>
+                  <span class="ci-meta">
+                    {c.teamName}
+                    {#if c.isOwn}<span class="own-team-tag">Your team</span>{/if}
+                    | {c.personName} |
+                    <time datetime={c.createdAt}>{fmtFeedTime(c.createdAt, now)}</time>
+                  </span>
+                </span>
+                {#if c.flagged}<span class="badge badge-medium">flagged</span>{/if}
+              </button>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+  </div>
 </div>
 
 <div class="map-status">
@@ -557,57 +820,78 @@
   {/if}
 </div>
 
-{#if hasCheckIns && !loading && !loadError}
-  <section class="check-ins" aria-labelledby="check-ins-heading">
-    <h2 id="check-ins-heading" tabindex="-1" bind:this={listHeadingEl}>Check-ins</h2>
-    <ul class="check-in-list">
-      {#each newestFirst as c (c.id)}
-        {@const Icon = categoryIcon(c.category, darkScheme.current)}
-        <li>
-          <button
-            class="check-in-item"
-            type="button"
-            data-check-in={c.id}
-            aria-current={c.id === selectedId ? 'true' : undefined}
-            onclick={() => openCheckIn(c.id)}
-          >
-            <span
-              class="ci-team"
-              style="--c:{c.teamHex};--team-ink:{teamInk(c.teamHex)}"
-              aria-hidden="true"
-            >
-              {c.teamInitial}
-            </span>
-            <span class="ci-body">
-              <span class="ci-task"><Icon /> {c.taskTitle}</span>
-              <span class="ci-meta">
-                {c.teamName}
-                {#if c.isOwn}<span class="own-team-tag">Your team</span>{/if}
-                | {c.personName} |
-                <time datetime={c.createdAt}>{fmtFeedTime(c.createdAt, now)}</time>
-              </span>
-            </span>
-            {#if c.flagged}<span class="badge badge-medium">flagged</span>{/if}
-          </button>
-        </li>
-      {/each}
-    </ul>
-  </section>
-{/if}
-
 <style>
+  .map-wrap,
+  .map-status {
+    --countdown-band: calc(var(--countdown-pill-height, 0px) + 20px);
+  }
+
   .map-wrap {
+    /* Measured by syncMapBand: zero unless the fixed nav actually overlaps
+       the map's bottom edge (short screen at the map floor). */
+    --map-bottom-band: 0px;
+    --controls-gap: 8px;
+    --sheet-peek: max(60px, calc(1.2rem + 26px));
+    --sheet-top-reserve: calc(var(--map-controls-height, 0px) + var(--controls-gap));
     position: relative;
     flex: 1;
     min-height: min(12rem, 50dvh);
     overflow: hidden;
-    border-radius: 0;
   }
 
+  /* The status area is below the map, so only its own padding needs the
+     countdown band; the sheet lane keeps reserving the pinned nav band even
+     while the status area has content. */
+  .map-status:has(.map-banner, .map-note, .map-overlay) {
+    padding-block-end: var(--countdown-band);
+  }
   .map-canvas {
     position: absolute;
     inset: 0;
     background: light-dark(#e7e5e4, #1a2420);
+  }
+
+  .map-canvas :global(.leaflet-control-container) {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 1000;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 8px;
+    padding: 4px 6px;
+    pointer-events: none;
+  }
+
+  .map-canvas :global(.leaflet-top) {
+    position: static;
+  }
+
+  .map-canvas :global(.leaflet-control-attribution) {
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .map-canvas :global(.leaflet-control-zoom) {
+    display: flex;
+    margin: 0;
+  }
+
+  .map-canvas :global(.leaflet-control-zoom a) {
+    display: grid;
+    place-items: center;
+    width: var(--target-size);
+    height: var(--target-size);
+    border: 0;
+    border-radius: 0;
+  }
+
+  .map-canvas :global(.leaflet-control-zoom a + a) {
+    border-inline-start: 1px solid #bbb;
+  }
+
+  .map-canvas :global(.leaflet-control-zoom a:focus-visible) {
+    outline-offset: -3px;
   }
 
   /* Leaflet dark-mode dim: subtle invert filter on tiles when the page is dark,
@@ -798,14 +1082,18 @@
 
   .map-bubble {
     position: absolute;
-    top: 8px;
+    top: calc(var(--map-controls-height) + 8px);
     left: 8px;
     right: 8px;
     z-index: 1100;
     display: flex;
     flex-direction: column;
     gap: 6px;
-    max-height: 55%;
+    max-height: clamp(
+      48px,
+      calc(100% - var(--map-controls-height) - var(--map-bottom-band) - var(--sheet-peek) - 60px),
+      55%
+    );
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 10px 12px;
@@ -874,32 +1162,108 @@
     overflow-wrap: anywhere;
   }
 
-  .check-ins {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 8px 12px 16px;
-    /* Shrink inside the fixed map screen; the list keeps its own scroll. */
-    flex: 0 1 auto;
-    min-height: 0;
+  .map-wrap.sheet-tight {
+    --sheet-peek: max(44px, calc(1.2rem + 12px));
+    --sheet-top-reserve: 0px;
   }
 
-  .check-ins h2 {
+  .sheet-lane {
+    position: absolute;
+    inset: 0 0 var(--map-bottom-band);
+    z-index: 1050;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    pointer-events: none;
+  }
+
+  .check-ins {
+    --snap-height: var(--sheet-peek);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    block-size: clamp(
+      var(--sheet-peek),
+      var(--drag-height, var(--snap-height)),
+      min(70dvh, calc(100% - var(--sheet-top-reserve)))
+    );
+    min-height: var(--sheet-peek);
+    max-height: min(70dvh, calc(100% - var(--sheet-top-reserve)));
+    flex: none;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius) var(--radius) 0 0;
+    background: var(--bg);
+    box-shadow: var(--shadow-md);
+    pointer-events: auto;
+    transition: block-size 180ms ease-out;
+  }
+
+  .check-ins.expanded {
+    --snap-height: min(70dvh, calc(100% - var(--sheet-top-reserve)));
+  }
+
+  .check-ins.instant {
+    transition: none;
+  }
+
+  .check-ins-toggle {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    min-height: calc(var(--sheet-peek) - 2px);
+    padding: 6px 12px;
+    border: 0;
+    background: var(--card);
+    color: var(--text);
     font-size: 1rem;
+    font-weight: 750;
+    line-height: 1.2;
+    touch-action: none;
+    cursor: grab;
+  }
+
+  .check-ins-toggle:active {
+    cursor: grabbing;
+  }
+
+  .check-ins-toggle:focus-visible {
+    outline-offset: -4px;
+  }
+
+  .sheet-handle {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--muted);
+  }
+
+  .map-wrap.sheet-tight .sheet-handle {
+    display: none;
+  }
+
+  .map-wrap.sheet-tight .check-ins-toggle {
+    gap: 0;
+    padding-block: 4px;
   }
 
   .check-in-list {
     list-style: none;
     margin: 0;
-    padding: 0;
-    /* Clear the floating countdown pill at the end of the list's own scroll. */
-    padding-block-end: calc(var(--countdown-pill-height, 0px) + 12px);
-    display: flex;
-    flex-direction: column;
+    padding: 8px 12px 12px;
+    display: grid;
+    align-content: start;
     gap: 8px;
-    max-height: min(40dvh, 22rem);
+    min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+
+  .check-in-list[hidden] {
+    display: none;
   }
 
   .check-in-item {
@@ -954,6 +1318,12 @@
   .ci-meta {
     color: var(--muted);
     font-size: 0.85rem;
+    overflow-wrap: anywhere;
+  }
+
+  .check-in-item .badge {
+    max-inline-size: 35%;
+    white-space: normal;
     overflow-wrap: anywhere;
   }
 </style>

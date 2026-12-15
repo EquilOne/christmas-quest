@@ -151,8 +151,12 @@ const sub = (n, teamId, taskId, status) => ({
   status,
   revision: 1,
   created_at: minutesAgo(30 + n),
-  lat: null,
-  lng: null,
+  // P-1583: the Map screen builds a check-in per approved/flagged submission
+  // with coordinates; a null lat/lng dropped every row, which made the map
+  // coverage (and its sheet assertions) vacuous. Distinct points also spread
+  // the pills so their boxes are separately measurable.
+  lat: 51.5 + n * 0.001,
+  lng: -0.12 - n * 0.001,
 })
 const media = (n, submissionId) => ({
   id: `${String(n).padStart(8, '0')}-4444-4444-8444-444444444444`,
@@ -1253,32 +1257,97 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
     Math.abs(parseFloat(scoresGeometry.scrollPadTop) - (scoresTopBar + 5)) <= 1
   )
 
-  // The pill also rides the Map screen; its check-in list clears the pill.
+  // The pill also rides the Map screen. P-1583 turned the check-in list into an
+  // overlay bottom sheet: collapsed it is a peek that must clear the countdown
+  // pill, and its list is `display:none` there — so item rects are zero unless
+  // the sheet is expanded first, and a "last item clears the pill" assertion
+  // taken collapsed is vacuous.
   await page.getByRole('button', { name: 'Map', exact: true }).click()
   await page.locator('.map-screen').waitFor()
-  const map = await page.evaluate(() => {
+  const sheetToggle = page.locator('#check-ins-heading')
+  await sheetToggle.waitFor()
+  // The map band is published from a ResizeObserver, so the sheet's rect can
+  // move once after mount: measure a stable box.
+  const settleSheet = async () => {
+    let prev = null
+    for (let i = 0; i < 40; i++) {
+      const cur = await page.evaluate(() => {
+        const r = document.querySelector('.check-ins')?.getBoundingClientRect()
+        return r ? `${r.top.toFixed(1)}|${r.bottom.toFixed(1)}` : null
+      })
+      if (cur !== null && cur === prev) return
+      prev = cur
+      await page.waitForTimeout(50)
+    }
+  }
+  await settleSheet()
+  const peek = await page.evaluate(() => {
     const pill = document.querySelector('.pill')?.getBoundingClientRect()
-    const list = document.querySelector('.check-in-list')
-    const items = [...document.querySelectorAll('.check-in-item')]
-    if (!pill) return null
-    if (list) list.scrollTop = list.scrollHeight
-    const last = items[items.length - 1]
+    const sheetRect = document.querySelector('.check-ins')?.getBoundingClientRect()
+    const shell = document.querySelector('#app').getBoundingClientRect()
+    if (!pill || !sheetRect) return null
     return {
       pillTop: pill.top,
+      peekBottom: sheetRect.bottom,
       pillCentre: pill.left + pill.width / 2,
-      shellCentre:
-        document.querySelector('#app').getBoundingClientRect().left +
-        document.querySelector('#app').getBoundingClientRect().width / 2,
-      itemBottom: last ? last.getBoundingClientRect().bottom : null,
+      shellCentre: shell.left + shell.width / 2,
+      peekHeight: sheetRect.height,
     }
   })
   check(
-    `${tag} map: pill rides the map screen`,
-    map !== null && Math.abs(map.pillCentre - map.shellCentre) <= 1
+    `${tag} map: pill rides the map screen (${peek?.pillCentre} vs ${peek?.shellCentre})`,
+    peek !== null && Math.abs(peek.pillCentre - peek.shellCentre) <= 1
   )
   check(
-    `${tag} map: last check-in clears the pill (${map?.itemBottom} vs ${map?.pillTop})`,
-    map.itemBottom === null || map.itemBottom <= map.pillTop
+    `${tag} map: collapsed peek clears the pill (${peek?.peekBottom} vs ${peek?.pillTop})`,
+    peek !== null && peek.peekHeight > 0 && peek.peekBottom <= peek.pillTop + 1
+  )
+  // Expanded, the list is real geometry: scrolling it to the end must never put
+  // the last check-in under the floating pill.
+  await sheetToggle.click()
+  await page.waitForFunction(() => {
+    const list = document.querySelector('#map-check-in-list')
+    return (
+      document.querySelector('#check-ins-heading')?.getAttribute('aria-expanded') === 'true' &&
+      list !== null &&
+      !list.hidden &&
+      getComputedStyle(list).display !== 'none'
+    )
+  })
+  await page.waitForTimeout(250)
+  await settleSheet()
+  const map = await page.evaluate(() => {
+    const pill = document.querySelector('.pill').getBoundingClientRect()
+    const list = document.querySelector('#map-check-in-list')
+    const sheetRect = document.querySelector('.check-ins').getBoundingClientRect()
+    list.scrollTop = list.scrollHeight
+    const items = [...document.querySelectorAll('.check-in-item')]
+    const last = items[items.length - 1]
+    return {
+      pillTop: pill.top,
+      sheetBottom: sheetRect.bottom,
+      itemCount: items.length,
+      itemBottom: last ? last.getBoundingClientRect().bottom : null,
+      itemHeight: last ? last.getBoundingClientRect().height : null,
+      listScrollable: list.scrollHeight > list.clientHeight,
+      listScrolled: list.scrollTop > 0,
+    }
+  })
+  check(
+    `${tag} map: expanded sheet lists the check-ins with real geometry (${map.itemCount} items, last ${map.itemHeight}px tall)`,
+    map.itemCount > 0 && map.itemHeight !== null && map.itemHeight > 0
+  )
+  check(
+    `${tag} map: an overflowing list really scrolls inside the sheet (scrollable ${map.listScrollable}, scrolled ${map.listScrolled})`,
+    !map.listScrollable || map.listScrolled
+  )
+  check(
+    `${tag} map: last check-in clears the pill (${map.itemBottom} vs ${map.pillTop})`,
+    map.itemBottom !== null && map.itemBottom <= map.pillTop
+  )
+  check(
+    `${tag} map: expanding grows the sheet upward, never under the pill (peek ${peek.peekBottom.toFixed(1)} -> expanded ${map.sheetBottom.toFixed(1)} vs pill ${map.pillTop.toFixed(1)})`,
+    Math.abs(map.sheetBottom - peek.peekBottom) <= 1 && map.sheetBottom <= map.pillTop + 1
   )
   if (shotBase && SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/${shotBase}-map.png` })
 }

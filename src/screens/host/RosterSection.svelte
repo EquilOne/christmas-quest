@@ -3,6 +3,10 @@
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
   import { joinPerson, renamePerson, deletePerson } from '../../lib/host'
+  import {
+    normalizePersonName,
+    PERSON_NAME_MAX,
+  } from '../../../supabase/functions/_shared/person-name.ts'
   import CloseDarkIcon from '../../lib/icons/CloseDarkIcon.svelte'
   import CloseLightIcon from '../../lib/icons/CloseLightIcon.svelte'
   import RosterDarkIcon from '../../lib/icons/RosterDarkIcon.svelte'
@@ -37,6 +41,13 @@
   }
 
   // --- Roster ---
+  const NAME_RULE = `Names are 1–${PERSON_NAME_MAX} letters, numbers, spaces, or ' . - — nothing else.`
+
+  function nameProblem(raw: string): string | null {
+    if (!raw.trim()) return null
+    return normalizePersonName(raw) ? null : NAME_RULE
+  }
+
   let newPersonName = $state('')
   let personEdits = $state<Record<string, string>>({})
 
@@ -50,7 +61,7 @@
   })
 
   const doCreatePerson = wrapOp(async () => {
-    const name = newPersonName.trim()
+    const name = normalizePersonName(newPersonName)
     if (!name) return
     const joined = await joinPerson(supabase, name)
     newPersonName = ''
@@ -64,7 +75,7 @@
 
   const doSavePerson = (personId: string) =>
     wrap(async () => {
-      const name = (personEdits[personId] ?? '').trim()
+      const name = normalizePersonName(personEdits[personId] ?? '')
       if (!name) return
       // Pre-game only (P-1517): identity is immutable once the game starts.
       await renamePerson(supabase, personId, name)
@@ -95,16 +106,19 @@
     <div class="setup-row roster-row">
       <input
         type="text"
-        maxlength="40"
         bind:value={personEdits[p.id]}
         aria-label={`Name for ${p.name}`}
+        aria-invalid={nameProblem(personEdits[p.id] ?? '') ? 'true' : undefined}
       />
+      {#if nameProblem(personEdits[p.id] ?? '')}
+        <p class="muted tiny roster-rule">{NAME_RULE}</p>
+      {/if}
       <span class="muted tiny">{p.team_id ? ctx.teamLabel(p.team_id) : 'Unassigned'}</span>
       <div class="roster-actions">
         <button
           class="btn btn-sm btn-secondary"
           type="button"
-          disabled={ctx.busy}
+          disabled={ctx.busy || !normalizePersonName(personEdits[p.id] ?? '')}
           aria-label={`Save name for ${p.name}`}
           onclick={doSavePerson(p.id)}
         >
@@ -123,21 +137,34 @@
     </div>
   {/each}
   <div class="setup-row">
-    <input type="text" placeholder="New person's name" maxlength="40" bind:value={newPersonName} />
+    <input
+      type="text"
+      placeholder="New person's name"
+      bind:value={newPersonName}
+      aria-invalid={nameProblem(newPersonName) ? 'true' : undefined}
+    />
     <button
       class="btn btn-sm btn-secondary"
       type="button"
-      disabled={ctx.busy || !newPersonName.trim()}
+      disabled={ctx.busy || !normalizePersonName(newPersonName)}
       onclick={doCreatePerson}
     >
       Add person
     </button>
+    {#if nameProblem(newPersonName)}
+      <p class="muted tiny roster-rule">{NAME_RULE}</p>
+    {/if}
   </div>
 </div>
 
 <style>
   .setup-row.roster-row input[type='text'] {
     flex-basis: 100%;
+  }
+
+  .roster-rule {
+    flex-basis: 100%;
+    margin: 0;
   }
 
   .roster-row span {

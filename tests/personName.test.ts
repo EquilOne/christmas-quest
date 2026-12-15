@@ -58,6 +58,21 @@ test('emoji, zero-width, direction, and control characters are REJECTED, never s
   assert.equal(normalizePersonName('Bob~'), null) // symbol outside the allowlist
 })
 
+test('tabs, newlines, and other control characters are rejected before whitespace collapse', () => {
+  for (const raw of [
+    'Ada\tL',
+    'Ada\nL',
+    'Ada\rL',
+    'Ada\vL',
+    'Ada\fL',
+    'Ada\u0085L',
+    '\tAda',
+    'Ada\u0000',
+  ]) {
+    assert.equal(normalizePersonName(raw), null, JSON.stringify(raw))
+  }
+})
+
 test('Chase K. variants collapse to ONE identity key', () => {
   for (const v of ['Chase K.', 'chase k.', 'CHASE K.', '  Chase   K. ', '\u0043hase K.']) {
     assert.equal(personNameKey(normalizePersonName(v) ?? ''), 'chase k.')
