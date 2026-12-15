@@ -640,11 +640,19 @@ async function openDetail(page, title) {
 
 // Put TaskDetail into its busy (uploading) state via a slow prepare_evidence.
 async function startPhotoUpload(page) {
+  // TaskDetail renders two image inputs: the camera one (with capture) and the
+  // gallery one. "Choose a photo" opens the gallery input.
   await page
-    .locator('input[type="file"][accept="image/*"]')
+    .locator('input[type="file"][accept="image/*"]:not([capture])')
     .setInputFiles({ name: 'x.png', mimeType: 'image/png', buffer: PNG })
   await page.getByRole('button', { name: /^Submit/ }).click()
-  await page.getByRole('button', { name: /Uploading photo/ }).waitFor({ timeout: 5000 })
+  // The busy stage renders in TaskDetail's status slot: "Preparing submission…
+  // while the slow prepare_evidence is in flight, "Uploading photo…" once the
+  // transfer starts, and "Preparing submission…" is the one the slow RPC holds.
+  await page
+    .getByRole('status')
+    .filter({ hasText: /Preparing submission|Uploading photo/ })
+    .waitFor({ timeout: 5000 })
 }
 
 // (H1) In-app close must pop the detail entry: one Back must not reopen it.
@@ -792,7 +800,7 @@ async function staleBusyFlow(page, tag, dialogs) {
 
 let failed = 0
 const launchers = [
-  ['chromium', chromium, '/usr/bin/chromium'],
+  ['chromium', chromium, process.env.CHROME_BIN],
   ['firefox', firefox, undefined],
 ]
 for (const [type, impl, executablePath] of launchers) {
