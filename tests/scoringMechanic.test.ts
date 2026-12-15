@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { decayedPoints, teamLatePenalty, limitsFromRow, DEFAULT_LIMITS } from '../src/lib/game'
 import { computeScoreboard, firstMoverPoints } from '../src/lib/scoring'
+import { completedTaskPoints, taskBadgeState } from '../src/lib/taskBadge'
 import { teamStandingFor, teamStandingsFor } from '../src/lib/teamStanding'
 import type { BonusRow, TaskRow, TeamRow, SubmissionRow } from '../src/lib/scoring'
 
@@ -95,6 +96,43 @@ test('test mode keeps full points after soft and hard and never penalizes late r
     assert.equal(decayedPoints(50, minutes, limits), 50)
     assert.equal(teamLatePenalty(minutes, limits), 0)
   }
+})
+
+test('task completion uses points from the earliest eligible approval, not the live clock', () => {
+  const tasks = [task('photo', 10)]
+  const subs = [
+    submission('hard', 'photo', 'a', 90),
+    submission('second', 'photo', 'a', 80),
+    submission('first', 'photo', 'a', 75),
+    submission('rejected', 'photo', 'a', 55, 'rejected'),
+  ]
+  const completed = completedTaskPoints(tasks, subs, START, LIMITS, START + 95 * MIN)
+  assert.deepEqual([...completed], [['photo', 5]])
+  assert.equal(taskBadgeState(completed.get('photo'), true, START, 95, LIMITS), 'approved')
+})
+
+test('zero-point approvals do not complete tasks or override Closed', () => {
+  const tasks = [task('hard', 10), task('after-end', 10), task('rounds-to-zero', 10)]
+  const subs = [
+    submission('s1', 'hard', 'a', 90),
+    submission('s2', 'after-end', 'a', 75),
+    submission('s3', 'rounds-to-zero', 'a', 89),
+  ]
+  const afterHard = completedTaskPoints(tasks, subs, START, LIMITS, null)
+  assert.deepEqual([...afterHard], [['after-end', 5]])
+  const afterEarlyEnd = completedTaskPoints(tasks, subs, START, LIMITS, START + 70 * MIN)
+  assert.equal(afterEarlyEnd.size, 0)
+  assert.equal(taskBadgeState(afterEarlyEnd.get('after-end'), true, START, 70, LIMITS), 'closed')
+  assert.equal(taskBadgeState(0, true, START, 90, LIMITS), 'closed')
+  assert.equal(taskBadgeState(0, false, START, 89, LIMITS), 'decaying')
+})
+
+test('task completion in test mode ignores the timer but honors the end of the game', () => {
+  const tasks = [task('photo', 10)]
+  const subs = [submission('late', 'photo', 'a', 100)]
+  const limits = { ...LIMITS, testMode: true }
+  assert.equal(completedTaskPoints(tasks, subs, START, limits, null).get('photo'), 10)
+  assert.equal(completedTaskPoints(tasks, subs, START, limits, START + 95 * MIN).size, 0)
 })
 
 test('test mode standings count late tasks, first-mover and a voted award, but nothing after end', () => {

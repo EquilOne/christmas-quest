@@ -7,9 +7,9 @@
     type TaskRow,
     type TeamInfo,
   } from '../lib/config'
-  import { categoryLabel, earliestApproved } from '../lib/bonuses'
+  import { categoryLabel } from '../lib/bonuses'
   import { firstMoverPoints } from '../lib/scoring'
-  import { taskBadgeState } from '../lib/taskBadge'
+  import { completedTaskPoints, taskBadgeState } from '../lib/taskBadge'
   import { categoryIcon } from '../lib/category-icons'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
   import {
@@ -77,11 +77,10 @@
   const hardStopped = $derived(
     endedAt !== null || (!limits.testMode && gameStart !== null && minutes >= limits.hard)
   )
-  const approvedTasks = $derived(
-    new Set(submissions.filter((s) => s.status === 'approved').map((s) => s.task_id))
-  )
-  const eligibleTasks = $derived(
-    new Set(earliestApproved(submissions, gameStart, limits, endedAt).map((s) => s.taskId))
+  const completed = $derived(
+    clockError
+      ? new Map<string, number>()
+      : completedTaskPoints(tasks, submissions, gameStart, limits, endedAt)
   )
 
   $effect(() => {
@@ -134,6 +133,7 @@
         tableOrder('submissions')
       ),
       supabase.from('categories').select('*').order('display_order'),
+      applyGameState(),
     ])
     if (tasksRes.error || subsRes.error) {
       loadError = "Couldn't load the tasks. Check your connection and try again."
@@ -146,11 +146,10 @@
     }
     submissions = subsRes.data
     loading = false
-    await applyGameState()
   }
 
   function taskDone(task: TaskRow): boolean {
-    return !clockError && eligibleTasks.has(task.id)
+    return completed.has(task.id)
   }
 
   load()
@@ -242,8 +241,8 @@
       {@const Icon = categoryIcon(group.category, darkScheme.current)}
       <h2 class="cat-label"><Icon /> {group.label}</h2>
       {#each group.tasks as task (task.id)}
-        {@const approved = approvedTasks.has(task.id)}
-        {@const badge = taskBadgeState(approved, hardStopped, gameStart, minutes, limits)}
+        {@const earnedPoints = completed.get(task.id)}
+        {@const badge = taskBadgeState(earnedPoints, hardStopped, gameStart, minutes, limits)}
         {@const inDecay = badge === 'decaying'}
         <article class="card task" data-task-id={task.id}>
           <button class="task-open" type="button" onclick={() => onopen(task)}>
@@ -258,7 +257,9 @@
                 <span class="badge badge-hard">Closed</span>
               {:else}
                 <span class="badge badge-{task.difficulty}" class:badge-decaying={inDecay}>
-                  {inDecay ? `${currentPoints(task)} pts · decaying` : `${task.points} pts`}
+                  {inDecay
+                    ? `${currentPoints(task)} pts · decaying`
+                    : `${earnedPoints ?? task.points} pts`}
                 </span>
               {/if}
               {#if task.first_team}
@@ -267,7 +268,7 @@
               {#if task.is_return}
                 <span class="badge badge-return">Return to start</span>
               {/if}
-              {#if approved}
+              {#if badge === 'approved'}
                 <span class="badge badge-easy"><ApprovedIcon /> Approved</span>
               {/if}
             </span>

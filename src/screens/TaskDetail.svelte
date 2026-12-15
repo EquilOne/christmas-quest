@@ -32,7 +32,7 @@
   import { colorName, type TaskRow, type TeamInfo, type SubmissionRow } from '../lib/config'
   import { castVote } from '../lib/host'
   import { firstMoverPoints } from '../lib/scoring'
-  import { taskBadgeState } from '../lib/taskBadge'
+  import { completedTaskPoints, taskBadgeState } from '../lib/taskBadge'
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
   import type { BonusRow } from '../lib/bonuses'
@@ -140,8 +140,14 @@
   // C21 fail-closed: a clock failure blocks submission rather than assuming
   // full points.
   const submitBlocked = $derived(!clockLoaded || notStarted || hardStopped || clockError)
-  const approved = $derived(candidates.some((s) => s.task_id === task.id && isOwnTeam(s)))
-  const badge = $derived(taskBadgeState(approved, hardStopped, gameStart, minutes, limits))
+  const earnedPoints = $derived(
+    !clockLoaded || clockError
+      ? undefined
+      : completedTaskPoints([task], candidates.filter(isOwnTeam), gameStart, limits, endedAt).get(
+          task.id
+        )
+  )
+  const badge = $derived(taskBadgeState(earnedPoints, hardStopped, gameStart, minutes, limits))
 
   // Revoke the object URL whenever it changes or the screen unmounts.
   $effect(() => {
@@ -506,14 +512,14 @@
       <h1 tabindex="-1">{task.title}</h1>
       {#if badge === 'closed'}
         <span class="badge badge-hard">Closed</span>
-      {:else}
+      {:else if clockLoaded}
         <span class="badge badge-{task.difficulty}" class:badge-decaying={badge === 'decaying'}>
           {badge === 'decaying'
             ? `${decayedPoints(task.points, minutes, limits)} pts · decaying`
-            : `${task.points} pts`}
+            : `${earnedPoints ?? task.points} pts`}
         </span>
       {/if}
-      {#if approved}
+      {#if badge === 'approved'}
         <span class="badge badge-easy"><ApprovedIcon /> Approved</span>
       {/if}
     </div>
