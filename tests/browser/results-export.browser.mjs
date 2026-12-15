@@ -106,7 +106,35 @@ let exportFailures = 0
 let ackFailures = 0
 let ackChanged = false
 let scoreboardMissing = false
+let mediaFiles = []
 let capturedOps = []
+
+const ARCHIVE_FOLDER = 'archive/2026-12-23T0130Z'
+const MEDIA_SUBMISSION = '11111111-1111-4111-8111-111111111111'
+const VIDEO_SUBMISSION = '22222222-2222-4222-8222-222222222222'
+const BROKEN_SUBMISSION = '33333333-3333-4333-8333-333333333333'
+// One photo, one extensionless video (real storage drops the extension), and
+// one object the fixture serves as a 404 to exercise the per-file failure.
+const ARCHIVED = [
+  {
+    bucket: 'images',
+    path: `${ARCHIVE_FOLDER}/evidence/${MEDIA_SUBMISSION}/photo.jpg`,
+    size: 2048,
+    contentType: 'image/jpeg',
+  },
+  {
+    bucket: 'media',
+    path: `${ARCHIVE_FOLDER}/evidence/${VIDEO_SUBMISSION}/video`,
+    size: 4096,
+    contentType: 'video/webm',
+  },
+  {
+    bucket: 'images',
+    path: `${ARCHIVE_FOLDER}/evidence/${BROKEN_SUBMISSION}/photo.jpg`,
+    size: 512,
+    contentType: 'image/jpeg',
+  },
+]
 
 function resetMockState() {
   game = null
@@ -116,6 +144,7 @@ function resetMockState() {
   ackFailures = 0
   ackChanged = false
   scoreboardMissing = false
+  mediaFiles = []
   capturedOps = []
 }
 
@@ -169,6 +198,17 @@ async function hostOp(body, fulfill) {
         return fulfill({ ok: false, error: 'Network hiccup' }, 500)
       }
       return fulfill({ ok: true, action: body.action, results: archive() })
+    case 'archive-media':
+      // P-1567: the same tap sweeps the buckets. Scenarios that are not about
+      // media leave `mediaFiles` empty so the step reports an empty archive.
+      return fulfill({
+        ok: true,
+        action: body.action,
+        folder: mediaFiles.length ? ARCHIVE_FOLDER : null,
+        moved: mediaFiles.length,
+        failed: [],
+        files: mediaFiles,
+      })
     case 'acknowledge-results-export': {
       if (ackFailures > 0) {
         ackFailures -= 1
@@ -248,6 +288,20 @@ async function openFixture(browser, width) {
         body: JSON.stringify(body),
       })
     if (u.pathname === '/functions/v1/host-op') return hostOp(req.postDataJSON() ?? {}, fulfill)
+    // P-1567: the archived media the phone saves. The broken object answers
+    // 404 so the per-file failure path runs for real.
+    if (u.pathname.startsWith('/storage/v1/object/public/')) {
+      if (u.pathname.includes(BROKEN_SUBMISSION)) {
+        return route.fulfill({ status: 404, headers: h, body: 'not found' })
+      }
+      const file = ARCHIVED.find((f) => u.pathname.endsWith(`/${f.bucket}/${f.path}`))
+      return route.fulfill({
+        status: file ? 200 : 404,
+        headers: h,
+        contentType: file?.contentType ?? 'application/octet-stream',
+        body: file ? `bytes:${file.size}` : 'not found',
+      })
+    }
     if (u.pathname === '/rest/v1/rpc/get_onboarding_state') {
       return fulfill({
         cycle: 1,
@@ -294,6 +348,16 @@ async function openFixture(browser, width) {
     if (!sessionStorage.getItem('csh-results-boot')) {
       sessionStorage.setItem('csh-results-boot', '1')
       localStorage.removeItem('csh-session')
+    }
+    // P-1567: record the media saves instead of letting the browser fire N
+    // downloads (their names are what iOS saves). Off unless a scenario opts in.
+    const realClick = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () {
+      if (Array.isArray(window.__mediaSaves) && this.hasAttribute('download')) {
+        window.__mediaSaves.push({ name: this.download, href: this.href })
+        return
+      }
+      return realClick.call(this)
     }
   })
   await page.goto(appUrl)
@@ -357,11 +421,23 @@ async function scenarioExportFromCard(browser, tag) {
   const { context, page } = await openFixture(browser, 393)
   try {
     await joinAndOpenClock(page)
+    check(
+      `${tag}: media is gated while the clock runs`,
+      await page.getByRole('checkbox', { name: 'Media' }).isDisabled()
+    )
+    check(
+      `${tag}: the gate says when it opens`,
+      await page.getByText('Media: available after the game ends').first().isVisible()
+    )
     const downloaded = page.waitForEvent('download')
-    await page.getByRole('button', { name: 'Export results', exact: true }).click()
+    await page.getByRole('button', { name: 'Download', exact: true }).click()
     const doc = await saveDownload(await downloaded)
     check(`${tag}: the archive carries the clock`, doc.game.game_start === game.game_start)
     await page.getByText('Results saved to christmas-quest-').waitFor()
+    check(
+      `${tag}: a running game never sweeps the media`,
+      !capturedOps.some((op) => op.kind === 'archive-media')
+    )
     const acks = capturedOps.filter((op) => op.kind === 'acknowledge-results-export')
     check(
       `${tag}: the download is acknowledged with its fingerprint`,
@@ -389,7 +465,7 @@ async function scenarioGuardExport(browser, tag) {
     const dialog = await openGuardDialog(page)
     check(
       `${tag}: the guard offers export beside force`,
-      await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible()
+      await dialog.getByRole('button', { name: 'Download', exact: true }).isVisible()
     )
     await guardStands(dialog, `${tag} (guard open)`)
 
@@ -400,7 +476,7 @@ async function scenarioGuardExport(browser, tag) {
         throw new Error('Blob download blocked')
       }
     })
-    await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Download', exact: true }).click()
     await dialog.getByText('Blob download blocked').waitFor()
     check(
       `${tag}: a failed download is never acknowledged`,
@@ -410,26 +486,26 @@ async function scenarioGuardExport(browser, tag) {
 
     ackFailures = 1
     const firstDownload = page.waitForEvent('download')
-    await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Download', exact: true }).click()
     await firstDownload
     await dialog.getByText('Network hiccup').waitFor()
     check(`${tag}: a failed acknowledgement leaves the stamp unset`, !acked)
     await guardStands(dialog, `${tag} (after ack failure)`)
 
     ackChanged = true
-    await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Download', exact: true }).click()
     await dialog.getByText('Results changed since the export').waitFor()
     check(`${tag}: a changed archive refuses the acknowledgement`, !acked)
     await guardStands(dialog, `${tag} (after changed ack)`)
     ackChanged = false
 
     const downloaded = page.waitForEvent('download')
-    await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Download', exact: true }).click()
     await saveDownload(await downloaded)
     await dialog.getByText('Results saved to christmas-quest-').waitFor()
     check(
       `${tag}: the success notice is inside the dialog`,
-      await dialog.getByText('A reset is allowed now').isVisible()
+      await dialog.getByText('Results saved to christmas-quest-').isVisible()
     )
     check(
       `${tag}: the guard prompt clears after acknowledgement`,
@@ -485,7 +561,7 @@ async function scenarioStandingsWarning(browser, tag) {
     await joinAndOpenClock(page)
     const dialog = await openGuardDialog(page)
     const downloaded = page.waitForEvent('download')
-    await dialog.getByRole('button', { name: 'Export results', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Download', exact: true }).click()
     await saveDownload(await downloaded)
     await dialog.getByText('the standings could not be computed').waitFor()
     check(
@@ -518,7 +594,7 @@ async function scenarioForceRequiresConfirm(browser, tag) {
     await dialog.waitFor()
     check(
       `${tag}: the dialog offers export before any reset attempt`,
-      await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible()
+      await dialog.getByRole('button', { name: 'Download', exact: true }).isVisible()
     )
     check(
       `${tag}: the dialog names the export first`,
@@ -535,8 +611,10 @@ async function scenarioForceRequiresConfirm(browser, tag) {
       await dialog.getByText('Everyone rejoins by name at the start.').isVisible()
     )
     check(
-      `${tag}: there is no wipe checkbox any more`,
-      (await dialog.locator('input[type="checkbox"]').count()) === 0
+      `${tag}: the export checkboxes are the only checkboxes (no wipe toggle)`,
+      (await dialog.locator('input[type="checkbox"]').count()) === 2 &&
+        (await dialog.getByRole('checkbox', { name: 'Media' }).isChecked()) &&
+        (await dialog.getByRole('checkbox', { name: 'JSON' }).isChecked())
     )
     check(
       `${tag}: the two-option wipe wording is gone`,
@@ -582,16 +660,104 @@ async function scenarioForceRequiresConfirm(browser, tag) {
   }
 }
 
+// P-1567: the media tap sweeps, then saves each archived file from the
+// fixture's public URLs — one object 404s, so the per-file failure path and
+// the fallback list run too.
+async function scenarioMediaDownload(browser, tag) {
+  game = {
+    id: 1,
+    game_start: minutesAgo(120),
+    ended_at: minutesAgo(30),
+    soft_limit_minutes: 60,
+    hard_limit_minutes: 90,
+    results_exported_at: null,
+  }
+  mediaFiles = ARCHIVED
+  guardOn = true
+  const { context, page } = await openFixture(browser, 393)
+  try {
+    await joinAndOpenClock(page)
+    check(
+      `${tag}: media is offered once the game ends`,
+      await page.getByRole('checkbox', { name: 'Media' }).isEnabled()
+    )
+    await page.getByRole('checkbox', { name: 'JSON' }).uncheck()
+    await page.evaluate(() => {
+      window.__mediaSaves = []
+    })
+    await page.getByRole('button', { name: 'Download', exact: true }).click()
+
+    await page.getByText('3 file(s) archived to ' + ARCHIVE_FOLDER).waitFor()
+    await page.getByText('2 of 3 media file(s) saved.').waitFor()
+    const problems = page.getByText('1 media file(s) could not be saved to this phone')
+    await problems.waitFor()
+
+    const saves = await page.evaluate(() => window.__mediaSaves)
+    check(
+      `${tag}: each saved file is one anchor with a blob url`,
+      saves.length === 2 && saves.every((save) => save.href.startsWith('blob:')),
+      JSON.stringify(saves)
+    )
+    check(
+      `${tag}: the photo keeps its name`,
+      saves.some((save) => save.name === `2026-12-23T0130Z-11111111-photo.jpg`),
+      JSON.stringify(saves)
+    )
+    check(
+      `${tag}: the extensionless video is saved with a type extension`,
+      saves.some((save) => save.name === '2026-12-23T0130Z-22222222-video.webm'),
+      JSON.stringify(saves)
+    )
+    check(
+      `${tag}: the failing object is not saved`,
+      !saves.some((save) => save.name.includes('33333333')),
+      JSON.stringify(saves)
+    )
+
+    await page.getByText('On a phone: tap a file below').waitFor()
+    const links = page.locator('.media-list a')
+    const listed = await links.evaluateAll((nodes) =>
+      nodes.map((node) => ({
+        name: node.getAttribute('download'),
+        href: node.getAttribute('href'),
+        text: (node.textContent ?? '').trim(),
+      }))
+    )
+    check(`${tag}: every archived object has a fallback link`, listed.length === 3)
+    check(
+      `${tag}: the links point at that game's archived objects`,
+      listed.every(
+        (link) =>
+          link.href.includes('/storage/v1/object/public/') && link.href.includes(ARCHIVE_FOLDER)
+      ),
+      JSON.stringify(listed)
+    )
+    const videoLink = listed.find((link) => link.text.includes('(video)'))
+    check(
+      `${tag}: the video link is labelled and named for saving`,
+      videoLink?.name === '2026-12-23T0130Z-22222222-video.webm',
+      JSON.stringify(listed)
+    )
+    check(
+      `${tag}: the media tap exports no results`,
+      !capturedOps.some((op) => op.kind === 'export-results')
+    )
+  } finally {
+    await context.close()
+  }
+}
+
 const SCENARIOS = [
   ['export-from-card', scenarioExportFromCard],
   ['guard-export', scenarioGuardExport],
   ['force-confirm', scenarioForceRequiresConfirm],
   ['standings-warning', scenarioStandingsWarning],
+  ['media-download', scenarioMediaDownload],
 ]
 
 let failed = 0
 const launchers = [
-  ['chromium', chromium, '/usr/bin/chromium'],
+  ['chromium', chromium, process.env.CHROME_BIN ?? '/usr/bin/chromium'],
   ['firefox', firefox, undefined],
 ]
 for (const [type, impl, executablePath] of launchers) {
