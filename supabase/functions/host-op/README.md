@@ -41,7 +41,9 @@ contains either — the host panel authenticates by sending the host code in the
 Player actions (no host code): `flag` (feed button; only flips an **approved**
 submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
 `join-person`, `submit-bug-report`, and the P-1519 trivia actions
-`trivia-questions`, `submit-trivia`, and `respond-captain-offer`, plus the
+`trivia-questions`, `trivia-review` (P-1571: a person's submitted attempt with
+the key resolved; the id is client-asserted), `submit-trivia`, and
+`respond-captain-offer`, plus the
 P-1521 draft action `draft-pick`, and the P-1514 feed actions `toggle-like`,
 `toggle-comment-like`, `toggle-emoji-reaction`, `add-comment`, and
 `delete-comment` (see below).
@@ -79,7 +81,8 @@ Host actions (host code required): `ping`, `reject-submission`,
 never collides with old claims), `clock-stop`, `clock-reset` (`wipe=true` also
 deletes per-game scoring data and narrator posts; `force=true` overrides the
 P-1526 export guard; see below), `export-results` and
-`acknowledge-results-export` (P-1526; see below),
+`acknowledge-results-export` (P-1526; see below), `archive-media` (P-1566;
+see below),
 `set-limits`, `insert-bonus`, `update-bonus`,
 `award-bonus`, `award-computed`, `close-vote`, `reopen-vote`, `create-team`,
 `update-team`, `delete-team` (blocked with members, submissions, or bonus
@@ -94,6 +97,8 @@ person's `people.small_team` flag — shapes the draft's 4-max/5-max sizing),
 `update-task`, `delete-task`, `replace-tasks`, the P-1527 scoring actions
 `scoring-start`, `set-scoring-settings`, `set-task-flags`, the P-1519 trivia actions
 `start-trivia`, `close-trivia`, `get-trivia-scores`, `restart-captains`,
+`trivia-progress` (P-1569/P-1574: per-player trivia completion and score,
+ranked before the round closes),
 `skip-current-offer` (`personId`, passes that pending offer and advances the queue), the draft actions
 `start-draft`, `draft-skip`, `draft-auto-pick`, the bug-report triage
 actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`,
@@ -107,6 +112,12 @@ the lowest free tick so repeated tests never collide).
 Captain offers have no deadline. `advance_offers()` fills openings with the
 next ranked candidates after the round closes or a player passes or is skipped.
 The onboarding read can also top up offers if an offered player is deleted.
+A full offer loop (every ranked candidate offered once, every offer resolved)
+that leaves captain slots unfilled loops back through the same order; the
+third loop seats the highest-ranked players still in the pool instead of
+offering again, so an all-refuse round always converges with no host action.
+`get_onboarding_state` exposes `offerLoop` and `autoCaptains`
+(`{personId, teamId}[]`, from the `auto`/`system` log rows) for the host panel.
 Global lock order (all writers): game_state → draft_state → trivia_attempts →
 captain_offers → teams → people — resets and polls block, never deadlock.
 
@@ -135,6 +146,21 @@ captain_offers → teams → people — resets and polls block, never deadlock.
   and `draft_order` is materialized. The host can then start stage 2 and lock the pool.
 - `get-trivia-scores` → host-only `scores` array of `{personId, name, rank, score, total}`,
   ordered by persisted rank. Empty before close or when nobody submitted.
+- `trivia-progress` (P-1569/P-1574) → host-only `progress` array of
+  `{personId, name, teamId, smallTeam, submitted, score, total, rank, place}`,
+  one entry per person (seated or in the pool), ordered exactly like
+  `close_trivia`'s ranking (score desc, elapsed asc, submitted asc,
+  person_id) with unplayed players last. `place` is available BEFORE the host
+  closes the round, `rank` fills in after it. The host panel polls it with the
+  rest of the section, so a player finishing shows up without a reload.
+- `trivia-review { personId }` (P-1571) → player action (no host code): the
+  named person's submitted attempt resolved against the private key, one entry
+  per active question with `{id, ordinal, prompt, picked, correct, isCorrect}`
+  plus `{cycle, score, total}`. Refused (409) until that attempt is submitted.
+  This is the only path on which the key leaves SQL — never the key table,
+  never before the attempt is final. The person id is client-asserted like
+  every other player action, so one player can read another submitted player's
+  review; that is the accepted trust model (AGENTS.md), not a scoping bug.
 - `restart-captains` → explicit recovery for `candidatesExhausted` (fewer
   ranked players than captainless teams — surfaced in
   `get_onboarding_state`) or a botched draft: seats, offers, and attempts
@@ -146,9 +172,12 @@ captain_offers → teams → people — resets and polls block, never deadlock.
   (clock stopped, pending evidence reservations cleared, chain cleared —
   one transaction, questions kept), then the mutation proceeds — the host
   reopens the round with `start-trivia`. A missing team 404s BEFORE any
-  destructive clear. `reset_game` is the sanctioned full reseed and sets a
-  transaction-local marker so the guard steps aside for exactly its own
-  transaction.
+  destructive clear. A team count (or a delete) that cannot seat the current
+  roster is refused by `team_count_error` BEFORE the destructive clear, with
+  the reason (players, small-team count, minimum teams), so onboarding is
+  never wiped behind an impossible resize. `reset_game` is the sanctioned
+  full reseed and sets a transaction-local marker so the guard steps aside
+  for exactly its own transaction.
 - Seeding: `scripts/seed-trivia.mjs` posts `config/trivia.json` to
   `rpc/reset_trivia` — answers travel in the checked-in file (accepted
   spoiler risk for a family party) but never leave SQL at runtime.
@@ -300,6 +329,39 @@ created }` — `teamId` is the person's current team (null for a fresh
   `results_fingerprint` only if the fingerprint matches. A mismatch is
   **409** with `code: "results_changed"` and stamps nothing. The fingerprint is
   an md5 of the archive document, minus `exported_at` and `fingerprint`.
+- `archive-media` (P-1566/P-1567): sweeps the `images` and `media` buckets into
+  one dated folder and returns the download list. Everything outside
+  `archive/` is moved, its path preserved:
+  `evidence/<submissionId>/photo.jpg` becomes
+  `archive/<YYYY-MM-DD>T<HHMM>Z/evidence/<submissionId>/photo.jpg`. The sweep
+  is storage-only (no DB rows read or written), so it also backfills orphans
+  from earlier games and aborted uploads, and it stays correct after the reset
+  wipe has dropped the media rows. **It refuses while the game is running**
+  (`game_state.game_start` set, `ended_at` null → **409** `code:
+"game_running"`): moving evidence mid-game breaks every feed and task URL,
+  and the Results card is on screen from the moment the clock starts. The
+  internal reset/restart sweeps bypass this check because they run after their
+  transaction has cleared the clock. Idempotent by construction: each move
+  empties its source, so a second call moves nothing and reports the newest
+  existing folder. Response:
+  `{ ok, action, folder, moved, failed, files }` where `files` is the objects
+  of the reported `folder` only (`bucket`, `path`, `size`, `contentType`) —
+  earlier games' archive folders are never listed. `folder` is null when
+  nothing was archived; when nothing needed moving it is an existing folder,
+  preferring a stamp both buckets hold so the list cannot drop a bucket.
+  **Partial failures never fail the call**: a missing, rejected, or
+  half-uploaded object lands in `failed` with the storage error, the rest of
+  the sweep continues, and the object stays where it was for the next run.
+  A folder too deep to list is reported in `failed` instead of being skipped
+  silently. There is no bulk move in Storage, so it is one `move` per object
+  (five in flight).
+  `reset-game`, `clock-reset` with `wipe=true`, and a `scoring-start` restart
+  (`force=true`) run the same sweep AFTER the SQL transaction commits and
+  return its summary as `media`; a sweep failure there is reported in that
+  field and never turns a successful reset into an error. A refused reset
+  (P17IX, 409) sweeps nothing, so live posts keep their evidence. Media is not
+  part of the results archive and is not covered by the P-1526 guard: the
+  guard protects the JSON record of the game.
 - `set-limits { softLimitMinutes, hardLimitMinutes }` (P-1503): allowed only
   while `game_state.game_start` is null — the update is filtered on
   `game_start IS NULL`, so a started clock returns **409** ("Time limits are

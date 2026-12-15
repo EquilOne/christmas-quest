@@ -103,6 +103,29 @@ The complete verify lane list and setup contract are maintained in `scripts/veri
   `deno eval --allow-read "import { scoreboardFor } from './supabase/functions/_shared/results.ts'; console.log(JSON.stringify(scoreboardFor(JSON.parse(Deno.readTextFileSync('dump.json')))))"`.
   It reads only `game`, `teams`, `tasks`, `submissions`, `bonuses`, and `bonus_awards`.
 
+## Media archive (P-1566/P-1567)
+
+- Photos and videos live in the public `images`/`media` buckets at
+  `evidence/<submissionId>/{photo.jpg,video}`. The host-op `archive-media`
+  action sweeps everything outside `archive/` into
+  `archive/<YYYY-MM-DD>T<HHMM>Z/<original path>` and returns that folder's
+  object list (earlier games' folders are never listed). It refuses while the
+  game clock runs (409 `game_running`): archiving moves the blobs out of the
+  live feed and task URLs, and the Results card is visible from the moment the
+  clock starts. `reset-game`, `clock-reset` with `wipe=true`, and a
+  `scoring-start` restart run the same sweep after their transaction commits
+  (when the clock is already cleared) and return it as `media`.
+- The sweep is storage-only: no DB rows, so it works after the wipe has
+  dropped the media rows and backfills orphans from earlier games. Per-object
+  failures are reported (`failed`) and skipped, never fatal.
+- The host panel's Results card and reset dialog use one Download button with
+  Media/JSON checkboxes: JSON runs the P-1526 export → download →
+  acknowledge protocol, Media sweeps then saves every archived file to the
+  device. The Media option is disabled (and labelled "available after the game
+  ends") while the clock runs. Media is not in the JSON archive and is not
+  covered by the P-1526 guard (the guard protects the results record, not the
+  blobs).
+
 ## Hard rules
 
 - **Never commit Supabase keys** — `.env*` is gitignored; keep secrets out of tracked files.
@@ -112,7 +135,7 @@ The complete verify lane list and setup contract are maintained in `scripts/veri
 - **GPS is display-only except for the return task**: submissions capture GPS for map check-in markers and never reject a submission — with ONE exception, the return-to-start task (`tasks.is_return`, P-1527): its submission must be within 150 m of the start marker (the host phone's position at clock start) to count as approved; a mismatch is auto-flagged for host review, never silently dropped. Every other task stays display-only.
 - **Game setup is runtime data in the DB**, managed via the host panel: teams, roster (joining creates `people` rows by name), categories, tasks, point values, and time limits. `config/game.json` + `scripts/seed-game.mjs` seed it as data via `rpc/reset_game` (seed = reset) — don't assume fixed teams or hardcoded categories.
 - **Player pool (P-1518 cutover)**: joining stores `{personId, personName}` only — no team for a fresh join; recovery of an already-seated person carries their `team_id` (the session picks it up and lands in the app). Unassigned players wait in the pool; `people.team_id` is set by the host's seating/draft surface, never by the join flow. Mom/kid pairs are gone (owner decision: no `player_pairs`, no pairing triggers — kids join by name like everyone). "Leave game" signs out **locally** (confirm + clear localStorage): the person row stays — pool players remain draftable, teamed players keep their seat — and the same name resumes it.
-- **Scores are computed live** (SUM of approved submissions + bonus awards − the live return penalty), never stored. Counted once per task per team even with multiple submitters. The scoring mechanic (P-1527) is driven by three settings: `soft_limit_minutes` (the deadline), `hard_limit_minutes`, and `max_penalty` (default 50) — submissions decay linearly from full points at soft to 0 at hard; a team that has not completed the return task accrues `round(maxPenalty × (minutesLate / (hard − soft))²)`, capped at maxPenalty, until its return is approved. Point values, decay windows, and the penalty cap are host settings, not code constants: point values are tunable **until a task has submissions** (per-task lock); all three scoring settings are editable only **before the game starts** (locked once the clock begins). A restart is a NEW game (owner decision): it wipes the previous game's submissions, votes, bonuses, narrator posts, and pending evidence in one transaction, behind the P-1526 export guard — the export archive is the only record.
+- **Scores are computed live** (SUM of approved submissions + bonus awards − the live return penalty), never stored. Counted once per task per team even with multiple submitters. The scoring mechanic (P-1527) is driven by three settings: `soft_limit_minutes` (the deadline), `hard_limit_minutes`, and `max_penalty` (default 50) — submissions decay linearly from full points at soft to 0 at hard; if a return task is configured, each team accrues `round(maxPenalty × (minutesLate / (hard − soft))²)`, capped at maxPenalty. The rounded penalty can stay at 0 briefly after soft; it freezes at the eligible approved return's submission time or when the host ends the game, whichever comes first. No return task or test mode means no late penalty. Point values, decay windows, and the penalty cap are host settings, not code constants: point values are tunable **until a task has submissions** (per-task lock); all three scoring settings, plus the Frostbyte cadence (`frostbyte_interval_minutes`, default 10, 1–60; P-1586), are editable only **before the game starts** (locked once the clock begins; a full seed reset restores 10). A restart is a NEW game (owner decision): it wipes the previous game's submissions, votes, bonuses, narrator posts, and pending evidence in one transaction, behind the P-1526 export guard — the export archive is the only record.
 - **Bonuses**: extensible `bonuses` table (sweep_category, manual, vote); adding one = insert a row, works mid-game. First-mover is a per-task toggle only (`tasks.first_team`, P-1527/P-1528) — `first_team` bonus rows are retired and cannot be inserted.
 - **Notifications (P-1531)**: in-app alerts and unread indicators do not require push permission. Web Push is optional and uses private subscriptions, VAPID, and the `push-notify` Edge Function scheduled through Supabase Cron. See `docs/NOTIFICATIONS.md` for deployment and device-test details.
 - **Video**: ≤30s, ≤50MB, rejected client-side pre-upload. Photos: auto-compress via canvas, never reject for size.

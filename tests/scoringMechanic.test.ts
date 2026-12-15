@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { decayedPoints, teamLatePenalty, limitsFromRow, DEFAULT_LIMITS } from '../src/lib/game'
 import { computeScoreboard, firstMoverPoints } from '../src/lib/scoring'
-import { teamStandingFor } from '../src/lib/teamStanding'
+import { teamStandingFor, teamStandingsFor } from '../src/lib/teamStanding'
 import type { BonusRow, TaskRow, TeamRow, SubmissionRow } from '../src/lib/scoring'
 
 const LIMITS = { soft: 60, hard: 90, maxPenalty: 50 }
@@ -223,6 +223,7 @@ test('frostbyte reads max_penalty and scores with the shared limits helper', () 
     'utf8'
   )
   assert.match(src, /\.select\(\s*'[^']*max_penalty[^']*'\s*\)/)
+  assert.match(src, /\.select\(\s*'[^']*frostbyte_interval_minutes[^']*'\s*\)/)
   assert.match(src, /limits: limitsFromRow\(gs\)/)
 })
 
@@ -292,13 +293,33 @@ test('scoreboard: decayed submission value is what lands in the score', () => {
 
 test('scoreboard: a team that has not returned accrues the penalty live', () => {
   const tasks = [task('t1', 50), task('ret', 10, { is_return: true })]
-  const scores = scoresFor(tasks, [submission('s1', 't1', 'a', 70)], {
-    now: START + 75 * MIN,
-  })
-  const a = scores.find((s) => s.teamId === 'a')!
-  assert.equal(a.base, 33)
-  assert.equal(a.latePenalty, 13)
-  assert.equal(a.total, 33 + a.bonusTotal - 13)
+  const submissions = [submission('s1', 't1', 'a', 50)]
+  for (const [minutes, penalty] of [
+    [62, 0],
+    [77, 16],
+  ]) {
+    const now = START + minutes * MIN
+    const [a] = scoresFor(tasks, submissions, { now })
+    assert.equal(a.base, 50)
+    assert.equal(a.latePenalty, penalty)
+    assert.equal(a.total, 50 - penalty)
+    const mini = teamStandingsFor(
+      {
+        teams: [team('a'), team('b')],
+        tasks,
+        subs: submissions,
+        bonuses: [],
+        awards: [],
+        gameStart: START,
+        endedAt: null,
+        limits: LIMITS,
+      },
+      'a',
+      now
+    )
+    assert.equal(mini.topThree[0].total, a.total)
+    assert.equal(mini.topThree[0].latePenalty, penalty)
+  }
 })
 
 test('scoreboard: an approved return stops the penalty clock', () => {
@@ -307,10 +328,12 @@ test('scoreboard: an approved return stops the penalty clock', () => {
     submission('s1', 't1', 'a', 70),
     submission('s2', 'ret', 'a', 72), // returned at minute 72
   ]
-  const scores = scoresFor(tasks, submissions, { now: START + 120 * MIN })
-  const a = scores.find((s) => s.teamId === 'a')!
-  // 12 minutes late: 50 × (12/30)² = 8 → penalty frozen at 8, not the cap.
-  assert.equal(a.latePenalty, 8)
+  for (const minutes of [75, 90]) {
+    const [a, b] = scoresFor(tasks, submissions, { now: START + minutes * MIN })
+    assert.equal(a.latePenalty, 8)
+    assert.equal(a.total, 31)
+    assert.equal(b.latePenalty, minutes === 75 ? 13 : 50)
+  }
 })
 
 test('scoreboard: a flagged return does not stop the penalty (approved only)', () => {
@@ -322,15 +345,21 @@ test('scoreboard: a flagged return does not stop the penalty (approved only)', (
 })
 
 test('scoreboard: the penalty freezes at ended_at', () => {
-  const tasks = [task('t1', 10), task('ret', 10, { is_return: true })]
-  // Ended at 75 (15 min late → 13); evaluated at 300. With the clamp removed
-  // this would read 50, so 13 proves the freeze.
-  const scores = scoresFor(tasks, [], {
-    now: START + 300 * MIN,
-    endedAt: START + 75 * MIN,
-  })
-  const a = scores.find((s) => s.teamId === 'a')!
-  assert.equal(a.latePenalty, 13)
+  const tasks = [task('ret', 10, { is_return: true })]
+  const submissions = [submission('after-end', 'ret', 'a', 76)]
+  for (const minutes of [75, 90]) {
+    const scores = scoresFor(tasks, submissions, {
+      now: START + minutes * MIN,
+      endedAt: START + 75 * MIN,
+    })
+    assert.deepEqual(
+      scores.map((s) => [s.total, s.latePenalty]),
+      [
+        [-13, 13],
+        [-13, 13],
+      ]
+    )
+  }
 })
 
 test('scoreboard: first-mover goes to the first APPROVED submission only', () => {
@@ -349,11 +378,18 @@ test('scoreboard: first-mover goes to the first APPROVED submission only', () =>
 })
 
 test('scoreboard: no return task means no penalty', () => {
-  const scores = scoresFor([task('t1', 50)], [submission('s1', 't1', 'a', 70)], {
-    now: START + 120 * MIN,
-  })
-  const a = scores.find((s) => s.teamId === 'a')!
-  assert.equal(a.latePenalty, 0)
+  const tasks = [task('t1', 50)]
+  const submissions = [submission('s1', 't1', 'a', 70)]
+  for (const minutes of [75, 90]) {
+    const scores = scoresFor(tasks, submissions, { now: START + minutes * MIN })
+    assert.deepEqual(
+      scores.map((s) => [s.total, s.latePenalty]),
+      [
+        [33, 0],
+        [0, 0],
+      ]
+    )
+  }
 })
 
 test('scoreboard: no first-mover award when the first submission is worth 0', () => {

@@ -30,6 +30,7 @@
   let sawOffer = $state(false)
   let decision = $state<boolean | null>(null)
   let actionError = $state<string | null>(null)
+  let offeredAt = $state<string | null>(null)
 
   const current = $derived<View>(
     offer?.status === 'accepted'
@@ -48,7 +49,15 @@
   const terminal = $derived(terminalCopy[current])
 
   $effect(() => {
-    if (offer?.status === 'pending') sawOffer = true
+    if (offer?.status !== 'pending') return
+    sawOffer = true
+    // A new offeredAt is a new offer: the next loop re-opens the choice
+    // after a pass, instead of leaving a stale terminal screen up.
+    if (offeredAt === offer.offeredAt) return
+    offeredAt = offer.offeredAt
+    view = 'offer'
+    decision = null
+    actionError = null
   })
 
   async function respond(accept: boolean) {

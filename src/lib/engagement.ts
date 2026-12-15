@@ -29,12 +29,18 @@ export type CommentReactionRow = Database['public']['Tables']['submission_commen
 export type EmojiReactionRow = Database['public']['Tables']['submission_emoji_reactions']['Row']
 export type CommentRow = Database['public']['Tables']['submission_comments']['Row']
 
+export interface PersonLabel {
+  name: string
+  teamId: string | null
+}
+
 export interface CommentView {
   id: string
   body: string
   createdAt: string
   personId: string
   authorName: string
+  authorTeamId: string | null
 }
 
 // Structural inputs (not the full feed snapshot) so the pure helpers stay
@@ -400,15 +406,15 @@ export async function fetchComments(
 export async function fetchPeopleNames(
   sb: Supabase,
   personIds: string[]
-): Promise<Map<string, string>> {
-  const names = new Map<string, string>()
-  if (personIds.length === 0) return names
-  const rows = await pagedAll<{ id: string; name: string }>(
-    () => sb.from('people').select('id,name').in('id', personIds),
+): Promise<Map<string, PersonLabel>> {
+  const people = new Map<string, PersonLabel>()
+  if (personIds.length === 0) return people
+  const rows = await pagedAll<{ id: string; name: string; team_id: string | null }>(
+    () => sb.from('people').select('id,name,team_id').in('id', personIds),
     tableOrder('people')
   )
-  for (const r of rows.data ?? []) names.set(r.id, r.name)
-  return names
+  for (const r of rows.data ?? []) people.set(r.id, { name: r.name, teamId: r.team_id })
+  return people
 }
 
 /** Ballot state for the viewer: bonus_id → submission_id. */
@@ -422,12 +428,19 @@ export async function fetchMyVotes(sb: Supabase, personId: string): Promise<Map<
   return votes
 }
 
-export function toCommentViews(comments: CommentRow[], names: Map<string, string>): CommentView[] {
-  return comments.map((c) => ({
-    id: c.id,
-    body: c.body,
-    createdAt: c.created_at,
-    personId: c.person_id,
-    authorName: names.get(c.person_id) ?? 'A player',
-  }))
+export function toCommentViews(
+  comments: CommentRow[],
+  people: Map<string, PersonLabel>
+): CommentView[] {
+  return comments.map((c) => {
+    const person = people.get(c.person_id)
+    return {
+      id: c.id,
+      body: c.body,
+      createdAt: c.created_at,
+      personId: c.person_id,
+      authorName: person?.name ?? 'A player',
+      authorTeamId: person?.teamId ?? null,
+    }
+  })
 }

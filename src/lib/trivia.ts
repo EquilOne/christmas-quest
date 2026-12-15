@@ -17,6 +17,11 @@ export interface OnboardingOffer {
   offeredAt: string
 }
 
+interface AutoCaptain {
+  personId: string
+  teamId: string | null
+}
+
 export interface OnboardingState {
   cycle: number | null
   phase: OnboardingPhase
@@ -27,6 +32,20 @@ export interface OnboardingState {
   attempt: OnboardingAttempt | null
   offer: OnboardingOffer | null
   candidatesExhausted?: boolean
+  offerLoop?: number
+  autoCaptains?: AutoCaptain[]
+}
+
+// P-1571: a submitted review is cached per person AND per attempt. A restart
+// reuses the cycle (restart_captains keeps it), so the cycle alone would hand
+// the previous round's, or another player's, review back on the same device;
+// null means "nothing submitted, no review to show".
+export function triviaReviewKey(
+  personId: string | null,
+  attempt: OnboardingAttempt | null
+): string | null {
+  if (!personId || !attempt?.submittedAt) return null
+  return `${personId}:${attempt.startedAt ?? ''}:${attempt.submittedAt}`
 }
 
 export interface TriviaQuestion {
@@ -61,6 +80,8 @@ export function toOnboardingState(raw: unknown): OnboardingState | null {
         ? (offer as OnboardingOffer)
         : null,
     candidatesExhausted: r.candidatesExhausted === true,
+    offerLoop: typeof r.offerLoop === 'number' ? r.offerLoop : undefined,
+    autoCaptains: Array.isArray(r.autoCaptains) ? (r.autoCaptains as AutoCaptain[]) : undefined,
   }
 }
 

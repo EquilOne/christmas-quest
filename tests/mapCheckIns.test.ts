@@ -152,6 +152,23 @@ test('pill markup for an approved check-in carries no flagged class', () => {
   assert.doesNotMatch(pillMarkup(early), /is-flagged/)
 })
 
+test('own-team check-ins carry a visible marker and an accessible label', () => {
+  const own = buildCheckIns(snap, red.id).find((c) => c.id === 'early')!
+  assert.equal(own.isOwn, true)
+  const html = pillMarkup(own)
+  assert.match(html, /class="map-pill is-own"/)
+  assert.match(html, /aria-label="Your team, Team Holly: Find a tree"/)
+  assert.match(html, /class="map-pill-own" aria-hidden="true">You</)
+  // A null viewer team matches nothing.
+  assert.equal(
+    buildCheckIns(snap).every((c) => c.isOwn === false),
+    true
+  )
+  const rival = buildCheckIns(snap, red.id).find((c) => c.id === 'late')!
+  assert.equal(rival.isOwn, false)
+  assert.doesNotMatch(pillMarkup(rival), /is-own|map-pill-own/)
+})
+
 test('map realtime subscribes to submissions, teams and tasks', () => {
   const calls: { type: string; filter: Record<string, string>; handler: unknown }[] = []
   let statusHandler: ((status: string) => void) | undefined

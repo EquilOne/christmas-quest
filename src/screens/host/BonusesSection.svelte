@@ -351,7 +351,8 @@
         </option>
         {#each awardCandidates as s (s.id)}
           <option value={s.id}>
-            {ctx.teamLabel(s.team_id)} — {taskById.get(s.task_id)?.title ?? 'task'}
+            {s.person_name} — {ctx.teamLabel(s.team_id)} — {taskById.get(s.task_id)?.title ??
+              'task'}
           </option>
         {/each}
       </select>
@@ -385,7 +386,7 @@
           <option value="">Submission…</option>
           {#each proxyCandidates as c (c.id)}
             <option value={c.id}>
-              {ctx.teamLabel(c.team_id)} — {taskById.get(c.task_id)?.title}
+              {c.person_name} — {ctx.teamLabel(c.team_id)} — {taskById.get(c.task_id)?.title}
             </option>
           {/each}
         </select>
@@ -395,7 +396,9 @@
         <select bind:value={proxyVoterId}>
           <option value="">Who's voting?…</option>
           {#each people as p (p.id)}
-            <option value={p.id}>{p.name}</option>
+            <option value={p.id}>
+              {p.name} · {p.team_id ? ctx.teamLabel(p.team_id) : 'In the pool'}
+            </option>
           {/each}
         </select>
       </label>

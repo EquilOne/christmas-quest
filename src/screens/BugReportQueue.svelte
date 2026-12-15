@@ -126,7 +126,7 @@
       <p class="metadata">
         {report.reporter_name ?? 'Anonymous'}{report.team_id
           ? ` · ${teamLabel(report.team_id)}`
-          : ''}{report.build_id ? ` · Build ${report.build_id}` : ''}
+          : ' · Unassigned'}{report.build_id ? ` · Build ${report.build_id}` : ''}
       </p>
       <p class="metadata">Ref: {report.id} · GitHub ref: {report.ref}</p>
       {#if report.github_issue_url}

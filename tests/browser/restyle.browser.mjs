@@ -590,6 +590,10 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
   })
   check(`${tag}: profile visible`, s.visible)
   check(`${tag}: team name shown`, s.text.includes('Fixture Team'))
+  check(
+    `${tag}: champion is marked as your team`,
+    (await region.locator('.own-team-tag').textContent())?.trim() === 'Your team'
+  )
   // Totals beyond the app's display bound render capped ("999999+"); within
   // it the displayed score must equal the requested one exactly.
   const expectCapped = expectedPoints > 999_999

@@ -9,7 +9,7 @@ import { constants, globSync } from 'node:fs'
 import { lstat, mkdtemp, open, rm, readFile, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -188,6 +188,7 @@ try {
     bundle: true,
     format: 'esm',
     platform: 'browser',
+    define: { 'import.meta.env': '{}' },
     write: false,
   })
   routes.set('/helper.mjs', [bundle.outputFiles[0].contents, 'text/javascript'])
@@ -196,14 +197,22 @@ try {
     bundle: true,
     format: 'esm',
     platform: 'browser',
+    define: { 'import.meta.env': '{}' },
+    loader: { '.webp': 'file' },
+    outdir: dir,
+    entryNames: 'capture',
+    outExtension: { '.js': '.mjs' },
     write: false,
     plugins: [
       {
         name: 'capture-component-fixtures',
         setup(build) {
           build.onLoad({ filter: /\.svelte$/ }, async ({ path }) => ({
-            contents: compile(await readFile(path, 'utf8'), { filename: path, generate: 'client' })
-              .js.code,
+            contents: compile(await readFile(path, 'utf8'), {
+              filename: path,
+              generate: 'client',
+              css: 'injected',
+            }).js.code,
           }))
           build.onResolve({ filter: /^\.\.\/lib\/(?:capture|media)$/ }, ({ path, importer }) => {
             if (importer === join(repo, 'src/screens/VideoCapture.svelte')) {
@@ -223,9 +232,16 @@ try {
       },
     ],
   })
-  routes.set('/capture.mjs', [captureBundle.outputFiles[0].contents, 'text/javascript'])
+  for (const { path, contents } of captureBundle.outputFiles) {
+    const name = basename(path)
+    routes.set(`/${name}`, [contents, name.endsWith('.webp') ? 'image/webp' : 'text/javascript'])
+  }
+  routes.set('/app.css', [await readFile(join(repo, 'src/app.css')), 'text/css'])
   routes.set('/', [
-    `<!doctype html><meta charset="utf-8"><script type="module">
+    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+  <link rel="stylesheet" href="/app.css">
+  <div id="app"><main style="padding:16px"><div class="card" id="capture-fixture"></div></main></div>
+  <script type="module">
     import { MAX_VIDEO_SECONDS, VideoDurationUnverifiedError, videoDurationSeconds } from '/helper.mjs'
     import { probeCapture } from '/capture.mjs'
     window.probeCapture = probeCapture
@@ -301,17 +317,37 @@ try {
         `${name}: ${result.error ? `REJECT ${result.error}` : `RESOLVE ${result.duration}`} (${result.ms}ms)${passesGate ? ' [passesPickedGate=true]' : ''}${residual ? ' [documented 29s header / 32s packets residual]' : ''}`
       )
     }
-    for (const [elapsed, metadata, want, trimRange] of [
-      [32, 29, 'trimmed', [0, 30]],
-      [8, null, 'trimmed', [0, 8]],
-      [8, 8, 'raw', null],
+    for (const [width, fontSize, zoom] of [
+      [320, 16, 1],
+      [320, 32, 1],
+      [640, 16, 2],
     ]) {
-      const label = `capture elapsed=${elapsed}s metadata=${metadata ?? 'unverified'}`
-      const result = await evaluate(`window.probeCapture(${elapsed}, ${metadata})`)
-      assert.deepEqual(result, { delivered: [want], trimRange, error: null }, label)
-      console.log(
-        `${label}: ondone delivered ${want}${trimRange ? ` (${trimRange.join('–')}s)` : ''}`
+      await chrome.send(
+        'Emulation.setDeviceMetricsOverride',
+        { width, height: 350 * zoom, deviceScaleFactor: 1, mobile: false },
+        sessionId
       )
+      await evaluate(`document.documentElement.style.fontSize = '${fontSize}px'`)
+      await evaluate(`document.body.style.zoom = '${zoom}'`)
+      for (const [elapsed, metadata, want, trimRange] of [
+        [32, 29, 'trimmed', [0, 30]],
+        [8, null, 'trimmed', [0, 8]],
+        [8, 8, 'raw', null],
+      ]) {
+        const label = `${width}px viewport, ${fontSize}px root, ${zoom * 100}% CSS zoom, ${want} ${elapsed}s`
+        const { layout, ...result } = await evaluate(`window.probeCapture(${elapsed}, ${metadata})`)
+        const { card, use, rerecord } = layout
+        assert.equal(layout.viewportWidth, width, label)
+        assert.equal(layout.fontSize, `${fontSize}px`, label)
+        assert.equal(rerecord.top - use.bottom, 12 * zoom, `${label}: review button gap`)
+        assert.equal(layout.scrollWidth, width, `${label}: horizontal overflow`)
+        for (const button of [use, rerecord]) {
+          assert.ok(button.left >= card.left && button.right <= card.right, `${label}: button fit`)
+          assert.ok(button.width > 0 && button.height >= 52 * zoom, `${label}: button size`)
+        }
+        assert.deepEqual(result, { delivered: [want], trimRange, error: null }, label)
+        console.log(`${label}: 12px layout gap, both buttons fit, delivered ${want}`)
+      }
     }
   } finally {
     await chrome.close()

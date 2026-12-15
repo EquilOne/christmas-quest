@@ -116,8 +116,8 @@ create table public.captain_offers (
     check (status in ('pending', 'accepted', 'passed')),
   offered_at timestamptz not null default now(),
   team_id uuid references public.teams (id) on delete set null,
-  -- one offer per person per cycle: passed candidates are never
-  -- re-offered (the chain moves on to the next ranked person)
+  -- one offer row per person per cycle: a passed candidate keeps this row
+  -- and is re-offered by flipping it back to pending in a later loop
   unique (cycle, person_id)
 );
 
