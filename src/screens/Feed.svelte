@@ -16,11 +16,10 @@
     fetchFeedSnapshot,
     fetchBonuses,
     buildThreads,
+    threadKeyForSubmission,
     buildBonusEvents,
     subscribeFeed,
     mediaPublicUrl,
-    submissionKey,
-    threadedSubmissions,
     mediaTagFor,
     teamView,
     fmtFeedTime,
@@ -65,7 +64,7 @@
   import { voteStackForTask, type VoteGateContext } from '../lib/voteGate'
   import {
     voteCandidates,
-    buildVoteSlides,
+    buildMediaSlides,
     clampSlideIndex,
     slideIndexFromScroll,
   } from '../lib/feedVotes'
@@ -156,12 +155,10 @@
     for (const run of pending) run()
   }
 
-  // (team, task) key → bump timestamp. Render-only: submissions stay
-  // individual rows; the bump just reorders the card and shows a NEW marker.
   let bumpAt = $state<Record<string, number>>({})
-  // m6: seen keys are stamped with the bump that revealed them — a NEWER bump
-  // re-arms the NEW marker instead of being swallowed by the old seen set.
-  let seenKeys = new SvelteSet<string>()
+  let lastBumpAt = 0
+  let rejectionTimes = $state<Record<string, string>>({})
+  const seenBumps = new SvelteSet<number>()
 
   type FlagState = 'sending' | 'host-side'
   let flagState = $state<Record<string, FlagState>>({})
@@ -177,9 +174,6 @@
   let voteBusy = $state<Record<string, boolean>>({})
   let voteError = $state<Record<string, string | null>>({})
   let voteNotice = $state<Record<string, string | null>>({})
-  // Vote-card carousel: one scroll-snap track per vote-eligible thread. The
-  // index is the slide actually on screen — the overlay Vote button ballots
-  // for that slide's submission.
   let carouselIndex = $state<Record<string, number>>({})
   let carouselEls = $state<Record<string, HTMLElement | undefined>>({})
   let commentCounts = $state<Record<string, number>>({})
@@ -527,6 +521,7 @@
   }
 
   function onCarouselKey(key: string, count: number, ev: KeyboardEvent): void {
+    if (ev.target !== ev.currentTarget) return
     const at = carouselIndex[key] ?? 0
     if (ev.key === 'ArrowRight') goToSlide(key, at + 1, count)
     else if (ev.key === 'ArrowLeft') goToSlide(key, at - 1, count)
@@ -650,7 +645,18 @@
         buffering = true
         const s = await fetchFeedSnapshot(supabase)
         loadError = !s && !snap
-        if (s) snap = s
+        if (s) {
+          snap = s
+          // Preserve a live rejection timestamp across resyncs while the row
+          // is still rejected; a snapshot that no longer rejects it drops it.
+          const retained: Record<string, string> = {}
+          for (const row of s.submissions) {
+            if (row.status === 'rejected' && rejectionTimes[row.id]) {
+              retained[row.id] = rejectionTimes[row.id]
+            }
+          }
+          rejectionTimes = retained
+        }
         if (snap) drainBuffer()
         else buffered = []
         loading = false
@@ -664,39 +670,62 @@
     void load()
   }
 
-  function bump(key: string): void {
-    bumpAt = { ...bumpAt, [key]: Date.now() }
+  function bumpThread(key: string): void {
+    // A realtime insert is the newest activity even when a device clock or a
+    // future-dated row would otherwise sort above it.
+    const floor = Math.max(0, ...threads.map((t) => Date.parse(t.lastActivityAt) || 0))
+    lastBumpAt = Math.max(lastBumpAt + 1, Date.now(), floor)
+    bumpAt = { ...bumpAt, [key]: lastBumpAt }
+  }
+
+  function bumpSubmission(s: FeedSnapshot, submissionId: string): void {
+    const all = buildThreads(s, rejectionTimes)
+    const key = threadKeyForSubmission(all, submissionId)
+    if (!key) return
+    // A closed (rejected) card is information, not activity: only the open
+    // epoch moves.
+    if (all.find((t) => t.key === key)?.closed) return
+    bumpThread(key)
   }
 
   function handleSubmissionInsert(row: SubmissionRow): void {
     bufferOr((s) => {
       const result = applySubmissionRow(s, row)
-      if (result === 'applied') bump(submissionKey(row))
+      if (result !== 'skip') bumpSubmission(s, row.id)
       if (result === 'skip') resync()
       return result
     })()
   }
 
-  function handleSubmissionUpdate(row: SubmissionRow): void {
+  function handleSubmissionUpdate(row: SubmissionRow, committedAt: string): void {
     bufferOr((s) => {
       const result = applySubmissionRow(s, row)
       if (result === 'skip') resync()
+      const current = s.submissions.find((x) => x.id === row.id)
+      if (current?.revision === row.revision) {
+        if (current.status !== 'rejected') delete rejectionTimes[row.id]
+        else if (Number.isFinite(Date.parse(committedAt))) {
+          rejectionTimes[row.id] ??= committedAt
+        }
+      }
       return result
     })()
   }
 
   function handleMediaInsert(row: MediaRow): void {
     bufferOr((s) => {
-      if (s.media.some((m) => m.id === row.id)) return 'stale'
-      s.media.push(row)
+      const existing = s.media.some((m) => m.id === row.id)
+      if (!existing) s.media.push(row)
       const sub = s.submissions.find((x) => x.id === row.submission_id)
       if (!sub) {
         // Media arrived before its submission event landed — refetch to be safe.
-        resync()
-        return 'applied'
+        if (!existing) resync()
+        return existing ? 'stale' : 'applied'
       }
-      bump(submissionKey(sub))
-      return 'applied'
+      // The thread lookup keeps this off the bare pair key and off a closed
+      // rejected epoch.
+      bumpSubmission(s, sub.id)
+      return existing ? 'stale' : 'applied'
     })()
   }
 
@@ -769,7 +798,7 @@
   })
 
   type Item =
-    | { kind: 'thread'; at: number; thread: FeedThread }
+    | { kind: 'thread'; at: number; thread: FeedThread; bump: number }
     | { kind: 'bonus'; at: number; ev: FeedBonusEvent }
     | { kind: 'narrator'; at: number; post: NarratorPostRow }
 
@@ -788,7 +817,7 @@
     endedAt: snap?.endedAt ?? null,
   }))
 
-  const threads = $derived(snap ? buildThreads(snap) : [])
+  const threads = $derived(snap ? buildThreads(snap, rejectionTimes) : [])
   const bonusEvents = $derived(snap ? buildBonusEvents(snap) : [])
   const narratorPosts = $derived(snap ? snap.narratorPosts.filter((p) => p.body) : [])
   // Comment authors carry live people.team_id, so the label follows host
@@ -804,9 +833,9 @@
   const items = $derived.by(() => {
     const list: Item[] = []
     for (const thread of threads) {
-      const bump = bumpAt[thread.key]
+      const bump = thread.closed ? 0 : (bumpAt[thread.key] ?? 0)
       const base = Date.parse(thread.lastActivityAt)
-      list.push({ kind: 'thread', at: bump ? Math.max(bump, base) : base, thread })
+      list.push({ kind: 'thread', at: Math.max(bump, base), thread, bump })
     }
     for (const ev of bonusEvents) {
       list.push({ kind: 'bonus', at: Date.parse(ev.awardedAt), ev })
@@ -825,31 +854,29 @@
       .join(', ')
   }
 
-  function isNew(key: string): boolean {
-    // m6: the marker is stamped with the bump that produced it — a fresh bump
-    // re-arms NEW even if an older bump on the same card was already viewed.
-    const stamp = bumpAt[key]
-    return stamp != null && !seenKeys.has(`${key}@${stamp}`)
-  }
-
-  // A card counts as viewed once it's actually on screen.
-  function markViewed(node: HTMLElement, seenStamp: string) {
-    const reveal = () => seenKeys.add(seenStamp)
-    if (typeof IntersectionObserver === 'undefined') {
-      reveal()
-      return {}
+  function markViewed(node: HTMLElement, bump: number) {
+    let io: IntersectionObserver | undefined
+    function update(stamp: number) {
+      io?.disconnect()
+      if (!stamp || seenBumps.has(stamp)) return
+      if (typeof IntersectionObserver === 'undefined') {
+        seenBumps.add(stamp)
+        return
+      }
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            seenBumps.add(stamp)
+            observer.disconnect()
+          }
+        },
+        { threshold: 0.2 }
+      )
+      io = observer
+      observer.observe(node)
     }
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          reveal()
-          io.disconnect()
-        }
-      },
-      { threshold: 0.2 }
-    )
-    io.observe(node)
-    return { destroy: () => io.disconnect() }
+    update(bump)
+    return { update, destroy: () => io?.disconnect() }
   }
 
   async function flag(id: string): Promise<void> {
@@ -923,8 +950,7 @@
         </div>
       {:else}
         {@const v = teamView(item.thread.team)}
-        {@const flagged = isNew(item.thread.key)}
-        {@const seenStamp = `${item.thread.key}@${bumpAt[item.thread.key] ?? 0}`}
+        {@const flagged = item.bump > 0 && !seenBumps.has(item.bump)}
         <!--
           P-1529: the vote stack renders only once public.vote_is_open is true
           — open non-judged vote bonus, every team entered on the task (or the
@@ -934,14 +960,15 @@
         -->
         {@const vBonus = voteStackForTask(snap?.bonuses ?? [], item.thread.task.id, voteGate)}
         {@const candidates = voteCandidates(item.thread.submissions, vBonus, session.teamId)}
-        {@const slides = buildVoteSlides(candidates)}
+        {@const candidateIds = new Set(candidates.map((sub) => sub.id))}
+        {@const slides = buildMediaSlides(item.thread.submissions)}
         {@const voteCard = candidates.length > 0}
         <section
           class="card thread"
           class:is-new={flagged}
           class:vote-card={voteCard}
           data-thread-key={item.thread.key}
-          use:markViewed={seenStamp}
+          use:markViewed={item.bump}
         >
           <div class="thread-head">
             <span class="avatar" style="background: {v.hex}">{v.name.charAt(0)}</span>
@@ -953,40 +980,46 @@
             <span class="thread-time">{fmtFeedTime(item.thread.lastActivityAt, now)}</span>
           </div>
 
-          {#if voteCard && vBonus && slides.length > 0}
+          {#if slides.length > 0}
             {@const count = slides.length}
             {@const idx = clampSlideIndex(carouselIndex[item.thread.key] ?? 0, count)}
             {@const slide = slides[idx]}
             {@const shown = item.thread.submissions.find((s) => s.id === slide.submissionId)}
-            {@const mine = myVotes[vBonus.id] === slide.submissionId}
-            <div class="vote-carousel">
-              <!--
-                role=group + aria-roledescription announces the carousel; the
-                track is focusable so arrow keys scroll it like any horizontal
-                scroller, and each slide names its position. Chrome (arrows,
-                dots) is hidden for a single candidate.
-              -->
-              <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+            {@const allCandidates = slides.every((s) => candidateIds.has(s.submissionId))}
+            {@const pooled = new Set(slides.map((s) => s.submissionId)).size > 1}
+            <div class="proof-carousel">
               <div class="carousel" class:over-video={slide.media.type === 'video'}>
+                <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
                 <div
                   class="carousel-track"
                   role="group"
-                  aria-roledescription="carousel"
-                  aria-label="Vote candidates for {item.thread.task.title}"
-                  tabindex="0"
+                  aria-roledescription={count > 1 ? 'carousel' : undefined}
+                  aria-label="{allCandidates ? 'Vote candidates' : 'Proof'} for {item.thread.task
+                    .title}"
+                  tabindex={count > 1 ? 0 : undefined}
                   bind:this={carouselEls[item.thread.key]}
                   onscroll={(e) => onCarouselScroll(item.thread.key, count, e)}
                   onkeydown={(e) => onCarouselKey(item.thread.key, count, e)}
                 >
                   {#each slides as s, i (s.media.id)}
                     {@const who = item.thread.submissions.find((x) => x.id === s.submissionId)}
+                    {@const author = who?.person_name ?? 'a player'}
+                    {@const mediaTag = mediaTagFor(who?.status ?? '')}
                     <div
                       class="slide"
-                      class:voted={myVotes[vBonus.id] === s.submissionId}
+                      class:voted={Boolean(
+                        vBonus &&
+                        candidateIds.has(s.submissionId) &&
+                        myVotes[vBonus.id] === s.submissionId
+                      )}
+                      data-proof-submission={s.submissionId}
                       role="group"
                       aria-roledescription="slide"
-                      aria-label="{i + 1} of {count}: {who?.person_name ?? 'A player'}"
+                      aria-label="{i + 1} of {count}: {author}{mediaTag ? `, ${mediaTag}` : ''}"
                     >
+                      {#if mediaTag}
+                        <p class="media-tag">{mediaTag}</p>
+                      {/if}
                       {#if s.media.type === 'video'}
                         <!-- svelte-ignore a11y_media_has_caption -->
                         <video
@@ -994,6 +1027,7 @@
                           controls
                           playsinline
                           preload="metadata"
+                          aria-label="Evidence from {author}"
                           src={mediaPublicUrl(supabase, s.media)}
                         ></video>
                       {:else}
@@ -1003,13 +1037,13 @@
                           onclick={() =>
                             openViewer(
                               mediaPublicUrl(supabase, s.media),
-                              `Evidence from ${who?.person_name ?? 'a player'}`
+                              `Evidence from ${author}`
                             )}
                         >
                           <img
                             class="photo"
                             loading="lazy"
-                            alt="Evidence from {who?.person_name ?? 'a player'}"
+                            alt="Evidence from {author}"
                             src={mediaPublicUrl(supabase, s.media)}
                           />
                         </button>
@@ -1021,7 +1055,7 @@
                   <button
                     class="car-arrow prev"
                     type="button"
-                    aria-label="Previous candidate"
+                    aria-label={allCandidates ? 'Previous candidate' : 'Previous proof'}
                     onclick={() => goToSlide(item.thread.key, idx - 1, count)}
                   >
                     ‹
@@ -1029,34 +1063,35 @@
                   <button
                     class="car-arrow next"
                     type="button"
-                    aria-label="Next candidate"
+                    aria-label={allCandidates ? 'Next candidate' : 'Next proof'}
                     onclick={() => goToSlide(item.thread.key, idx + 1, count)}
                   >
                     ›
                   </button>
                 {/if}
-                <!--
-                  Scrim-backed overlay: only the 44px button takes pointer
-                  events, so a tap elsewhere on the photo still opens the
-                  fullscreen viewer.
-                -->
-                <div class="vote-overlay">
-                  <button
-                    class="act-btn vote-btn"
-                    type="button"
-                    disabled={voteBusy[slide.submissionId] ?? false}
-                    aria-pressed={mine}
-                    aria-label={mine
-                      ? `Voted for ${shown?.person_name ?? 'this'}'s submission — change vote`
-                      : `Vote for ${shown?.person_name ?? 'this'}'s submission`}
-                    onclick={(e) => shown && castVoteFor(shown, vBonus.id, e.currentTarget)}
-                  >
-                    <BallotIcon />
-                    {mine ? 'Voted' : 'Vote'}
-                  </button>
-                </div>
+                {#if shown && vBonus && candidateIds.has(shown.id)}
+                  {@const mine = myVotes[vBonus.id] === shown.id}
+                  <div class="vote-overlay">
+                    <button
+                      class="act-btn vote-btn"
+                      type="button"
+                      disabled={voteBusy[shown.id] ?? false}
+                      aria-pressed={mine}
+                      aria-label={mine
+                        ? `Voted for ${shown.person_name}'s submission — change vote`
+                        : `Vote for ${shown.person_name}'s submission`}
+                      onclick={(e) => castVoteFor(shown, vBonus.id, e.currentTarget)}
+                    >
+                      <BallotIcon />
+                      {mine ? 'Voted' : 'Vote'}
+                    </button>
+                  </div>
+                {/if}
               </div>
               {#if count > 1}
+                {#if pooled && shown}
+                  <p class="proof-caption">Proof {idx + 1} of {count} · {shown.person_name}</p>
+                {/if}
                 <div class="car-dots">
                   {#each slides as s, i (s.media.id)}
                     <button
@@ -1064,7 +1099,7 @@
                       class:active={i === idx}
                       type="button"
                       aria-current={i === idx ? 'true' : undefined}
-                      aria-label="Show candidate {i + 1} of {count}"
+                      aria-label="Show {allCandidates ? 'candidate' : 'proof'} {i + 1} of {count}"
                       onclick={() => goToSlide(item.thread.key, i, count)}
                     >
                       <span></span>
@@ -1074,45 +1109,6 @@
               {/if}
             </div>
           {/if}
-
-          <!-- Candidate media already lives in the carousel above; rejected
-               proof still shows under a tag instead of disappearing. -->
-          {#each threadedSubmissions(item.thread.submissions).filter((s) => !(voteCard && candidates.includes(s))) as sub (sub.id)}
-            {@const mediaTag = mediaTagFor(sub.status)}
-            <div class="media-cluster-wrap">
-              {#if mediaTag}
-                <p class="media-tag">{mediaTag}</p>
-              {/if}
-              <div class="media-cluster">
-                {#each sub.media as m (m.id)}
-                  <!-- svelte-ignore a11y_media_has_caption -->
-                  {#if m.type === 'video'}
-                    <video
-                      class="video"
-                      controls
-                      playsinline
-                      preload="metadata"
-                      src={mediaPublicUrl(supabase, m)}
-                    ></video>
-                  {:else}
-                    <button
-                      class="photo-btn"
-                      type="button"
-                      onclick={() =>
-                        openViewer(mediaPublicUrl(supabase, m), `Evidence from ${sub.person_name}`)}
-                    >
-                      <img
-                        class="photo"
-                        loading="lazy"
-                        alt="Evidence from {sub.person_name}"
-                        src={mediaPublicUrl(supabase, m)}
-                      />
-                    </button>
-                  {/if}
-                {/each}
-              </div>
-            </div>
-          {/each}
 
           <ul class="rows">
             {#each item.thread.submissions as sub (sub.id)}
@@ -1144,7 +1140,6 @@
                   </div>
                 </div>
 
-                <!-- Like, Comments, React, Flag share one line, in that order. -->
                 <div class="action-row">
                   {#if session.personId}
                     <button
@@ -1183,7 +1178,7 @@
                       bind:this={emojiTriggerEls[sub.id]}
                       onclick={() => toggleReactionPicker(sub.id)}
                     >
-                      react
+                      React
                     </button>
                   {/if}
                   {#if flagState[sub.id] === 'sending'}
@@ -1385,7 +1380,7 @@
             A vote card whose candidates carry no media keeps its ballot: the
             overlay lives over an image, so without one it sits under the rows.
           -->
-          {#if voteCard && vBonus && slides.length === 0 && candidates[0]}
+          {#if vBonus && candidates[0] && !slides.some((s) => candidateIds.has(s.submissionId))}
             {@const target = candidates[0]}
             <div class="card-vote">
               <button
@@ -1615,11 +1610,19 @@
     border-radius: 999px;
   }
 
-  /* Proof media: full-bleed across the card. Single item spans the card
-     width; multiple items fall back to a 2-up grid. */
-  .media-cluster-wrap {
-    position: relative;
-    display: grid;
+  /* Proof media: full-bleed pooled scroll-snap strip (P-1580). Every
+     submission's photo/video shares one track, oldest first, so a duplicate
+     adds a slide instead of a second cluster. */
+  .proof-carousel {
+    display: block;
+  }
+
+  .proof-caption {
+    margin: 0;
+    padding: 2px 14px;
+    color: var(--muted);
+    font-size: 0.8rem;
+    text-align: center;
   }
 
   /* A host rejection is information, not a deletion: the proof stays in the
@@ -1642,16 +1645,6 @@
     pointer-events: none;
   }
 
-  .media-cluster {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
-
-  .media-cluster:has(> :nth-child(2)) {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
   .photo {
     width: 100%;
     aspect-ratio: 4 / 5;
@@ -1659,10 +1652,6 @@
     background: var(--card-soft);
     max-inline-size: 100%;
     block-size: auto;
-  }
-
-  .media-cluster:has(> :nth-child(2)) .photo {
-    aspect-ratio: 1;
   }
 
   .photo-btn {
@@ -1720,7 +1709,6 @@
   }
 
   .video {
-    grid-column: 1 / -1;
     width: 100%;
     border-radius: 0;
     background: #000;
@@ -1791,13 +1779,8 @@
 
   .flag-btn {
     background: var(--card);
-    border: 2px solid var(--gold);
+    border-color: var(--gold);
     color: var(--gold);
-    font-weight: 700;
-    border-radius: 999px;
-    padding: 8px 16px;
-    min-height: var(--target-size);
-    font-size: 0.9rem;
     transition: background-color 0.15s ease;
   }
 
@@ -1812,39 +1795,33 @@
     text-wrap: pretty;
   }
 
-  /* Per-submission engagement row (P-1515, one line since the redesign):
-     Like, Reactions, Comments, Flag in that order, spread evenly across the
-     card (GH #30). 44px targets; wraps only when 200% text cannot fit a line,
-     never spilling past the card. */
   .action-row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 3px;
     flex-wrap: wrap;
-    width: 100%;
+    margin-inline: -10px;
   }
 
-  .action-row .act-btn,
-  .action-row .flag-btn {
+  .act-btn,
+  .flag-btn {
     flex: 1 1 0;
+    min-inline-size: min(100%, max(var(--target-size), 5.5em));
+    min-block-size: var(--target-size);
+    padding: 4px 0;
+    border-width: 1px;
+    border-style: solid;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.25;
+    text-wrap: balance;
   }
 
   .act-btn {
     background: var(--card-soft);
-    border: 2px solid var(--border-strong);
+    border-color: var(--border-strong);
     color: var(--text);
-    font-weight: 700;
-    border-radius: 999px;
-    padding: 8px 12px;
-    min-height: var(--target-size);
-    min-width: var(--target-size);
-    font-size: 0.9rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    white-space: nowrap;
-    cursor: pointer;
   }
 
   .act-btn:disabled {
@@ -1924,11 +1901,8 @@
     padding: 0 14px 10px;
   }
 
-  /* Vote carousel: full-bleed scroll-snap track, one candidate per slide. */
-  .vote-carousel {
-    display: block;
-  }
-
+  /* Pooled proof strip: full-bleed scroll-snap track, one media item per
+     slide. Vote cards reuse it and add the ballot overlay. */
   .carousel {
     position: relative;
     background: var(--card-soft);
@@ -1968,7 +1942,6 @@
   }
 
   .carousel-video {
-    grid-column: auto;
     display: block;
     width: 100%;
     aspect-ratio: 16 / 9;
@@ -2024,6 +1997,7 @@
 
   .car-dots {
     display: flex;
+    flex-wrap: wrap;
     justify-content: center;
   }
 

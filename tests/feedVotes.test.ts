@@ -5,12 +5,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  buildVoteSlides,
+  buildMediaSlides,
   clampSlideIndex,
-  currentSubmissionId,
   slideIndexFromScroll,
   voteCandidates,
-  type VoteSlideMedia,
+  type SlideMedia,
 } from '../src/lib/feedVotes'
 import type { SubmissionLike, VoteBonusLike } from '../src/lib/engagement'
 
@@ -35,8 +34,8 @@ const sub = (id: string, over: Partial<SubmissionLike> = {}): SubmissionLike => 
   ...over,
 })
 
-const photo = (id: string): VoteSlideMedia => ({ id, type: 'photo' })
-const video = (id: string): VoteSlideMedia => ({ id, type: 'video' })
+const photo = (id: string): SlideMedia => ({ id, type: 'image' })
+const video = (id: string): SlideMedia => ({ id, type: 'video' })
 
 test('voteCandidates: only approved rival-team rows on an open vote task', () => {
   const rows = [
@@ -62,8 +61,8 @@ test('voteCandidates: only approved rival-team rows on an open vote task', () =>
   assert.deepEqual(voteCandidates(rows, bonus(), null), [])
 })
 
-test('buildVoteSlides: every photo/video of every candidate, in order', () => {
-  const slides = buildVoteSlides([
+test('buildMediaSlides: every photo/video of every submission, in order', () => {
+  const slides = buildMediaSlides([
     { id: 'sub-a', media: [photo('a1'), photo('a2')] },
     { id: 'sub-b', media: [video('b1')] },
     { id: 'sub-c', media: [] },
@@ -76,9 +75,9 @@ test('buildVoteSlides: every photo/video of every candidate, in order', () => {
       ['sub-b', 'b1'],
     ]
   )
-  assert.deepEqual(buildVoteSlides([]), [])
+  assert.deepEqual(buildMediaSlides([]), [])
   // Unknown media types are not votable evidence.
-  assert.deepEqual(buildVoteSlides([{ id: 'sub-d', media: [{ id: 'x', type: 'audio' }] }]), [])
+  assert.deepEqual(buildMediaSlides([{ id: 'sub-d', media: [{ id: 'x', type: 'audio' }] }]), [])
 })
 
 test('clampSlideIndex: rounds and clamps into the slide range', () => {
@@ -101,18 +100,4 @@ test('slideIndexFromScroll: nearest slide for a full-width track', () => {
   assert.equal(slideIndexFromScroll(900, 300, 3), 2)
   // A zero-width track (hidden card) reports the first slide.
   assert.equal(slideIndexFromScroll(0, 0, 3), 0)
-})
-
-test('currentSubmissionId: the ballot target follows the displayed slide', () => {
-  const slides = buildVoteSlides([
-    { id: 'sub-a', media: [photo('a1')] },
-    { id: 'sub-b', media: [photo('b1'), photo('b2')] },
-  ])
-  assert.equal(currentSubmissionId(slides, 0), 'sub-a')
-  // Two slides of the same submission both ballot for it.
-  assert.equal(currentSubmissionId(slides, 1), 'sub-b')
-  assert.equal(currentSubmissionId(slides, 2), 'sub-b')
-  // Out-of-range indexes clamp instead of returning undefined.
-  assert.equal(currentSubmissionId(slides, 9), 'sub-b')
-  assert.equal(currentSubmissionId([], 0), null)
 })

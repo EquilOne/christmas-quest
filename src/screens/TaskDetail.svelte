@@ -591,6 +591,12 @@
       <h2><PartyPopperIcon /> Submitted!</h2>
       <p class="muted">Nice work!</p>
       <button class="btn btn-primary" type="button" onclick={onclose}>Done</button>
+      {#if !submitBlocked}
+        <button class="btn btn-secondary" type="button" disabled={busy} onclick={reset}>
+          Add another photo/video
+        </button>
+        <p class="muted tiny">Extra proof doesn’t earn extra task points.</p>
+      {/if}
     </div>
   {:else if !submitBlocked}
     <div class="card">

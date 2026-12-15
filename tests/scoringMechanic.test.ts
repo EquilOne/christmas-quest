@@ -329,6 +329,30 @@ test('scoreboard: decayed submission value is what lands in the score', () => {
   assert.equal(a.base, 25)
 })
 
+test('scoreboard: duplicate approved submissions count once, earliest wins', () => {
+  // P-1580: extra proof never earns extra task points. The earliest approved
+  // row is the only one that scores (65 min → 50 × 25/30 = 42).
+  const tasks = [task('t1', 50)]
+  const submissions = [submission('s2', 't1', 'a', 75), submission('s1', 't1', 'a', 65)]
+  const scores = scoresFor(tasks, submissions, { now: START + 76 * MIN })
+  const a = scores.find((s) => s.teamId === 'a')!
+  assert.equal(a.taskLines.length, 1)
+  assert.equal(a.taskLines[0].points, 42)
+  assert.equal(a.base, 42)
+})
+
+test('scoreboard: a replacement after rejection scores as the completion', () => {
+  // The rejected row is not approved, so the replacement is the earliest
+  // approved row and scores normally (75 min → 25).
+  const tasks = [task('t1', 50)]
+  const submissions = [submission('s1', 't1', 'a', 65, 'rejected'), submission('s2', 't1', 'a', 75)]
+  const scores = scoresFor(tasks, submissions, { now: START + 76 * MIN })
+  const a = scores.find((s) => s.teamId === 'a')!
+  assert.equal(a.taskLines.length, 1)
+  assert.equal(a.taskLines[0].points, 25)
+  assert.equal(a.base, 25)
+})
+
 test('scoreboard: a team that has not returned accrues the penalty live', () => {
   const tasks = [task('t1', 50), task('ret', 10, { is_return: true })]
   const submissions = [submission('s1', 't1', 'a', 50)]

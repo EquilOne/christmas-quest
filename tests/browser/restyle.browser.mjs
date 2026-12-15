@@ -445,6 +445,8 @@ async function feedCheck(page, width, theme, label, rootFont = 16) {
           const r = p.getBoundingClientRect()
           return { left: r.left, right: r.right, width: r.width }
         }),
+        slides: card.querySelectorAll('.slide').length,
+        track: Boolean(card.querySelector('.carousel-track')),
         content: box,
         time: Boolean(card.querySelector('.thread-time')),
         flag: Boolean(card.querySelector('.flag-btn')),
@@ -462,33 +464,30 @@ async function feedCheck(page, width, theme, label, rootFont = 16) {
       `${tag}: approved rows keep the flag action`,
       card.badges.some((b) => b.startsWith('approved')) === card.flag
     )
+    // P-1580: every card with media renders one pooled strip, and every slide
+    // spans the full card width (a slide can sit off-screen in the track, so
+    // only the width is measured against the card).
+    const span = card.content.right - card.content.left
+    check(`${tag}: media implies one pooled strip`, card.slides > 0 === card.track)
+    check(`${tag}: a slide per photo`, card.slides === card.photos.length)
     for (const p of card.photos) {
       check(
-        `${tag}: photo bleeds to the card edges (l=${p.left} c=${card.content.left})`,
-        p.left >= card.content.left - 1
-      )
-      check(
-        `${tag}: photo bleeds to the card edges (r=${p.right} c=${card.content.right})`,
-        p.right <= card.content.right + 1
+        `${tag}: each slide spans the card width (${p.width} vs ${span})`,
+        Math.abs(p.width - span) <= 2
       )
     }
   }
-  const singles = s.filter((c) => c.photos.length === 1)
-  const doubles = s.filter((c) => c.photos.length === 2)
-  check(`${tag}: two single-photo threads`, singles.length === 2)
-  check(`${tag}: one 2-up thread`, doubles.length === 1)
-  for (const card of singles) {
-    const span = card.content.right - card.content.left
-    check(
-      `${tag}: single photo spans the full card width (${card.photos[0].width} vs ${span})`,
-      Math.abs(card.photos[0].width - span) <= 2
-    )
-  }
-  const span = doubles[0].content.right - doubles[0].content.left
+  const twoSlide = s.filter((c) => c.slides === 2)
+  const oneSlide = s.filter((c) => c.slides === 1)
+  const noSlide = s.filter((c) => c.slides === 0)
+  check(`${tag}: one two-slide thread`, twoSlide.length === 1)
+  check(`${tag}: two single-slide threads`, oneSlide.length === 2)
+  check(`${tag}: one media-less thread`, noSlide.length === 1)
+  const firstPhoto = s.find((c) => c.photos.length > 0)?.photos[0]
+  const firstCard = s.find((c) => c.photos.length > 0)
   check(
-    `${tag}: 2-up tiles split the card`,
-    doubles[0].photos.every((p) => p.width < span) &&
-      doubles[0].photos.every((p) => p.width > span * 0.35)
+    `${tag}: the strip starts at the card's left edge (${firstPhoto?.left} vs ${firstCard?.content.left})`,
+    firstPhoto && firstCard && firstPhoto.left >= firstCard.content.left - 1
   )
 
   // Rejected proof stays in the thread: its photo renders, tagged "Rejected"
