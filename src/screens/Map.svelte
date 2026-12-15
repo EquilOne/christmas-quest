@@ -25,7 +25,7 @@
     type TeamPath,
   } from '../lib/map'
 
-  let { supabase }: { supabase: Supabase } = $props()
+  let { supabase, teamId = null }: { supabase: Supabase; teamId?: string | null } = $props()
 
   const BUBBLE_ID = 'map-bubble'
   const BUBBLE_TITLE_ID = 'map-bubble-title'
@@ -81,7 +81,7 @@
       return
     }
     const focusedId = focusedCheckInId()
-    const next = buildCheckIns(s)
+    const next = buildCheckIns(s, teamId)
     snap = s
     loading = false
     if (selectedId !== null && !next.some((c) => c.id === selectedId)) selectedId = null
@@ -117,7 +117,7 @@
 
   const teamPaths = $derived(snap ? buildTeamPaths(snap) : [])
   const startMarker = $derived(snap?.startMarker ?? null)
-  const checkIns = $derived(snap ? buildCheckIns(snap) : [])
+  const checkIns = $derived(snap ? buildCheckIns(snap, teamId) : [])
   const hasCheckIns = $derived(checkIns.length > 0)
   const newestFirst = $derived([...checkIns].reverse())
   const selected = $derived(checkIns.find((c) => c.id === selectedId) ?? null)
@@ -476,7 +476,10 @@
       <dl class="map-bubble-facts">
         <div>
           <dt>Team</dt>
-          <dd><i class="team-dot" style="--c:{selected.teamHex}"></i>{selected.teamName}</dd>
+          <dd>
+            <i class="team-dot" style="--c:{selected.teamHex}"></i>{selected.teamName}
+            {#if selected.isOwn}<span class="own-team-tag">Your team</span>{/if}
+          </dd>
         </div>
         <div>
           <dt>Category</dt>
@@ -528,7 +531,12 @@
       <ul class="fallback-list">
         {#each lastCheckIns as p (p.team.id)}
           <li>
-            <span><i class="team-dot" style="--c:{p.hex}"></i>{p.label}</span>
+            <span>
+              <i class="team-dot" style="--c:{p.hex}"></i>{p.label}
+              {#if teamId !== null && p.team.id === teamId}
+                <span class="own-team-tag">Your team</span>
+              {/if}
+            </span>
             <a
               href="https://www.openstreetmap.org/?mlat={p.last![0]}&mlon={p.last![1]}#map=17/{p
                 .last![0]}/{p.last![1]}"
@@ -573,7 +581,9 @@
             <span class="ci-body">
               <span class="ci-task"><Icon /> {c.taskTitle}</span>
               <span class="ci-meta">
-                {c.teamName} | {c.personName} |
+                {c.teamName}
+                {#if c.isOwn}<span class="own-team-tag">Your team</span>{/if}
+                | {c.personName} |
                 <time datetime={c.createdAt}>{fmtFeedTime(c.createdAt, now)}</time>
               </span>
             </span>
@@ -676,6 +686,19 @@
     margin-right: 6px;
   }
 
+  .own-team-tag {
+    display: inline-block;
+    margin-inline-start: 6px;
+    padding: 1px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--card-soft);
+    color: var(--text);
+    font-size: 0.75rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
   .fallback-list a {
     color: light-dark(#0e7490, #67e8f9);
     overflow-wrap: anywhere;
@@ -740,6 +763,15 @@
     border: 2px solid #fff;
     font-size: 0.85rem;
     font-weight: 800;
+  }
+
+  :global(.map-pill-own) {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.75rem;
+    font-weight: 800;
+    color: var(--text);
+    padding-inline-end: 4px;
   }
 
   :global(.start-marker) {

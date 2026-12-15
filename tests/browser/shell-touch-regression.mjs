@@ -285,6 +285,51 @@ async function openFixture(
           task.votable = body.patch.votable
           return route.fulfill({ headers: h, json: { ok: true, action: 'update-task' } })
         }
+        if (body?.action === 'list-bug-reports') {
+          return route.fulfill({
+            headers: h,
+            json: {
+              ok: true,
+              action: 'list-bug-reports',
+              newCount: 2,
+              nextCursor: null,
+              rows: [
+                {
+                  id: 'bug-unassigned',
+                  ref: 'CQ-1',
+                  created_at: '2026-12-23T12:00:00Z',
+                  status: 'new',
+                  triaged_at: null,
+                  description: 'Pool player report',
+                  screen: 'tasks',
+                  task_id: null,
+                  team_id: null,
+                  reporter_name: 'Pool Player',
+                  build_id: null,
+                  github_status: 'created',
+                  github_issue_number: 48,
+                  github_issue_url: 'https://example.test/48',
+                },
+                {
+                  id: 'bug-team',
+                  ref: 'CQ-2',
+                  created_at: '2026-12-23T12:01:00Z',
+                  status: 'new',
+                  triaged_at: null,
+                  description: 'Seated player report',
+                  screen: 'feed',
+                  task_id: null,
+                  team_id: team.id,
+                  reporter_name: 'Fixture Player',
+                  build_id: null,
+                  github_status: 'created',
+                  github_issue_number: 49,
+                  github_issue_url: 'https://example.test/49',
+                },
+              ],
+            },
+          })
+        }
       }
       const table = u.pathname.split('/').pop()
       const id = table === 'people' ? u.searchParams.get('id') : null
@@ -1069,6 +1114,19 @@ async function runLandmarks(browserType, browser, w, h, font, theme) {
         .getByRole('heading', { name: new RegExp(name), level: 2 })
         .first()
         .waitFor()
+      if (name === 'Bug reports') {
+        const reports = page.locator('.report')
+        await reports.first().waitFor()
+        const metadata = await reports.locator('.metadata').allTextContents()
+        check(
+          `${label}: a teamless report shows the Unassigned fallback`,
+          metadata.some((text) => text.includes('Pool Player · Unassigned'))
+        )
+        check(
+          `${label}: a seated report still shows its team`,
+          metadata.some((text) => text.includes(`Fixture Player · ${team.name}`))
+        )
+      }
       if (name === 'Teams & Rosters') {
         await teamsHeading.waitFor()
         await page.getByRole('heading', { name: team.name, exact: true, level: 4 }).waitFor()

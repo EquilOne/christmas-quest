@@ -78,6 +78,12 @@
   const lastBoard = $derived(boardInputs ? computeScoreboard({ ...boardInputs, now }) : null)
   const ranked = $derived(lastBoard ? rankScores(lastBoard.scores) : [])
 
+  // Mirrors StandingsMini's `id === teamId` guard: a signed-out or pool
+  // viewer (teamId null) matches nothing.
+  function isOwnTeam(teamId: string): boolean {
+    return session.teamId !== null && teamId === session.teamId
+  }
+
   // A captain gets the captain tools card; everyone else gets no controls
   // card at all on the scoreboard (P-1556).
   const captainTeam = $derived.by(() => {
@@ -479,6 +485,12 @@
   </section>
 {/snippet}
 
+{#snippet lateReturn(penalty: number)}
+  {#if penalty > 0}
+    <span class="late-badge">−{penalty} late return</span>
+  {/if}
+{/snippet}
+
 <div class="list" hidden={setup}>
   {#if triviaAttempt?.score != null && triviaAttempt.total != null}
     <p class="card">
@@ -501,6 +513,9 @@
     {/if}
     {@const champ = ranked[0]}
     {@const champTeam = teamById.get(champ.teamId)}
+    {#if !boardInputs?.tasks.some((task) => task.is_return)}
+      <p class="muted center-note">No return task is configured. No late return penalty applies.</p>
+    {/if}
     <section class="card champ-profile" aria-label="First place">
       <button
         class="champ-row"
@@ -520,15 +535,16 @@
         <span class="champ-meta">
           <span class="champ-kicker">First place</span>
           <span class="champ-name">{champTeam ? colorName(champTeam) : 'Unknown team'}</span>
+          {#if isOwnTeam(champ.teamId)}
+            <span class="own-team-tag">Your team</span>
+          {/if}
           {#if champTeam}
             {@const members = membersByTeam.get(champTeam.id) ?? []}
             {#if members.length > 0}
               <span class="champ-members muted">{members.join(', ')}</span>
             {/if}
           {/if}
-          {#if champ.latePenalty > 0}
-            <span class="champ-members muted">−{champ.latePenalty} late return</span>
-          {/if}
+          {@render lateReturn(champ.latePenalty)}
         </span>
         <span class="champ-score">
           <span class="champ-total">{champScoreLabel(champ.total)}</span>
@@ -570,10 +586,13 @@
               {/await}
             {/if}
           </span>
-          <span class="name">{team ? colorName(team) : 'Unknown team'}</span>
-          {#if score.latePenalty > 0}
-            <span class="late-badge" title="Late return penalty">−{score.latePenalty}</span>
-          {/if}
+          <span class="name">
+            {team ? colorName(team) : 'Unknown team'}
+            {#if isOwnTeam(score.teamId)}
+              <span class="own-team-tag">Your team</span>
+            {/if}
+            {@render lateReturn(score.latePenalty)}
+          </span>
           <span class="score">
             <span class="total">{score.total}</span>
             <span class="pts">pts</span>
@@ -974,15 +993,28 @@
   }
 
   .late-badge {
-    margin-left: 4px;
-    padding: 1px 6px;
-    border-radius: 999px;
+    display: block;
+    margin-block-start: 2px;
     font-size: 0.75rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
-    color: var(--danger, #b3261e);
-    border: 1px solid currentColor;
-    flex-shrink: 0;
+    color: var(--danger-text);
+  }
+
+  /* Visible own-team marker (text, not colour alone); the header row keeps
+     it through expand/collapse. */
+  .own-team-tag {
+    display: inline-block;
+    align-self: flex-start;
+    margin-inline-start: 6px;
+    padding: 1px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--card-soft);
+    color: var(--text);
+    font-size: 0.75rem;
+    font-weight: 700;
+    white-space: nowrap;
   }
 
   .line-note {

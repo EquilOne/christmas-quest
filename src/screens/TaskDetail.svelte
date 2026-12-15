@@ -26,6 +26,7 @@
   import { colorName, type TaskRow, type TeamInfo, type SubmissionRow } from '../lib/config'
   import { castVote } from '../lib/host'
   import { firstMoverPoints } from '../lib/scoring'
+  import { taskBadgeState } from '../lib/taskBadge'
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
   import type { BonusRow } from '../lib/bonuses'
@@ -100,6 +101,7 @@
   // M7 voting: open vote bonus for this task + its candidate submissions.
   let voteBonuses = $state<BonusRow[]>([])
   let candidates = $state<SubmissionRow[]>([])
+  let teamsById = $state(new Map<string, TeamInfo>())
   let myVotes = $state<Record<string, string>>({})
   let voteBusy = $state(false)
   let voteError = $state<string | null>(null)
@@ -125,7 +127,8 @@
   // C21 fail-closed: a clock failure blocks submission rather than assuming
   // full points.
   const submitBlocked = $derived(!clockLoaded || notStarted || hardStopped || clockError)
-  const currentPoints = $derived(decayedPoints(task.points, minutes, limits))
+  const approved = $derived(candidates.some((s) => s.task_id === task.id && isOwnTeam(s)))
+  const badge = $derived(taskBadgeState(approved, hardStopped, gameStart, minutes, limits))
 
   // Revoke the object URL whenever it changes or the screen unmounts.
   $effect(() => {
@@ -194,7 +197,7 @@
     let aliveEffect = true
     const taskId = task.id
     const loadVotes = serializeRefresh(async () => {
-      const [bonusRes, subRes, votesRes] = await Promise.all([
+      const [bonusRes, subRes, votesRes, teamsRes] = await Promise.all([
         pagedAll<BonusRow>(
           () =>
             supabase
@@ -219,14 +222,20 @@
               .eq('person_id', personId),
           tableOrder('bonus_votes')
         ),
+        pagedAll<TeamInfo>(
+          () => supabase.from('teams').select('id,join_code,color,name'),
+          tableOrder('teams')
+        ),
       ])
+      if (!aliveEffect) return
+      if (!subRes.error) candidates = subRes.data
+      if (!teamsRes.error) teamsById = new Map(teamsRes.data.map((t) => [t.id, t]))
       if (!bonusRes.error && !subRes.error && !votesRes.error) {
         const open = await Promise.all(
           bonusRes.data.map((b) => supabase.rpc('vote_is_open', { p_bonus: b.id }))
         )
         if (!aliveEffect) return
         voteBonuses = bonusRes.data.filter((_, i) => open[i].data === true)
-        candidates = subRes.data
         myVotes = Object.fromEntries(votesRes.data.map((v) => [v.bonus_id, v.submission_id]))
       }
     })
@@ -258,6 +267,11 @@
 
   function isOwnTeam(s: SubmissionRow): boolean {
     return s.team_id === team.id
+  }
+
+  function teamLabelFor(teamId: string): string {
+    const t = teamsById.get(teamId)
+    return t ? colorName(t) : 'Another team'
   }
 
   async function vote(bonusId: string, s: SubmissionRow): Promise<void> {
@@ -413,7 +427,18 @@
   <div class="card">
     <div class="task-top">
       <h1 tabindex="-1">{task.title}</h1>
-      <span class="badge badge-{task.difficulty}">{task.points} pts</span>
+      {#if badge === 'closed'}
+        <span class="badge badge-hard">Closed</span>
+      {:else}
+        <span class="badge badge-{task.difficulty}" class:badge-decaying={badge === 'decaying'}>
+          {badge === 'decaying'
+            ? `${decayedPoints(task.points, minutes, limits)} pts · decaying`
+            : `${task.points} pts`}
+        </span>
+      {/if}
+      {#if approved}
+        <span class="badge badge-easy"><ApprovedIcon /> Approved</span>
+      {/if}
     </div>
     {#if task.first_team}
       <p class="flag-note">
@@ -426,9 +451,6 @@
       </p>
     {/if}
     {#if task.description}<p class="desc">{task.description}</p>{/if}
-    {#if !limits.testMode && gameStart && minutes >= limits.soft && !hardStopped}
-      <p class="decay-note"><ClockIcon /> {currentPoints} pts now · decaying</p>
-    {/if}
     {#if clockError}
       <p class="error-box">
         <WarningIcon /> Clock unavailable — submissions are paused until the connection returns.
@@ -453,7 +475,12 @@
       <p class="muted tiny">Change your vote until voting closes.</p>
       {#each candidates as s (s.id)}
         <div class="vote-row">
-          <span class="vote-who">{s.person_name}</span>
+          <span class="vote-who">
+            {s.person_name}
+            {#if !isOwnTeam(s)}
+              <span class="vote-team">{teamLabelFor(s.team_id)}</span>
+            {/if}
+          </span>
           <button
             class="btn btn-secondary"
             type="button"
@@ -648,6 +675,7 @@
 
   .task-top {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
@@ -657,13 +685,6 @@
     margin: 0;
     color: var(--muted);
     text-wrap: pretty;
-  }
-
-  .decay-note {
-    margin: 0;
-    color: var(--danger-text);
-    font-weight: 700;
-    font-size: 0.95rem;
   }
 
   .flag-note {
@@ -748,6 +769,13 @@
     font-weight: 600;
     min-width: 0;
     overflow-wrap: break-word;
+  }
+
+  .vote-team {
+    margin-inline-start: 6px;
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-weight: 500;
   }
 
   .vote-row .btn {

@@ -364,6 +364,12 @@ html:has(dialog[open]) {
   border-color: var(--danger-text);
 }
 
+.badge-decaying {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border-color: var(--warn-text);
+}
+
 /* P-1527 task flags: first-mover award and the return-to-start task. */
 .badge-first {
   background: var(--warn-bg);
