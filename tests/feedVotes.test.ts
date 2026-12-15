@@ -7,7 +7,6 @@ import assert from 'node:assert/strict'
 import {
   buildMediaSlides,
   clampSlideIndex,
-  currentSubmissionId,
   slideIndexFromScroll,
   voteCandidates,
   type SlideMedia,
@@ -101,18 +100,4 @@ test('slideIndexFromScroll: nearest slide for a full-width track', () => {
   assert.equal(slideIndexFromScroll(900, 300, 3), 2)
   // A zero-width track (hidden card) reports the first slide.
   assert.equal(slideIndexFromScroll(0, 0, 3), 0)
-})
-
-test('currentSubmissionId: the ballot target follows the displayed slide', () => {
-  const slides = buildMediaSlides([
-    { id: 'sub-a', media: [photo('a1')] },
-    { id: 'sub-b', media: [photo('b1'), photo('b2')] },
-  ])
-  assert.equal(currentSubmissionId(slides, 0), 'sub-a')
-  // Two slides of the same submission both ballot for it.
-  assert.equal(currentSubmissionId(slides, 1), 'sub-b')
-  assert.equal(currentSubmissionId(slides, 2), 'sub-b')
-  // Out-of-range indexes clamp instead of returning undefined.
-  assert.equal(currentSubmissionId(slides, 9), 'sub-b')
-  assert.equal(currentSubmissionId([], 0), null)
 })

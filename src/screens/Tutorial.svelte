@@ -19,8 +19,8 @@
   <h1 bind:this={heading} tabindex="-1">How to play</h1>
   <p>Christmas Quest is a team scavenger hunt. Work together to earn the most points!</p>
   <p>
-    <strong>Draft & tasks:</strong> Captains pick teammates in the draft. Open a task for directions and
-    submit the requested photo or video. Approved tasks score once per team, and bonuses add points.
+    <strong>Tasks & bonuses:</strong> Open a task for directions and submit the requested photo or video.
+    Approved tasks score once per team, and bonuses add points.
   </p>
   <p>
     <strong>Watch the clock:</strong>

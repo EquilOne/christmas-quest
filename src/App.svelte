@@ -884,7 +884,7 @@
   function guardLeaveDetail(): boolean {
     if (screen !== 'detail' || !detailActive) return true
     const message = detailCapturing
-      ? "You're still recording a video. Leaving now discards the take. Leave this task?"
+      ? 'Your camera is still open. Leaving now discards the capture. Leave this task?'
       : 'A submission is still being prepared or uploaded. A video upload can resume when you return; a photo upload cannot. Leave this task?'
     return confirm(message)
   }
@@ -1246,6 +1246,15 @@
   </div>
 {/snippet}
 
+{#snippet reviewAffordance()}
+  {#if session.personId && onboarding?.attempt?.submittedAt}
+    {#await import('./screens/ReviewAffordance.svelte') then m}
+      {@const Affordance = m.default}
+      <Affordance {supabase} personId={session.personId} attempt={onboarding?.attempt ?? null} />
+    {/await}
+  {/if}
+{/snippet}
+
 {#if showShell && !hostSetup}
   <header class="top-bar" class:pinned={pinHeader} bind:offsetHeight={topBarHeight}>
     <div class="brand">
@@ -1397,6 +1406,7 @@
         oncontinue={finishDraft}
         onleave={leaveGame}
         onhostsetup={openHostSetup}
+        review={reviewAffordance}
       >
         {#snippet report()}{@render reportButton('join')}{/snippet}
         {#snippet notifications()}{@render notificationButton()}{/snippet}
@@ -1430,6 +1440,7 @@
         {#if onboarding?.attempt?.score != null && onboarding.attempt.total != null}
           <p role="status">Trivia score: {onboarding.attempt.score}/{onboarding.attempt.total}</p>
         {/if}
+        {@render reviewAffordance()}
         {#if personLoadFailed}
           <p class="error-box" role="alert">Can't reach the game. Showing the last known state.</p>
           <button class="btn btn-secondary" type="button" onclick={retryPerson}>Retry</button>
@@ -1556,7 +1567,7 @@
     {#await import('./screens/Map.svelte')}
       <p class="muted" role="status">Loading map…</p>
     {:then { default: MapScreen }}
-      <MapScreen supabase={supabase!} />
+      <MapScreen supabase={supabase!} teamId={session.teamId} />
     {:catch}
       {@render screenLoadFailed('map')}
     {/await}

@@ -238,6 +238,12 @@
       {#if score != null && scoreTotal != null}
         <p role="status">Score: {score}/{scoreTotal}</p>
       {/if}
+      {#await import('./TriviaReviewPanel.svelte') then m}
+        {@const Panel = m.default}
+        <Panel {supabase} {personId} />
+      {:catch}
+        <p class="error-box" role="alert">Couldn't load your answers.</p>
+      {/await}
       <p class="muted">Waiting for others.</p>
     </div>
   {:else if view === 'quiz' && question}
@@ -311,10 +317,17 @@
 
 <style>
   .stage {
-    flex: 1;
+    flex: 1 1 auto;
+    /* P-1568: Firefox Android recomputes 100dvh as its chrome hides, so the
+       document can end up shorter than the quiz. The stage is its own scroller
+       with content-independent centering: the card centers only while it fits
+       (auto margins collapse to 0 on overflow), so the first option is never
+       pushed above the viewport and the last one is always scrollable to. */
+    min-block-size: 0;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: flex-start;
     padding: max(24px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
       max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
   }
@@ -322,6 +335,8 @@
   .card {
     width: min(100%, 26rem);
     margin-inline: auto;
+    /* Centers in the leftover stage space, top-aligns when there is none. */
+    margin-block: auto;
     overflow-wrap: anywhere;
   }
 

@@ -66,10 +66,13 @@ const DURATION_SETTLE_MS = 250
 
 // Picked files are best-effort: a 29s WebM header can hide 32s of packets, and
 // HTML media APIs cannot verify the packet length or rule out later revisions.
-// Container parsers were evaluated but not bundled due to their size cost.
-// In-app captures also require independent recorder elapsed time for raw output.
-export function videoDurationSeconds(file: Blob, timeoutMs = 10000): Promise<number> {
+export function videoDurationSeconds(
+  file: Blob,
+  timeoutMs = 10000,
+  signal?: AbortSignal
+): Promise<number> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
     const url = URL.createObjectURL(file)
     const v = document.createElement('video')
     v.preload = 'metadata'
@@ -85,12 +88,18 @@ export function videoDurationSeconds(file: Blob, timeoutMs = 10000): Promise<num
       v.onerror = null
       clearTimeout(timer)
       clearTimeout(settleTimer)
+      signal?.removeEventListener('abort', abort)
     }
-    const fail = (error: Error) => {
+    const fail = (error: unknown) => {
       if (settled) return
       settled = true
       cleanup()
       reject(error)
+    }
+    const abort = () => {
+      fail(signal?.reason)
+      v.removeAttribute('src')
+      v.load()
     }
     const finish = (duration: number) => {
       if (settled) return
@@ -128,6 +137,7 @@ export function videoDurationSeconds(file: Blob, timeoutMs = 10000): Promise<num
     v.onseeking = () => clearTimeout(settleTimer)
     v.onseeked = read
     v.onerror = () => fail(new Error('Could not read that video — try a different file'))
+    signal?.addEventListener('abort', abort, { once: true })
     v.src = url
   })
 }
@@ -151,17 +161,20 @@ export interface GeoPosition {
 // geolocation `timeout` option only starts after permission resolves, so an
 // outer timer is required). Resolve null on any failure or timeout — never
 // block the submit path.
-export function getPosition(deadlineMs = 12000): Promise<GeoPosition | null> {
+export function getPosition(deadlineMs = 12000, signal?: AbortSignal): Promise<GeoPosition | null> {
   return new Promise((resolve) => {
-    if (!('geolocation' in navigator)) return resolve(null)
+    if (signal?.aborted || !('geolocation' in navigator)) return resolve(null)
     let settled = false
     const done = (value: GeoPosition | null) => {
       if (settled) return
       settled = true
       clearTimeout(deadline)
+      signal?.removeEventListener('abort', cancel)
       resolve(value)
     }
+    const cancel = () => done(null)
     const deadline = setTimeout(() => done(null), deadlineMs)
+    signal?.addEventListener('abort', cancel, { once: true })
     navigator.geolocation.getCurrentPosition(
       (pos) => done({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
       () => done(null),
@@ -225,6 +238,12 @@ interface Evidence {
   file: Blob
 }
 
+interface EvidenceUploadOptions {
+  signal?: AbortSignal
+  onTransferStart?: () => void
+  onProgress?: (bytesUploaded: number, bytesTotal: number) => void
+}
+
 const attempts = new WeakMap<Blob, { key: string; id: string; draft?: VideoDraft }>()
 let inflightUpload = Promise.resolve()
 
@@ -241,13 +260,15 @@ function evidenceKey(
   return JSON.stringify([scope, taskId, personId, kind])
 }
 
-async function evidenceCommitted(sb: Supabase, id: string, path: string): Promise<boolean> {
-  const { data } = await sb
-    .from('media')
-    .select('id')
-    .eq('submission_id', id)
-    .eq('storage_path', path)
-    .maybeSingle()
+async function evidenceCommitted(
+  sb: Supabase,
+  id: string,
+  path: string,
+  signal?: AbortSignal
+): Promise<boolean> {
+  const query = sb.from('media').select('id').eq('submission_id', id).eq('storage_path', path)
+  const { data } = await (signal ? query.abortSignal(signal) : query).maybeSingle()
+  signal?.throwIfAborted()
   return !!data
 }
 
@@ -302,8 +323,14 @@ export async function discardPendingVideo(file: Blob | null): Promise<void> {
   if (draft) await deleteVideoDraft(draft).catch(() => undefined)
 }
 
-async function uploadVideo(bucket: string, path: string, draft: VideoDraft): Promise<void> {
+async function uploadVideo(
+  bucket: string,
+  path: string,
+  draft: VideoDraft,
+  { signal, onProgress }: EvidenceUploadOptions
+): Promise<void> {
   const { Upload } = await import('tus-js-client')
+  signal?.throwIfAborted()
   const endpoint = new URL('/storage/v1/upload/resumable', import.meta.env.VITE_SUPABASE_URL)
   if (/^[a-z0-9]+\.supabase\.co$/.test(endpoint.hostname)) {
     endpoint.hostname = endpoint.hostname.replace('.supabase.co', '.storage.supabase.co')
@@ -311,6 +338,18 @@ async function uploadVideo(bucket: string, path: string, draft: VideoDraft): Pro
   const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
   if (!key) throw new Error('Storage is not configured.')
   await new Promise<void>((resolve, reject) => {
+    let settled = false
+    const finish = (complete: () => void) => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener('abort', abort)
+      complete()
+    }
+    const fail = (error: unknown) => finish(() => reject(error))
+    const abort = () => {
+      fail(signal?.reason)
+      void upload.abort().catch(() => undefined)
+    }
     const upload = new Upload(draft.file, {
       endpoint: endpoint.href,
       headers: {
@@ -327,23 +366,50 @@ async function uploadVideo(bucket: string, path: string, draft: VideoDraft): Pro
       chunkSize: 6 * 1024 * 1024,
       retryDelays: [0, 1000, 3000, 5000],
       removeFingerprintOnSuccess: true,
-      onSuccess: () => resolve(),
-      onError: reject,
+      onBeforeRequest: signal
+        ? (request) => {
+            const send = request.send.bind(request)
+            request.send = (body) => {
+              if (signal.aborted) {
+                abort()
+                return Promise.reject(signal.reason)
+              }
+              return send(body)
+            }
+          }
+        : undefined,
+      onAfterResponse: () => signal?.throwIfAborted(),
+      onProgress: (uploaded, total) => {
+        if (!settled && !signal?.aborted) {
+          onProgress?.(uploaded, total)
+        }
+      },
+      onSuccess: () => finish(resolve),
+      onError: fail,
     })
+    signal?.addEventListener('abort', abort, { once: true })
     void upload
       .findPreviousUploads()
       .catch(() => [])
       .then(([previous]) => {
+        if (settled) return
         if (previous) upload.resumeFromPreviousUpload(previous)
         upload.start()
       })
-      .catch(reject)
+      .catch(fail)
   })
 }
 
-export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<void> {
+export async function submitEvidence(
+  sb: Supabase,
+  evidence: Evidence,
+  options: EvidenceUploadOptions = {}
+): Promise<void> {
   const { personId, taskId, kind, file } = evidence
+  const { signal, onTransferStart } = options
+  signal?.throwIfAborted()
   const run = inflightUpload.then(async () => {
+    signal?.throwIfAborted()
     if (kind === 'video' && file.size > MAX_VIDEO_BYTES)
       throw new Error('That video is over 50 MB.')
     // Task-scoped: restorePendingVideo reads the exact same scope, and a
@@ -374,25 +440,31 @@ export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<
     const { id, draft } = attempt
     const bucket = kind === 'video' ? 'media' : 'images'
     const path = `evidence/${id}/${kind === 'image' ? 'photo.jpg' : 'video'}`
-    if (await evidenceCommitted(sb, id, path)) {
+    signal?.throwIfAborted()
+    if (await evidenceCommitted(sb, id, path, signal)) {
       if (draft) await deleteVideoDraft(draft).catch(() => undefined)
       return
     }
-    const pos = await getPosition().catch(() => null)
+    const pos = await getPosition(12000, signal).catch(() => null)
+    signal?.throwIfAborted()
     // Person id only — the server derives team and name (P-1517). Client-input
     // failures come back as a status (the server's rate-limit increment
     // commits for them); a landed race (upload committed elsewhere) reads as
     // 'already_submitted'.
-    const { data: status, error: prepareError } = await sb.rpc('prepare_evidence', {
+    const prepare = sb.rpc('prepare_evidence', {
       p_id: id,
       p_task: taskId,
       p_person: personId,
       p_lat: pos?.lat ?? null,
       p_lng: pos?.lng ?? null,
     })
+    const { data: status, error: prepareError } = await (signal
+      ? prepare.abortSignal(signal)
+      : prepare)
+    signal?.throwIfAborted()
     if (prepareError) throw new Error(prepareError.message)
     if (status === 'already_submitted') {
-      if (await evidenceCommitted(sb, id, path)) {
+      if (await evidenceCommitted(sb, id, path, signal)) {
         if (draft) await deleteVideoDraft(draft).catch(() => undefined)
         return
       }
@@ -405,8 +477,10 @@ export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<
       throw new Error('That upload slot is already used — start a new submission.')
     if (status === 'rate_limited') throw new Error('Too many uploads — try again in a minute.')
     if (status !== 'ok') throw new Error('Could not start the upload — try again.')
+    signal?.throwIfAborted()
+    onTransferStart?.()
     try {
-      if (draft) await uploadVideo(bucket, path, draft)
+      if (draft) await uploadVideo(bucket, path, draft, options)
       else {
         const { error } = await sb.storage
           .from(bucket)
@@ -414,12 +488,18 @@ export async function submitEvidence(sb: Supabase, evidence: Evidence): Promise<
         if (error) throw error
       }
     } catch (e) {
-      if (!(await evidenceCommitted(sb, id, path))) {
+      signal?.throwIfAborted()
+      if (!(await evidenceCommitted(sb, id, path, signal))) {
         throw new Error(e instanceof Error ? e.message : 'Upload failed. Retry to resume.')
       }
     }
     if (draft) await deleteVideoDraft(draft).catch(() => undefined)
   })
   inflightUpload = run.catch(() => undefined)
-  await run
+  if (!signal) return run
+  return new Promise<void>((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    void run.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
 }

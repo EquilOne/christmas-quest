@@ -80,6 +80,11 @@ try {
       env: { QUEST_TEST_DIST: dist },
       full: true,
     }),
+    ...['chromium', 'firefox'].map((engine) =>
+      lane(`browser-media-${engine}`, ['node', 'tests/browser/mediaProgress.browser.mjs', engine], {
+        full: true,
+      })
+    ),
   ])
   const ok = lanes.every(({ status }) => status !== 'fail')
   const ms = Math.round(performance.now() - start)

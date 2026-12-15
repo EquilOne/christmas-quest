@@ -82,9 +82,12 @@ export interface CheckIn {
   teamName: string
   teamHex: string
   teamInitial: string
+  // True when the viewer is seated on this check-in's team; a null viewer
+  // team matches nothing.
+  isOwn: boolean
 }
 
-export function buildCheckIns(snap: MapSnapshot): CheckIn[] {
+export function buildCheckIns(snap: MapSnapshot, teamId: string | null = null): CheckIn[] {
   const teamById = new Map(snap.teams.map((t) => [t.id, t]))
   const taskById = new Map(snap.tasks.map((t) => [t.id, t]))
   const out: CheckIn[] = []
@@ -107,14 +110,15 @@ export function buildCheckIns(snap: MapSnapshot): CheckIn[] {
       teamName: colorName(team ?? {}),
       teamHex: colorHex(team ?? {}),
       teamInitial: teamInitial(team),
+      isOwn: teamId !== null && s.team_id === teamId,
     })
   }
   return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
 export function pillMarkup(c: CheckIn): string {
-  const label = `${c.teamName}: ${c.taskTitle}${c.flagged ? ' (flagged)' : ''}`
-  return `<button type="button" class="map-pill${c.flagged ? ' is-flagged' : ''}" data-check-in="${escapeHtml(c.id)}" aria-expanded="false" aria-label="${escapeHtml(label)}" style="--team:${escapeHtml(c.teamHex)};--team-ink:${teamInk(c.teamHex)}"><span class="map-pill-icon" data-pill-icon aria-hidden="true"></span><span class="map-pill-team" aria-hidden="true">${escapeHtml(c.teamInitial)}</span></button>`
+  const label = `${c.isOwn ? 'Your team, ' : ''}${c.teamName}: ${c.taskTitle}${c.flagged ? ' (flagged)' : ''}`
+  return `<button type="button" class="map-pill${c.flagged ? ' is-flagged' : ''}${c.isOwn ? ' is-own' : ''}" data-check-in="${escapeHtml(c.id)}" aria-expanded="false" aria-label="${escapeHtml(label)}" style="--team:${escapeHtml(c.teamHex)};--team-ink:${teamInk(c.teamHex)}"><span class="map-pill-icon" data-pill-icon aria-hidden="true"></span><span class="map-pill-team" aria-hidden="true">${escapeHtml(c.teamInitial)}</span>${c.isOwn ? '<span class="map-pill-own" aria-hidden="true">You</span>' : ''}</button>`
 }
 
 export interface TeamPath {

@@ -878,7 +878,7 @@ async function poolCheck(page, tag, name = 'Chase K.') {
 
 let failed = 0
 const launchers = [
-  ['chromium', chromium, '/usr/bin/chromium'],
+  ['chromium', chromium, process.env.CHROME_BIN],
   ['firefox', firefox, undefined],
 ]
 for (const [type, impl, executablePath] of launchers) {

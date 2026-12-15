@@ -201,6 +201,7 @@ const SUB_REJ_NEW = 'a0000000-0000-4000-8000-000000000013'
 const SUB_DUP3 = 'a0000000-0000-4000-8000-000000000014'
 const SUB_DUP4 = 'a0000000-0000-4000-8000-000000000015'
 const SUB_MANY = 'a0000000-0000-4000-8000-000000000016'
+const SUB_DUP5 = 'a0000000-0000-4000-8000-000000000017'
 const VOTE_THREAD = `${SNOW}:${TASK_VOTE}`
 const SINGLE_THREAD = `${SNOW}:${TASK_SINGLE}`
 const BARE_THREAD = `${SNOW}:${TASK_BARE}`
@@ -766,8 +767,37 @@ function fixture() {
         config: { task_id: TASK_GATE },
         vote_round: 1,
       },
+      {
+        id: 'b-spirit',
+        name: 'Spirit award',
+        description: '',
+        points: 15,
+        rule_type: 'manual',
+        active: true,
+        config: {},
+        vote_round: 0,
+      },
     ],
-    bonus_awards: [],
+    bonus_awards: [
+      {
+        id: 'a-own-team',
+        bonus_id: 'b-spirit',
+        team_id: RED,
+        is_vote: false,
+        submission_id: null,
+        superseded_at: null,
+        awarded_at: '2026-12-23T10:00:00Z',
+      },
+      {
+        id: 'a-rival-team',
+        bonus_id: 'b-spirit',
+        team_id: SNOW,
+        is_vote: false,
+        submission_id: null,
+        superseded_at: null,
+        awarded_at: '2026-12-23T10:01:00Z',
+      },
+    ],
     bonus_votes: [],
     narrator_posts: [],
     reactions: [
@@ -846,8 +876,35 @@ let vote429 = false
 let voteDelays = 0
 let commentDelayMs = 0
 let deliverActivity = null
+let feedReadHold = null
+
+function holdFeedReads() {
+  let resolve
+  const promise = new Promise((r) => {
+    resolve = r
+  })
+  const hold = {
+    started: new Set(),
+    promise,
+    async wait(table) {
+      const deadline = Date.now() + 5000
+      while (!hold.started.has(table)) {
+        if (Date.now() > deadline) throw new Error(`feed read did not start: ${table}`)
+        await new Promise((r) => setTimeout(r, 10))
+      }
+    },
+    release() {
+      if (feedReadHold === hold) feedReadHold = null
+      resolve()
+    },
+  }
+  feedReadHold = hold
+  return hold
+}
 
 function reset() {
+  if (feedReadHold) feedReadHold.release()
+  feedReadHold = null
   db = fixture()
   const created_at = db.submissions.find((sub) => sub.id === SUB_JUDGED).created_at
   for (let i = 0; i < ACTION_COUNT; i++) {
@@ -1021,6 +1078,14 @@ async function mockRest(route) {
   const req = route.request()
   const u = new URL(req.url())
   if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS })
+  if (u.pathname === '/rest/v1/rpc/vote_is_open') {
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: 'true',
+    })
+  }
   if (u.pathname === '/functions/v1/host-op') {
     const body = req.postDataJSON() ?? {}
     if (body.action === 'flag') {
@@ -1294,6 +1359,10 @@ async function mockRest(route) {
   // Membership is captured BEFORE any simulated latency: a request that was
   // already in flight must not see rows inserted after it started.
   const matched = applyFilters(rowsFor(table), u)
+  if (feedReadHold && (table === 'submissions' || table === 'media')) {
+    feedReadHold.started.add(table)
+    await feedReadHold.promise
+  }
   // Only full-row thread reads are slowed, so a realtime comment event can
   // start a second thread load while the first is still in flight.
   const threadRead =
@@ -2356,6 +2425,10 @@ async function commentChecks(page, tag) {
   )
   const author = await targetRow.locator('.comment-author').first().textContent()
   check(`${tag}: author name from people`, (author ?? '').includes('Matt'))
+  check(
+    `${tag}: comment author shows their live team`,
+    (await targetRow.locator('.comment-team').first().textContent())?.trim() === 'Snow Owls'
+  )
   // Matt (another player) has no delete button; Ada's own comment does.
   check(
     `${tag}: author-only delete (no Delete on Matt's comments)`,
@@ -2391,6 +2464,10 @@ async function commentChecks(page, tag) {
   check(
     `${tag}: new comment appends last (oldest-first preserved)`,
     afterAdd.map((b) => b.trim()).join('|') === 'First!|Second!|Great find!'
+  )
+  check(
+    `${tag}: optimistic comment shows the viewer's team`,
+    (await targetRow.locator('.comment-team').last().textContent())?.trim() === 'Red Team'
   )
   check(`${tag}: comment count bumps`, ((await toggle.textContent()) ?? '').includes('3'))
   check(
@@ -3005,6 +3082,99 @@ async function poolingRealtimeChecks(page, tag) {
     `${tag}: reload orders by persisted activity, not the bump (${afterOrder[0]})`,
     afterOrder[0] === BARE_THREAD
   )
+
+  // A realtime duplicate INSERT landing while a resync snapshot is in flight:
+  // the snapshot already contains the row/media, so replay must still bump and
+  // arm NEW without rendering the proof twice.
+  await page.locator('.conn-on').waitFor({ timeout: 5000 })
+  await scrollAway()
+  const resyncSub = {
+    id: SUB_DUP5,
+    team_id: SNOW,
+    task_id: TASK_DUP,
+    person_id: PAT,
+    person_name: 'Pat',
+    status: 'approved',
+    revision: 1,
+    lat: null,
+    lng: null,
+    created_at: '2026-12-23T11:08:00Z',
+  }
+  const resyncMedia = {
+    id: 'm-dup-6',
+    submission_id: SUB_DUP5,
+    type: 'image',
+    storage_path: 'dup-6.webp',
+    created_at: '2026-12-23T11:08:10Z',
+  }
+  db.submissions.push(resyncSub)
+  db.media.push(resyncMedia)
+  const hold = holdFeedReads()
+  try {
+    deliverActivity(
+      'teams',
+      'UPDATE',
+      db.teams.find((t) => t.id === SNOW)
+    )
+    await hold.wait('submissions')
+    await hold.wait('media')
+    deliverActivity('submissions', 'INSERT', resyncSub)
+    deliverActivity('media', 'INSERT', resyncMedia)
+  } finally {
+    hold.release()
+  }
+  await page.waitForFunction(
+    (key) => document.querySelector('.thread')?.getAttribute('data-thread-key') === key,
+    DUP_THREAD,
+    { timeout: 5000 }
+  )
+  await waitNew(DUP_THREAD, true)
+  check(`${tag}: a duplicate INSERT during resync still bumps with NEW`, true)
+  check(
+    `${tag}: the replayed duplicate renders once`,
+    (await dup.locator('.slide').count()) === 6 &&
+      (await dup.locator(`.slide[data-proof-submission="${SUB_DUP5}"]`).count()) === 1
+  )
+
+  // A rejection timestamp survives a snapshot resync, so the closed card's
+  // displayed time stays frozen at rejection instead of falling back to
+  // created_at.
+  const plain = page.locator(`.thread[data-thread-key="${PLAIN_THREAD}"]`)
+  const rejectedRow = {
+    ...db.submissions.find((row) => row.id === SUB_OTHER),
+    status: 'rejected',
+    revision: 3,
+    created_at: '2026-12-14T12:00:00Z',
+  }
+  Object.assign(
+    db.submissions.find((row) => row.id === SUB_OTHER),
+    rejectedRow
+  )
+  deliverActivity('submissions', 'UPDATE', rejectedRow)
+  await page.waitForFunction(
+    (key) =>
+      document
+        .querySelector(`.thread[data-thread-key="${key}"] .thread-time`)
+        ?.textContent?.trim() === 'just now',
+    PLAIN_THREAD,
+    { timeout: 5000 }
+  )
+  const frozenTime = (await plain.locator('.thread-time').textContent())?.trim()
+  const snow = db.teams.find((t) => t.id === SNOW)
+  snow.name = 'Snow Owls Resynced'
+  deliverActivity('teams', 'UPDATE', snow)
+  await page.waitForFunction(
+    (key) =>
+      document
+        .querySelector(`.thread[data-thread-key="${key}"] .team-name`)
+        ?.textContent?.trim() === 'Snow Owls Resynced',
+    PLAIN_THREAD,
+    { timeout: 5000 }
+  )
+  check(
+    `${tag}: resync keeps the rejection time frozen (${frozenTime})`,
+    (await plain.locator('.thread-time').textContent())?.trim() === frozenTime
+  )
 }
 
 // 390px dark design shots: a normal card, the vote card with its overlay
@@ -3069,6 +3239,48 @@ async function screenshotShots(page, dir) {
   )
 }
 
+async function bonusEventChecks(page, tag) {
+  const own = page.locator('.bonus-card[data-bonus-id="a-own-team"]')
+  await own.waitFor()
+  check(
+    `${tag}: own bonus event is marked`,
+    (await own.locator('.own-team-tag').textContent())?.trim() === 'Your team'
+  )
+  const rival = page.locator('.bonus-card[data-bonus-id="a-rival-team"]')
+  check(
+    `${tag}: rival bonus event carries no own marker`,
+    (await rival.locator('.own-team-tag').count()) === 0
+  )
+}
+
+// Cross-team vote candidates on TaskDetail name their team; the viewer's own
+// candidate keeps the button's "Your team" and adds no team label.
+async function taskDetailVoteChecks(page, tag) {
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click()
+  const card = page.getByRole('button', { name: /^Vote Task\b/ })
+  await card.waitFor()
+  await card.click()
+  await page.getByRole('heading', { name: 'Vote Task', level: 1 }).waitFor()
+  const voteCard = page
+    .locator('.card')
+    .filter({ has: page.locator('.vote-title') })
+    .first()
+  await voteCard.locator('.vote-row').first().waitFor()
+  const rival = voteCard.locator('.vote-row').filter({ hasText: 'Matt' }).first()
+  check(
+    `${tag}: rival vote row names its team`,
+    (await rival.locator('.vote-team').textContent())?.trim() === 'Snow Owls'
+  )
+  const own = voteCard.locator('.vote-row').filter({ hasText: 'Ada' }).first()
+  check(
+    `${tag}: own vote row omits the team label`,
+    (await own.locator('.vote-team').count()) === 0
+  )
+  await page.getByRole('button', { name: '← Back to tasks' }).click()
+  await page.getByRole('button', { name: 'Feed', exact: true }).click()
+  await page.locator('[data-thread-key]').first().waitFor()
+}
+
 async function runAll(browserType, browser) {
   const widths = screenshotDir
     ? [{ width: 390, rootFont: 16 }]
@@ -3115,6 +3327,7 @@ async function runAll(browserType, browser) {
           continue
         }
         await badgeChecks(page, `${tag} badge`, rootFont <= 16 && width >= 390)
+        await bonusEventChecks(page, `${tag} bonus-event`)
         await voteCardChecks(page, `${tag} vote-card`)
         if (screenshotDir) await screenshotShots(page, screenshotDir)
         await carouselChecks(page, `${tag} carousel`)
@@ -3128,6 +3341,7 @@ async function runAll(browserType, browser) {
         await realtimeChecks(page, `${tag} realtime`)
         await voteGateChecks(page, `${tag} vote-gate`)
         await actionBehaviorChecks(page, `${tag} actions`)
+        await taskDetailVoteChecks(page, `${tag} task-vote`)
         await poolingChecks(page, `${tag} pooling`)
         await poolingRealtimeChecks(page, `${tag} pooling`)
         console.log(`  ✓ ${tag}`)

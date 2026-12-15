@@ -60,6 +60,13 @@ let teamPatchRows: unknown[] | null = null
 // team-mutation guard tests).
 let onboardingPhase = 'idle'
 
+// P-1573: the roster-capacity message the mock's team_count_error returns
+// (NULL when the target seats the roster).
+let teamCountCapacityError: string | null = null
+// delete-team's last-team guard: the one existing team and the total count.
+let teamDeleteTarget: { id: string; name: string | null; color: string } | null = null
+let teamTotalCount: number | null = null
+
 // Whether the mock reports a live game clock (locks team mutations).
 let onboardingClockRunning = false
 // P-1527 restart: the RPC error to surface (P17IX guard matrix) and ids.
@@ -84,10 +91,56 @@ let personArtifact: 'reactions' | 'comments' | null = null
 // P-1550: frostbyte-test fixture state — the clock (null = not started) and
 // the ticks already posted for this game.
 let frostbyteClock: string | null = null
+// P-1566: the same clock row's end marker; the media sweep refuses to run
+// while game_start is set and ended_at is not.
+let frostbyteEndedAt: string | null = null
 let narratorTicks: number[] = []
+// P-1586: when set, the game_state PATCH mock behaves like the locked table —
+// `.is('game_start', null)` matches nothing, so the edge must answer 409.
+let gameStateStarted = false
 const COMMENT_ID = '44444444-4444-4444-4444-444444444444'
 // Sentinel the mock answers with P0002 so edge → 404 mapping is exercised.
 const UNKNOWN = '00000000-0000-0000-0000-000000000000'
+
+// P-1566/P-1567: per-bucket storage objects for the media sweep. Paths are
+// bucket-relative and the sweep drives the real storage-js client, so these
+// routes see its exact list/move requests. Kept OUT of `captured` so the
+// existing action assertions stay exact.
+const storageObjects = new Map<string, Map<string, { size: number; mimetype: string }>>()
+const storageMoves: { bucketId: string; sourceKey: string; destinationKey: string }[] = []
+let storageFailMoves = new Set<string>()
+
+function storageBucket(bucket: string): Map<string, { size: number; mimetype: string }> {
+  let objects = storageObjects.get(bucket)
+  if (!objects) {
+    objects = new Map()
+    storageObjects.set(bucket, objects)
+  }
+  return objects
+}
+
+function resetStorage(): void {
+  storageObjects.clear()
+  storageMoves.length = 0
+  storageFailMoves = new Set()
+}
+
+// Storage list semantics: names relative to the prefix, a folder entry for a
+// shared parent (no id), an object entry with size/mimetype metadata.
+function storageList(bucket: string, prefix: string) {
+  const entries = new Map<string, { name: string; id: string | null; metadata: unknown }>()
+  for (const [path, meta] of storageBucket(bucket)) {
+    if (prefix && !path.startsWith(`${prefix}/`)) continue
+    const rest = prefix ? path.slice(prefix.length + 1) : path
+    const slash = rest.indexOf('/')
+    if (slash === -1) entries.set(rest, { name: rest, id: `id-${rest}`, metadata: meta })
+    else {
+      const folder = rest.slice(0, slash)
+      entries.set(folder, { name: folder, id: null, metadata: null })
+    }
+  }
+  return [...entries.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
 
 function json(v: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(v), {
@@ -109,6 +162,26 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     }
     record(`push_${req.method}`, pushBody ?? Object.fromEntries(url.searchParams))
     return new Response(null, { status: 204 })
+  }
+  if (url.pathname.startsWith('/storage/v1/object/list/')) {
+    const bucket = url.pathname.slice('/storage/v1/object/list/'.length)
+    const payload = req.body ? await req.json() : {}
+    const prefix = typeof payload.prefix === 'string' ? payload.prefix : ''
+    const limit = typeof payload.limit === 'number' ? payload.limit : 100
+    const offset = typeof payload.offset === 'number' ? payload.offset : 0
+    return json(storageList(bucket, prefix).slice(offset, offset + limit))
+  }
+  if (url.pathname === '/storage/v1/object/move') {
+    const payload = req.body ? await req.json() : {}
+    const objects = storageBucket(payload.bucketId)
+    const object = objects.get(payload.sourceKey)
+    if (storageFailMoves.has(payload.sourceKey) || !object) {
+      return json({ statusCode: '404', error: 'not_found', message: 'Object not found' }, 404)
+    }
+    objects.delete(payload.sourceKey)
+    objects.set(payload.destinationKey, object)
+    storageMoves.push(payload)
+    return json({ message: 'Successfully moved' })
   }
   if (url.pathname === '/rest/v1/rpc/consume_rate_limit') {
     const key = req.body ? (await req.json())?.p_key : null
@@ -217,12 +290,14 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/game_state' && req.method === 'PATCH') {
     const patch = await req.json()
     record('game_state.update', patch)
+    if (gameStateStarted) return json([])
     return json([{ id: 1, ...patch }])
   }
   // P-1550: frostbyte-test reads the clock and takes the lowest free tick.
   if (url.pathname === '/rest/v1/game_state' && req.method === 'GET') {
     const object = (req.headers.get('accept') ?? '').includes('vnd.pgrst.object')
-    const row = frostbyteClock == null ? null : { game_start: frostbyteClock }
+    const row =
+      frostbyteClock == null ? null : { game_start: frostbyteClock, ended_at: frostbyteEndedAt }
     return object ? json(row) : json(row ? [row] : [])
   }
   if (url.pathname === '/rest/v1/narrator_posts' && req.method === 'GET') {
@@ -235,6 +310,8 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/narrator_posts' && req.method === 'POST') {
     const row = await req.json()
     record('narrator_posts.insert', row)
+    // Persist the claim like the real table so repeated inserts see it.
+    if (typeof row.tick === 'number') narratorTicks.push(row.tick)
     return json(row, 201)
   }
   if (url.pathname === '/rest/v1/rpc/host_game_restart') {
@@ -307,6 +384,10 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/rpc/clear_onboarding_for_team_change') {
     record('clear_onboarding_for_team_change', req.body ? await req.json() : null)
     return json({ cleared: true })
+  }
+  if (url.pathname === '/rest/v1/rpc/team_count_error') {
+    record('team_count_error', req.body ? await req.json() : null)
+    return json(teamCountCapacityError)
   }
   if (url.pathname === '/rest/v1/rpc/restart_captains') {
     record('restart_captains', null)
@@ -395,6 +476,34 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('get_trivia_scores', null)
     return json([{ personId: UUID, name: 'Chase', rank: 1, score: 6, total: 8 }])
   }
+  if (url.pathname === '/rest/v1/rpc/get_trivia_review') {
+    record('get_trivia_review', req.body ? await req.json() : null)
+    if (triviaError) return json(triviaError, 400)
+    return json({
+      cycle: 1,
+      score: 6,
+      total: 8,
+      questions: [
+        { id: UUID, ordinal: 1, prompt: 'P', picked: 'A', correct: 'A', isCorrect: true },
+      ],
+    })
+  }
+  if (url.pathname === '/rest/v1/rpc/get_trivia_progress') {
+    record('get_trivia_progress', null)
+    return json([
+      {
+        personId: UUID,
+        name: 'Chase',
+        teamId: null,
+        smallTeam: false,
+        submitted: true,
+        score: 6,
+        total: 8,
+        rank: null,
+        place: 1,
+      },
+    ])
+  }
   if (url.pathname === '/rest/v1/rpc/skip_current_offer') {
     record('skip_current_offer', await req.json())
     if (triviaError) return json(triviaError, 400)
@@ -407,6 +516,18 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     return json([])
   }
   if (url.pathname === '/rest/v1/teams') {
+    if (req.method === 'HEAD' && teamTotalCount != null)
+      return new Response(null, { headers: { 'content-range': `*/${teamTotalCount}` } })
+    if (
+      req.method === 'GET' &&
+      teamDeleteTarget &&
+      url.searchParams.get('select') === 'id,name,color' &&
+      url.searchParams.get('id') === `eq.${teamDeleteTarget.id}`
+    ) {
+      return (req.headers.get('accept') ?? '').includes('vnd.pgrst.object')
+        ? json(teamDeleteTarget)
+        : json([teamDeleteTarget])
+    }
     if (req.method === 'PATCH' && teamPatchRows) {
       record('teams.update', req.body ? await req.json() : null)
       return json(teamPatchRows)
@@ -437,6 +558,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (shrinkArtifact && ['/rest/v1/submissions', '/rest/v1/bonus_awards'].includes(url.pathname)) {
     return json(url.pathname.endsWith(shrinkArtifact) ? [{ id: UUID }] : [])
   }
+  if (url.pathname === '/rest/v1/people' && req.method === 'GET') return json([])
   if (url.pathname === '/rest/v1/people' && req.method === 'PATCH') {
     const patch = req.body ? await req.json() : {}
     record('people.update', patch)
@@ -483,8 +605,11 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/submission_comments') {
     return json(personArtifact === 'comments' ? [{ id: UUID }] : [])
   }
-  if (['/rest/v1/submissions', '/rest/v1/bonus_votes'].includes(url.pathname)) return json([])
-  return json({ message: `unexpected mock path ${url.pathname}` }, 500)
+  if (
+    ['/rest/v1/submissions', '/rest/v1/bonus_awards', '/rest/v1/bonus_votes'].includes(url.pathname)
+  )
+    return json([])
+  return json({ message: `unexpected mock path ${req.method} ${url.pathname}?${url.search}` }, 500)
 })
 
 async function waitForEdge(): Promise<void> {
@@ -1159,6 +1284,56 @@ Deno.test(
       }
     )
 
+    // P-1569/P-1574: host-only per-player completion read.
+    await t.step('trivia-progress requires the host code and returns per-player rows', async () => {
+      captured.length = 0
+      const request = JSON.stringify({ action: 'trivia-progress' })
+      eq((await post(request)).status, 401)
+      eq(captured.length, 0)
+      const { status, body } = await post(request, {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-t',
+      })
+      eq(status, 200)
+      deq(body.progress, [
+        {
+          personId: UUID,
+          name: 'Chase',
+          teamId: null,
+          smallTeam: false,
+          submitted: true,
+          score: 6,
+          total: 8,
+          rank: null,
+          place: 1,
+        },
+      ])
+      deq(captured, [{ kind: 'get_trivia_progress', body: null }])
+    })
+
+    // P-1571: the player review stays ungated and passes the person through.
+    await t.step('trivia-review: player action, personId forwarded, P17TC → 409', async () => {
+      captured.length = 0
+      const bad = await post(JSON.stringify({ action: 'trivia-review', personId: 'nope' }))
+      eq(bad.status, 400)
+      eq(captured.length, 0)
+      const { status, body } = await post(
+        JSON.stringify({ action: 'trivia-review', personId: UUID })
+      )
+      eq(status, 200)
+      eq(body.score, 6)
+      eq(body.questions.length, 1)
+      deq(captured, [{ kind: 'get_trivia_review', body: { p_person: UUID } }])
+      triviaError = { message: 'Submit your answers before the review', code: 'P17TC' }
+      try {
+        const refused = await post(JSON.stringify({ action: 'trivia-review', personId: UUID }))
+        eq(refused.status, 409)
+        ok(String(refused.body.error).includes('Submit your answers'))
+      } finally {
+        triviaError = null
+      }
+    })
+
     await t.step('P17TC state conflicts map to 409, validation stays 400', async () => {
       triviaError = { message: 'Trivia is closed (phase: offers)', code: 'P17TC' }
       try {
@@ -1291,6 +1466,52 @@ Deno.test(
       } finally {
         shrinkArtifact = null
         onboardingClockRunning = false
+      }
+    })
+
+    await t.step('infeasible team count is refused before onboarding is cleared', async () => {
+      onboardingPhase = 'offers'
+      teamCountCapacityError =
+        '10 players (4 small-team) need at least 3 teams — 2 would seat at most 9'
+      try {
+        for (const force of [false, true]) {
+          captured.length = 0
+          const reply = await post(JSON.stringify({ action: 'set-team-count', count: 2, force }), {
+            'x-host-code': HOST_CODE,
+          })
+          eq(reply.status, 409)
+          eq(reply.body.error, teamCountCapacityError)
+          eq(reply.body.code, undefined)
+          deq(captured.find((c) => c.kind === 'team_count_error')?.body, { p_teams: 2 })
+          ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+        }
+      } finally {
+        teamCountCapacityError = null
+        onboardingPhase = 'idle'
+      }
+    })
+
+    await t.step('delete-team refuses to leave a non-empty pool with zero teams', async () => {
+      teamDeleteTarget = { id: UUID, name: 'Only team', color: '#a61b1b' }
+      teamTotalCount = 1
+      teamCountCapacityError =
+        '3 players (0 small-team) need at least 1 team — 0 would seat at most 0'
+      try {
+        for (const force of [false, true]) {
+          captured.length = 0
+          const reply = await post(JSON.stringify({ action: 'delete-team', teamId: UUID, force }), {
+            'x-host-code': HOST_CODE,
+            'x-host-instance': 'inst-t',
+          })
+          eq(reply.status, 409)
+          eq(reply.body.error, teamCountCapacityError)
+          deq(captured.find((c) => c.kind === 'team_count_error')?.body, { p_teams: 0 })
+          ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+        }
+      } finally {
+        teamDeleteTarget = null
+        teamTotalCount = null
+        teamCountCapacityError = null
       }
     })
 
@@ -2273,6 +2494,58 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     }
   })
 
+  await t.step('set-limits and set-scoring-settings carry the Frostbyte cadence', async () => {
+    for (const [action, fields] of [
+      ['set-scoring-settings', { softLimitMinutes: 60, hardLimitMinutes: 90, maxPenalty: 50 }],
+      ['set-limits', { softLimitMinutes: 60, hardLimitMinutes: 90 }],
+    ] as const) {
+      for (const bad of [0, 61, 7.5, '10', null]) {
+        captured.length = 0
+        const res = await post(
+          JSON.stringify({ action, ...fields, frostbyteIntervalMinutes: bad }),
+          host
+        )
+        eq(res.status, 400)
+        ok(String(res.body.error).includes('frostbyteIntervalMinutes'))
+        ok(!captured.some((c) => c.kind === 'game_state.update'))
+      }
+      captured.length = 0
+      const { status, body } = await post(
+        JSON.stringify({ action, ...fields, frostbyteIntervalMinutes: 5 }),
+        host
+      )
+      eq(status, 200)
+      eq(body.frostbyte_interval_minutes, 5)
+      const call = captured.find((c) => c.kind === 'game_state.update')
+      eq((call?.body as { frostbyte_interval_minutes: number }).frostbyte_interval_minutes, 5)
+      // Omitting it leaves the column alone (older callers stay valid).
+      captured.length = 0
+      const omitted = await post(JSON.stringify({ action, ...fields }), host)
+      eq(omitted.status, 200)
+      const call2 = captured.find((c) => c.kind === 'game_state.update')
+      eq((call2?.body as Record<string, unknown>).frostbyte_interval_minutes, undefined)
+    }
+  })
+
+  await t.step('the cadence save is locked once the clock starts', async () => {
+    gameStateStarted = true
+    try {
+      for (const [action, fields] of [
+        ['set-scoring-settings', { softLimitMinutes: 60, hardLimitMinutes: 90, maxPenalty: 50 }],
+        ['set-limits', { softLimitMinutes: 60, hardLimitMinutes: 90 }],
+      ] as const) {
+        const { status, body } = await post(
+          JSON.stringify({ action, ...fields, frostbyteIntervalMinutes: 15 }),
+          host
+        )
+        eq(status, 409)
+        ok(String(body.error).includes('locked once the game starts'))
+      }
+    } finally {
+      gameStateStarted = false
+    }
+  })
+
   await t.step('set-task-flags needs at least one boolean flag', async () => {
     const { status, body } = await post(
       JSON.stringify({ action: 'set-task-flags', taskId: UUID }),
@@ -2870,18 +3143,18 @@ Deno.test('host-op edge routing: P-1550 frostbyte-test', async (t) => {
     eq(body.error, 'Start the game clock first. Frostbyte only posts while the game runs.')
   })
 
-  await t.step('posts a narrator row below the lowest real tick', async () => {
+  await t.step('posts a narrator row strictly below zero', async () => {
     frostbyteClock = '2026-12-24T12:00:00Z'
     narratorTicks = [15, 30]
     captured.length = 0
     const { status, body } = await post(JSON.stringify({ action: 'frostbyte-test' }), host)
     eq(status, 200)
     eq(body.ok, true)
-    eq(body.tick, 14, 'the lowest existing tick minus one')
+    eq(body.tick, -1, 'below wrap-up tick 0, not below the lowest game tick')
     eq(captured.length, 1)
     eq(captured[0].kind, 'narrator_posts.insert')
     const row = captured[0].body as { tick: number; body: string; game_start: string }
-    eq(row.tick, 14)
+    eq(row.tick, -1)
     ok(row.body.startsWith('Frostbyte test'), 'the body names itself a test')
     eq(row.game_start, frostbyteClock)
   })
@@ -2891,6 +3164,245 @@ Deno.test('host-op edge routing: P-1550 frostbyte-test', async (t) => {
     const { status, body } = await post(JSON.stringify({ action: 'frostbyte-test' }), host)
     eq(status, 200)
     eq(body.tick, -1)
+  })
+
+  await t.step('repeated test posts stay negative and never reach tick 0', async () => {
+    frostbyteClock = '2026-12-24T12:00:00Z'
+    narratorTicks = [10, 20]
+    const ticks: number[] = []
+    for (let i = 0; i < 12; i++) {
+      const { status, body } = await post(JSON.stringify({ action: 'frostbyte-test' }), host)
+      eq(status, 200)
+      ticks.push(body.tick)
+    }
+    deq(
+      ticks,
+      [-1, -2, -3, -4, -5, -6, -7, -8, -9, -10, -11, -12],
+      'each test takes the next tick below zero'
+    )
+    ok(
+      ticks.every((tick) => tick < 0),
+      'no test post claims wrap-up tick 0 or a positive game-clock tick'
+    )
+    ok(!narratorTicks.includes(0), 'wrap-up tick 0 is still free')
+    eq(narratorTicks.filter((tick) => tick === 10).length, 1, 'game ticks are untouched')
+  })
+})
+
+Deno.test('host-op edge routing: P-1566/P-1567 media archive sweep', async (t) => {
+  await waitForEdge()
+  const host = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-media' }
+
+  await t.step('a running game refuses the sweep', async () => {
+    resetStorage()
+    frostbyteClock = '2026-12-23T18:00:00Z'
+    frostbyteEndedAt = null
+    storageBucket('images').set('evidence/live/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    try {
+      const { status, body } = await post(JSON.stringify({ action: 'archive-media' }), host)
+      eq(status, 409)
+      eq(body.code, 'game_running')
+      eq(body.ok, false)
+      ok(String(body.error).includes('after the game ends'), String(body.error))
+      eq(storageMoves.length, 0, 'no blob may move while the game runs')
+      ok(
+        storageBucket('images').has('evidence/live/photo.jpg'),
+        'live feed and task URLs keep their evidence'
+      )
+    } finally {
+      frostbyteClock = null
+      frostbyteEndedAt = null
+    }
+  })
+
+  await t.step('an ended game sweeps normally', async () => {
+    resetStorage()
+    frostbyteClock = '2026-12-23T18:00:00Z'
+    frostbyteEndedAt = '2026-12-23T19:40:00Z'
+    storageBucket('images').set('evidence/aaa/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    try {
+      const { status, body } = await post(JSON.stringify({ action: 'archive-media' }), host)
+      eq(status, 200)
+      eq(body.moved, 1)
+    } finally {
+      frostbyteClock = null
+      frostbyteEndedAt = null
+    }
+  })
+
+  await t.step('archive-media is host-only', async () => {
+    resetStorage()
+    storageBucket('images').set('evidence/aaa/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    const denied = await post(JSON.stringify({ action: 'archive-media' }))
+    eq(denied.status, 401)
+    eq(storageMoves.length, 0)
+    ok(storageBucket('images').has('evidence/aaa/photo.jpg'), 'nothing moved without the code')
+  })
+
+  await t.step('moves every evidence blob into one dated folder', async () => {
+    resetStorage()
+    storageBucket('images').set('evidence/aaa/photo.jpg', { size: 2048, mimetype: 'image/jpeg' })
+    storageBucket('media').set('evidence/bbb/video', { size: 4096, mimetype: 'video/webm' })
+
+    const { status, body } = await post(JSON.stringify({ action: 'archive-media' }), host)
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.action, 'archive-media')
+    eq(body.moved, 2)
+    eq(body.failed.length, 0)
+    ok(
+      /^archive\/\d{4}-\d{2}-\d{2}T\d{4}Z$/.test(String(body.folder)),
+      `dated archive folder: ${body.folder}`
+    )
+    deq(storageMoves.map((move) => `${move.bucketId}:${move.destinationKey}`).sort(), [
+      `images:${body.folder}/evidence/aaa/photo.jpg`,
+      `media:${body.folder}/evidence/bbb/video`,
+    ])
+    // The response is the phone download list: both buckets, sizes, and types.
+    deq(
+      body.files.map((file: { bucket: string; path: string; size: number }) => [
+        file.bucket,
+        file.path,
+        file.size,
+      ]),
+      [
+        ['images', `${body.folder}/evidence/aaa/photo.jpg`, 2048],
+        ['media', `${body.folder}/evidence/bbb/video`, 4096],
+      ]
+    )
+
+    // A second sweep moves nothing and still returns the archived list, so a
+    // retried download tap is safe.
+    const again = await post(JSON.stringify({ action: 'archive-media' }), host)
+    eq(again.status, 200)
+    eq(again.body.moved, 0)
+    eq(again.body.folder, body.folder)
+    eq(again.body.files.length, 2)
+    eq(storageMoves.length, 2)
+  })
+
+  await t.step('an earlier game folder is never in the download list', async () => {
+    resetStorage()
+    const old = 'archive/2026-11-01T1200Z'
+    storageBucket('images').set(`${old}/evidence/old/photo.jpg`, {
+      size: 10,
+      mimetype: 'image/jpeg',
+    })
+    storageBucket('images').set('evidence/new/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+
+    const { status, body } = await post(JSON.stringify({ action: 'archive-media' }), host)
+    eq(status, 200)
+    eq(body.moved, 1)
+    deq(
+      body.files.map((file: { path: string }) => file.path),
+      [`${body.folder}/evidence/new/photo.jpg`],
+      'only the reported folder'
+    )
+  })
+
+  await t.step('a restart (scoring-start force) sweeps the wiped game', async () => {
+    resetStorage()
+    storageBucket('media').set('evidence/ggg/video', { size: 10, mimetype: 'video/webm' })
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'scoring-start',
+        force: true,
+        bypassExportGuard: true,
+        startLat: 51.5,
+        startLng: -0.12,
+        softLimitMinutes: 60,
+        hardLimitMinutes: 90,
+      }),
+      host
+    )
+    eq(status, 200)
+    eq(body.restarted, true)
+    eq(body.media.moved, 1)
+    ok(/^archive\/\d{4}-\d{2}-\d{2}T\d{4}Z$/.test(String(body.media.folder)), 'dated folder')
+    eq(storageMoves.length, 1)
+    eq(storageMoves[0].sourceKey, 'evidence/ggg/video')
+  })
+
+  await t.step('a rejected move is reported without failing the sweep', async () => {
+    resetStorage()
+    storageBucket('images').set('evidence/aaa/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    storageBucket('images').set('evidence/bbb/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    storageFailMoves.add('evidence/bbb/photo.jpg')
+
+    const { status, body } = await post(JSON.stringify({ action: 'archive-media' }), host)
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.moved, 1)
+    eq(body.failed.length, 1)
+    eq(body.failed[0].path, 'evidence/bbb/photo.jpg')
+    eq(body.failed[0].bucket, 'images')
+    ok(String(body.failed[0].error).includes('Object not found'), 'the storage error text is kept')
+    ok(
+      storageBucket('images').has('evidence/bbb/photo.jpg'),
+      'the rejected object stays for the next sweep'
+    )
+  })
+
+  await t.step('reset-game archives media after the reset commits', async () => {
+    resetStorage()
+    storageBucket('images').set('evidence/ccc/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    captured.length = 0
+    storedResetError = null
+
+    const { status, body } = await post(JSON.stringify({ action: 'reset-game' }), host)
+    eq(status, 200)
+    eq(body.ok, true)
+    eq(body.phase, 'idle')
+    eq(captured.length, 1, 'the reset RPC still runs exactly once')
+    eq(captured[0].kind, 'reset_stored_game')
+    eq(body.media.moved, 1)
+    eq(body.media.files.length, 1)
+    ok(/^archive\/\d{4}-\d{2}-\d{2}T\d{4}Z$/.test(String(body.media.folder)), 'dated folder')
+    eq(storageMoves.length, 1)
+    eq(storageMoves[0].sourceKey, 'evidence/ccc/photo.jpg')
+  })
+
+  await t.step('a guarded reset (P17IX) leaves the bucket untouched', async () => {
+    resetStorage()
+    storageBucket('images').set('evidence/ddd/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
+    storedResetError = {
+      message:
+        'Results were not exported after the game ended — export first, or call reset with force',
+      code: 'P17IX',
+    }
+    try {
+      const { status, body } = await post(JSON.stringify({ action: 'reset-game' }), host)
+      eq(status, 409)
+      eq(body.code, 'results_not_exported')
+      eq(body.media, undefined, 'a refused reset must not touch the media buckets')
+      eq(storageMoves.length, 0)
+      ok(
+        storageBucket('images').has('evidence/ddd/photo.jpg'),
+        'live posts keep their evidence when the reset is refused'
+      )
+    } finally {
+      storedResetError = null
+    }
+  })
+
+  await t.step('clock-reset with wipe archives the orphaned evidence', async () => {
+    resetStorage()
+    storageBucket('media').set('evidence/eee/video', { size: 10, mimetype: 'video/webm' })
+    clockResetError = null
+
+    const { status, body } = await post(JSON.stringify({ action: 'clock-reset', wipe: true }), host)
+    eq(status, 200)
+    eq(body.wiped, true)
+    eq(body.media.moved, 1)
+    eq(storageMoves.length, 1)
+
+    // Without the wipe the clock clears but the submissions still point at
+    // their evidence, so nothing moves.
+    storageBucket('media').set('evidence/fff/video', { size: 10, mimetype: 'video/webm' })
+    const noWipe = await post(JSON.stringify({ action: 'clock-reset' }), host)
+    eq(noWipe.status, 200)
+    eq(noWipe.body.media, null)
+    eq(storageMoves.length, 1)
   })
 })
 

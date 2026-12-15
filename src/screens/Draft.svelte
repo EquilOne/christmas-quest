@@ -27,6 +27,7 @@
     onhostsetup,
     notifications,
     report,
+    review,
   }: {
     supabase: Supabase
     store: DraftStore
@@ -41,6 +42,7 @@
     onhostsetup: () => void
     notifications: Snippet
     report: Snippet
+    review: Snippet
   } = $props()
 
   let blockedTurn = $state<number>()
@@ -65,9 +67,6 @@
   const available = $derived(
     board?.people.filter((person) => !person.team_id && poolFlags.has(person.id)) ?? []
   )
-  const matches = $derived(
-    available.filter(({ name }) => name.toLowerCase().includes(search.trim().toLowerCase()))
-  )
   const turnOpen = $derived(
     Boolean(!complete && turn?.started_at && picking && turn.turn_seq !== blockedTurn)
   )
@@ -82,8 +81,6 @@
           : "You're in the pool."
   )
 
-  let search = $state('')
-  let searchField = $state<HTMLInputElement>()
   let heading = $state<HTMLHeadingElement>()
   let dialog = $state<HTMLDialogElement>()
   let firstButton = $state<HTMLButtonElement>()
@@ -198,7 +195,7 @@
     await tick()
     if (!live || !store.isCurrent()) return
     if (target?.isConnected && !target.disabled) target.focus()
-    else (complete ? heading : (searchField ?? heading))?.focus()
+    else heading?.focus()
   }
 
   async function confirmPick() {
@@ -271,6 +268,7 @@
   {#if attempt?.score != null && attempt.total != null}
     <p>Trivia score: {attempt.score}/{attempt.total}</p>
   {/if}
+  {@render review()}
   {#if mode === 'captains'}
     <h2>Stage 1: Choose captains</h2>
     <CaptainOffer
@@ -331,16 +329,8 @@
       {#if poolError && !pending}
         <p class="error-box" role="alert" use:reveal>{poolError}</p>
       {/if}
-      <label for="draft-search">Search players</label>
-      <input
-        type="search"
-        id="draft-search"
-        autocomplete="off"
-        bind:this={searchField}
-        bind:value={search}
-      />
       <ul class="pool-grid">
-        {#each matches as person (person.id)}
+        {#each available as person (person.id)}
           <li>
             <button
               class="player"
@@ -357,7 +347,7 @@
             </button>
           </li>
         {:else}
-          <li class="muted">{available.length ? 'No matching players.' : 'No players left.'}</li>
+          <li class="muted">No players left.</li>
         {/each}
       </ul>
     </section>
@@ -551,16 +541,6 @@
     display: block;
     font-size: 0.75em;
     color: var(--muted);
-  }
-  input {
-    width: 100%;
-    min-inline-size: 0;
-    min-height: var(--target-size);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    padding: 6px 10px;
-    background: var(--card);
-    color: var(--text);
   }
   button {
     max-inline-size: 100%;

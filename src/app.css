@@ -364,6 +364,12 @@ html:has(dialog[open]) {
   border-color: var(--danger-text);
 }
 
+.badge-decaying {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border-color: var(--warn-text);
+}
+
 /* P-1527 task flags: first-mover award and the return-to-start task. */
 .badge-first {
   background: var(--warn-bg);
@@ -454,8 +460,8 @@ html:has(dialog[open]) {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
-  padding: calc(8px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px))
-    8px calc(16px + env(safe-area-inset-left, 0px));
+  padding: calc(8px + var(--inset-top)) calc(16px + var(--inset-right)) 8px
+    calc(16px + var(--inset-left));
   background: var(--bar-bg);
   border-bottom: 1px solid var(--border);
 }
@@ -497,6 +503,14 @@ html:has(dialog[open]) {
 }
 
 .brand-name {
+  /* P-1507: at 320px with 200% text the wordmark's min-content width
+     ("Christmas") is wider than the space left beside the Game menu, and
+     `break-word` does not lower a flex item's min-content size, so the name
+     painted over the button. `anywhere` does, letting the word break instead. */
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  hyphens: auto;
   font-weight: 800;
   font-size: 1.05rem;
   letter-spacing: -0.01em;

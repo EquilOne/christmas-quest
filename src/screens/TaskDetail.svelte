@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import {
     compressImage,
@@ -12,7 +12,13 @@
     MAX_VIDEO_BYTES,
     MAX_VIDEO_SECONDS,
   } from '../lib/media'
-  import { captureSupported, MAX_CAPTURE_SECONDS } from '../lib/capture'
+  import {
+    captureSupported,
+    needsInAppPhotoCamera,
+    stillCaptureSupported,
+    MAX_CAPTURE_SECONDS,
+  } from '../lib/capture'
+  import StillCapture from './StillCapture.svelte'
   import VideoCapture from './VideoCapture.svelte'
   import {
     getGameState,
@@ -26,6 +32,7 @@
   import { colorName, type TaskRow, type TeamInfo, type SubmissionRow } from '../lib/config'
   import { castVote } from '../lib/host'
   import { firstMoverPoints } from '../lib/scoring'
+  import { completedTaskPoints, taskBadgeState } from '../lib/taskBadge'
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
   import type { BonusRow } from '../lib/bonuses'
@@ -93,6 +100,10 @@
   let kind = $state<'image' | 'video' | null>(null)
   let busy = $state(false)
   let stage = $state('')
+  let uploadPercent = $state<number | undefined>(undefined)
+  let transferring = $state(false)
+  let posting = $state(false)
+  let uploadController: AbortController | null = null
   let error = $state<string | null>(null)
   let done = $state(false)
   let restoredVideo = $state(false)
@@ -100,6 +111,7 @@
   // M7 voting: open vote bonus for this task + its candidate submissions.
   let voteBonuses = $state<BonusRow[]>([])
   let candidates = $state<SubmissionRow[]>([])
+  let teamsById = $state(new Map<string, TeamInfo>())
   let myVotes = $state<Record<string, string>>({})
   let voteBusy = $state(false)
   let voteError = $state<string | null>(null)
@@ -109,12 +121,15 @@
   let cameraInput = $state<HTMLInputElement | null>(null)
   let videoInput = $state<HTMLInputElement | null>(null)
   let capturing = $state(false)
+  let capturingPhoto = $state(false)
+  let takePhotoButton = $state<HTMLButtonElement | null>(null)
 
   $effect(() => {
-    onbusy?.(busy || capturing, capturing)
+    onbusy?.(busy || capturing || capturingPhoto, capturing || capturingPhoto)
   })
 
   const canCapture = captureSupported()
+  const useInAppPhotoCamera = stillCaptureSupported() && needsInAppPhotoCamera(navigator.userAgent)
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
   const notStarted = $derived(gameStart == null || gameStart > now)
@@ -125,7 +140,14 @@
   // C21 fail-closed: a clock failure blocks submission rather than assuming
   // full points.
   const submitBlocked = $derived(!clockLoaded || notStarted || hardStopped || clockError)
-  const currentPoints = $derived(decayedPoints(task.points, minutes, limits))
+  const earnedPoints = $derived(
+    !clockLoaded || clockError
+      ? undefined
+      : completedTaskPoints([task], candidates.filter(isOwnTeam), gameStart, limits, endedAt).get(
+          task.id
+        )
+  )
+  const badge = $derived(taskBadgeState(earnedPoints, hardStopped, gameStart, minutes, limits))
 
   // Revoke the object URL whenever it changes or the screen unmounts.
   $effect(() => {
@@ -140,6 +162,7 @@
   let alive = true
   onDestroy(() => {
     alive = false
+    if (!posting) uploadController?.abort()
     if (previewUrl) URL.revokeObjectURL(previewUrl)
     // Clear the parent's in-flight flag on unmount so a later navigation is
     // not met with a stale "still uploading" prompt.
@@ -149,7 +172,7 @@
   $effect(() => {
     let current = true
     void restorePendingVideo(supabase, personId, task.id).then((restored) => {
-      if (!current || !restored || file || busy) return
+      if (!current || !restored || file || busy || capturing || capturingPhoto) return
       if (restored.committed) {
         done = true
       } else {
@@ -194,7 +217,7 @@
     let aliveEffect = true
     const taskId = task.id
     const loadVotes = serializeRefresh(async () => {
-      const [bonusRes, subRes, votesRes] = await Promise.all([
+      const [bonusRes, subRes, votesRes, teamsRes] = await Promise.all([
         pagedAll<BonusRow>(
           () =>
             supabase
@@ -219,14 +242,20 @@
               .eq('person_id', personId),
           tableOrder('bonus_votes')
         ),
+        pagedAll<TeamInfo>(
+          () => supabase.from('teams').select('id,join_code,color,name'),
+          tableOrder('teams')
+        ),
       ])
+      if (!aliveEffect) return
+      if (!subRes.error) candidates = subRes.data
+      if (!teamsRes.error) teamsById = new Map(teamsRes.data.map((t) => [t.id, t]))
       if (!bonusRes.error && !subRes.error && !votesRes.error) {
         const open = await Promise.all(
           bonusRes.data.map((b) => supabase.rpc('vote_is_open', { p_bonus: b.id }))
         )
         if (!aliveEffect) return
         voteBonuses = bonusRes.data.filter((_, i) => open[i].data === true)
-        candidates = subRes.data
         myVotes = Object.fromEntries(votesRes.data.map((v) => [v.bonus_id, v.submission_id]))
       }
     })
@@ -260,6 +289,11 @@
     return s.team_id === team.id
   }
 
+  function teamLabelFor(teamId: string): string {
+    const t = teamsById.get(teamId)
+    return t ? colorName(t) : 'Another team'
+  }
+
   async function vote(bonusId: string, s: SubmissionRow): Promise<void> {
     if (voteBusy) return
     voteBusy = true
@@ -282,16 +316,20 @@
     voteBusy = false
   }
 
-  async function onPhotoPick(e: Event) {
+  function onPhotoPick(e: Event) {
     const input = e.target as HTMLInputElement
-    reset()
     const f = input.files?.[0]
     input.value = ''
-    if (!f) return
+    if (f) void preparePhoto(f)
+  }
+
+  async function preparePhoto(photo: Blob) {
+    capturingPhoto = false
+    reset()
     busy = true
     stage = 'Compressing photo…'
     try {
-      const compressed = await compressImage(f)
+      const compressed = await compressImage(photo)
       if (!alive) return // m2: unmounted mid-compression — reclaim, don't leak
       file = compressed
       previewUrl = URL.createObjectURL(compressed)
@@ -302,6 +340,23 @@
     if (!alive) return
     busy = false
     stage = ''
+  }
+
+  function openPhotoCamera() {
+    error = null
+    if (useInAppPhotoCamera) capturingPhoto = true
+    else cameraInput?.click()
+  }
+
+  async function closePhotoCamera() {
+    capturingPhoto = false
+    await tick()
+    takePhotoButton?.focus()
+  }
+
+  function usePhotoPicker(input: HTMLInputElement | null) {
+    void closePhotoCamera()
+    input?.click()
   }
 
   async function onVideoPick(e: Event) {
@@ -361,6 +416,24 @@
     error = null
     done = false
     restoredVideo = false
+    stage = ''
+  }
+
+  function clearUploadStatus() {
+    uploadController = null
+    busy = false
+    transferring = false
+    posting = false
+    uploadPercent = undefined
+    stage = ''
+  }
+
+  function cancelUpload() {
+    if (posting || !uploadController) return
+    uploadController.abort()
+    clearUploadStatus()
+    if (kind === 'video') restoredVideo = true
+    stage = kind === 'video' ? 'Upload paused.' : 'Submission canceled.'
   }
 
   async function submit() {
@@ -378,19 +451,43 @@
       return
     }
     if (!clockLoaded || notStarted) return
+    const controller = new AbortController()
+    uploadController = controller
     busy = true
     error = null
-    stage = kind === 'video' ? 'Uploading video…' : 'Uploading photo…'
+    stage = 'Preparing submission…'
+    const isVideo = kind === 'video'
+    const current = () => alive && uploadController === controller
     try {
-      await submitEvidence(supabase, { personId, taskId: task.id, kind, file })
-
+      await submitEvidence(
+        supabase,
+        { personId, taskId: task.id, kind, file },
+        {
+          signal: controller.signal,
+          onTransferStart: () => {
+            if (!current()) return
+            transferring = true
+            posting = !isVideo
+            stage = isVideo ? 'Uploading video…' : 'Uploading photo…'
+          },
+          onProgress: (uploaded, total) => {
+            if (!current() || total <= 0) return
+            uploadPercent = Math.floor(Math.min(100, Math.max(0, (uploaded / total) * 100)))
+            stage = uploadPercent === 100 ? 'Posting video…' : 'Uploading video…'
+          },
+        }
+      )
+      if (!current()) return
       reset()
       done = true
     } catch (e) {
-      error = e instanceof Error ? e.message : 'Something went wrong — try again.'
+      if (current()) {
+        if (isVideo) restoredVideo = true
+        error = e instanceof Error ? e.message : 'Something went wrong — try again.'
+      }
+    } finally {
+      if (current()) clearUploadStatus()
     }
-    busy = false
-    stage = ''
   }
 </script>
 
@@ -413,7 +510,18 @@
   <div class="card">
     <div class="task-top">
       <h1 tabindex="-1">{task.title}</h1>
-      <span class="badge badge-{task.difficulty}">{task.points} pts</span>
+      {#if badge === 'closed'}
+        <span class="badge badge-hard">Closed</span>
+      {:else if clockLoaded}
+        <span class="badge badge-{task.difficulty}" class:badge-decaying={badge === 'decaying'}>
+          {badge === 'decaying'
+            ? `${decayedPoints(task.points, minutes, limits)} pts · decaying`
+            : `${earnedPoints ?? task.points} pts`}
+        </span>
+      {/if}
+      {#if badge === 'approved'}
+        <span class="badge badge-easy"><ApprovedIcon /> Approved</span>
+      {/if}
     </div>
     {#if task.first_team}
       <p class="flag-note">
@@ -426,9 +534,6 @@
       </p>
     {/if}
     {#if task.description}<p class="desc">{task.description}</p>{/if}
-    {#if !limits.testMode && gameStart && minutes >= limits.soft && !hardStopped}
-      <p class="decay-note"><ClockIcon /> {currentPoints} pts now · decaying</p>
-    {/if}
     {#if clockError}
       <p class="error-box">
         <WarningIcon /> Clock unavailable — submissions are paused until the connection returns.
@@ -453,7 +558,12 @@
       <p class="muted tiny">Change your vote until voting closes.</p>
       {#each candidates as s (s.id)}
         <div class="vote-row">
-          <span class="vote-who">{s.person_name}</span>
+          <span class="vote-who">
+            {s.person_name}
+            {#if !isOwnTeam(s)}
+              <span class="vote-team">{teamLabelFor(s.team_id)}</span>
+            {/if}
+          </span>
           <button
             class="btn btn-secondary"
             type="button"
@@ -493,17 +603,24 @@
       {#if !file}
         {#if capturing}
           <VideoCapture ondone={onCaptureDone} onclose={() => (capturing = false)} />
+        {:else if capturingPhoto}
+          <StillCapture
+            selfie={task.is_return}
+            ondone={preparePhoto}
+            onclose={closePhotoCamera}
+            onchoose={() => usePhotoPicker(photoInput)}
+            ondevice={() => usePhotoPicker(cameraInput)}
+          />
         {:else}
-          <!-- GH #29: Chrome Android opens the photo picker for a plain
-               image/* input, so camera capture gets its own input with the
-               capture attribute (honored by Firefox too). -->
           <button
+            bind:this={takePhotoButton}
             class="btn btn-secondary"
             type="button"
             disabled={busy}
-            onclick={() => cameraInput!.click()}
+            onclick={openPhotoCamera}
           >
-            <SightingsIcon /> Take a photo
+            <SightingsIcon />
+            {task.is_return ? 'Take a selfie' : 'Take a photo'}
           </button>
           <button
             class="btn btn-secondary"
@@ -532,29 +649,18 @@
           >
             <MovieCameraIcon /> Pick a video (≤{MAX_VIDEO_SECONDS}s)
           </button>
-          <input
-            bind:this={cameraInput}
-            type="file"
-            accept="image/*"
-            capture={task.is_return ? 'user' : 'environment'}
-            hidden
-            onchange={onPhotoPick}
-          />
-          <input
-            bind:this={photoInput}
-            type="file"
-            accept="image/*"
-            hidden
-            onchange={onPhotoPick}
-          />
-          <input
-            bind:this={videoInput}
-            type="file"
-            accept="video/*"
-            hidden
-            onchange={onVideoPick}
-          />
         {/if}
+        <!-- GH #54: Android Firefox treats capture as a facing hint and can still show its chooser. -->
+        <input
+          bind:this={cameraInput}
+          type="file"
+          accept="image/*"
+          capture={task.is_return ? 'user' : 'environment'}
+          hidden
+          onchange={onPhotoPick}
+        />
+        <input bind:this={photoInput} type="file" accept="image/*" hidden onchange={onPhotoPick} />
+        <input bind:this={videoInput} type="file" accept="video/*" hidden onchange={onVideoPick} />
       {:else}
         <div class="preview">
           {#if kind === 'image'}
@@ -565,16 +671,36 @@
           {/if}
         </div>
         <button class="btn btn-primary" type="button" disabled={busy} onclick={submit}>
-          {#if busy}
-            {stage}
-          {:else if restoredVideo}
+          {#if restoredVideo}
             Resume video upload
           {:else}
             Submit <ApprovedIcon />
           {/if}
         </button>
-        <button class="btn btn-danger" type="button" disabled={busy} onclick={reset}>
-          Choose different file
+        <div class="upload-slot">
+          <p class="muted" role="status">{stage}</p>
+          <div class="upload-progress">
+            {#if transferring}
+              <progress aria-label="Upload progress" max="100" value={uploadPercent}></progress>
+              {#if uploadPercent !== undefined}
+                <span aria-hidden="true">{uploadPercent}%</span>
+              {/if}
+            {/if}
+          </div>
+        </div>
+        <button
+          class="btn btn-danger"
+          type="button"
+          disabled={posting}
+          onclick={busy ? cancelUpload : reset}
+        >
+          {#if posting}
+            Posting submission…
+          {:else if busy}
+            {kind === 'video' ? 'Pause upload' : 'Cancel submission'}
+          {:else}
+            Choose different file
+          {/if}
         </button>
       {/if}
       {#if busy && !file}
@@ -654,6 +780,7 @@
 
   .task-top {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
@@ -663,13 +790,6 @@
     margin: 0;
     color: var(--muted);
     text-wrap: pretty;
-  }
-
-  .decay-note {
-    margin: 0;
-    color: var(--danger-text);
-    font-weight: 700;
-    font-size: 0.95rem;
   }
 
   .flag-note {
@@ -714,6 +834,41 @@
     background: var(--card-soft);
   }
 
+  .upload-slot {
+    display: grid;
+    gap: 0.35em;
+  }
+
+  .upload-slot p {
+    margin: 0;
+    font-size: 0.9rem;
+    line-height: 1.2;
+    min-block-size: 2.4em;
+    display: grid;
+    align-content: center;
+    text-align: center;
+  }
+
+  .upload-progress {
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+    block-size: 1.2em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .upload-progress progress {
+    flex: 1;
+    min-inline-size: 0;
+    block-size: 1.2em;
+    accent-color: var(--green-text);
+  }
+
+  .upload-progress span {
+    min-inline-size: 4ch;
+    text-align: end;
+  }
+
   .tiny {
     font-size: 0.8rem;
     margin: 0;
@@ -754,6 +909,13 @@
     font-weight: 600;
     min-width: 0;
     overflow-wrap: break-word;
+  }
+
+  .vote-team {
+    margin-inline-start: 6px;
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-weight: 500;
   }
 
   .vote-row .btn {

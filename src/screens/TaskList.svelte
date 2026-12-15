@@ -7,8 +7,9 @@
     type TaskRow,
     type TeamInfo,
   } from '../lib/config'
-  import { categoryLabel, earliestApproved } from '../lib/bonuses'
+  import { categoryLabel } from '../lib/bonuses'
   import { firstMoverPoints } from '../lib/scoring'
+  import { completedTaskPoints, taskBadgeState } from '../lib/taskBadge'
   import { categoryIcon } from '../lib/category-icons'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
   import {
@@ -46,8 +47,6 @@
   const FALLBACK_ORDER: Category[] = ['fetch', 'sightings', 'challenges']
 
   let tasks = $state<TaskRow[]>([])
-  // submission created_at per (task) with approved status — drives the M15
-  // "past the limit" marker instead of a blanket Done ✓.
   let submissions = $state<SubmissionRow[]>([])
   let categoryOrder = $state<Category[]>(FALLBACK_ORDER)
   let loading = $state(true)
@@ -75,21 +74,13 @@
   })
 
   const minutes = $derived(elapsedMinutes(gameStart, now))
-  const inDecay = $derived(
-    !limits.testMode &&
-      endedAt === null &&
-      gameStart !== null &&
-      minutes >= limits.soft &&
-      minutes < limits.hard
-  )
   const hardStopped = $derived(
     endedAt !== null || (!limits.testMode && gameStart !== null && minutes >= limits.hard)
   )
-  const approvedTasks = $derived(
-    new Set(submissions.filter((s) => s.status === 'approved').map((s) => s.task_id))
-  )
-  const eligibleTasks = $derived(
-    new Set(earliestApproved(submissions, gameStart, limits, endedAt).map((s) => s.taskId))
+  const completed = $derived(
+    clockError
+      ? new Map<string, number>()
+      : completedTaskPoints(tasks, submissions, gameStart, limits, endedAt)
   )
 
   $effect(() => {
@@ -142,6 +133,7 @@
         tableOrder('submissions')
       ),
       supabase.from('categories').select('*').order('display_order'),
+      applyGameState(),
     ])
     if (tasksRes.error || subsRes.error) {
       loadError = "Couldn't load the tasks. Check your connection and try again."
@@ -152,25 +144,12 @@
     if (!catsRes.error && (catsRes.data ?? []).length > 0) {
       categoryOrder = (catsRes.data ?? []).map((c) => c.name)
     }
-    // M15: Done ✓ means the approved submission still earns points — a
-    // submission past the hard limit shows "0 pts (past the limit)" instead.
     submissions = subsRes.data
     loading = false
-    await applyGameState()
   }
 
   function taskDone(task: TaskRow): boolean {
-    return !clockError && eligibleTasks.has(task.id)
-  }
-
-  function taskPastLimit(task: TaskRow): boolean {
-    return (
-      !limits.testMode && !clockError && approvedTasks.has(task.id) && !eligibleTasks.has(task.id)
-    )
-  }
-
-  function taskApproved(task: TaskRow): boolean {
-    return !clockError && approvedTasks.has(task.id)
+    return completed.has(task.id)
   }
 
   load()
@@ -214,10 +193,6 @@
 
   function currentPoints(task: TaskRow): number {
     return decayedPoints(task.points, minutes, limits)
-  }
-
-  function badgeClass(difficulty: string): string {
-    return `badge badge-${difficulty}`
   }
 </script>
 
@@ -266,6 +241,9 @@
       {@const Icon = categoryIcon(group.category, darkScheme.current)}
       <h2 class="cat-label"><Icon /> {group.label}</h2>
       {#each group.tasks as task (task.id)}
+        {@const earnedPoints = completed.get(task.id)}
+        {@const badge = taskBadgeState(earnedPoints, hardStopped, gameStart, minutes, limits)}
+        {@const inDecay = badge === 'decaying'}
         <article class="card task" data-task-id={task.id}>
           <button class="task-open" type="button" onclick={() => onopen(task)}>
             <span class="task-top">
@@ -275,23 +253,23 @@
               {/if}
             </span>
             <span class="task-bottom">
-              <span class={badgeClass(task.difficulty)}>{task.points} pts</span>
+              {#if badge === 'closed'}
+                <span class="badge badge-hard">Closed</span>
+              {:else}
+                <span class="badge badge-{task.difficulty}" class:badge-decaying={inDecay}>
+                  {inDecay
+                    ? `${currentPoints(task)} pts · decaying`
+                    : `${earnedPoints ?? task.points} pts`}
+                </span>
+              {/if}
               {#if task.first_team}
                 <span class="badge badge-first">First team +{firstMoverPoints(task.points)}</span>
               {/if}
               {#if task.is_return}
                 <span class="badge badge-return">Return to start</span>
               {/if}
-              {#if taskPastLimit(task)}
-                <span class="badge badge-hard">0 pts (past the limit)</span>
-              {:else if taskApproved(task)}
+              {#if badge === 'approved'}
                 <span class="badge badge-easy"><ApprovedIcon /> Approved</span>
-              {/if}
-              {#if !taskDone(task) && !taskPastLimit(task) && inDecay && currentPoints(task) < task.points}
-                <span class="decay-note">now worth {currentPoints(task)} pts</span>
-              {/if}
-              {#if !taskDone(task) && !taskPastLimit(task) && hardStopped}
-                <span class="decay-note">closed</span>
               {/if}
             </span>
           </button>
@@ -532,11 +510,5 @@
     align-items: center;
     gap: 10px;
     flex-wrap: wrap;
-  }
-
-  .decay-note {
-    color: var(--danger-text);
-    font-size: 0.85rem;
-    font-weight: 700;
   }
 </style>

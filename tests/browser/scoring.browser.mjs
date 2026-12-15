@@ -13,13 +13,14 @@
 //   pnpm build
 // Run:
 //   node tests/browser/scoring.browser.mjs
-//   node tests/browser/scoring.browser.mjs --browser chromium|firefox
+//   node tests/browser/scoring.browser.mjs --phase1 --browser chromium|firefox
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { existsSync, globSync } from 'node:fs'
 import { extname, join, resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import os from 'node:os'
+import { build } from 'esbuild'
 
 const repoRoot = (() => {
   let dir = dirname(fileURLToPath(import.meta.url))
@@ -29,6 +30,7 @@ const repoRoot = (() => {
 })()
 
 const args = process.argv.slice(2)
+const phase1Only = args.includes('--phase1')
 const browserFilter = args.includes('--browser') ? args[args.indexOf('--browser') + 1] : null
 if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) {
   console.error('--browser requires chromium or firefox')
@@ -56,6 +58,22 @@ async function loadPlaywright() {
 }
 
 const { chromium, firefox } = await loadPlaywright()
+const scoring = await build({
+  stdin: {
+    contents: `
+      export { computeScoreboard } from './src/lib/scoring'
+      export { limitsFromRow } from './src/lib/game'
+    `,
+    resolveDir: repoRoot,
+  },
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  write: false,
+})
+const { computeScoreboard, limitsFromRow } = await import(
+  `data:text/javascript;base64,${Buffer.from(scoring.outputFiles[0].text).toString('base64')}`
+)
 
 const APP_PATH = '/quest/'
 const MIME = {
@@ -100,9 +118,10 @@ const PERSON_ID = '99999999-4321-4321-4321-432143214321'
 const HOST_CODE = 'fixture-host-code-123'
 const TASK_PHOTO = '22222222-2222-2222-2222-222222222221'
 const TASK_RETURN = '22222222-2222-2222-2222-222222222222'
+const TASK_LIGHTS = '22222222-2222-2222-2222-222222222223'
 const SUBMISSION_ID = '44444444-4444-4444-4444-444444444444'
-// The run starts at 75 of the 60/90 window: penalty = 50 × (15/30)² → 13.
-const STARTED_MIN_AGO = 75
+const START = Date.UTC(2026, 11, 23, 18)
+const MINUTE = 60_000
 
 const TEAM = {
   id: TEAM_ID,
@@ -112,6 +131,19 @@ const TEAM = {
   captain_person_id: null,
   created_at: '2026-12-09T00:00:00Z',
 }
+const RETURNED_TEAM = {
+  ...TEAM,
+  id: '11111111-1111-1111-1111-111111111112',
+  join_code: 'HOME',
+  name: 'Returned Team',
+}
+const TRAIL_TEAM = {
+  ...TEAM,
+  id: '11111111-1111-1111-1111-111111111113',
+  join_code: 'TRAIL',
+  name: 'Trail Team',
+}
+const TEAMS = [TEAM, RETURNED_TEAM, TRAIL_TEAM]
 const PERSON = {
   id: PERSON_ID,
   name: 'Fixture Player',
@@ -122,7 +154,7 @@ const PERSON = {
 }
 
 function fixtureTasks() {
-  return [
+  const tasks = [
     {
       id: TASK_PHOTO,
       title: 'Find a tree',
@@ -137,34 +169,55 @@ function fixtureTasks() {
       created_at: '2026-12-09T00:00:00Z',
     },
     {
-      id: TASK_RETURN,
-      title: 'Back to base',
-      description: 'The finish line.',
+      id: TASK_LIGHTS,
+      title: 'Find Christmas lights',
+      description: 'A decorated house.',
       category: 'challenges',
-      difficulty: 'easy',
-      points: 10,
+      difficulty: 'medium',
+      points: 50,
       lat: null,
       lng: null,
-      is_return: true,
+      is_return: false,
       first_team: false,
       created_at: '2026-12-09T00:00:00Z',
     },
   ]
+  if (hasReturnTask) {
+    tasks.push({
+      ...tasks[1],
+      id: TASK_RETURN,
+      title: 'Back to base',
+      description: 'The finish line.',
+      difficulty: 'hard',
+      points: 10,
+      is_return: true,
+    })
+  }
+  return tasks
 }
 
 let gameState
 let capturedOps
-function resetFixture({ started = true } = {}) {
+let hasReturnTask
+let badgeFixture
+function resetFixture({
+  started = true,
+  start = Date.now() - 75 * MINUTE,
+  hasReturn = true,
+  badge = null,
+} = {}) {
   capturedOps = []
-  const start = started ? Date.now() - STARTED_MIN_AGO * 60_000 : null
+  hasReturnTask = hasReturn
+  badgeFixture = badge
   gameState = {
     id: 1,
-    game_start: start === null ? null : new Date(start).toISOString(),
+    game_start: started ? new Date(start).toISOString() : null,
     ended_at: null,
     soft_limit_minutes: 60,
     hard_limit_minutes: 90,
     max_penalty: 50,
     test_mode: false,
+    frostbyte_interval_minutes: 10,
     start_lat: started ? 32.78 : null,
     start_lng: started ? -96.8 : null,
     start_accuracy: started ? 8 : null,
@@ -173,23 +226,41 @@ function resetFixture({ started = true } = {}) {
 }
 function fixtureSubmissions() {
   if (!gameState.game_start) return []
-  const at = new Date(
-    Date.parse(gameState.game_start) + (gameState.test_mode ? 100 : 70) * 60_000
-  ).toISOString()
-  return [
+  const at = (minute) => new Date(Date.parse(gameState.game_start) + minute * MINUTE).toISOString()
+  const defaultMinute = gameState.test_mode ? 100 : 55
+  const photo = {
+    id: SUBMISSION_ID,
+    task_id: TASK_PHOTO,
+    team_id: TEAM_ID,
+    person_id: PERSON_ID,
+    person_name: PERSON.name,
+    lat: 32.78,
+    lng: -96.8,
+    status: 'approved',
+    revision: 0,
+    created_at: at(badgeFixture?.photoMinute ?? defaultMinute),
+  }
+  const submissions = [
+    photo,
     {
-      id: SUBMISSION_ID,
-      task_id: TASK_PHOTO,
-      team_id: TEAM_ID,
-      person_id: PERSON_ID,
-      person_name: PERSON.name,
-      lat: 32.78,
-      lng: -96.8,
-      status: 'approved',
-      revision: 0,
-      created_at: at,
+      ...photo,
+      id: '44444444-4444-4444-4444-444444444445',
+      task_id: TASK_LIGHTS,
+      created_at: at(defaultMinute),
     },
   ]
+  if (hasReturnTask) {
+    submissions.push({
+      ...photo,
+      id: '44444444-4444-4444-4444-444444444446',
+      task_id: TASK_RETURN,
+      team_id: RETURNED_TEAM.id,
+      person_id: '99999999-4321-4321-4321-432143214322',
+      person_name: 'Returned Player',
+      created_at: at(57),
+    })
+  }
+  return submissions
 }
 
 const eqParam = (url, key) => {
@@ -215,6 +286,9 @@ function hostOp(body, fulfill) {
       return fulfill({ ok: true, action: body.action })
     case 'set-scoring-settings':
       gameState.test_mode = body.testMode
+      if (body.frostbyteIntervalMinutes != null) {
+        gameState.frostbyte_interval_minutes = body.frostbyteIntervalMinutes
+      }
       return fulfill({ ok: true, action: body.action })
     case 'clock-stop':
       gameState.ended_at = new Date().toISOString()
@@ -226,7 +300,7 @@ function hostOp(body, fulfill) {
 
 // --- Harness ---------------------------------------------------------------
 
-async function openFixture(browserType, browser, width, colorScheme, accuracy = 8) {
+async function openFixture(browserType, browser, width, colorScheme, accuracy = 8, fixedTime) {
   const context = await browser.newContext({
     viewport: { width, height: 900 },
     isMobile: browserType === 'chromium',
@@ -272,14 +346,31 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
       })
     }
     if (u.pathname === '/rest/v1/teams') {
-      return fulfill(eqParam(u, 'id') ? TEAM : [TEAM])
+      const id = eqParam(u, 'id')
+      return fulfill(id ? (TEAMS.find((team) => team.id === id) ?? null) : TEAMS)
     }
     if (u.pathname === '/rest/v1/people') {
       const pid = eqParam(u, 'id')
       return fulfill(pid ? (pid === PERSON_ID ? PERSON : null) : [PERSON])
     }
     if (u.pathname === '/rest/v1/tasks') return fulfill(fixtureTasks())
-    if (u.pathname === '/rest/v1/submissions') return fulfill(fixtureSubmissions())
+    if (
+      badgeFixture &&
+      u.pathname === '/rest/v1/bonuses' &&
+      eqParam(u, 'config->>task_id') === TASK_PHOTO
+    )
+      return fulfill([{ id: 'tree-vote', name: 'Favorite tree' }])
+    if (badgeFixture && u.pathname === '/rest/v1/rpc/vote_is_open') return fulfill(true)
+    if (u.pathname === '/rest/v1/submissions') {
+      return fulfill(
+        fixtureSubmissions().filter((s) =>
+          ['id', 'task_id', 'team_id', 'status'].every((key) => {
+            const value = eqParam(u, key)
+            return value === null || s[key] === value
+          })
+        )
+      )
+    }
     if (u.pathname === '/rest/v1/game_state') {
       return fulfill(
         req.headers()['accept']?.includes('vnd.pgrst.object') ? gameState : [gameState]
@@ -322,6 +413,7 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
   })
 
   const page = await context.newPage()
+  if (fixedTime !== undefined) await page.clock.setFixedTime(fixedTime)
   await page.addInitScript(
     ({ person, accuracy, gameStart }) => {
       localStorage.setItem(
@@ -402,9 +494,62 @@ async function overflowReport(page) {
 }
 
 async function scenarioBadgesAndPenalty(env) {
-  resetFixture({ started: true })
-  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme)
+  resetFixture({ start: START })
+  const times = [START + 65 * MINUTE, START + 80 * MINUTE]
   const tag = `${env.type}/${env.width}/${env.theme}`
+  const inputs = {
+    teams: TEAMS,
+    tasks: fixtureTasks(),
+    submissions: fixtureSubmissions(),
+    bonuses: [],
+    bonusAwards: [],
+    gameStart: Date.parse(gameState.game_start),
+    endedAt: gameState.ended_at,
+    limits: limitsFromRow(gameState),
+  }
+  console.log(`${tag}: game_state ${JSON.stringify(gameState)}`)
+  const returns = inputs.tasks.filter((task) => task.is_return === true)
+  console.log(`${tag}: explicit is_return=true count=${returns.length}`)
+  const approvals = TEAMS.map((team) => [
+    team.name,
+    inputs.submissions
+      .filter(
+        (s) =>
+          s.team_id === team.id &&
+          s.status === 'approved' &&
+          returns.some((t) => t.id === s.task_id)
+      )
+      .map((s) => s.created_at),
+  ])
+  console.log(`${tag}: approved returns ${JSON.stringify(Object.fromEntries(approvals))}`)
+  const expected = [
+    [
+      [61, 1],
+      [10, 0],
+      [-1, 1],
+    ],
+    [
+      [40, 22],
+      [10, 0],
+      [-22, 22],
+    ],
+  ]
+  for (const [i, now] of times.entries()) {
+    const scores = computeScoreboard({ ...inputs, now }).scores.map((s) => [s.total, s.latePenalty])
+    check(
+      `${tag}: computeScoreboard ${new Date(now).toISOString()} [total, penalty]=${JSON.stringify(scores)}`,
+      JSON.stringify(scores) === JSON.stringify(expected[i])
+    )
+  }
+
+  const { context, page } = await openFixture(
+    env.type,
+    env.browser,
+    env.width,
+    env.theme,
+    8,
+    times[0]
+  )
   page.on('dialog', (d) => void d.accept())
   try {
     await page
@@ -425,21 +570,28 @@ async function scenarioBadgesAndPenalty(env) {
     )
     check(`${tag}: task list does not overflow horizontally`, await noHorizontalOverflow(page))
 
-    // The scoreboard shows the live accruing penalty (champion line + total).
     await page.getByRole('button', { name: 'Scores', exact: true }).click()
-    await page
-      .getByText(/late return/)
-      .first()
-      .waitFor()
-    const penaltyText = await page
-      .getByText(/late return/)
-      .first()
-      .textContent()
-    check(
-      `${tag}: scoreboard shows the accruing penalty`,
-      /^−\d+ late return$/.test((penaltyText ?? '').trim()),
-      `got "${penaltyText}"`
-    )
+    for (const [i, now] of times.entries()) {
+      await page.clock.setFixedTime(now)
+      const observed = []
+      for (const [j, team] of TEAMS.entries()) {
+        const [total, penalty] = expected[i][j]
+        const row = page.getByRole('button', { name: new RegExp(team.name), expanded: false })
+        const totalText = row.getByText(String(total), { exact: true })
+        await totalText.waitFor()
+        const late = row.locator('.late-badge')
+        if (penalty) await row.getByText(`−${penalty} late return`, { exact: true }).waitFor()
+        check(
+          `${tag}: ${team.name} collapsed penalty visibility`,
+          (await late.count()) === Number(penalty > 0)
+        )
+        observed.push([await totalText.innerText(), (await late.allInnerTexts())[0] ?? 'none'])
+      }
+      check(
+        `${tag}: browser ${new Date(now).toISOString()} ${JSON.stringify(observed)}`,
+        await noHorizontalOverflow(page)
+      )
+    }
     await page.getByRole('button', { name: /Fixture Team/ }).click()
     await page.getByText('Late return penalty').waitFor()
     check(
@@ -470,6 +622,164 @@ async function scenarioBadgesAndPenalty(env) {
       `${tag}: the map shows the start marker`,
       (await page.locator('.start-marker').count()) === 1
     )
+
+    await page.clock.setFixedTime(times[0])
+    await page.getByRole('button', { name: 'Feed', exact: true }).click()
+    const feedTotal = page
+      .getByRole('button', { name: /Standings:.*Fixture Team/ })
+      .locator('strong')
+    await feedTotal.filter({ hasText: /^61$/ }).waitFor()
+    await page.clock.setFixedTime(times[1])
+    await feedTotal.filter({ hasText: /^40$/ }).waitFor()
+    check(`${tag}: Feed StandingsMini leader ticks 61 → 40`, true)
+
+    await page.clock.setFixedTime(times[0])
+    await page.getByRole('button', { name: 'Game menu' }).click()
+    await page.getByRole('button', { name: 'My team', exact: true }).click()
+    const teamTotal = page
+      .getByRole('region', { name: 'Standings' })
+      .getByRole('listitem')
+      .filter({ hasText: 'Fixture Team' })
+      .locator('strong')
+    await teamTotal.filter({ hasText: /^61$/ }).waitFor()
+    await page.clock.setFixedTime(times[1])
+    await teamTotal.filter({ hasText: /^40$/ }).waitFor()
+    check(`${tag}: TeamCard StandingsMini leader ticks 61 → 40`, true)
+
+    resetFixture({ start: START, hasReturn: false })
+    await page.getByRole('button', { name: 'Scores', exact: true }).click()
+    await page
+      .getByText('No return task is configured. No late return penalty applies.', { exact: true })
+      .waitFor()
+    await page
+      .getByRole('button', { name: /Fixture Team/ })
+      .getByText('62', { exact: true })
+      .waitFor()
+    check(
+      `${tag}: no-return notice and no collapsed penalty`,
+      (await page.locator('.late-badge').count()) === 0
+    )
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioTaskBadgeStates(env) {
+  resetFixture({ start: START, badge: {} })
+  const { context, page } = await openFixture(
+    env.type,
+    env.browser,
+    env.width,
+    env.theme,
+    8,
+    START + 59 * MINUTE
+  )
+  const tag = `${env.type}/${env.width}/${env.theme}`
+  const card = (id) => page.locator(`[data-task-id="${id}"]`)
+  const detail = page.locator('.task-top').filter({ has: page.getByRole('heading', { level: 1 }) })
+  const back = () => page.getByRole('button', { name: /Back to tasks/ }).click()
+  const open = (id) => card(id).getByRole('button').click()
+  const cases = [
+    { minute: 59, text: '10 pts', palette: 'danger' },
+    { minute: 60, text: '10 pts · decaying', palette: 'warn' },
+    { minute: 75, text: '5 pts · decaying', palette: 'warn' },
+    {
+      minute: 89,
+      text: '0 pts · decaying',
+      palette: 'warn',
+      photoMinute: 89,
+      unscored: true,
+      done: 1,
+    },
+    { minute: 90, text: 'Closed', palette: 'danger', photoMinute: 75, earned: 5 },
+    {
+      minute: 91,
+      text: 'Closed',
+      palette: 'danger',
+      photoMinute: 90,
+      unscored: true,
+      done: 1,
+    },
+    { minute: 59, text: 'Closed', palette: 'danger', ended: true, unscored: true, done: 0 },
+    { minute: 105, text: '10 pts', palette: 'danger', testMode: true },
+  ]
+  const checkBadge = async (scope, { minute, text, palette, ended, testMode }, screen) => {
+    const badge = scope.getByText(text, { exact: true })
+    await badge.waitFor()
+    const correctColors = await badge.evaluate((node, tone) => {
+      const canvas = document.createElement('canvas').getContext('2d')
+      const normalize = (color) => {
+        canvas.fillStyle = color
+        return canvas.fillStyle
+      }
+      const style = getComputedStyle(node)
+      return (
+        normalize(style.backgroundColor) === normalize(style.getPropertyValue(`--${tone}-bg`)) &&
+        normalize(style.color) === normalize(style.getPropertyValue(`--${tone}-text`))
+      )
+    }, palette)
+    check(
+      `${tag}: ${screen} minute ${minute}${ended ? ' ended' : ''}${testMode ? ' test mode' : ''}: ${text}, ${palette} palette`,
+      correctColors &&
+        (await scope.getByText(/^(?:Closed|\d+ pts(?: · decaying)?)$/).count()) === 1 &&
+        (await noHorizontalOverflow(page))
+    )
+  }
+  const checkPhoto = async (scope, state, screen) => {
+    const label = `${tag}: ${screen} photo at minute ${state.minute}`
+    if (state.unscored) {
+      await checkBadge(scope, state, `${screen} unscored photo`)
+      check(
+        `${label}: no Approved chip or full value`,
+        (await scope.getByText(/^(Approved|10 pts)$/).count()) === 0
+      )
+      return
+    }
+    const earned = state.earned ?? 10
+    await scope.getByText('Approved', { exact: true }).waitFor()
+    check(
+      `${label}: retains Approved and ${earned} earned pts`,
+      (await scope.getByText(`${earned} pts`, { exact: true }).count()) === 1 &&
+        (earned === 10 || (await scope.getByText('10 pts', { exact: true }).count()) === 0) &&
+        (await scope.getByText(/Closed|decaying|past the limit/i).count()) === 0
+    )
+  }
+
+  try {
+    for (const state of cases) {
+      await page.clock.setFixedTime(START + state.minute * MINUTE)
+      if (state.ended || state.testMode || state.photoMinute !== undefined) {
+        badgeFixture = state
+        gameState.ended_at = state.ended ? new Date(START + 54 * MINUTE).toISOString() : null
+        gameState.test_mode = state.testMode === true
+        await page.reload()
+      }
+      await checkBadge(card(TASK_RETURN), state, 'list')
+      await checkPhoto(card(TASK_PHOTO), state, 'list')
+      await page
+        .getByRole('button', { name: `${TEAM.name}: ${state.done ?? 2} of 3 tasks done` })
+        .waitFor()
+      check(
+        `${tag}: list minute ${state.minute}: done marker matches earned points`,
+        (await card(TASK_PHOTO).getByRole('img', { name: 'done' }).count()) ===
+          (state.unscored ? 0 : 1)
+      )
+      await open(TASK_RETURN)
+      await checkBadge(detail, state, 'detail')
+      if (state === cases[0]) {
+        await page.clock.setFixedTime(START + 60 * MINUTE)
+        await checkBadge(detail, cases[1], 'detail live')
+      }
+      if (state.minute === 90) await page.getByText("Time's up — submissions closed.").waitFor()
+      if (state.ended) await page.getByText('Game over.', { exact: true }).waitFor()
+      if (state.testMode)
+        await page.getByRole('button', { name: 'Take a selfie', exact: true }).waitFor()
+      await back()
+      await open(TASK_PHOTO)
+      if (state.unscored) await page.locator('.vote-who').getByText(PERSON.name).waitFor()
+      await checkPhoto(detail, state, 'detail')
+      await back()
+    }
   } finally {
     await context.close()
   }
@@ -663,12 +973,31 @@ async function scenarioTestMode(env) {
     await openClock()
     const checkbox = page.getByRole('checkbox', { name: 'Test mode', exact: true })
     check(`${tag}: test mode defaults off`, !(await checkbox.isChecked()))
+    const frostbyteField = page.getByLabel('Frostbyte every (min)')
+    check(
+      `${tag}: the frostbyte interval seeds from the game row`,
+      (await frostbyteField.inputValue()) === '10'
+    )
+    await frostbyteField.fill('61')
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await page.getByText(/Frostbyte interval must be a whole number/).waitFor()
+    check(
+      `${tag}: an out-of-range cadence is rejected before it reaches the server`,
+      !capturedOps.some((op) => op.action === 'set-scoring-settings')
+    )
+    await frostbyteField.fill('15')
     await checkbox.check()
     await page.getByRole('button', { name: 'Save settings' }).click()
     await page.getByText(/Scoring settings updated/).waitFor()
     check(
       `${tag}: saving sends test mode`,
       capturedOps.find((op) => op.action === 'set-scoring-settings')?.body.testMode === true
+    )
+    check(
+      `${tag}: saving sends the frostbyte cadence and confirms it`,
+      capturedOps.find((op) => op.action === 'set-scoring-settings')?.body
+        .frostbyteIntervalMinutes === 15 &&
+        (await page.getByText(/Frostbyte every 15 min/).count()) > 0
     )
 
     await page.evaluate(() => {
@@ -681,6 +1010,7 @@ async function scenarioTestMode(env) {
       capturedOps.find((op) => op.action === 'scoring-start')?.body.testMode === true &&
         (await checkbox.isChecked()) &&
         (await checkbox.isDisabled()) &&
+        (await frostbyteField.isDisabled()) &&
         (await page.getByRole('button', { name: 'Save settings' }).isDisabled())
     )
     check(`${tag}: test mode settings do not overflow`, await noHorizontalOverflow(page))
@@ -726,16 +1056,18 @@ for (const engine of engines) {
 
 for (const env of envs) {
   env.browser = await browsers[env.type].launch({
-    executablePath:
-      process.env.CHROME_BIN ?? (env.type === 'chromium' ? '/usr/bin/chromium' : undefined),
+    executablePath: env.type === 'chromium' ? process.env.CHROME_BIN : undefined,
   })
   try {
     await scenarioBadgesAndPenalty(env)
-    await scenarioClockStart(env, 120000)
-    await scenarioClockStart(env, 151)
-    await scenarioClockStart(env, null)
-    await scenarioResetControl(env)
-    await scenarioTestMode({ ...env, width: env.width === 360 ? 393 : env.width })
+    await scenarioTaskBadgeStates(env)
+    if (!phase1Only) {
+      await scenarioClockStart(env, 120000)
+      await scenarioClockStart(env, 151)
+      await scenarioClockStart(env, null)
+      await scenarioResetControl(env)
+      await scenarioTestMode({ ...env, width: env.width === 360 ? 393 : env.width })
+    }
   } finally {
     await env.browser.close()
   }
@@ -746,4 +1078,4 @@ if (failures > 0) {
   console.error(`\n${failures} check(s) failed`)
   process.exit(1)
 }
-console.log('\nscoring browser suite: passed')
+console.log(`\nscoring browser suite${phase1Only ? ' (Phase 1)' : ''}: passed`)

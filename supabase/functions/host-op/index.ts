@@ -13,6 +13,12 @@ import {
   validateTeamIdentity,
 } from '../_shared/team-identity.ts'
 import { withScoreboard, type ResultsDocument } from '../_shared/results.ts'
+import {
+  archiveMedia,
+  type MediaArchive,
+  type MediaBucket,
+  type StoragePort,
+} from './media-archive.ts'
 import { parsePushSubscription, pushEndpoint } from '../_shared/push-subscription.ts'
 import { isReactionEmoji } from '../_shared/reaction-emoji.ts'
 
@@ -104,6 +110,15 @@ const TIEBREAKS = ['earliest', 'latest'] as const
 
 function isNum(v: unknown, min: number, max: number): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max
+}
+
+// P-1586: Frostbyte cadence, shared by every pre-game settings writer so the
+// bound can never drift between them.
+const FROSTBYTE_INTERVAL_ERROR =
+  'frostbyteIntervalMinutes must be a whole number of minutes between 1 and 60'
+
+function frostbyteIntervalPatch(v: unknown): number | string {
+  return isInt(v, 1) && v <= 60 ? v : FROSTBYTE_INTERVAL_ERROR
 }
 
 interface TaskDef {
@@ -356,6 +371,22 @@ function teamCountLocked(error: string): Response {
   return json({ ok: false, error, code: 'team_count_locked' }, 409)
 }
 
+// P-1573: a team-count change runs this BEFORE the guard clears onboarding.
+// A target that cannot seat the current roster (people + small_team flags,
+// draft capacity 5/4) is refused with the reason, so a wiped captain/draft
+// chain is never left behind an impossible resize. team_count_error returns
+// the message, or null when the target holds the roster; it also refuses a
+// zero target while the pool is non-empty, so delete-team cannot strand the
+// last team's players.
+async function rosterCapacityError(
+  admin: SupabaseClient,
+  target: number
+): Promise<Response | null> {
+  const { data, error } = await admin.rpc('team_count_error', { p_teams: target })
+  if (error) return fail(error.message, 400)
+  return typeof data === 'string' && data.length > 0 ? fail(data, 409) : null
+}
+
 function rpcFail(error: { code?: string; message: string }): Response {
   if (error.code === 'P17AU') return fail(error.message, 403)
   if (error.code === 'P0002') return fail(error.message, 404)
@@ -364,6 +395,40 @@ function rpcFail(error: { code?: string; message: string }): Response {
     return json({ ok: false, error: error.message, ...(code ? { code } : {}) }, 409)
   }
   return fail(error.message, 400)
+}
+
+// P-1566/P-1567: the sweep runs on the service-role storage client so the
+// host's phone never has to list or move a bucket. Storage errors surface per
+// object inside the summary instead of failing the call.
+function storagePort(admin: SupabaseClient): StoragePort {
+  return {
+    async listPage(bucket: MediaBucket, prefix: string, offset: number, limit: number) {
+      const { data, error } = await admin.storage
+        .from(bucket)
+        .list(prefix, { limit, offset, sortBy: { column: 'name', order: 'asc' } })
+      if (error) throw new Error(error.message)
+      return (data ?? []).map((entry) => ({
+        name: entry.name,
+        id: (entry as { id?: string | null }).id ?? null,
+        metadata: (entry.metadata ?? null) as { size?: number; mimetype?: string } | null,
+      }))
+    },
+    async move(bucket: MediaBucket, from: string, to: string) {
+      const { error } = await admin.storage.from(bucket).move(from, to)
+      if (error) throw new Error(error.message)
+    },
+  }
+}
+
+// Best effort: a sweep failure must never turn a successful reset into an
+// error response (the blobs stay where they are and the next sweep takes
+// them), so the summary rides in the reset response as `media`.
+async function sweepMedia(admin: SupabaseClient): Promise<MediaArchive | { error: string }> {
+  try {
+    return await archiveMedia(storagePort(admin))
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
 }
 
 Deno.serve(async (req) => {
@@ -394,6 +459,7 @@ Deno.serve(async (req) => {
       body.action === 'cast-vote' ||
       body.action === 'submit-bug-report' ||
       body.action === 'trivia-questions' ||
+      body.action === 'trivia-review' ||
       body.action === 'submit-trivia' ||
       body.action === 'respond-captain-offer' ||
       body.action === 'draft-pick' ||
@@ -632,9 +698,10 @@ Deno.serve(async (req) => {
 
       // P-1550 (#41): post one narrator row with known-good content so the
       // admin panel can check the whole Frostbyte pipeline (feed card, in-app
-      // alert, push) without an LLM call. The lowest tick keeps every test
-      // insert unique per game without colliding with real ticks
-      // (0/15/30/45/60/75) or confusing the scheduler's due-tick check.
+      // alert, push) without an LLM call. Test ticks are allocated strictly
+      // below zero, one below the lowest existing row: they stay unique per
+      // game and can never claim wrap-up tick 0 or a positive game-clock tick,
+      // so a test post cannot suppress the wrap-up or a scheduled update.
       case 'frostbyte-test': {
         const { data: gs, error } = await admin
           .from('game_state')
@@ -651,7 +718,7 @@ Deno.serve(async (req) => {
           .order('tick', { ascending: true })
           .limit(1)
           .maybeSingle()
-        const tick = (lo?.tick ?? 0) - 1
+        const tick = Math.min(lo?.tick ?? 0, 0) - 1
         const { error: insertError } = await admin.from('narrator_posts').insert({
           tick,
           body: FROSTBYTE_TEST_BODY,
@@ -793,7 +860,42 @@ Deno.serve(async (req) => {
           if (error.code === 'P0002') return fail(error.message, 404)
           return fail(error.message, 400)
         }
-        return json({ ok: true, action: 'reset-game', forced: force, ...(data as object) })
+        // P-1566: archive the media AFTER the reset commits, never before it.
+        // The sweep is bucket-only, so it does not need the media rows the
+        // wipe just dropped, and a refused reset (409 above) leaves live
+        // posts' evidence where their rows still point.
+        const media = await sweepMedia(admin)
+        return json({ ok: true, action: 'reset-game', forced: force, ...(data as object), media })
+      }
+
+      case 'archive-media': {
+        // P-1567: the Download media button. Also reachable on its own, so a
+        // host can sweep/download without resetting anything.
+        //
+        // P-1566: never while the game runs. Moving evidence mid-game breaks
+        // every feed and task URL for the rest of the game, and the results
+        // card is on screen from the moment the clock starts, so a stray tap
+        // is one press away. The clock row is authoritative (not the UI), and
+        // the reset/restart sweeps call sweepMedia directly — they run after
+        // the wipe commits, when the clock is already cleared.
+        const { data: gs, error: clockError } = await admin
+          .from('game_state')
+          .select('game_start, ended_at')
+          .eq('id', 1)
+          .maybeSingle()
+        if (clockError) return fail('Could not read the game clock', 400)
+        if (gs?.game_start && !gs?.ended_at) {
+          return json(
+            {
+              ok: false,
+              error: 'Media can only be archived after the game ends — stop the clock first.',
+              code: 'game_running',
+            },
+            409
+          )
+        }
+        const media = await archiveMedia(storagePort(admin))
+        return json({ ok: true, action: 'archive-media', ...media })
       }
 
       case 'clock-reset': {
@@ -819,7 +921,10 @@ Deno.serve(async (req) => {
           if (/No game to reset/.test(error.message)) return fail(error.message, 409)
           return fail(error.message, 400)
         }
-        return json({ ok: true, action: 'clock-reset', wiped: wipe, forced: force })
+        // P-1566: a wipe orphans the evidence blobs, so archive them to the
+        // dated folder before returning (same post-commit rule as reset-game).
+        const media = wipe ? await sweepMedia(admin) : null
+        return json({ ok: true, action: 'clock-reset', wiped: wipe, forced: force, media })
       }
 
       case 'export-results': {
@@ -854,10 +959,11 @@ Deno.serve(async (req) => {
       }
 
       case 'set-limits': {
-        const { softLimitMinutes, hardLimitMinutes, testMode } = body as {
+        const { softLimitMinutes, hardLimitMinutes, testMode, frostbyteIntervalMinutes } = body as {
           softLimitMinutes?: unknown
           hardLimitMinutes?: unknown
           testMode?: unknown
+          frostbyteIntervalMinutes?: unknown
         }
         if (testMode !== undefined && typeof testMode !== 'boolean')
           return fail('testMode must be a boolean')
@@ -867,6 +973,11 @@ Deno.serve(async (req) => {
         if ((softLimitMinutes as number) >= (hardLimitMinutes as number)) {
           return fail('softLimitMinutes must be strictly less than hardLimitMinutes')
         }
+        const interval =
+          frostbyteIntervalMinutes === undefined
+            ? null
+            : frostbyteIntervalPatch(frostbyteIntervalMinutes)
+        if (typeof interval === 'string') return fail(interval)
         // P-1503: limits lock once the clock starts; editable again whenever
         // game_start is null (fresh game). DB trigger is the backstop.
         const { error, data } = await admin
@@ -875,10 +986,11 @@ Deno.serve(async (req) => {
             soft_limit_minutes: softLimitMinutes as number,
             hard_limit_minutes: hardLimitMinutes as number,
             ...(testMode !== undefined ? { test_mode: testMode } : {}),
+            ...(interval != null ? { frostbyte_interval_minutes: interval } : {}),
           })
           .eq('id', 1)
           .is('game_start', null)
-          .select('soft_limit_minutes, hard_limit_minutes, test_mode')
+          .select('soft_limit_minutes, hard_limit_minutes, test_mode, frostbyte_interval_minutes')
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Time limits are locked once the game starts', 409)
         return json({
@@ -887,6 +999,7 @@ Deno.serve(async (req) => {
           soft_limit_minutes: data?.[0]?.soft_limit_minutes,
           hard_limit_minutes: data?.[0]?.hard_limit_minutes,
           test_mode: data?.[0]?.test_mode,
+          frostbyte_interval_minutes: data?.[0]?.frostbyte_interval_minutes,
         })
       }
 
@@ -1114,6 +1227,14 @@ Deno.serve(async (req) => {
         if (!team) return fail('Team not found', 404)
         const blocked = await teamRemovalBlocker(admin, [team])
         if (blocked) return fail(blocked, 409)
+        const { count: teamTotal, error: countError } = await admin
+          .from('teams')
+          .select('id', { count: 'exact', head: true })
+        if (countError) return fail(countError.message, 400)
+        if (typeof teamTotal === 'number') {
+          const capacity = await rosterCapacityError(admin, teamTotal - 1)
+          if (capacity) return capacity
+        }
         const guard = await teamChangeGuard(admin, force === true)
         if (guard) return guard
         const { error: deleteError } = await admin.from('teams').delete().eq('id', teamId!)
@@ -1153,6 +1274,10 @@ Deno.serve(async (req) => {
         const victims = teams.slice(0, Math.max(0, teams.length - target))
         const artifacts = await teamRemovalBlocker(admin, victims, false)
         if (artifacts) return fail(`Can't shrink to ${target} teams — ${artifacts}`, 409)
+        // Capacity first, then the guard: an infeasible target must not clear
+        // the onboarding chain on its way to failing (P-1573).
+        const capacity = await rosterCapacityError(admin, target)
+        if (capacity) return capacity
         // Guard AFTER the teams fetch: a no-op resize (equal count) never
         // trips the onboarding lock, and the lock check sees the real roster.
         const guard = await teamChangeGuard(admin, force === true)
@@ -1564,6 +1689,19 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: 'trivia-questions', personId, ...questions })
       }
 
+      // P-1571: the person's own submitted attempt with the key resolved —
+      // the player-facing review (no host code, like trivia-questions).
+      case 'trivia-review': {
+        const { personId } = body as { personId?: unknown }
+        if (!isUuid(personId)) return fail('personId must be a uuid')
+        if (!(await consumeLimit(admin, 'trivia-review', 60, 60))) {
+          return fail('Too many review fetches — try again in a minute.', 429)
+        }
+        const { data, error } = await admin.rpc('get_trivia_review', { p_person: personId })
+        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        return json({ ok: true, action: 'trivia-review', personId, ...(data as object) })
+      }
+
       case 'submit-trivia': {
         const { personId, answers } = body as { personId?: unknown; answers?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
@@ -1629,6 +1767,14 @@ Deno.serve(async (req) => {
         const { data, error } = await admin.rpc('get_trivia_scores')
         if (error) return fail(error.message, 400)
         return json({ ok: true, action: body.action, scores: data })
+      }
+
+      // P-1569 / P-1574: per-player completion and score for the host's
+      // Trivia & Captains list, ranked before the round closes.
+      case 'trivia-progress': {
+        const { data, error } = await admin.rpc('get_trivia_progress')
+        if (error) return fail(error.message, 400)
+        return json({ ok: true, action: body.action, progress: data })
       }
 
       case 'start-draft':
@@ -1823,12 +1969,19 @@ Deno.serve(async (req) => {
             if (error.code === 'P17XR') return fail(error.message, 409)
             return fail(error.message, 400)
           }
+          // P-1566: the restart wiped the old game's submissions and media
+          // rows, so sweep the orphaned blobs into their own dated folder
+          // before returning (same post-commit rule as reset-game: a refused
+          // restart never reaches here, and a sweep failure is reported, never
+          // fatal).
+          const media = await sweepMedia(admin)
           return json({
             ok: true,
             action: 'scoring-start',
             restarted: true,
             wiped: true,
             ...(data as object),
+            media,
           })
         }
         const { data, error } = await admin
@@ -1858,11 +2011,18 @@ Deno.serve(async (req) => {
       }
 
       case 'set-scoring-settings': {
-        const { softLimitMinutes, hardLimitMinutes, maxPenalty, testMode } = body as {
+        const {
+          softLimitMinutes,
+          hardLimitMinutes,
+          maxPenalty,
+          testMode,
+          frostbyteIntervalMinutes,
+        } = body as {
           softLimitMinutes?: unknown
           hardLimitMinutes?: unknown
           maxPenalty?: unknown
           testMode?: unknown
+          frostbyteIntervalMinutes?: unknown
         }
         if (testMode !== undefined && typeof testMode !== 'boolean')
           return fail('testMode must be a boolean')
@@ -1874,6 +2034,11 @@ Deno.serve(async (req) => {
         }
         if (!isInt(maxPenalty, 0)) return fail('maxPenalty must be an integer ≥ 0')
         if ((maxPenalty as number) > 1000) return fail('maxPenalty capped at 1000')
+        const interval =
+          frostbyteIntervalMinutes === undefined
+            ? null
+            : frostbyteIntervalPatch(frostbyteIntervalMinutes)
+        if (typeof interval === 'string') return fail(interval)
         const { error, data } = await admin
           .from('game_state')
           .update({
@@ -1881,10 +2046,13 @@ Deno.serve(async (req) => {
             hard_limit_minutes: hardLimitMinutes as number,
             max_penalty: maxPenalty as number,
             ...(testMode !== undefined ? { test_mode: testMode } : {}),
+            ...(interval != null ? { frostbyte_interval_minutes: interval } : {}),
           })
           .eq('id', 1)
           .is('game_start', null)
-          .select('soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode')
+          .select(
+            'soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode, frostbyte_interval_minutes'
+          )
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Scoring settings are locked once the game starts', 409)
         return json({
@@ -1894,6 +2062,7 @@ Deno.serve(async (req) => {
           hard_limit_minutes: data?.[0]?.hard_limit_minutes,
           max_penalty: data?.[0]?.max_penalty,
           test_mode: data?.[0]?.test_mode,
+          frostbyte_interval_minutes: data?.[0]?.frostbyte_interval_minutes,
         })
       }
 

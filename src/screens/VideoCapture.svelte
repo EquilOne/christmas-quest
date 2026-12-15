@@ -4,12 +4,14 @@
   import {
     MAX_CAPTURE_SECONDS,
     MAX_TRIM_SECONDS,
+    MIN_TRIM_SECONDS,
     captureReviewBounds,
     captureSupported,
     clampTrim,
     needsTrim,
     openCameraPreview,
     startCameraRecorder,
+    trimFilmstrip,
     trimVideo,
     type CameraPreview,
     type CameraRecorder,
@@ -29,6 +31,7 @@
   import ScissorsLightIcon from '../lib/icons/ScissorsLightIcon.svelte'
   import StopDarkIcon from '../lib/icons/StopDarkIcon.svelte'
   import StopLightIcon from '../lib/icons/StopLightIcon.svelte'
+  import TrimSlider from './TrimSlider.svelte'
 
   let {
     ondone,
@@ -44,7 +47,8 @@
   const ScissorsIcon = $derived(darkScheme.current ? ScissorsDarkIcon : ScissorsLightIcon)
   const StopIcon = $derived(darkScheme.current ? StopDarkIcon : StopLightIcon)
 
-  type Phase = 'starting' | 'ready' | 'recording' | 'review' | 'processing' | 'error' | 'fallback'
+  type Phase =
+    'starting' | 'ready' | 'recording' | 'review' | 'processing' | 'encoded' | 'error' | 'fallback'
 
   const canCapture = captureSupported()
   let alive = true
@@ -59,47 +63,91 @@
   let duration = $state(0)
   let captureRequiresTrim = $state(false)
   let trim = $state({ start: 0, end: 0 })
+  let editing = $state(false)
+  let frames = $state.raw<string[]>([])
+  let filmstrip: AbortController | undefined
+  let metadataRead: AbortController | undefined
+  let encoding: AbortController | undefined
+  let progress = $state(0)
+  let encoded = $state.raw<Blob | null>(null)
+  let encodedUrl = $state<string | null>(null)
+  let encodedReady = $state(false)
+  let audioLost = $state(false)
+  let preview = $state<HTMLVideoElement | null>(null)
+  let previewFrame = 0
+  let pendingSeek: number | undefined
   let reading = $state(false)
   let camEl = $state<HTMLVideoElement | null>(null)
   let pickInput = $state<HTMLInputElement | null>(null)
 
-  // "Trimmed" routes delivery through the re-encode: mandatory takes
-  // (unverified metadata or over the 30s cap) always re-encode — their clamped
-  // window is the structural ≤30s guarantee — and short takes post raw unless
-  // the player moved a handle.
-  const trimmed = $derived(
-    captureRequiresTrim || needsTrim(duration) || trim.start > 0.05 || trim.end < duration - 0.05
-  )
-  // Output cap: a take longer than 30s (in-app 60s max, or a camera-app
-  // fallback file) cannot post untrimmed.
   const mustTrim = $derived(captureRequiresTrim || needsTrim(duration))
-  // Guard only: the clamped trim state makes this unreachable, but a >30s
-  // window must never post silently if the clamp above ever regresses.
-  const blocked = $derived(mustTrim && !trimmed)
+  const trimmed = $derived(mustTrim || trim.start > 0 || trim.end < duration)
   const ringPct = $derived(((MAX_CAPTURE_SECONDS - remaining) / MAX_CAPTURE_SECONDS) * 100)
   const ringColor = $derived(remaining < 5 ? 'var(--red)' : 'var(--green)')
-  // Kept-region highlight on the shared bar: percent offsets inside the drawn
-  // track (width aligns with the thumbs' travel, see the styles below).
-  const kept = $derived(
-    duration > 0
-      ? {
-          left: (trim.start / duration) * 100,
-          width: Math.max(0, ((trim.end - trim.start) / duration) * 100),
-        }
-      : { left: 0, width: 0 }
-  )
+  const frameTimes = $derived(Array.from({ length: 10 }, (_, i) => ((i + 0.5) * duration) / 10))
 
-  // One bar, two handles: a dragged start handle pins at the end handle, and
-  // a dragged end handle clamps back to the 30s output window (clampTrim) —
-  // nothing the UI does can select a clip longer than the cap.
-  function dragStart(v: number) {
-    const r = clampTrim(Math.min(v, trim.end), trim.end, duration)
-    if (r) trim = r
+  function openTrim() {
+    if (!blob || editing) return
+    editing = true
+    seekPreview(trim.start)
+    filmstrip?.abort()
+    const request = new AbortController()
+    filmstrip = request
+    void trimFilmstrip(blob, frameTimes, request.signal)
+      .then((images) => {
+        if (!request.signal.aborted) frames = images
+      })
+      .catch(() => undefined)
   }
 
-  function dragEnd(v: number) {
-    const r = clampTrim(trim.start, Math.max(v, trim.start), duration)
-    if (r) trim = r
+  function closeTrim() {
+    editing = false
+    filmstrip?.abort()
+    frames = []
+    trim = { start: 0, end: duration }
+    error = null
+  }
+
+  function seekPreview(time: number) {
+    pendingSeek = time
+    if (!preview) return
+    preview.pause()
+    if (!preview.readyState) return
+    preview.currentTime = time
+    pendingSeek = undefined
+  }
+
+  function changeTrim(range: typeof trim, edge: keyof typeof trim) {
+    trim = range
+    seekPreview(range[edge])
+  }
+
+  function enforceLoop() {
+    if (!editing || !preview || preview.paused || preview.seeking) return
+    if (preview.currentTime < trim.start || preview.currentTime >= trim.end) {
+      preview.currentTime = trim.start
+    }
+  }
+
+  function stopLoop() {
+    cancelAnimationFrame(previewFrame)
+    previewFrame = 0
+  }
+
+  function loopFrame() {
+    enforceLoop()
+    previewFrame = editing && preview && !preview.paused ? requestAnimationFrame(loopFrame) : 0
+  }
+
+  function startLoop() {
+    stopLoop()
+    loopFrame()
+  }
+
+  function repeatPreview() {
+    if (!editing || !preview) return
+    preview.currentTime = trim.start
+    void preview.play().catch(() => undefined)
   }
 
   $effect(() => {
@@ -147,7 +195,23 @@
     }
   })
 
+  $effect(() => {
+    const url = encodedUrl
+    return () => {
+      if (url) URL.revokeObjectURL(url)
+    }
+  })
+
   function teardown() {
+    metadataRead?.abort()
+    filmstrip?.abort()
+    encoding?.abort()
+    stopLoop()
+    editing = false
+    frames = []
+    pendingSeek = undefined
+    encoded = null
+    encodedUrl = null
     if (rec) rec.cancel()
     else camera?.close()
     rec = null
@@ -282,16 +346,20 @@
     blobUrl = URL.createObjectURL(raw)
     phase = 'review'
     reading = true
-    const metadata = await videoDurationSeconds(raw).catch(() => null)
-    if (!alive) return
+    const request = new AbortController()
+    metadataRead = request
+    const metadata = await videoDurationSeconds(raw, undefined, request.signal).catch(() => null)
+    if (!alive || request.signal.aborted) return
     const bounds = captureReviewBounds(capturedElapsed, metadata)
-    duration = bounds.duration
     captureRequiresTrim = bounds.mustTrim
+    prepareReview(bounds.duration)
+  }
+
+  function prepareReview(seconds: number) {
+    duration = seconds
     reading = false
-    trim = clampTrim(0, duration, duration) ?? {
-      start: 0,
-      end: Math.min(duration, MAX_TRIM_SECONDS),
-    }
+    trim = clampTrim(0, seconds, seconds) ?? { start: 0, end: Math.min(seconds, MAX_TRIM_SECONDS) }
+    if (mustTrim || (blob && blob.size > MAX_VIDEO_BYTES)) openTrim()
   }
 
   async function onPick(e: Event) {
@@ -305,14 +373,14 @@
     phase = 'review'
     blob = f
     blobUrl = URL.createObjectURL(f)
+    const request = new AbortController()
+    metadataRead = request
     try {
-      const d = await videoDurationSeconds(f)
-      if (!alive) return
-      duration = d
-      reading = false
-      trim = clampTrim(0, d, d) ?? { start: 0, end: Math.min(d, MAX_TRIM_SECONDS) }
+      const d = await videoDurationSeconds(f, undefined, request.signal)
+      if (!alive || request.signal.aborted) return
+      prepareReview(d)
     } catch (e) {
-      if (!alive) return
+      if (!alive || request.signal.aborted) return
       teardown()
       reading = false
       error =
@@ -325,11 +393,6 @@
 
   async function useClip() {
     if (!blob || reading || phase !== 'review') return
-    // Mandatory trim: a take over 30s can only leave through the trim path.
-    if (blocked) {
-      error = `Trim to ${MAX_TRIM_SECONDS}s to post`
-      return
-    }
     if (!trimmed) {
       if (blob.size > MAX_VIDEO_BYTES) {
         error = 'That video is over 50 MB — trim it shorter and retry.'
@@ -339,29 +402,59 @@
       return
     }
     error = null
+    progress = 0
+    stopLoop()
+    preview?.pause()
     phase = 'processing'
+    const request = new AbortController()
+    encoding = request
     try {
-      const result = await trimVideo(blob, trim.start, trim.end)
-      if (!alive) return
-      if (result.blob.size === 0) throw new Error("Couldn't trim that video — try again.")
-      if (result.blob.size > MAX_VIDEO_BYTES) {
-        phase = 'review'
-        error = 'Still over 50 MB after trimming — try a shorter clip.'
-        return
-      }
-      if (!result.hasAudio && !mustTrim) {
+      const result = await trimVideo(blob, trim.start, trim.end, {
+        signal: request.signal,
+        onProgress: (fraction) => {
+          if (!request.signal.aborted) progress = Math.round(fraction * 100)
+        },
+      })
+      if (!alive || request.signal.aborted) return
+      audioLost = !result.hasAudio && result.sourceHasAudio !== false
+      if (audioLost && !mustTrim) {
         phase = 'review'
         error =
           "This browser can't keep sound while trimming. Post the full video instead, or re-record."
         return
       }
-      // Last resort when a trim is the only way to fit the 30s cap: a silent
-      // clip beats a rejected one.
-      finish(result.blob)
+      encodedReady = false
+      encoded = result.blob
+      encodedUrl = URL.createObjectURL(result.blob)
+      phase = 'encoded'
     } catch (e) {
-      if (!alive) return
+      if (!alive || request.signal.aborted) return
       phase = 'review'
       error = e instanceof Error ? e.message : "Couldn't trim that video — try again."
+    } finally {
+      if (encoding === request) encoding = undefined
+    }
+  }
+
+  function editTrim() {
+    encoding?.abort()
+    encoded = null
+    encodedUrl = null
+    pendingSeek = trim.start
+    error = null
+    phase = 'review'
+  }
+
+  function encodedError() {
+    encodedReady = false
+    error = "Couldn't play the trimmed clip — edit the trim or re-record."
+  }
+
+  function checkEncodedPreview(video: HTMLVideoElement) {
+    if (!video.videoWidth || (Number.isFinite(video.duration) && needsTrim(video.duration))) {
+      encodedError()
+    } else {
+      encodedReady = true
     }
   }
 
@@ -418,48 +511,61 @@
       <p class="muted" style="text-align:center">Reading video…</p>
     {:else}
       <!-- svelte-ignore a11y_media_has_caption -->
-      <video class="preview" src={blobUrl} controls playsinline></video>
-      <div class="trim-bar">
-        <div class="track" aria-hidden="true">
-          <div class="kept" style:left="{kept.left}%" style:width="{kept.width}%"></div>
+      <video
+        class="preview"
+        data-preview="source"
+        src={blobUrl}
+        bind:this={preview}
+        controls
+        playsinline
+        onloadedmetadata={() => {
+          if (pendingSeek !== undefined) seekPreview(pendingSeek)
+        }}
+        onplay={startLoop}
+        onpause={stopLoop}
+        ontimeupdate={enforceLoop}
+        onended={repeatPreview}
+      ></video>
+      {#if editing && duration > MIN_TRIM_SECONDS}
+        <div class="trim-tools">
+          <div class="filmstrip" role="group" aria-label="Clip thumbnails">
+            {#each frames as frame, i (i)}
+              <button
+                type="button"
+                data-time={frameTimes[i]}
+                aria-label="Seek to {frameTimes[i].toFixed(1)} seconds"
+                onclick={() => seekPreview(frameTimes[i])}
+              >
+                <img src={frame} alt="" width="80" height="80" />
+              </button>
+            {/each}
+          </div>
+          <TrimSlider {duration} range={trim} onchange={changeTrim} />
+          <p class="muted tiny trim-note">
+            Clip: {trim.start.toFixed(1)}s to {trim.end.toFixed(1)}s ({(
+              trim.end - trim.start
+            ).toFixed(1)}s of {duration.toFixed(1)}s)
+          </p>
         </div>
-        <input
-          class="thumb-start"
-          type="range"
-          min="0"
-          max={duration}
-          step="0.1"
-          value={trim.start}
-          aria-label="Clip start time"
-          oninput={(e) => dragStart(Number((e.currentTarget as HTMLInputElement).value))}
-        />
-        <input
-          class="thumb-end"
-          type="range"
-          min="0"
-          max={duration}
-          step="0.1"
-          value={trim.end}
-          aria-label="Clip end time"
-          oninput={(e) => dragEnd(Number((e.currentTarget as HTMLInputElement).value))}
-        />
-      </div>
-      <p class="muted tiny trim-note">
-        Clip: {fmtSeconds(trim.start)} → {fmtSeconds(trim.end)} ({fmtSeconds(trim.end - trim.start)} of
-        {fmtSeconds(duration)})
-      </p>
+      {/if}
       {#if mustTrim}
         <p class="muted tiny">Drag the handles to keep {MAX_TRIM_SECONDS}s or less.</p>
       {/if}
-      {#if blob && blob.size > MAX_VIDEO_BYTES && !trimmed && !blocked}
+      {#if blob && blob.size > MAX_VIDEO_BYTES && !trimmed}
         <p class="error-box">That video is over 50 MB — trim it shorter and retry.</p>
       {/if}
-      {#if blocked}
-        <p class="error-box">Trim to {MAX_TRIM_SECONDS}s to post</p>
+      {#if !mustTrim && duration > MIN_TRIM_SECONDS}
+        {#if editing}
+          <button class="btn btn-secondary" type="button" onclick={closeTrim}>Clear trim</button>
+        {:else}
+          <button class="btn btn-secondary" type="button" onclick={openTrim}>
+            <ScissorsIcon /> Trim video
+          </button>
+        {/if}
       {/if}
-      <button class="btn btn-primary" type="button" onclick={useClip} disabled={blocked}>
+      <button class="btn btn-primary" type="button" onclick={useClip}>
         {#if trimmed}
-          <ScissorsIcon /> Use trimmed clip ({fmtSeconds(trim.end - trim.start)})
+          <ScissorsIcon /> Preview trimmed clip
         {:else}
           <ApprovedIcon /> Use this video
         {/if}
@@ -467,7 +573,40 @@
       <button class="btn btn-secondary" type="button" onclick={rerecord}>↺ Re-record</button>
     {/if}
   {:else if phase === 'processing'}
-    <p class="muted" style="text-align:center">Processing trimmed clip…</p>
+    <label class="trim-progress">
+      Processing trimmed clip… {progress}%
+      <progress max="100" value={progress}></progress>
+    </label>
+    <button class="btn btn-secondary" type="button" onclick={editTrim}>Cancel trim</button>
+  {:else if phase === 'encoded'}
+    <!-- svelte-ignore a11y_media_has_caption -->
+    <video
+      class="preview"
+      data-preview="encoded"
+      src={encodedUrl}
+      controls
+      playsinline
+      onloadedmetadata={(e) => checkEncodedPreview(e.currentTarget)}
+      ondurationchange={(e) => {
+        if (encodedReady && needsTrim(e.currentTarget.duration)) encodedError()
+      }}
+      onerror={encodedError}
+    ></video>
+    {#if audioLost}
+      <p class="muted tiny">This browser couldn't keep sound in the trimmed clip.</p>
+    {/if}
+    <button
+      class="btn btn-primary"
+      type="button"
+      disabled={!encodedReady}
+      onclick={() => {
+        if (encodedReady && encoded) finish(encoded)
+      }}
+    >
+      <ApprovedIcon /> Use trimmed clip
+    </button>
+    <button class="btn btn-secondary" type="button" onclick={editTrim}>Edit trim</button>
+    <button class="btn btn-secondary" type="button" onclick={rerecord}>↺ Re-record</button>
   {:else if phase === 'fallback'}
     <p class="muted">In-app recording unavailable; use your camera instead.</p>
     <button class="btn btn-primary" type="button" onclick={() => pickInput!.click()}>
@@ -492,6 +631,8 @@
 
 <style>
   .capture {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
 
@@ -557,98 +698,42 @@
     font-size: 0.95rem;
   }
 
-  .trim-bar {
-    position: relative;
-    height: var(--target-size);
+  .filmstrip {
+    display: grid;
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    min-height: var(--target-size);
+    margin-inline: 22px;
+    background: var(--card-soft);
+    border-radius: 6px;
   }
 
-  /* Drawn track: inset by half the thumb width so the kept-region percentages
-     line up with the thumb centers on the same geometry. */
-  .track {
-    position: absolute;
-    left: 16px;
-    right: 16px;
-    top: 50%;
-    height: 8px;
-    transform: translateY(-50%);
-    border-radius: 999px;
-    background: var(--border);
+  .filmstrip button {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
   }
 
-  .kept {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    border-radius: 999px;
-    background: var(--green);
+  .filmstrip button:focus-visible {
+    z-index: 1;
+    outline: 2px solid var(--text);
   }
 
-  /* Both handles share one bar: the inputs span it but only their thumbs
-     accept pointers. Start wins when the handles overlap — drag it away to
-     reach the end handle. */
-  .trim-bar input[type='range'] {
-    position: absolute;
-    inset: 0;
+  .filmstrip img {
+    display: block;
     width: 100%;
-    height: 100%;
-    margin: 0;
-    appearance: none;
-    -webkit-appearance: none;
-    background: transparent;
-    pointer-events: none;
+    height: var(--target-size);
+    object-fit: cover;
   }
 
-  .trim-bar .thumb-start {
-    z-index: 3;
+  .trim-progress {
+    display: grid;
+    gap: 6px;
+    text-align: center;
   }
 
-  .trim-bar .thumb-end {
-    z-index: 2;
-  }
-
-  .trim-bar input::-webkit-slider-runnable-track {
-    height: 8px;
-    background: transparent;
-  }
-
-  .trim-bar input::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    pointer-events: auto;
-    width: 32px;
-    height: 32px;
-    margin-top: -12px;
-    border-radius: 50%;
-    background: var(--green);
-    border: 3px solid var(--card);
-    box-shadow: var(--shadow-md);
-    cursor: grab;
-  }
-
-  .trim-bar input::-moz-range-track {
-    height: 8px;
-    background: transparent;
-  }
-
-  .trim-bar input::-moz-range-thumb {
-    pointer-events: auto;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    background: var(--green);
-    border: 3px solid var(--card);
-    box-shadow: var(--shadow-md);
-    cursor: grab;
-  }
-
-  .trim-bar input:disabled::-webkit-slider-thumb {
-    background: var(--disabled-bg);
-    cursor: default;
-  }
-
-  .trim-bar input:disabled::-moz-range-thumb {
-    background: var(--disabled-bg);
-    cursor: default;
+  .trim-progress progress {
+    width: 100%;
   }
 
   .trim-note {

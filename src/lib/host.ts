@@ -1,4 +1,5 @@
 import type { Supabase } from './supabase'
+import type { MediaArchiveResult } from './mediaArchive'
 import type { ResultsExport } from './results'
 
 // Host ops all go through the `host-op` Edge Function, which holds the
@@ -317,8 +318,21 @@ export async function stopGameClock(supabase: Supabase): Promise<void> {
 // transaction behind the P-1526 export guard (409 results_not_exported unless
 // force=true). After it the player rows are gone, so the caller signs this
 // device out; `clock-reset` survives only for scripted/compat callers.
-export async function resetStoredGame(supabase: Supabase, force = false): Promise<void> {
-  await invoke(supabase, 'reset-game', { force })
+// The reset also runs the P-1566 media sweep after it commits; its summary
+// rides back as `media` (a sweep failure never fails the reset).
+export async function resetStoredGame(
+  supabase: Supabase,
+  force = false
+): Promise<MediaArchiveResult | null> {
+  const res = await invoke<HostOpResponse & { media?: unknown }>(supabase, 'reset-game', { force })
+  const media = res.media as Partial<MediaArchiveResult> | null | undefined
+  if (!media || typeof media.moved !== 'number') return null
+  return {
+    folder: media.folder ?? null,
+    moved: media.moved,
+    failed: Array.isArray(media.failed) ? media.failed : [],
+    files: Array.isArray(media.files) ? media.files : [],
+  }
 }
 
 export async function exportResults(supabase: Supabase): Promise<ResultsExport> {
@@ -337,6 +351,27 @@ export async function acknowledgeResultsExport(
   await invoke(supabase, 'acknowledge-results-export', { fingerprint })
 }
 
+// P-1566/P-1567: sweep the evidence buckets into one dated archive folder and
+// return that folder's object list for the phone download. The reset runs the
+// same sweep itself, so this action is the Download media path and a manual
+// top-up; it never touches results, the clock, or the P-1526 guard.
+export async function archiveMedia(supabase: Supabase): Promise<MediaArchiveResult> {
+  const res = await invoke<HostOpResponse & Partial<MediaArchiveResult>>(
+    supabase,
+    'archive-media',
+    {}
+  )
+  // A sweep that failed outright carries no summary; surface it instead of
+  // silently reporting an empty archive (P-1566 review: the host must see it).
+  if (typeof res.error === 'string' && res.error) throw new HostOpError(res.error)
+  return {
+    folder: res.folder ?? null,
+    moved: typeof res.moved === 'number' ? res.moved : 0,
+    failed: Array.isArray(res.failed) ? res.failed : [],
+    files: Array.isArray(res.files) ? res.files : [],
+  }
+}
+
 export interface GameLimits {
   soft: number
   hard: number
@@ -345,14 +380,20 @@ export interface GameLimits {
 // Host-configurable time limits. Editable pre-game only (409 once the clock
 // starts); to change them mid-cycle, restart via scoring-start, which carries
 // the new settings atomically with the fresh game_start and wipes the
-// previous game's records.
+// previous game's records. P-1586: the Frostbyte cadence rides the same lock.
 export async function setLimits(
   supabase: Supabase,
   soft: number,
   hard: number,
-  testMode?: boolean
+  testMode?: boolean,
+  frostbyteIntervalMinutes?: number
 ): Promise<void> {
-  await invoke(supabase, 'set-limits', { softLimitMinutes: soft, hardLimitMinutes: hard, testMode })
+  await invoke(supabase, 'set-limits', {
+    softLimitMinutes: soft,
+    hardLimitMinutes: hard,
+    testMode,
+    ...(frostbyteIntervalMinutes != null ? { frostbyteIntervalMinutes } : {}),
+  })
 }
 
 export interface InsertBonusInput {
@@ -581,16 +622,26 @@ export async function startGameClockWithMarker(
 }
 
 // Pre-game scoring settings (P-1527): soft/hard/maxPenalty under the same
-// lock as set-limits — editable only before the clock starts.
+// lock as set-limits — editable only before the clock starts. P-1586 adds the
+// Frostbyte cadence to the same atomic save.
 export async function setScoringSettings(
   supabase: Supabase,
-  settings: { soft: number; hard: number; maxPenalty: number; testMode: boolean }
+  settings: {
+    soft: number
+    hard: number
+    maxPenalty: number
+    testMode: boolean
+    frostbyteIntervalMinutes?: number
+  }
 ): Promise<void> {
   await invoke(supabase, 'set-scoring-settings', {
     softLimitMinutes: settings.soft,
     hardLimitMinutes: settings.hard,
     maxPenalty: settings.maxPenalty,
     testMode: settings.testMode,
+    ...(settings.frostbyteIntervalMinutes != null
+      ? { frostbyteIntervalMinutes: settings.frostbyteIntervalMinutes }
+      : {}),
   })
 }
 

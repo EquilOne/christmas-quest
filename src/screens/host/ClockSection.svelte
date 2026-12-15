@@ -6,13 +6,18 @@
     stopGameClock,
     setScoringSettings,
     resetStoredGame,
-    exportResults,
-    acknowledgeResultsExport,
     HostOpError,
   } from '../../lib/host'
   import { captureStartPosition } from '../../lib/media'
-  import { DEFAULT_LIMITS, type GameLimits } from '../../lib/game'
-  import { downloadResults } from '../../lib/results'
+  import {
+    DEFAULT_FROSTBYTE_INTERVAL_MIN,
+    DEFAULT_LIMITS,
+    MAX_FROSTBYTE_INTERVAL_MIN,
+    MIN_FROSTBYTE_INTERVAL_MIN,
+    type GameLimits,
+  } from '../../lib/game'
+  import type { MediaArchiveResult } from '../../lib/mediaArchive'
+  import ExportControls from './ExportControls.svelte'
   import ClockDarkIcon from '../../lib/icons/ClockDarkIcon.svelte'
   import ClockLightIcon from '../../lib/icons/ClockLightIcon.svelte'
   import FinishFlagDarkIcon from '../../lib/icons/FinishFlagDarkIcon.svelte'
@@ -31,6 +36,7 @@
     clockError,
     ended,
     limits,
+    frostbyteInterval,
     onChanged,
     ctx,
     wrap,
@@ -43,6 +49,7 @@
     clockError: boolean
     ended: boolean
     limits: GameLimits | null
+    frostbyteInterval: number | null
     onChanged: () => void | Promise<void>
     ctx: HostCtx
     wrap: HostOps['wrap']
@@ -66,6 +73,8 @@
   }
 
   const minutes = $derived(ctx.minutes)
+  // P-1566: the sweep may only run once the clock has stopped.
+  const clockRunning = $derived(gameStart != null && !ended)
   const activeLimits = $derived(limits ?? DEFAULT_LIMITS)
   let coarseStartLocation = $state(false)
 
@@ -110,18 +119,22 @@
     done('Game ended.')
   })
 
-  // Time limits + max penalty — inputs seeded from the live row; typing
-  // takes precedence so frequent realtime refreshes don't wipe edits.
+  // Time limits + max penalty + Frostbyte cadence — inputs seeded from the
+  // live row; typing takes precedence so frequent realtime refreshes don't
+  // wipe edits.
   let limitsSoft = $state<number | ''>('')
   let limitsHard = $state<number | ''>('')
   let limitsPenalty = $state<number | ''>('')
+  let limitsFrostbyte = $state<number | ''>('')
   let limitsTestMode = $state(false)
   let limitsDirty = false
+  const activeFrostbyteInterval = $derived(frostbyteInterval ?? DEFAULT_FROSTBYTE_INTERVAL_MIN)
   $effect(() => {
     if (!limitsDirty && limits) {
       limitsSoft = limits.soft
       limitsHard = limits.hard
       limitsPenalty = limits.maxPenalty
+      limitsFrostbyte = activeFrostbyteInterval
       limitsTestMode = limits.testMode === true
     }
   })
@@ -134,6 +147,7 @@
     const soft = Number(limitsSoft)
     const hard = Number(limitsHard)
     const maxPenalty = Number(limitsPenalty)
+    const frostbyte = Number(limitsFrostbyte)
     const testMode = limitsTestMode
     if (!Number.isInteger(soft) || soft < 1 || !Number.isInteger(hard) || hard < 1) {
       fail('Limits must be whole minutes, at least 1.')
@@ -152,17 +166,31 @@
       return
     }
     if (
+      !Number.isInteger(frostbyte) ||
+      frostbyte < MIN_FROSTBYTE_INTERVAL_MIN ||
+      frostbyte > MAX_FROSTBYTE_INTERVAL_MIN
+    ) {
+      fail('Frostbyte interval must be a whole number from 1 to 60 minutes.')
+      return
+    }
+    if (
       !confirm(
-        `Set scoring settings to soft ${soft} min / hard ${hard} min / max penalty ${maxPenalty} / test mode ${testMode ? 'on' : 'off'}?\nThis locks once the game clock starts.`
+        `Set scoring settings to soft ${soft} min / hard ${hard} min / max penalty ${maxPenalty} / Frostbyte every ${frostbyte} min / test mode ${testMode ? 'on' : 'off'}?\nThis locks once the game clock starts.`
       )
     ) {
       return
     }
-    await setScoringSettings(supabase, { soft, hard, maxPenalty, testMode })
+    await setScoringSettings(supabase, {
+      soft,
+      hard,
+      maxPenalty,
+      testMode,
+      frostbyteIntervalMinutes: frostbyte,
+    })
     limitsDirty = false
     await onChanged()
     done(
-      `Scoring settings updated: ${soft}/${hard} min, max penalty ${maxPenalty}, test mode ${testMode ? 'on' : 'off'}.`
+      `Scoring settings updated: ${soft}/${hard} min, max penalty ${maxPenalty}, Frostbyte every ${frostbyte} min, test mode ${testMode ? 'on' : 'off'}.`
     )
   })
 
@@ -176,6 +204,7 @@
       limitsSoft = limits.soft
       limitsHard = limits.hard
       limitsPenalty = limits.maxPenalty
+      limitsFrostbyte = activeFrostbyteInterval
       limitsTestMode = limits.testMode === true
     }
   })
@@ -196,14 +225,10 @@
   let resetDialog = $state<HTMLDialogElement | null>(null)
   let resetGuarded = $state(false)
   let resetGuardMessage = $state<string | null>(null)
-  let dialogExportError = $state<string | null>(null)
-  let dialogExportNotice = $state<string | null>(null)
 
   function openReset() {
     resetGuarded = false
     resetGuardMessage = null
-    dialogExportError = null
-    dialogExportNotice = null
     resetDialog?.showModal()
   }
 
@@ -212,41 +237,20 @@
     // the next open starts clean.
     resetGuarded = false
     resetGuardMessage = null
-    dialogExportError = null
-    dialogExportNotice = null
   }
 
-  async function exportAndDownload(): Promise<string> {
-    const doc = await exportResults(supabase)
-    const name = downloadResults(doc)
-    await acknowledgeResultsExport(supabase, doc.fingerprint)
+  // P-1526: an acknowledged results download satisfies the reset guard, so
+  // the dialog drops straight to the plain reset button.
+  function onResultsExported() {
     resetGuarded = false
     resetGuardMessage = null
-    return doc.scoreboard
-      ? `Results saved to ${name}. A reset is allowed now.`
-      : `Results saved to ${name}, but the standings could not be computed.`
-  }
-
-  const doExport = wrapOp(async () => {
-    done(await exportAndDownload())
-  })
-
-  function exportFromDialog() {
-    dialogExportError = null
-    dialogExportNotice = null
-    void wrap(async () => {
-      try {
-        dialogExportNotice = await exportAndDownload()
-      } catch (e) {
-        dialogExportError = e instanceof Error ? e.message : 'Export failed.'
-      }
-    })()
   }
 
   function runReset(force: boolean) {
     void wrap(async () => {
+      let media: MediaArchiveResult | null = null
       try {
-        await resetStoredGame(supabase, force)
+        media = await resetStoredGame(supabase, force)
       } catch (e) {
         // P-1526 guard: results_not_exported keeps the dialog open for export or force.
         if (e instanceof HostOpError && e.status === 409 && e.code === 'results_not_exported') {
@@ -261,7 +265,10 @@
       // The people rows no longer exist: sign this device out and land on the
       // join screen (the host code survives, #16). Without the callback the
       // panel just refreshes in place.
-      const message = 'Game reset — everyone rejoins at the start.'
+      const archived = media?.moved
+        ? ` ${media.moved} media file(s) archived to ${media.folder}.`
+        : ''
+      const message = `Game reset — everyone rejoins at the start.${archived}`
       if (onreset) onreset(message)
       else {
         await onChanged()
@@ -372,7 +379,22 @@
         disabled={limitsLocked}
       />
     </label>
+    <label class="limit-field">
+      <span class="muted tiny">Frostbyte every (min)</span>
+      <input
+        type="number"
+        min={MIN_FROSTBYTE_INTERVAL_MIN}
+        max={MAX_FROSTBYTE_INTERVAL_MIN}
+        bind:value={limitsFrostbyte}
+        oninput={() => (limitsDirty = true)}
+        disabled={limitsLocked}
+      />
+    </label>
   </div>
+  <p class="muted tiny">
+    Frostbyte narrator posts at this interval from the clock start, and the game-over wrap-up fires
+    when you end the game.
+  </p>
   <button
     class="btn btn-sm btn-secondary form-action"
     type="button"
@@ -387,9 +409,7 @@
   <div class="card">
     <h3 class="sub">Results</h3>
     <p class="muted tiny">Export JSON before resetting an ended game.</p>
-    <button class="btn btn-sm btn-secondary" type="button" disabled={ctx.busy} onclick={doExport}>
-      Export results
-    </button>
+    <ExportControls {supabase} {ctx} {wrap} {clockRunning} onexported={onResultsExported} />
   </div>
   <div class="card reset-card">
     <h3 class="sub">New game</h3>
@@ -419,8 +439,7 @@
       {resetGuardMessage ?? 'Results were not exported after the game ended.'}
     </p>
   {/if}
-  {#if dialogExportNotice}<p class="notice" role="status">{dialogExportNotice}</p>{/if}
-  {#if dialogExportError}<p class="error-box">{dialogExportError}</p>{/if}
+  <ExportControls {supabase} {ctx} {wrap} {clockRunning} onexported={onResultsExported} />
   <div class="dialog-actions">
     <!-- svelte-ignore a11y_autofocus -->
     <button
@@ -430,14 +449,6 @@
       onclick={() => resetDialog?.close()}
     >
       Cancel
-    </button>
-    <button
-      class="btn btn-sm btn-secondary"
-      type="button"
-      disabled={ctx.busy}
-      onclick={exportFromDialog}
-    >
-      Export results
     </button>
     {#if resetGuarded}
       <button

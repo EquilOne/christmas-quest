@@ -604,6 +604,26 @@ const SCENARIOS = {
       await page.getByRole('heading', { name: 'Scoreboard', exact: true, level: 1 }).waitFor()
       await page.getByText('Gold Team', { exact: true }).waitFor()
       check('View all uses the scoreboard route', new URL(page.url()).hash === '#/scoreboard')
+      const champ = page.getByRole('region', { name: 'First place' })
+      check(
+        'the champion is not the viewer’s team, so it carries no own-team marker',
+        (await champ.getByText('Your team', { exact: true }).count()) === 0
+      )
+      const blueRow = page.locator('.team-row').filter({ hasText: 'Blue Team' })
+      await blueRow.getByText('Your team', { exact: true }).waitFor()
+      check(
+        'exactly the viewer’s ranked row is marked',
+        (await page.getByText('Your team', { exact: true }).count()) === 1
+      )
+      await blueRow.click()
+      await page.waitForFunction(
+        () => document.querySelector('.team-row[aria-expanded="true"]') !== null
+      )
+      check(
+        'the own-team marker survives expanding the row',
+        (await blueRow.getByText('Your team', { exact: true }).count()) === 1
+      )
+      await blueRow.click()
     }
     let releaseScores
     const scoresReady = new Promise((resolve) => (releaseScores = resolve))

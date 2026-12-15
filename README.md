@@ -68,7 +68,7 @@ Players join by name without accounts and wait in a player pool until seated by 
 
 ### Narrator bot (frostbyte)
 
-- A second Edge Function, `frostbyte`, is an LLM narrator bot that posts game-status updates to a `narrator_posts` table at clock ticks (15/30/45/60/75 min) and a game-over wrap-up; the feed renders them via realtime
+- A second Edge Function, `frostbyte`, is an LLM narrator bot that posts to `narrator_posts` every configured number of game-clock minutes (host setting, default 10) plus a game-over wrap-up; the feed renders the updates via realtime
 - Standings are computed server-side (vendored copies of the client scoring modules) — client payloads are never trusted
 - A host panel heartbeat invokes the watcher every 30s (`{ tick: 'watch' }`); idempotent tick claims via a unique index make overlapping drivers safe
 - Uses `OPENROUTER_API_KEY` (Supabase secret); missing key degrades gracefully — the app skips silently. Details in `supabase/functions/frostbyte/README.md`

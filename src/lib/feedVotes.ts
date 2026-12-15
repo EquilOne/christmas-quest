@@ -61,12 +61,3 @@ export function slideIndexFromScroll(
   if (!(slideWidth > 0)) return 0
   return clampSlideIndex(scrollLeft / slideWidth, count)
 }
-
-/** The submission whose slide is displayed; the ballot target when voting. */
-export function currentSubmissionId(
-  slides: readonly { submissionId: string }[],
-  index: number
-): string | null {
-  if (slides.length === 0) return null
-  return slides[clampSlideIndex(index, slides.length)].submissionId
-}

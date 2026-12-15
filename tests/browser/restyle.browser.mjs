@@ -197,7 +197,10 @@ function buildTables(points, extraTeams = 0) {
   return {
     teams: [team, otherTeam, ...extras],
     people,
-    tasks: [task(1), task(2), task(3)],
+    // 24 tasks: three carry the fixture's submissions and the rest are open
+    // work. The long list gives the Tasks screen enough scroll range for its
+    // info pill to reach the sticky threshold (a 3-task page barely scrolls).
+    tasks: Array.from({ length: 24 }, (_, i) => task(i + 1)),
     // Threads are one per (team, task): two photos, no photos, one photo, one photo.
     submissions,
     media: mediaRows,
@@ -585,6 +588,10 @@ async function championCheck(page, width, theme, label, expectedPoints, rootFont
   })
   check(`${tag}: profile visible`, s.visible)
   check(`${tag}: team name shown`, s.text.includes('Fixture Team'))
+  check(
+    `${tag}: champion is marked as your team`,
+    (await region.locator('.own-team-tag').textContent())?.trim() === 'Your team'
+  )
   // Totals beyond the app's display bound render capped ("999999+"); within
   // it the displayed score must equal the requested one exactly.
   const expectCapped = expectedPoints > 999_999
@@ -716,8 +723,14 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
   }
   // Host setup still scrolls: the setup bar pins to the viewport top, the
   // scoreboard header scrolls away with the page, and "Back to game" stays
-  // clickable at any offset.
-  await page.evaluate(() => window.scrollTo(0, 600))
+  // clickable at any offset. The admin gate is short at 200% text, so scroll
+  // to the document end and assert the header follows the scroll exactly
+  // (in flow, not sticky) instead of a fixed 600px offset it cannot reach.
+  await page.evaluate(() => window.scrollTo(0, 0))
+  const headerTop0 = await page.evaluate(
+    () => document.querySelector('main.screen-body .header').getBoundingClientRect().top
+  )
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await page.waitForTimeout(160)
   const scrolled = await page.evaluate(() => {
     const box = (el) => {
@@ -742,11 +755,15 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
       backHit: Boolean(back && atPoint && (atPoint === back || back.contains(atPoint))),
       barVar: document.documentElement.style.getPropertyValue('--setup-bar-height'),
       scrollY: window.scrollY,
+      scrollMax: document.documentElement.scrollHeight - innerHeight,
       scrollPadTop: getComputedStyle(document.documentElement).scrollPaddingTop,
       scrollPadBottom: getComputedStyle(document.documentElement).scrollPaddingBottom,
     }
   })
-  check(`${tag}: host setup page scrolls away (${scrolled.scrollY})`, scrolled.scrollY > 0)
+  check(
+    `${tag}: setup page reached its scroll end (${scrolled.scrollY}/${scrolled.scrollMax})`,
+    scrolled.scrollY >= scrolled.scrollMax - 1
+  )
   check(
     `${tag}: setup bar pins to the viewport top (${scrolled.bar?.top})`,
     scrolled.bar !== null && Math.abs(scrolled.bar.top) <= 1
@@ -755,10 +772,23 @@ async function hostActionCheck(page, label, width, rootFont, theme, cdp = null) 
     `${tag}: setup bar height published (${scrolled.barVar} vs ${scrolled.bar?.height})`,
     scrolled.barVar !== '' && Math.abs(parseFloat(scrolled.barVar) - scrolled.bar.height) <= 1
   )
-  check(
-    `${tag}: header scrolls away past the setup bar (${scrolled.header?.top} vs ${scrolled.bar?.bottom})`,
-    scrolled.header.bottom <= 1
-  )
+  // The admin gate at 100% text can fit the viewport exactly (scrollMax 0);
+  // only when the page overflows does the header have to scroll away.
+  if (scrolled.scrollMax > 0) {
+    check(`${tag}: host setup page scrolls away (${scrolled.scrollY})`, scrolled.scrollY > 0)
+    // In flow: the header must rise by exactly the scroll distance. A sticky
+    // or fixed header (the regression this guards) would stay under the bar.
+    check(
+      `${tag}: header scrolls away past the setup bar (${scrolled.header?.top} vs ${headerTop0}-${scrolled.scrollY}, bar ${scrolled.bar?.bottom})`,
+      Math.abs(scrolled.header.top - (headerTop0 - scrolled.scrollY)) <= 1 &&
+        scrolled.header.top < scrolled.bar.bottom - 1
+    )
+  } else {
+    check(
+      `${tag}: setup page fits the viewport with the header under the bar (${scrolled.scrollY}, header ${scrolled.header?.top})`,
+      scrolled.scrollY === 0 && Math.abs(scrolled.header.top - headerTop0) <= 1
+    )
+  }
   check(
     `${tag}: back button is on screen (${scrolled.back?.top}…${scrolled.back?.bottom})`,
     scrolled.back !== null &&
@@ -1025,7 +1055,7 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   )
   check(
     `${tag} tasks: collapsed pill shows only the count (${collapsedPill?.label})`,
-    collapsedPill?.label === 'Fixture Team: 2 of 3 tasks done'
+    collapsedPill?.label === 'Fixture Team: 2 of 24 tasks done'
   )
   await page.locator('.tasks-pill .pill-toggle').click()
   await page.waitForFunction(
@@ -1041,7 +1071,7 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   )
   check(
     `${tag} tasks: expanded pill adds the category counts (${openPill?.label})`,
-    /Sightings 2\/3$/.test(openPill?.label ?? '')
+    /Sightings 2\/24$/.test(openPill?.label ?? '')
   )
   await page.locator('.tasks-pill .pill-toggle').click()
   await page.waitForFunction(
@@ -1050,7 +1080,7 @@ async function headerCheck(page, width, rootFont, theme, label, shotBase) {
   const recollapsed = await pillState()
   check(
     `${tag} tasks: pill collapses back to the count (${recollapsed?.label})`,
-    recollapsed?.label === 'Fixture Team: 2 of 3 tasks done'
+    recollapsed?.label === 'Fixture Team: 2 of 24 tasks done'
   )
 
   // The notch inset flows through the --inset-top token seam the restyle
@@ -1395,9 +1425,14 @@ try {
           await page.waitForFunction(
             () => document.querySelectorAll('.standings-pill .ranked li').length === 3
           )
-          // Scroll past the (unpinned) top bar so the pill is actually
-          // pinned, then scroll both scrollers to their ends.
-          await page.evaluate(() => window.scrollTo(0, 200))
+          // Scroll past the pill's sticky threshold so it is actually pinned
+          // (a fixed 200px offset can be short of it at 200% text), then
+          // scroll both scrollers to their ends.
+          const pinTarget = await page.evaluate(() => {
+            const pill = document.querySelector('.standings-pill')
+            return pill.getBoundingClientRect().top + window.scrollY + 40
+          })
+          await page.evaluate((y) => window.scrollTo(0, y), pinTarget)
           await page.waitForTimeout(150)
           const m = await page.evaluate(() => {
             const pill = document.querySelector('.standings-pill')
@@ -1427,8 +1462,12 @@ try {
           })
           const probeTag = `${label} ${theme} 320px 32px`
           check(
+            `${probeTag}: the sticky threshold was reached (scrolled ${m.scrolled} of ${Math.round(pinTarget)})`,
+            m.scrolled >= pinTarget - 1
+          )
+          check(
             `${probeTag}: pill is pinned under the bar with its gap (${m.pillTop} vs ${m.topBar}, scrolled ${m.scrolled})`,
-            m.scrolled > 100 && m.pillTop - m.topBar > 1 && m.pillTop - m.topBar <= 11
+            m.pillTop - m.topBar > 1 && m.pillTop - m.topBar <= 11
           )
           check(
             `${probeTag}: pill never outgrows the viewport (${m.pillTop}+${m.pillHeight} of ${m.viewport})`,
