@@ -108,6 +108,12 @@ the lowest free tick so repeated tests never collide).
 Captain offers have no deadline. `advance_offers()` fills openings with the
 next ranked candidates after the round closes or a player passes or is skipped.
 The onboarding read can also top up offers if an offered player is deleted.
+A full offer loop (every ranked candidate offered once, every offer resolved)
+that leaves captain slots unfilled loops back through the same order; the
+third loop seats the highest-ranked players still in the pool instead of
+offering again, so an all-refuse round always converges with no host action.
+`get_onboarding_state` exposes `offerLoop` and `autoCaptains`
+(`{personId, teamId}[]`, from the `auto`/`system` log rows) for the host panel.
 Global lock order (all writers): game_state → draft_state → trivia_attempts →
 captain_offers → teams → people — resets and polls block, never deadlock.
 
@@ -147,9 +153,12 @@ captain_offers → teams → people — resets and polls block, never deadlock.
   (clock stopped, pending evidence reservations cleared, chain cleared —
   one transaction, questions kept), then the mutation proceeds — the host
   reopens the round with `start-trivia`. A missing team 404s BEFORE any
-  destructive clear. `reset_game` is the sanctioned full reseed and sets a
-  transaction-local marker so the guard steps aside for exactly its own
-  transaction.
+  destructive clear. A team count (or a delete) that cannot seat the current
+  roster is refused by `team_count_error` BEFORE the destructive clear, with
+  the reason (players, small-team count, minimum teams), so onboarding is
+  never wiped behind an impossible resize. `reset_game` is the sanctioned
+  full reseed and sets a transaction-local marker so the guard steps aside
+  for exactly its own transaction.
 - Seeding: `scripts/seed-trivia.mjs` posts `config/trivia.json` to
   `rpc/reset_trivia` — answers travel in the checked-in file (accepted
   spoiler risk for a family party) but never leave SQL at runtime.

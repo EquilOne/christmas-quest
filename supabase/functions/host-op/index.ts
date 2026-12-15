@@ -362,6 +362,22 @@ function teamCountLocked(error: string): Response {
   return json({ ok: false, error, code: 'team_count_locked' }, 409)
 }
 
+// P-1573: a team-count change runs this BEFORE the guard clears onboarding.
+// A target that cannot seat the current roster (people + small_team flags,
+// draft capacity 5/4) is refused with the reason, so a wiped captain/draft
+// chain is never left behind an impossible resize. team_count_error returns
+// the message, or null when the target holds the roster; it also refuses a
+// zero target while the pool is non-empty, so delete-team cannot strand the
+// last team's players.
+async function rosterCapacityError(
+  admin: SupabaseClient,
+  target: number
+): Promise<Response | null> {
+  const { data, error } = await admin.rpc('team_count_error', { p_teams: target })
+  if (error) return fail(error.message, 400)
+  return typeof data === 'string' && data.length > 0 ? fail(data, 409) : null
+}
+
 function rpcFail(error: { code?: string; message: string }): Response {
   if (error.code === 'P17AU') return fail(error.message, 403)
   if (error.code === 'P0002') return fail(error.message, 404)
@@ -1193,6 +1209,14 @@ Deno.serve(async (req) => {
         if (!team) return fail('Team not found', 404)
         const blocked = await teamRemovalBlocker(admin, [team])
         if (blocked) return fail(blocked, 409)
+        const { count: teamTotal, error: countError } = await admin
+          .from('teams')
+          .select('id', { count: 'exact', head: true })
+        if (countError) return fail(countError.message, 400)
+        if (typeof teamTotal === 'number') {
+          const capacity = await rosterCapacityError(admin, teamTotal - 1)
+          if (capacity) return capacity
+        }
         const guard = await teamChangeGuard(admin, force === true)
         if (guard) return guard
         const { error: deleteError } = await admin.from('teams').delete().eq('id', teamId!)
@@ -1232,6 +1256,10 @@ Deno.serve(async (req) => {
         const victims = teams.slice(0, Math.max(0, teams.length - target))
         const artifacts = await teamRemovalBlocker(admin, victims, false)
         if (artifacts) return fail(`Can't shrink to ${target} teams — ${artifacts}`, 409)
+        // Capacity first, then the guard: an infeasible target must not clear
+        // the onboarding chain on its way to failing (P-1573).
+        const capacity = await rosterCapacityError(admin, target)
+        if (capacity) return capacity
         // Guard AFTER the teams fetch: a no-op resize (equal count) never
         // trips the onboarding lock, and the lock check sees the real roster.
         const guard = await teamChangeGuard(admin, force === true)

@@ -60,6 +60,13 @@ let teamPatchRows: unknown[] | null = null
 // team-mutation guard tests).
 let onboardingPhase = 'idle'
 
+// P-1573: the roster-capacity message the mock's team_count_error returns
+// (NULL when the target seats the roster).
+let teamCountCapacityError: string | null = null
+// delete-team's last-team guard: the one existing team and the total count.
+let teamDeleteTarget: { id: string; name: string | null; color: string } | null = null
+let teamTotalCount: number | null = null
+
 // Whether the mock reports a live game clock (locks team mutations).
 let onboardingClockRunning = false
 // P-1527 restart: the RPC error to surface (P17IX guard matrix) and ids.
@@ -374,6 +381,10 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('clear_onboarding_for_team_change', req.body ? await req.json() : null)
     return json({ cleared: true })
   }
+  if (url.pathname === '/rest/v1/rpc/team_count_error') {
+    record('team_count_error', req.body ? await req.json() : null)
+    return json(teamCountCapacityError)
+  }
   if (url.pathname === '/rest/v1/rpc/restart_captains') {
     record('restart_captains', null)
     if (triviaError) return json(triviaError, 400)
@@ -473,6 +484,18 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     return json([])
   }
   if (url.pathname === '/rest/v1/teams') {
+    if (req.method === 'HEAD' && teamTotalCount != null)
+      return new Response(null, { headers: { 'content-range': `*/${teamTotalCount}` } })
+    if (
+      req.method === 'GET' &&
+      teamDeleteTarget &&
+      url.searchParams.get('select') === 'id,name,color' &&
+      url.searchParams.get('id') === `eq.${teamDeleteTarget.id}`
+    ) {
+      return (req.headers.get('accept') ?? '').includes('vnd.pgrst.object')
+        ? json(teamDeleteTarget)
+        : json([teamDeleteTarget])
+    }
     if (req.method === 'PATCH' && teamPatchRows) {
       record('teams.update', req.body ? await req.json() : null)
       return json(teamPatchRows)
@@ -503,6 +526,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (shrinkArtifact && ['/rest/v1/submissions', '/rest/v1/bonus_awards'].includes(url.pathname)) {
     return json(url.pathname.endsWith(shrinkArtifact) ? [{ id: UUID }] : [])
   }
+  if (url.pathname === '/rest/v1/people' && req.method === 'GET') return json([])
   if (url.pathname === '/rest/v1/people' && req.method === 'PATCH') {
     const patch = req.body ? await req.json() : {}
     record('people.update', patch)
@@ -549,8 +573,11 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/submission_comments') {
     return json(personArtifact === 'comments' ? [{ id: UUID }] : [])
   }
-  if (['/rest/v1/submissions', '/rest/v1/bonus_votes'].includes(url.pathname)) return json([])
-  return json({ message: `unexpected mock path ${url.pathname}` }, 500)
+  if (
+    ['/rest/v1/submissions', '/rest/v1/bonus_awards', '/rest/v1/bonus_votes'].includes(url.pathname)
+  )
+    return json([])
+  return json({ message: `unexpected mock path ${req.method} ${url.pathname}?${url.search}` }, 500)
 })
 
 async function waitForEdge(): Promise<void> {
@@ -1357,6 +1384,52 @@ Deno.test(
       } finally {
         shrinkArtifact = null
         onboardingClockRunning = false
+      }
+    })
+
+    await t.step('infeasible team count is refused before onboarding is cleared', async () => {
+      onboardingPhase = 'offers'
+      teamCountCapacityError =
+        '10 players (4 small-team) need at least 3 teams — 2 would seat at most 9'
+      try {
+        for (const force of [false, true]) {
+          captured.length = 0
+          const reply = await post(JSON.stringify({ action: 'set-team-count', count: 2, force }), {
+            'x-host-code': HOST_CODE,
+          })
+          eq(reply.status, 409)
+          eq(reply.body.error, teamCountCapacityError)
+          eq(reply.body.code, undefined)
+          deq(captured.find((c) => c.kind === 'team_count_error')?.body, { p_teams: 2 })
+          ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+        }
+      } finally {
+        teamCountCapacityError = null
+        onboardingPhase = 'idle'
+      }
+    })
+
+    await t.step('delete-team refuses to leave a non-empty pool with zero teams', async () => {
+      teamDeleteTarget = { id: UUID, name: 'Only team', color: '#a61b1b' }
+      teamTotalCount = 1
+      teamCountCapacityError =
+        '3 players (0 small-team) need at least 1 team — 0 would seat at most 0'
+      try {
+        for (const force of [false, true]) {
+          captured.length = 0
+          const reply = await post(JSON.stringify({ action: 'delete-team', teamId: UUID, force }), {
+            'x-host-code': HOST_CODE,
+            'x-host-instance': 'inst-t',
+          })
+          eq(reply.status, 409)
+          eq(reply.body.error, teamCountCapacityError)
+          deq(captured.find((c) => c.kind === 'team_count_error')?.body, { p_teams: 0 })
+          ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
+        }
+      } finally {
+        teamDeleteTarget = null
+        teamTotalCount = null
+        teamCountCapacityError = null
       }
     })
 

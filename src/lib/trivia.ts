@@ -17,6 +17,11 @@ export interface OnboardingOffer {
   offeredAt: string
 }
 
+interface AutoCaptain {
+  personId: string
+  teamId: string | null
+}
+
 export interface OnboardingState {
   cycle: number | null
   phase: OnboardingPhase
@@ -27,6 +32,8 @@ export interface OnboardingState {
   attempt: OnboardingAttempt | null
   offer: OnboardingOffer | null
   candidatesExhausted?: boolean
+  offerLoop?: number
+  autoCaptains?: AutoCaptain[]
 }
 
 export interface TriviaQuestion {
@@ -61,6 +68,8 @@ export function toOnboardingState(raw: unknown): OnboardingState | null {
         ? (offer as OnboardingOffer)
         : null,
     candidatesExhausted: r.candidatesExhausted === true,
+    offerLoop: typeof r.offerLoop === 'number' ? r.offerLoop : undefined,
+    autoCaptains: Array.isArray(r.autoCaptains) ? (r.autoCaptains as AutoCaptain[]) : undefined,
   }
 }
 
