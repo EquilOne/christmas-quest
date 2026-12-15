@@ -745,30 +745,6 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: 'reject-submission', submissionId, status })
       }
 
-      case 'set-captain': {
-        const { teamId, personId } = body as { teamId?: unknown; personId?: unknown }
-        if (!isUuid(teamId)) return fail('teamId must be a uuid')
-        if (personId !== null && !isUuid(personId)) return fail('personId must be a uuid or null')
-        if (personId !== null) {
-          const { data: person, error } = await admin
-            .from('people')
-            .select('id, team_id')
-            .eq('id', personId)
-            .maybeSingle()
-          if (error) return fail(error.message, 400)
-          if (!person) return fail('Person not found', 404)
-          if (person.team_id !== teamId) {
-            return fail('Captain must be a member of the team')
-          }
-        }
-        const { error } = await admin
-          .from('teams')
-          .update({ captain_person_id: personId })
-          .eq('id', teamId)
-        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
-        return json({ ok: true, action: 'set-captain', teamId, personId })
-      }
-
       case 'rename-team': {
         const { teamId, name } = body as { teamId?: unknown; name?: unknown }
         if (!isUuid(teamId)) return fail('teamId must be a uuid')

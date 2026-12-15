@@ -119,6 +119,7 @@
       : draftScreen(draft, session.personId, session.teamId)
   )
   const draftSeatReady = $derived(seatReady(draft?.view, session.personId, session.teamId))
+  const draftVisible = $derived(draftMode !== null && draft !== undefined)
   let gameClock = $state.raw<GameState>()
   let clockLoadFailed = $state(false)
   let refreshGameClock: () => void = () => {}
@@ -140,7 +141,7 @@
     return saved !== `${start}:completed` && saved !== `${start}:skipped`
   })
   const checkingTutorial = $derived(tutorialKey !== null && !gameClock)
-  const tutorialBlocked = $derived(checkingTutorial || tutorialRequired)
+  const tutorialBlocked = $derived((checkingTutorial && !draftVisible) || tutorialRequired)
   const shellReady = $derived(joined && team !== null && !draftMode && !tutorialBlocked)
   const showShell = $derived(shellReady && screen !== 'detail')
 
@@ -1080,7 +1081,7 @@
   $effect(() => {
     if (ENV_MISSING) document.title = PHASE_TITLES.setup
     else if (tutorialRequired) document.title = PHASE_TITLES.tutorial
-    else if (checkingTutorial) document.title = PHASE_TITLES.loading
+    else if (checkingTutorial && !draftVisible) document.title = PHASE_TITLES.loading
     else if (hostSetup) document.title = PHASE_TITLES.hostSetup
     else if (!joined) document.title = PHASE_TITLES.welcome
     else if (draftMode && draft) document.title = routeTitle({ name: 'draft' })
@@ -1336,7 +1337,7 @@
   <main class="screen">
     <Tutorial limits={gameClock.limits} onfinish={finishTutorial} />
   </main>
-{:else if checkingTutorial}
+{:else if checkingTutorial && !draftVisible}
   <main class="screen">
     <div class="card center">
       {#if clockLoadFailed}

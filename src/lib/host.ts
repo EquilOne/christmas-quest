@@ -294,14 +294,6 @@ export async function approveSubmission(supabase: Supabase, submissionId: string
   await invoke(supabase, 'reject-submission', { submissionId, status: 'approved' })
 }
 
-export async function setCaptain(
-  supabase: Supabase,
-  teamId: string,
-  personId: string | null
-): Promise<void> {
-  await invoke(supabase, 'set-captain', { teamId, personId })
-}
-
 export async function renameTeam(supabase: Supabase, teamId: string, name: string): Promise<void> {
   await invoke(supabase, 'rename-team', { teamId, name })
 }

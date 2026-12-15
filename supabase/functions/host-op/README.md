@@ -75,7 +75,7 @@ player path; offline that demotion fails and the deadline lapses — that
 residual is the aligned TTL enforcement and is surfaced to the host.
 
 Host actions (host code required): `ping`, `reject-submission`,
-`set-captain`, `rename-team`, `clock-start` (marker-less first start only —
+`rename-team`, `clock-start` (marker-less first start only —
 `force` is refused because a restart WIPES and must go through
 `scoring-start`; M21 narrator claims are keyed per `game_start`, so a restart
 never collides with old claims), `clock-stop`, `clock-reset` (`wipe=true` also
@@ -234,10 +234,10 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   (`created_at`, then `id`), logged `auto`/`host`. If none is legal, returns
   409 `no_legal_pick`; use `draft-skip` to advance.
 - `set-small-team { personId, small }` (host): available before draft start.
-  Once started, flags are frozen and changes return 409. `set-captain`
-  changes are refused during offers and draft, and `delete-person` cannot
-  remove a captain or member of the active draft pool. To make these
-  changes, first use `restart-captains`.
+  Once started, flags are frozen and changes return 409. Captains are set
+  only by trivia offers/auto-assignment and the draft; there is no manual
+  appointment action. `delete-person` cannot remove a captain or member of
+  the active draft pool. To change these, first use `restart-captains`.
 - Completion: when every pool player is seated the phase flips to
   `complete` with a `complete` log entry; the pool snapshot is kept for
   audit. `restart-captains`, `reset_trivia`, and `reset_game` clear the
