@@ -41,7 +41,9 @@ contains either — the host panel authenticates by sending the host code in the
 Player actions (no host code): `flag` (feed button; only flips an **approved**
 submission to `flagged` — host-rejected stays rejected, C5), `cast-vote`,
 `join-person`, `submit-bug-report`, and the P-1519 trivia actions
-`trivia-questions`, `submit-trivia`, and `respond-captain-offer`, plus the
+`trivia-questions`, `trivia-review` (P-1571: a person's submitted attempt with
+the key resolved; the id is client-asserted), `submit-trivia`, and
+`respond-captain-offer`, plus the
 P-1521 draft action `draft-pick`, and the P-1514 feed actions `toggle-like`,
 `toggle-comment-like`, `toggle-emoji-reaction`, `add-comment`, and
 `delete-comment` (see below).
@@ -95,6 +97,8 @@ person's `people.small_team` flag — shapes the draft's 4-max/5-max sizing),
 `update-task`, `delete-task`, `replace-tasks`, the P-1527 scoring actions
 `scoring-start`, `set-scoring-settings`, `set-task-flags`, the P-1519 trivia actions
 `start-trivia`, `close-trivia`, `get-trivia-scores`, `restart-captains`,
+`trivia-progress` (P-1569/P-1574: per-player trivia completion and score,
+ranked before the round closes),
 `skip-current-offer` (`personId`, passes that pending offer and advances the queue), the draft actions
 `start-draft`, `draft-skip`, `draft-auto-pick`, the bug-report triage
 actions `list-bug-reports`, `resolve-bug-report`, `dismiss-bug-report`,
@@ -142,6 +146,21 @@ captain_offers → teams → people — resets and polls block, never deadlock.
   and `draft_order` is materialized. The host can then start stage 2 and lock the pool.
 - `get-trivia-scores` → host-only `scores` array of `{personId, name, rank, score, total}`,
   ordered by persisted rank. Empty before close or when nobody submitted.
+- `trivia-progress` (P-1569/P-1574) → host-only `progress` array of
+  `{personId, name, teamId, smallTeam, submitted, score, total, rank, place}`,
+  one entry per person (seated or in the pool), ordered exactly like
+  `close_trivia`'s ranking (score desc, elapsed asc, submitted asc,
+  person_id) with unplayed players last. `place` is available BEFORE the host
+  closes the round, `rank` fills in after it. The host panel polls it with the
+  rest of the section, so a player finishing shows up without a reload.
+- `trivia-review { personId }` (P-1571) → player action (no host code): the
+  named person's submitted attempt resolved against the private key, one entry
+  per active question with `{id, ordinal, prompt, picked, correct, isCorrect}`
+  plus `{cycle, score, total}`. Refused (409) until that attempt is submitted.
+  This is the only path on which the key leaves SQL — never the key table,
+  never before the attempt is final. The person id is client-asserted like
+  every other player action, so one player can read another submitted player's
+  review; that is the accepted trust model (AGENTS.md), not a scoping bug.
 - `restart-captains` → explicit recovery for `candidatesExhausted` (fewer
   ranked players than captainless teams — surfaced in
   `get_onboarding_state`) or a botched draft: seats, offers, and attempts

@@ -476,6 +476,34 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     record('get_trivia_scores', null)
     return json([{ personId: UUID, name: 'Chase', rank: 1, score: 6, total: 8 }])
   }
+  if (url.pathname === '/rest/v1/rpc/get_trivia_review') {
+    record('get_trivia_review', req.body ? await req.json() : null)
+    if (triviaError) return json(triviaError, 400)
+    return json({
+      cycle: 1,
+      score: 6,
+      total: 8,
+      questions: [
+        { id: UUID, ordinal: 1, prompt: 'P', picked: 'A', correct: 'A', isCorrect: true },
+      ],
+    })
+  }
+  if (url.pathname === '/rest/v1/rpc/get_trivia_progress') {
+    record('get_trivia_progress', null)
+    return json([
+      {
+        personId: UUID,
+        name: 'Chase',
+        teamId: null,
+        smallTeam: false,
+        submitted: true,
+        score: 6,
+        total: 8,
+        rank: null,
+        place: 1,
+      },
+    ])
+  }
   if (url.pathname === '/rest/v1/rpc/skip_current_offer') {
     record('skip_current_offer', await req.json())
     if (triviaError) return json(triviaError, 400)
@@ -1255,6 +1283,56 @@ Deno.test(
         deq(captured, [{ kind: 'get_trivia_scores', body: null }])
       }
     )
+
+    // P-1569/P-1574: host-only per-player completion read.
+    await t.step('trivia-progress requires the host code and returns per-player rows', async () => {
+      captured.length = 0
+      const request = JSON.stringify({ action: 'trivia-progress' })
+      eq((await post(request)).status, 401)
+      eq(captured.length, 0)
+      const { status, body } = await post(request, {
+        'x-host-code': HOST_CODE,
+        'x-host-instance': 'inst-t',
+      })
+      eq(status, 200)
+      deq(body.progress, [
+        {
+          personId: UUID,
+          name: 'Chase',
+          teamId: null,
+          smallTeam: false,
+          submitted: true,
+          score: 6,
+          total: 8,
+          rank: null,
+          place: 1,
+        },
+      ])
+      deq(captured, [{ kind: 'get_trivia_progress', body: null }])
+    })
+
+    // P-1571: the player review stays ungated and passes the person through.
+    await t.step('trivia-review: player action, personId forwarded, P17TC → 409', async () => {
+      captured.length = 0
+      const bad = await post(JSON.stringify({ action: 'trivia-review', personId: 'nope' }))
+      eq(bad.status, 400)
+      eq(captured.length, 0)
+      const { status, body } = await post(
+        JSON.stringify({ action: 'trivia-review', personId: UUID })
+      )
+      eq(status, 200)
+      eq(body.score, 6)
+      eq(body.questions.length, 1)
+      deq(captured, [{ kind: 'get_trivia_review', body: { p_person: UUID } }])
+      triviaError = { message: 'Submit your answers before the review', code: 'P17TC' }
+      try {
+        const refused = await post(JSON.stringify({ action: 'trivia-review', personId: UUID }))
+        eq(refused.status, 409)
+        ok(String(refused.body.error).includes('Submit your answers'))
+      } finally {
+        triviaError = null
+      }
+    })
 
     await t.step('P17TC state conflicts map to 409, validation stays 400', async () => {
       triviaError = { message: 'Trivia is closed (phase: offers)', code: 'P17TC' }

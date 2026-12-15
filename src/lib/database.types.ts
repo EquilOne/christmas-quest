@@ -1208,6 +1208,14 @@ export type Database = {
         Args: { p_person: string };
         Returns: Json;
       };
+      get_trivia_progress: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      get_trivia_review: {
+        Args: { p_person: string };
+        Returns: Json;
+      };
       get_trivia_scores: {
         Args: Record<string, never>;
         Returns: Json;
