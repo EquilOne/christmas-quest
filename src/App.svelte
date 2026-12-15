@@ -902,7 +902,7 @@
       await tick()
       if (seq !== focusSeq || tutorialBlocked) return
       const heading = document.querySelector<HTMLElement>(
-        'main h1[tabindex="-1"], main h2[tabindex="-1"]'
+        'main h1[tabindex="-1"], main h2[tabindex="-1"], main #check-ins-heading'
       )
       if (heading) {
         window.scrollTo(0, 0)
