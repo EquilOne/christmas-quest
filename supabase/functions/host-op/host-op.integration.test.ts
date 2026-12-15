@@ -586,7 +586,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     const patch = req.body ? await req.json() : {}
     record('people.update', patch)
     // P17TC from the small-team guard surfaces as a 400 from PostgREST; the
-    // edge maps it to 409 (same path as set-captain/delete-person).
+    // edge maps it to 409 (same path as delete-person).
     if (draftError) return json(draftError, 400)
     // A "missing" person id exercises the empty-update → 404 path.
     if (url.searchParams.get('id') === 'eq.00000000-0000-0000-0000-000000000000') return json([])
@@ -1786,7 +1786,7 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
     }
   })
 
-  await t.step('captain, participant, and flag guards map to 409', async () => {
+  await t.step('participant and flag guards map to 409', async () => {
     const setSmall = { action: 'set-small-team', personId: UUID, small: true }
     eq((await post(JSON.stringify(setSmall))).status, 401)
     const updated = await post(JSON.stringify(setSmall), host)
@@ -1794,17 +1794,26 @@ Deno.test('host-op edge routing: P-1521 snake draft actions', async (t) => {
     eq(updated.body.smallTeam, true)
     draftError = { message: 'Locked — use restart-captains first', code: 'P17TC' }
     try {
-      for (const payload of [
-        setSmall,
-        { action: 'set-captain', teamId: UUID, personId: null },
-        { action: 'delete-person', personId: UUID },
-      ]) {
+      for (const payload of [setSmall, { action: 'delete-person', personId: UUID }]) {
         const blocked = await post(JSON.stringify(payload), host)
         eq(blocked.status, 409)
         ok(blocked.body.error.includes('restart-captains'))
       }
     } finally {
       draftError = null
+    }
+  })
+
+  await t.step('set-captain is not a host action', async () => {
+    for (const payload of [
+      { action: 'set-captain', teamId: UUID, personId: null },
+      { action: 'set-captain', teamId: UUID, personId: UUID },
+    ]) {
+      const denied = await post(JSON.stringify(payload))
+      eq(denied.status, 401)
+      const { status, body } = await post(JSON.stringify(payload), host)
+      eq(status, 400)
+      ok(String(body.error).includes('Unknown action'))
     }
   })
 })

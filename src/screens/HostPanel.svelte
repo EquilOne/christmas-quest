@@ -323,7 +323,7 @@
         id: 'teams',
         icon: MedalIcon,
         title: 'Teams & Rosters',
-        blurb: 'Team setup, captains, and player names',
+        blurb: 'Team setup and player names',
       },
       {
         id: 'tasks',

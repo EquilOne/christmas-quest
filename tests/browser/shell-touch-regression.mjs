@@ -1017,9 +1017,14 @@ async function runAdminNavigation(browserType, browser) {
 
     await page.getByRole('button', { name: /^Teams & Rosters\b/ }).click()
     await page.getByRole('heading', { name: 'Teams & Rosters', level: 2, exact: true }).waitFor()
-    for (const name of ['Teams', 'Captains', 'Join names']) {
+    for (const name of ['Teams', 'Join names']) {
       await page.getByRole('heading', { name, level: 3, exact: true }).waitFor()
     }
+    check(
+      'no manual captain appointment control on the combined page',
+      (await page.getByRole('heading', { name: 'Captains', level: 3, exact: true }).count()) ===
+        0 && (await page.getByLabel(/Captain for/).count()) === 0
+    )
     check('the combined page has one back button', (await back.count()) === 1)
 
     await back.click()

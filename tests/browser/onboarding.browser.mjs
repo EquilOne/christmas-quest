@@ -168,6 +168,7 @@ function blankFaults() {
     respondDelayMs: 0,
     respondResult: null,
     skip: false,
+    gameStateDelayMs: 0,
     teamCount: 'ok',
     review: false,
   }
@@ -530,6 +531,7 @@ async function openFixture(browserType, browser, width, colorScheme) {
       return fulfill(eqParam(u, 'id') ? team : [team])
     }
     if (u.pathname === '/rest/v1/game_state') {
+      if (faults.gameStateDelayMs) await sleep(faults.gameStateDelayMs)
       return fulfill([
         {
           id: 1,
@@ -1393,6 +1395,7 @@ async function scenarioAccept(env, viaRealtime) {
       resps.length === 1 && resps[0].body.accept === true
     )
     await sleep(1200)
+    faults.gameStateDelayMs = 500
     const row = { ...mkPerson(CHASE_ID, 'Chase K.'), team_id: TEAM.id }
     peopleRows.set(CHASE_ID, row)
     if (viaRealtime) getDeliver()(CHASE_ID, row)
@@ -1400,13 +1403,26 @@ async function scenarioAccept(env, viaRealtime) {
       (team) => JSON.parse(localStorage.getItem('csh-session')).teamId === team,
       TEAM.id
     )
-    // Seating hands the session a teamId, and the tutorial gate then checks the
-    // game clock, so "Checking the game clock…" shows for one round trip (84 to
-    // 525 ms measured) before stage 1 returns. Wait for it instead of sampling
-    // one instant: the ejection this guards against never comes back.
+    // Seating hands the session a teamId while the game-clock read is still in
+    // flight (delayed here to cover the whole round trip). Stage 1 must stay on
+    // screen; the clock-check placeholder must not replace the draft.
+    const seating = await page.evaluate(async () => {
+      const seen = { stageOne: 0, checking: 0 }
+      const until = performance.now() + 250
+      while (performance.now() < until) {
+        if (document.body.innerText.includes('Stage 1: Choose captains')) seen.stageOne++
+        if (document.body.innerText.includes('Checking the game clock')) seen.checking++
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+      }
+      return seen
+    })
+    check(
+      `${tag}: the seated captain stays in stage 1 while the clock check is pending`,
+      seating.stageOne > 0 && seating.checking === 0
+    )
     const stageOne = page.getByRole('heading', { name: 'Stage 1: Choose captains' })
-    await stageOne.waitFor({ timeout: 5000 })
     check(`${tag}: the seated captain stays in stage 1`, await stageOne.isVisible())
+    faults.gameStateDelayMs = 0
     ob = { ...ob, phase: 'draft' }
     await page.getByRole('heading', { name: 'Stage 2: Pick teammates' }).waitFor()
     await page.getByText('Captains are set. Waiting for the host to start picks.').waitFor()
