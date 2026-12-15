@@ -206,12 +206,14 @@ function userPrompt(tick: number, minute: number, standings: Standing[]): string
 }
 
 interface OpenRouterChoice {
+  finish_reason?: unknown
+  error?: unknown
   message?: { content?: unknown }
 }
 
 interface OpenRouterResponse {
   choices?: OpenRouterChoice[]
-  error?: { message?: unknown }
+  error?: unknown
 }
 
 async function generatePost(
@@ -227,7 +229,7 @@ async function generatePost(
     },
     body: JSON.stringify({
       model: OPENROUTER_MODEL,
-      max_tokens: 200,
+      max_tokens: 1024,
       temperature: 0.9,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
@@ -238,7 +240,10 @@ async function generatePost(
   })
   if (!res.ok) return null
   const data = (await res.json().catch(() => null)) as OpenRouterResponse | null
-  const content = data?.choices?.[0]?.message?.content
+  if (data?.error != null || !Array.isArray(data?.choices)) return null
+  const choice = data.choices[0]
+  if (choice?.finish_reason !== 'stop' || choice.error != null) return null
+  const content = choice.message?.content
   if (typeof content !== 'string') return null
   const text = content.trim()
   if (text.length === 0 || text.length > 600) return null

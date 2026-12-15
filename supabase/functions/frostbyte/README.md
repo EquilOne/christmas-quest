@@ -76,6 +76,10 @@ force` is the restart entry point in host-op).
   update failure) deletes the claim row so the tick can be retried later. An
   LLM error posts nothing — no canned fallback lines; the next tick still
   tries.
+- **OpenRouter responses**: the request uses a 1024-token completion budget
+  to leave room for reasoning. Only a choice with `finish_reason: "stop"` and
+  non-empty text up to 600 characters after trimming can be posted. A
+  top-level or first-choice error rejects the response even on HTTP 200.
 - **Validation**: use `"watch"`, `"over"`, or a positive safe integer multiple
   of the configured interval (default 10; a null/out-of-range row value falls
   back to 10). Direct numeric calls require a running game and that the elapsed
@@ -100,5 +104,5 @@ OPENROUTER_API_KEY=test OPENROUTER_BASE_URL=http://127.0.0.1:8999/v1 \
   supabase functions serve frostbyte
 ```
 
-Mock returns `{"choices":[{"message":{"content":"..."}}]}` (200) or e.g. 401 to
-exercise the error path.
+Mock returns `{"choices":[{"finish_reason":"stop","message":{"content":"..."}}]}`
+(200) or e.g. 401 to exercise the error path.
