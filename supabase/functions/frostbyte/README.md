@@ -77,9 +77,10 @@ force` is the restart entry point in host-op).
   LLM error posts nothing — no canned fallback lines; the next tick still
   tries.
 - **OpenRouter responses**: the request uses a 1024-token completion budget
-  to leave room for reasoning. Only a choice with `finish_reason: "stop"` and
-  non-empty text up to 600 characters after trimming can be posted. A
-  top-level or first-choice error rejects the response even on HTTP 200.
+  and `reasoning: { effort: "low" }` to leave room for the post. Only a choice
+  with `finish_reason: "stop"` and non-empty text up to 600 characters after
+  trimming can be posted. A top-level or first-choice error rejects the response
+  even on HTTP 200.
 - **Validation**: use `"watch"`, `"over"`, or a positive safe integer multiple
   of the configured interval (default 10; a null/out-of-range row value falls
   back to 10). Direct numeric calls require a running game and that the elapsed

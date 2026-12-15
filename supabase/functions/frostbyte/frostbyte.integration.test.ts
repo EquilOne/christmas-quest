@@ -76,8 +76,9 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       const req = new Request(input, init)
       const url = new URL(req.url)
       if (req.url === `${env.OPENROUTER_BASE_URL}/chat/completions`) {
-        const { max_tokens, temperature, messages } = await req.json()
+        const { max_tokens, reasoning, temperature, messages } = await req.json()
         equal(max_tokens, 1024)
+        deepEqual(reasoning, { effort: 'low' })
         equal(temperature, 0.9)
         prompts.push(messages[1].content)
         await generationGate?.()
