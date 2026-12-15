@@ -141,8 +141,11 @@
     "supabase/functions/_shared/game.ts": {
       "exports": {
         "DECAY_START_MIN": {},
+        "DEFAULT_FROSTBYTE_INTERVAL_MIN": {},
         "DEFAULT_MAX_PENALTY": {},
         "HARD_STOP_MIN": {},
+        "MAX_FROSTBYTE_INTERVAL_MIN": {},
+        "MIN_FROSTBYTE_INTERVAL_MIN": {},
         "elapsedMinutes": {},
         "fmtCountdown": {},
         "getGameLimits": {},

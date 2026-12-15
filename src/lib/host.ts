@@ -345,14 +345,20 @@ export interface GameLimits {
 // Host-configurable time limits. Editable pre-game only (409 once the clock
 // starts); to change them mid-cycle, restart via scoring-start, which carries
 // the new settings atomically with the fresh game_start and wipes the
-// previous game's records.
+// previous game's records. P-1586: the Frostbyte cadence rides the same lock.
 export async function setLimits(
   supabase: Supabase,
   soft: number,
   hard: number,
-  testMode?: boolean
+  testMode?: boolean,
+  frostbyteIntervalMinutes?: number
 ): Promise<void> {
-  await invoke(supabase, 'set-limits', { softLimitMinutes: soft, hardLimitMinutes: hard, testMode })
+  await invoke(supabase, 'set-limits', {
+    softLimitMinutes: soft,
+    hardLimitMinutes: hard,
+    testMode,
+    ...(frostbyteIntervalMinutes != null ? { frostbyteIntervalMinutes } : {}),
+  })
 }
 
 export interface InsertBonusInput {
@@ -581,16 +587,26 @@ export async function startGameClockWithMarker(
 }
 
 // Pre-game scoring settings (P-1527): soft/hard/maxPenalty under the same
-// lock as set-limits — editable only before the clock starts.
+// lock as set-limits — editable only before the clock starts. P-1586 adds the
+// Frostbyte cadence to the same atomic save.
 export async function setScoringSettings(
   supabase: Supabase,
-  settings: { soft: number; hard: number; maxPenalty: number; testMode: boolean }
+  settings: {
+    soft: number
+    hard: number
+    maxPenalty: number
+    testMode: boolean
+    frostbyteIntervalMinutes?: number
+  }
 ): Promise<void> {
   await invoke(supabase, 'set-scoring-settings', {
     softLimitMinutes: settings.soft,
     hardLimitMinutes: settings.hard,
     maxPenalty: settings.maxPenalty,
     testMode: settings.testMode,
+    ...(settings.frostbyteIntervalMinutes != null
+      ? { frostbyteIntervalMinutes: settings.frostbyteIntervalMinutes }
+      : {}),
   })
 }
 

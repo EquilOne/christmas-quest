@@ -28,6 +28,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
     soft_limit_minutes: 1,
     hard_limit_minutes: 2,
     test_mode: true,
+    frostbyte_interval_minutes: 10 as number | null,
   }
   const atMinute = (minute: number) => {
     now = Date.parse(game.game_start) + minute * 60_000
@@ -217,15 +218,94 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       }
     )
 
+    await t.step('a configured 5-minute cadence drives ticking and its wrap-up', async () => {
+      game.game_start = iso()
+      game.ended_at = null
+      game.hard_limit_minutes = 60
+      game.test_mode = false
+      game.frostbyte_interval_minutes = 5
+      atMinute(4)
+      equal((await post()).body.reason, 'no due tick')
+      for (const tick of [4, 7, 10.5]) {
+        const bad = await post(tick)
+        equal(bad.status, 400)
+        match(bad.body.error, /multiple of 5/)
+      }
+      equal((await post(5)).status, 409)
+      atMinute(5)
+      await expectPosted(5)
+      equal((await post(5)).body.reason, 'already posted')
+      atMinute(12)
+      await expectPosted(10)
+      match(prompts.at(-1)!, /minute 10/)
+      equal((await post()).body.reason, 'no due tick')
+      equal((await post(15)).status, 409)
+      game.ended_at = iso()
+      await expectPosted(0)
+      equal((await post()).body.reason, 'already posted')
+    })
+
+    await t.step(
+      'a 15-minute cadence stops at a non-dividing bound without duplicates',
+      async () => {
+        game.game_start = iso()
+        game.ended_at = null
+        game.hard_limit_minutes = 40
+        game.test_mode = false
+        game.frostbyte_interval_minutes = 15
+        atMinute(14.9)
+        equal((await post()).body.reason, 'no due tick')
+        const bad = await post(40)
+        equal(bad.status, 400)
+        match(bad.body.error, /multiple of 15/)
+        atMinute(15)
+        await expectPosted(15)
+        atMinute(44)
+        await expectPosted(30)
+        // 45 is at/above the 40-minute hard limit: the watcher stops there.
+        atMinute(90)
+        equal((await post()).body.reason, 'no due tick')
+        equal((await post(30)).body.reason, 'already posted')
+        equal((await post(15)).body.reason, 'already posted')
+
+        // Test mode schedules in 15-minute steps up to the 120-minute cap.
+        game.test_mode = true
+        atMinute(75)
+        await expectPosted(75)
+        atMinute(200)
+        await expectPosted(120)
+        equal((await post(30)).body.reason, 'already posted')
+
+        game.ended_at = iso()
+        await expectPosted(0)
+        equal((await post()).body.reason, 'already posted')
+      }
+    )
+
+    await t.step('an unusable interval falls back to 10', async () => {
+      for (const value of [null, 0, 61, 7.5] as (number | null)[]) {
+        game.frostbyte_interval_minutes = value
+        game.game_start = iso()
+        game.ended_at = null
+        game.test_mode = true
+        atMinute(15)
+        const bad = await post(15)
+        equal(bad.status, 400)
+        match(bad.body.error, /multiple of 10/)
+      }
+      game.frostbyte_interval_minutes = 10
+    })
+
     await t.step('a missing key returns the silent sentinel without taking a claim', async () => {
       Deno.env.delete('OPENROUTER_API_KEY')
       await import('./index.ts?no-key')
       game.game_start = iso()
       atMinute(10)
       const before = posts.length
+      const callsBefore = prompts.length
       deepEqual(await post(), { status: 200, body: { ok: false, error: 'not configured' } })
       equal(posts.length, before)
-      equal(prompts.length, 13)
+      equal(prompts.length, callsBefore)
     })
   } finally {
     Deno.serve = originalServe

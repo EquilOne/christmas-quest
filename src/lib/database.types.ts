@@ -143,6 +143,7 @@ export type Database = {
       game_state: {
         Row: {
           ended_at: string | null;
+          frostbyte_interval_minutes: number;
           game_start: string | null;
           hard_limit_minutes: number;
           id: number;
@@ -158,6 +159,7 @@ export type Database = {
         ComputedFields: never;
         Insert: {
           ended_at?: string | null;
+          frostbyte_interval_minutes?: number;
           game_start?: string | null;
           hard_limit_minutes?: number;
           id?: number;
@@ -172,6 +174,7 @@ export type Database = {
         };
         Update: {
           ended_at?: string | null;
+          frostbyte_interval_minutes?: number;
           game_start?: string | null;
           hard_limit_minutes?: number;
           id?: number;

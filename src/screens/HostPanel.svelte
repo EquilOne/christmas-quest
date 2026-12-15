@@ -49,6 +49,7 @@
     clockError,
     ended,
     limits,
+    frostbyteInterval,
     onChanged,
     onreset = null,
   }: {
@@ -63,6 +64,7 @@
     clockError: boolean
     ended: boolean
     limits: GameLimits | null
+    frostbyteInterval: number | null
     onChanged: () => void | Promise<void>
     onreset?: ((message: string) => void) | null
   } = $props()
@@ -429,7 +431,16 @@
       {#snippet icon()}
         <ClockIcon />
       {/snippet}
-      <ClockSection {supabase} {gameStart} {clockError} {ended} {limits} {onreset} {...hostProps} />
+      <ClockSection
+        {supabase}
+        {gameStart}
+        {clockError}
+        {ended}
+        {limits}
+        {frostbyteInterval}
+        {onreset}
+        {...hostProps}
+      />
       <FrostbyteCard {supabase} {gameStart} {...hostProps} />
       <DraftHostCard {supabase} />
       <OnboardingSection {supabase} {teams} {people} {...hostProps} />

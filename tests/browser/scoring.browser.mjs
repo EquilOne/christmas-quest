@@ -210,6 +210,7 @@ function resetFixture({ started = true, start = Date.now() - 75 * MINUTE, hasRet
     hard_limit_minutes: 90,
     max_penalty: 50,
     test_mode: false,
+    frostbyte_interval_minutes: 10,
     start_lat: started ? 32.78 : null,
     start_lng: started ? -96.8 : null,
     start_accuracy: started ? 8 : null,
@@ -272,6 +273,9 @@ function hostOp(body, fulfill) {
       return fulfill({ ok: true, action: body.action })
     case 'set-scoring-settings':
       gameState.test_mode = body.testMode
+      if (body.frostbyteIntervalMinutes != null) {
+        gameState.frostbyte_interval_minutes = body.frostbyteIntervalMinutes
+      }
       return fulfill({ ok: true, action: body.action })
     case 'clock-stop':
       gameState.ended_at = new Date().toISOString()
@@ -919,12 +923,31 @@ async function scenarioTestMode(env) {
     await openClock()
     const checkbox = page.getByRole('checkbox', { name: 'Test mode', exact: true })
     check(`${tag}: test mode defaults off`, !(await checkbox.isChecked()))
+    const frostbyteField = page.getByLabel('Frostbyte every (min)')
+    check(
+      `${tag}: the frostbyte interval seeds from the game row`,
+      (await frostbyteField.inputValue()) === '10'
+    )
+    await frostbyteField.fill('61')
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await page.getByText(/Frostbyte interval must be a whole number/).waitFor()
+    check(
+      `${tag}: an out-of-range cadence is rejected before it reaches the server`,
+      !capturedOps.some((op) => op.action === 'set-scoring-settings')
+    )
+    await frostbyteField.fill('15')
     await checkbox.check()
     await page.getByRole('button', { name: 'Save settings' }).click()
     await page.getByText(/Scoring settings updated/).waitFor()
     check(
       `${tag}: saving sends test mode`,
       capturedOps.find((op) => op.action === 'set-scoring-settings')?.body.testMode === true
+    )
+    check(
+      `${tag}: saving sends the frostbyte cadence and confirms it`,
+      capturedOps.find((op) => op.action === 'set-scoring-settings')?.body
+        .frostbyteIntervalMinutes === 15 &&
+        (await page.getByText(/Frostbyte every 15 min/).count()) > 0
     )
 
     await page.evaluate(() => {
@@ -937,6 +960,7 @@ async function scenarioTestMode(env) {
       capturedOps.find((op) => op.action === 'scoring-start')?.body.testMode === true &&
         (await checkbox.isChecked()) &&
         (await checkbox.isDisabled()) &&
+        (await frostbyteField.isDisabled()) &&
         (await page.getByRole('button', { name: 'Save settings' }).isDisabled())
     )
     check(`${tag}: test mode settings do not overflow`, await noHorizontalOverflow(page))

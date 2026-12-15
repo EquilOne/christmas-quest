@@ -85,6 +85,9 @@ let personArtifact: 'reactions' | 'comments' | null = null
 // the ticks already posted for this game.
 let frostbyteClock: string | null = null
 let narratorTicks: number[] = []
+// P-1586: when set, the game_state PATCH mock behaves like the locked table —
+// `.is('game_start', null)` matches nothing, so the edge must answer 409.
+let gameStateStarted = false
 const COMMENT_ID = '44444444-4444-4444-4444-444444444444'
 // Sentinel the mock answers with P0002 so edge → 404 mapping is exercised.
 const UNKNOWN = '00000000-0000-0000-0000-000000000000'
@@ -217,6 +220,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/game_state' && req.method === 'PATCH') {
     const patch = await req.json()
     record('game_state.update', patch)
+    if (gameStateStarted) return json([])
     return json([{ id: 1, ...patch }])
   }
   // P-1550: frostbyte-test reads the clock and takes the lowest free tick.
@@ -2272,6 +2276,58 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
         const call = captured.find((c) => c.kind === 'game_state.update')
         eq((call?.body as { test_mode: boolean }).test_mode, testMode)
       }
+    }
+  })
+
+  await t.step('set-limits and set-scoring-settings carry the Frostbyte cadence', async () => {
+    for (const [action, fields] of [
+      ['set-scoring-settings', { softLimitMinutes: 60, hardLimitMinutes: 90, maxPenalty: 50 }],
+      ['set-limits', { softLimitMinutes: 60, hardLimitMinutes: 90 }],
+    ] as const) {
+      for (const bad of [0, 61, 7.5, '10', null]) {
+        captured.length = 0
+        const res = await post(
+          JSON.stringify({ action, ...fields, frostbyteIntervalMinutes: bad }),
+          host
+        )
+        eq(res.status, 400)
+        ok(String(res.body.error).includes('frostbyteIntervalMinutes'))
+        ok(!captured.some((c) => c.kind === 'game_state.update'))
+      }
+      captured.length = 0
+      const { status, body } = await post(
+        JSON.stringify({ action, ...fields, frostbyteIntervalMinutes: 5 }),
+        host
+      )
+      eq(status, 200)
+      eq(body.frostbyte_interval_minutes, 5)
+      const call = captured.find((c) => c.kind === 'game_state.update')
+      eq((call?.body as { frostbyte_interval_minutes: number }).frostbyte_interval_minutes, 5)
+      // Omitting it leaves the column alone (older callers stay valid).
+      captured.length = 0
+      const omitted = await post(JSON.stringify({ action, ...fields }), host)
+      eq(omitted.status, 200)
+      const call2 = captured.find((c) => c.kind === 'game_state.update')
+      eq((call2?.body as Record<string, unknown>).frostbyte_interval_minutes, undefined)
+    }
+  })
+
+  await t.step('the cadence save is locked once the clock starts', async () => {
+    gameStateStarted = true
+    try {
+      for (const [action, fields] of [
+        ['set-scoring-settings', { softLimitMinutes: 60, hardLimitMinutes: 90, maxPenalty: 50 }],
+        ['set-limits', { softLimitMinutes: 60, hardLimitMinutes: 90 }],
+      ] as const) {
+        const { status, body } = await post(
+          JSON.stringify({ action, ...fields, frostbyteIntervalMinutes: 15 }),
+          host
+        )
+        eq(status, 409)
+        ok(String(body.error).includes('locked once the game starts'))
+      }
+    } finally {
+      gameStateStarted = false
     }
   })
 
