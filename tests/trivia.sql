@@ -410,6 +410,9 @@ select p1517_assert((select jsonb_agg(
 select p1517_assert((select count(*) from jsonb_array_elements(public.get_trivia_progress()) p
     where p ->> 'name' = 'Finn' and p -> 'place' = 'null'::jsonb) = 1,
   'an unplayed player has no pre-close place');
+alter table public.captain_offers add column expires_at timestamptz not null;
+select p1517_fails('23502', 'null value in column "expires_at"', 'select public.close_trivia()');
+\ir ../supabase/migrations/20270114000002_captain_offer_default.sql
 select p1517_assert((public.close_trivia() ->> 'ranked') = '5', 'close ranks 5 submissions');
 select p1517_assert((select phase from public.draft_state) = 'offers', 'close advances to offers');
 select p1517_assert((select rank from public.trivia_attempts
@@ -484,6 +487,11 @@ select p1517_assert((select count(*) from public.captain_offers where status = '
 select p1517_assert((select min(rank) from public.captain_offers) = 1
   and (select max(rank) from public.captain_offers) = 3,
   'offers go to the top ranked candidates');
+set role anon;
+select p1517_assert((select bool_and(
+    (public.get_onboarding_state(person_id) -> 'offer' ->> 'status') is not distinct from 'pending')
+  from public.captain_offers), 'every selected player can read their pending offer');
+reset role;
 update public.captain_offers set offered_at = now() - interval '1 day' where rank in (2, 3);
 set role anon;
 select p1517_assert((public.get_onboarding_state(
@@ -568,6 +576,9 @@ select public.respond_captain_offer('aaaaaaaa-0000-0000-0000-000000000005'::uuid
 
 select p1517_assert((select phase from public.draft_state) = 'draft',
   'all teams captained → phase draft');
+select p1517_assert((select count(*) = 5 and bool_and(expires_at = 'infinity')
+  from public.captain_offers), 'initial and replacement offers fill the legacy column without a deadline');
+alter table public.captain_offers drop column expires_at;
 select p1517_assert((select count(*) from public.teams where captain_person_id is null) = 0,
   'no captainless teams remain');
 select p1517_assert((select count(*) from public.draft_order) = 3, 'draft_order materialized');
