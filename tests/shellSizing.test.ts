@@ -57,7 +57,7 @@ test('map surface has a dvh-capped rem floor and the empty state is outside it',
   // the sheet lane follow it inside the wrap.
   assert.match(
     map,
-    /<div class="map-wrap"[^>]*style:--map-controls-height="\{controlsHeight\}px"[^>]*>\s*<div class="map-canvas" [^>]*><\/div>/
+    /<div\s+class="map-wrap"[^>]*style:--map-controls-height="\{controlsHeight\}px"[^>]*>\s*<div class="map-canvas" [^>]*><\/div>/
   )
   assert.match(map, /<p class="map-note muted" role="status">No check-ins yet/)
 })

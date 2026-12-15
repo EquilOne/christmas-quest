@@ -1573,6 +1573,109 @@ async function runSheetScroll(browserType, browser) {
   }
 }
 
+// P-1583: at 393x350 with 200% text the pinned nav leaves the sheet lane
+// shorter than the controls reserve plus the pill band. Tight mode falls back
+// to clearing the nav only, compacts the peek and lets the expanded sheet use
+// the full lane, so the list has real height and its rows are pointer-clickable.
+async function runTightSheet(browserType, browser) {
+  const { context, page, pageErrors } = await openMap(browserType, browser, {
+    width: 393,
+    height: 350,
+    rootFont: 32,
+  })
+  const label = `${browserType} sheet tight 393px 32px`
+  try {
+    const peek = await layout(page)
+    const collapsed = await sheetState(page)
+    check(
+      `${label}: peek clears the control row (${peek.controls.bottom} <= ${collapsed.sheet.top})`,
+      peek.controls.bottom <= collapsed.sheet.top + 0.5
+    )
+    check(
+      `${label}: peek clears the nav (${collapsed.sheet.bottom} <= ${peek.nav.top})`,
+      collapsed.sheet.bottom <= peek.nav.top + 0.5
+    )
+    const zoom = await page.evaluate(() => {
+      const r = document.querySelector('.leaflet-control-zoom a').getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })
+    check(
+      `${label}: zoom control is reachable above the peek`,
+      (await hitAt(page, zoom.x, zoom.y))?.inZoom === true
+    )
+    const attrib = await page.evaluate(() => {
+      const r = document.querySelector('.leaflet-control-attribution a').getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })
+    check(
+      `${label}: attribution link is reachable above the peek`,
+      (await hitAt(page, attrib.x, attrib.y))?.inAttrib === true
+    )
+    const mapPoint = await findMapPoint(page)
+    check(
+      `${label}: map remains reachable above the peek (${JSON.stringify(mapPoint)})`,
+      mapPoint !== null
+    )
+
+    await expandSheet(page, label)
+    const expanded = await sheetState(page)
+    const open = await layout(page)
+    check(
+      `${label}: expanded list has real height (${expanded.list.height})`,
+      expanded.list.height >= 44
+    )
+    check(
+      `${label}: expanded list overflows internally (${expanded.list.content} > ${expanded.list.height})`,
+      expanded.list.content > expanded.list.height + 8
+    )
+    check(
+      `${label}: expanded sheet clears the nav (${open.sheet.bottom} <= ${open.nav.top})`,
+      open.sheet.bottom <= open.nav.top + 0.5
+    )
+    const rowPoint = await page.evaluate(() => {
+      const list = document.querySelector('#map-check-in-list').getBoundingClientRect()
+      const item = document.querySelector('.check-in-item')
+      const row = item.getBoundingClientRect()
+      const top = Math.max(list.top, row.top)
+      const bottom = Math.min(list.bottom, row.bottom)
+      return {
+        id: item.dataset.checkIn,
+        x: Math.round(row.left + row.width / 2),
+        y: Math.round(top + (bottom - top) / 2),
+        visible: bottom - top,
+      }
+    })
+    check(
+      `${label}: a row has a visible pointer target (${rowPoint.visible}px)`,
+      rowPoint.visible >= 24
+    )
+    const rowHit = await hitAt(page, rowPoint.x, rowPoint.y)
+    check(
+      `${label}: row is pointer-selectable (${JSON.stringify(rowHit)})`,
+      rowHit?.inItem === true
+    )
+    await page.mouse.click(rowPoint.x, rowPoint.y)
+    await dialog(page).waitFor({ state: 'visible' })
+    await waitSettled(page, '.check-ins')
+    check(
+      `${label}: selecting the row opens its bubble and collapses the sheet`,
+      (await expandedOf(page)) === 'false' &&
+        (await page.evaluate(() => document.querySelector('.map-bubble')?.dataset.checkIn)) ===
+          rowPoint.id
+    )
+    const after = await layout(page)
+    check(
+      `${label}: collapsed peek clears the nav after selection (${after.sheet.bottom} <= ${after.nav.top})`,
+      after.sheet.bottom <= after.nav.top + 0.5
+    )
+    check(`${label}: map is still reachable after selection`, (await findMapPoint(page)) !== null)
+    check(`${label}: no page errors (${pageErrors.join('; ')})`, pageErrors.length === 0)
+    return label
+  } finally {
+    await context.close()
+  }
+}
+
 // P-1583: removing the last check-in unmounts the sheet, so focus falls back
 // to the map canvas (no toggle left to hold it).
 async function runLastItemFocus(browserType, browser) {
@@ -1952,6 +2055,7 @@ try {
       )
       console.log(`PASS ${await runSheetDrag(type, browser)} drag snap, tap-vs-drag, pan, touch`)
       console.log(`PASS ${await runSheetScroll(type, browser)} internal list scroll`)
+      console.log(`PASS ${await runTightSheet(type, browser)} tight 393px sheet reachable`)
       console.log(`PASS ${await runLastItemFocus(type, browser)} canvas focus fallback`)
       console.log(
         `PASS ${(await runBandClearance(type, browser)).join(', ')} peek clears countdown pill + nav, pill above sheet`

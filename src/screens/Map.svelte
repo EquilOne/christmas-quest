@@ -33,6 +33,7 @@
   const SELECTED_Z_OFFSET = 1000
   const DRAG_SLOP = 6
   const MIN_FIT_BAND = 48
+  const MIN_SHEET_NORMAL_HEIGHT = 96
   const PILL_INSET = 22
 
   type Pill = {
@@ -65,6 +66,7 @@
   let suppressClickUntil = 0
   let controlsEl: HTMLElement | null = null
   let controlsHeight = $state(0)
+  let sheetTight = $state(false)
   let wrapEl: HTMLDivElement | undefined = $state()
 
   // The viewer's own position — display-only, never used to validate anything
@@ -372,11 +374,15 @@
     const root = getComputedStyle(document.documentElement)
     const navHeight = parseFloat(root.getPropertyValue('--bottom-nav-height')) || 0
     const pillHeight = parseFloat(root.getPropertyValue('--countdown-pill-height')) || 0
-    const gap = navHeight
-      ? window.innerHeight - navHeight - mapEl.getBoundingClientRect().bottom
-      : 0
+    const mapRect = mapEl.getBoundingClientRect()
+    const gap = navHeight ? window.innerHeight - navHeight - mapRect.bottom : 0
+    const overlap = navHeight ? Math.max(0, -gap) : 0
     const band = navHeight ? Math.max(0, Math.round(pillHeight + 20 - gap)) : 0
-    wrapEl.style.setProperty('--map-bottom-band', `${band}px`)
+    const controlsReserve = (controlsEl?.offsetHeight ?? 0) + MAP_GAP
+    const tight = mapRect.height - controlsReserve - band < MIN_SHEET_NORMAL_HEIGHT
+    const tightBand = Math.min(band, Math.ceil(overlap))
+    wrapEl.style.setProperty('--map-bottom-band', `${tight ? tightBand : band}px`)
+    sheetTight = tight
   }
 
   function mapBounds(): { top: number; bottom: number } {
@@ -631,7 +637,12 @@
 
 <svelte:window onkeydown={onWindowKeydown} />
 
-<div class="map-wrap" bind:this={wrapEl} style:--map-controls-height="{controlsHeight}px">
+<div
+  class="map-wrap"
+  class:sheet-tight={sheetTight}
+  bind:this={wrapEl}
+  style:--map-controls-height="{controlsHeight}px"
+>
   <div class="map-canvas" bind:this={mapEl} role="region" aria-label="Christmas Quest map"></div>
   {#if selected}
     {@const Icon = categoryIcon(selected.category, darkScheme.current)}
@@ -821,6 +832,7 @@
     --map-bottom-band: 0px;
     --controls-gap: 8px;
     --sheet-peek: max(60px, calc(1.2rem + 26px));
+    --sheet-top-reserve: calc(var(--map-controls-height, 0px) + var(--controls-gap));
     position: relative;
     flex: 1;
     min-height: min(12rem, 50dvh);
@@ -1150,9 +1162,14 @@
     overflow-wrap: anywhere;
   }
 
+  .map-wrap.sheet-tight {
+    --sheet-peek: max(44px, calc(1.2rem + 12px));
+    --sheet-top-reserve: 0px;
+  }
+
   .sheet-lane {
     position: absolute;
-    inset: calc(var(--map-controls-height) + var(--controls-gap)) 0 var(--map-bottom-band);
+    inset: 0 0 var(--map-bottom-band);
     z-index: 1050;
     display: flex;
     flex-direction: column;
@@ -1165,9 +1182,13 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    block-size: clamp(var(--sheet-peek), var(--drag-height, var(--snap-height)), min(70dvh, 100%));
+    block-size: clamp(
+      var(--sheet-peek),
+      var(--drag-height, var(--snap-height)),
+      min(70dvh, calc(100% - var(--sheet-top-reserve)))
+    );
     min-height: var(--sheet-peek);
-    max-height: min(70dvh, 100%);
+    max-height: min(70dvh, calc(100% - var(--sheet-top-reserve)));
     flex: none;
     overflow: hidden;
     border: 1px solid var(--border);
@@ -1179,7 +1200,7 @@
   }
 
   .check-ins.expanded {
-    --snap-height: 70dvh;
+    --snap-height: min(70dvh, calc(100% - var(--sheet-top-reserve)));
   }
 
   .check-ins.instant {
@@ -1218,6 +1239,15 @@
     height: 4px;
     border-radius: 999px;
     background: var(--muted);
+  }
+
+  .map-wrap.sheet-tight .sheet-handle {
+    display: none;
+  }
+
+  .map-wrap.sheet-tight .check-ins-toggle {
+    gap: 0;
+    padding-block: 4px;
   }
 
   .check-in-list {

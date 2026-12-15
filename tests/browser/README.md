@@ -89,19 +89,19 @@ usable map band (below the control row, above the sheet, inside the viewport)
 once the fallback has re-fitted; Leaflet animates that re-fit, so the check
 first waits for the pill boxes to stop moving.
 
-Known limits at 200% text on short viewports, not asserted:
+Short-viewport behavior at 200% text:
 
 - At 320 × 350 the pill overlaps the peek's lower padding (the toggle's own
   hit target and the label still resolve to the toggle), so the matrix
   asserts nav clearance, the toggle/label hit, and no horizontal overflow
   rather than full pill clearance.
-- At 393 × 350 with a pinned nav the band reserves pill + 20px + the 61px the
-  map overhangs the nav (131px) while the sheet lane is only 111px, so the
-  lane collapses to zero height and the peek is bottom-aligned at its top:
-  it covers the whole control row and the zoom button's center hit-tests to
-  the sheet toggle at that size. The matrix therefore asserts only nav
-  clearance, the toggle/label hit and no horizontal overflow there;
-  320 × 350 keeps the control row reachable.
+- At 393 × 350 with a pinned nav (200% text) the controls reserve and pill band
+  would leave the sheet lane at zero height. The map switches the sheet to a
+  tight layout: the peek drops its handle and padding, the bottom band clears
+  only the nav, and the expanded sheet uses the full lane (list ≈63px). The
+  `map-pills` suite asserts the collapsed peek clears the controls and nav
+  (zoom and attribution are reachable), the expanded list has real height, and
+  its first row is pointer-clickable and opens the bubble.
 
 `restyle.browser.mjs` also rides the Map screen: its fixture now gives the
 approved/flagged submissions coordinates (a null `lat`/`lng` dropped every
