@@ -18,10 +18,12 @@ export const PERSON_NAME_MAX = 40
 // characters — is rejected.
 const ALLOWED = /^[\p{L}\p{N} '.\-]+$/u
 
-// NFKC (compatibility forms fold, surrogates pass through) → collapse
-// whitespace runs → trim → code-point length (an emoji is one) → allowlist.
+// Reject control characters → NFKC (compatibility forms fold, surrogates pass
+// through) → collapse whitespace runs → trim → code-point length (an emoji is
+// one) → allowlist.
 export function normalizePersonName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
+  if (/\p{Cc}/u.test(raw)) return null
   const name = raw.normalize('NFKC').replace(/\s+/g, ' ').trim()
   const codePoints = [...name].length
   if (codePoints < 1 || codePoints > PERSON_NAME_MAX) return null
