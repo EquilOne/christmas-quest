@@ -230,6 +230,7 @@ async function generatePost(
     body: JSON.stringify({
       model: OPENROUTER_MODEL,
       max_tokens: 1024,
+      reasoning: { effort: 'low' },
       temperature: 0.9,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
