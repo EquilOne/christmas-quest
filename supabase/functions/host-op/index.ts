@@ -112,6 +112,15 @@ function isNum(v: unknown, min: number, max: number): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max
 }
 
+// P-1586: Frostbyte cadence, shared by every pre-game settings writer so the
+// bound can never drift between them.
+const FROSTBYTE_INTERVAL_ERROR =
+  'frostbyteIntervalMinutes must be a whole number of minutes between 1 and 60'
+
+function frostbyteIntervalPatch(v: unknown): number | string {
+  return isInt(v, 1) && v <= 60 ? v : FROSTBYTE_INTERVAL_ERROR
+}
+
 interface TaskDef {
   title: string
   description: string
@@ -949,10 +958,11 @@ Deno.serve(async (req) => {
       }
 
       case 'set-limits': {
-        const { softLimitMinutes, hardLimitMinutes, testMode } = body as {
+        const { softLimitMinutes, hardLimitMinutes, testMode, frostbyteIntervalMinutes } = body as {
           softLimitMinutes?: unknown
           hardLimitMinutes?: unknown
           testMode?: unknown
+          frostbyteIntervalMinutes?: unknown
         }
         if (testMode !== undefined && typeof testMode !== 'boolean')
           return fail('testMode must be a boolean')
@@ -962,6 +972,11 @@ Deno.serve(async (req) => {
         if ((softLimitMinutes as number) >= (hardLimitMinutes as number)) {
           return fail('softLimitMinutes must be strictly less than hardLimitMinutes')
         }
+        const interval =
+          frostbyteIntervalMinutes === undefined
+            ? null
+            : frostbyteIntervalPatch(frostbyteIntervalMinutes)
+        if (typeof interval === 'string') return fail(interval)
         // P-1503: limits lock once the clock starts; editable again whenever
         // game_start is null (fresh game). DB trigger is the backstop.
         const { error, data } = await admin
@@ -970,10 +985,11 @@ Deno.serve(async (req) => {
             soft_limit_minutes: softLimitMinutes as number,
             hard_limit_minutes: hardLimitMinutes as number,
             ...(testMode !== undefined ? { test_mode: testMode } : {}),
+            ...(interval != null ? { frostbyte_interval_minutes: interval } : {}),
           })
           .eq('id', 1)
           .is('game_start', null)
-          .select('soft_limit_minutes, hard_limit_minutes, test_mode')
+          .select('soft_limit_minutes, hard_limit_minutes, test_mode, frostbyte_interval_minutes')
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Time limits are locked once the game starts', 409)
         return json({
@@ -982,6 +998,7 @@ Deno.serve(async (req) => {
           soft_limit_minutes: data?.[0]?.soft_limit_minutes,
           hard_limit_minutes: data?.[0]?.hard_limit_minutes,
           test_mode: data?.[0]?.test_mode,
+          frostbyte_interval_minutes: data?.[0]?.frostbyte_interval_minutes,
         })
       }
 
@@ -1972,11 +1989,18 @@ Deno.serve(async (req) => {
       }
 
       case 'set-scoring-settings': {
-        const { softLimitMinutes, hardLimitMinutes, maxPenalty, testMode } = body as {
+        const {
+          softLimitMinutes,
+          hardLimitMinutes,
+          maxPenalty,
+          testMode,
+          frostbyteIntervalMinutes,
+        } = body as {
           softLimitMinutes?: unknown
           hardLimitMinutes?: unknown
           maxPenalty?: unknown
           testMode?: unknown
+          frostbyteIntervalMinutes?: unknown
         }
         if (testMode !== undefined && typeof testMode !== 'boolean')
           return fail('testMode must be a boolean')
@@ -1988,6 +2012,11 @@ Deno.serve(async (req) => {
         }
         if (!isInt(maxPenalty, 0)) return fail('maxPenalty must be an integer ≥ 0')
         if ((maxPenalty as number) > 1000) return fail('maxPenalty capped at 1000')
+        const interval =
+          frostbyteIntervalMinutes === undefined
+            ? null
+            : frostbyteIntervalPatch(frostbyteIntervalMinutes)
+        if (typeof interval === 'string') return fail(interval)
         const { error, data } = await admin
           .from('game_state')
           .update({
@@ -1995,10 +2024,13 @@ Deno.serve(async (req) => {
             hard_limit_minutes: hardLimitMinutes as number,
             max_penalty: maxPenalty as number,
             ...(testMode !== undefined ? { test_mode: testMode } : {}),
+            ...(interval != null ? { frostbyte_interval_minutes: interval } : {}),
           })
           .eq('id', 1)
           .is('game_start', null)
-          .select('soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode')
+          .select(
+            'soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode, frostbyte_interval_minutes'
+          )
         if (error) return fail(error.message, 400)
         if (!data.length) return fail('Scoring settings are locked once the game starts', 409)
         return json({
@@ -2008,6 +2040,7 @@ Deno.serve(async (req) => {
           hard_limit_minutes: data?.[0]?.hard_limit_minutes,
           max_penalty: data?.[0]?.max_penalty,
           test_mode: data?.[0]?.test_mode,
+          frostbyte_interval_minutes: data?.[0]?.frostbyte_interval_minutes,
         })
       }
 

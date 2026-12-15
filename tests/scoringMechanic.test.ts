@@ -223,6 +223,7 @@ test('frostbyte reads max_penalty and scores with the shared limits helper', () 
     'utf8'
   )
   assert.match(src, /\.select\(\s*'[^']*max_penalty[^']*'\s*\)/)
+  assert.match(src, /\.select\(\s*'[^']*frostbyte_interval_minutes[^']*'\s*\)/)
   assert.match(src, /limits: limitsFromRow\(gs\)/)
 })
 
