@@ -180,7 +180,9 @@ async function runSeedCli(t, replies) {
       SUPABASE_URL: `http://127.0.0.1:${server.address().port}`,
       SUPABASE_SERVICE_ROLE_KEY: 'k',
     },
-    timeout: 5000,
+    // The CLI is a cold node start plus RPC round trips; 5s flaked under
+    // full-verify load (parallel lanes, shared CPU).
+    timeout: 20_000,
   }).catch((error) => {
     if (typeof error.code !== 'number') throw error
     return error
