@@ -972,7 +972,16 @@ Deno.test(
 
     await t.step('join-person: rejected shapes never reach the RPC', async () => {
       captured.length = 0
-      for (const bad of ['👍', 'Bob\u200b', 'x'.repeat(41), '   ']) {
+      for (const bad of [
+        '👍',
+        'Bob\u200b',
+        'Ada\tL',
+        'Ada\nL',
+        'Ada\rL',
+        'Ada\u0001L',
+        'x'.repeat(41),
+        '   ',
+      ]) {
         const { status, body } = await post(JSON.stringify({ action: 'join-person', name: bad }))
         eq(status, 400)
         ok(String(body.error).includes('1–40'))
@@ -1026,6 +1035,13 @@ Deno.test(
         JSON.stringify({ action: 'rename-person', personId: UUID, name: 'New Name' })
       )
       eq(denied.status, 401)
+
+      const bad = await post(
+        JSON.stringify({ action: 'rename-person', personId: UUID, name: 'Ada\tL' }),
+        { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-c' }
+      )
+      eq(bad.status, 400)
+      eq(captured.length, 0)
 
       const { status, body } = await post(
         JSON.stringify({ action: 'rename-person', personId: UUID, name: '  Émilie Q. ' }),
