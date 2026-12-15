@@ -252,7 +252,7 @@ select p1517_assert((public.get_onboarding_state(
   'an unsubmitted attempt has no score, total or rank even after someone else submits');
 select p1517_assert(public.get_onboarding_state(null)
     - array['cycle', 'phase', 'version', 'teamCount', 'currentPickIndex',
-      'serverTime', 'clockRunning', 'candidatesExhausted']
+      'serverTime', 'clockRunning', 'offerLoop', 'autoCaptains', 'candidatesExhausted']
     = '{"attempt": null, "offer": null}'::jsonb,
   'an unscoped poll exposes no attempts, aggregate scores or leaderboard');
 reset role;
@@ -690,6 +690,221 @@ select p1517_assert((select count(*) from public.trivia_questions) = 0
 select p1517_assert((select count(*) from public.teams where join_code in ('TRVA', 'TRVB', 'TRVC')) = 3
   and (select count(*) from public.people) = 0,
   'reset_game rebuilds teams and wipes people');
+insert into public.people (id, name, name_key)
+  values ('aaaaaaaa-0000-0000-0000-000000000001', 'Ada', 'ada');
+
+-- ---------------------------------------------------------------------------
+-- P-1575: an all-refuse round loops back through the offer order, and the
+-- third loop seats the top ranked players so the draft cannot stall.
+-- Fixture: 3 teams; 5 ranked candidates (exact ties broken by person_id) so
+-- every loop has candidates to re-offer.
+-- ---------------------------------------------------------------------------
+insert into public.people (id, name, name_key) values
+  ('bbbbbbbb-0000-0000-0000-000000000002', 'Bea', 'bea'),
+  ('bbbbbbbb-0000-0000-0000-000000000003', 'Cal', 'cal'),
+  ('bbbbbbbb-0000-0000-0000-000000000004', 'Dee', 'dee'),
+  ('bbbbbbbb-0000-0000-0000-000000000005', 'Eli', 'eli'),
+  ('bbbbbbbb-0000-0000-0000-000000000006', 'Fay', 'fay');
+select public.reset_trivia(:'trivia_seed');
+select public.start_trivia();
+create temp table _loop_answers as
+  select q.id, q.ordinal, k.correct_option
+  from public.trivia_questions q join public.trivia_answer_key k on k.question_id = q.id
+  where q.cycle = 1;do $$
+declare
+  pid uuid;
+begin
+  foreach pid in array array[
+    'aaaaaaaa-0000-0000-0000-000000000001', 'bbbbbbbb-0000-0000-0000-000000000002',
+    'bbbbbbbb-0000-0000-0000-000000000003', 'bbbbbbbb-0000-0000-0000-000000000004',
+    'bbbbbbbb-0000-0000-0000-000000000005']::uuid[] loop
+    perform public.start_trivia_attempt(pid);
+    perform public.submit_trivia(pid, (select jsonb_object_agg(id::text, correct_option)
+      from _loop_answers));
+  end loop;
+end;
+$$;
+select p1517_assert((public.close_trivia() ->> 'ranked') = '5', 'five ranked for the loop test');
+select p1517_assert((select count(*) from public.captain_offers
+    where cycle = 1 and status = 'pending') = 3,
+  'loop 1 offers one candidate per captainless team');
+select p1517_assert((select min(offer_loop) from public.captain_offers) = 1
+  and (select max(offer_loop) from public.captain_offers) = 1,
+  'the first batch is loop 1');
+
+-- Loop 1: every offered candidate refuses. When the last one does, the loop
+-- is spent and the same candidates are re-offered in rank order on loop 2.
+do $$
+declare
+  pid uuid;
+begin
+  loop
+    exit when (select offer_loop from public.draft_state where cycle = 1) > 1;
+    select person_id into pid from public.captain_offers
+      where cycle = 1 and status = 'pending' order by rank limit 1;
+    exit when pid is null;
+    perform public.respond_captain_offer(pid, false);
+  end loop;
+end;
+$$;
+select p1517_assert((select offer_loop from public.draft_state where cycle = 1) = 2,
+  'a spent all-refuse loop rolls to loop 2');
+select p1517_assert((select count(*) from public.captain_offers where status = 'pending') = 3
+  and (select bool_and(offer_loop = 2) from public.captain_offers where status = 'pending'),
+  'loop 2 re-offers the same candidates in rank order');
+select p1517_assert((select count(distinct person_id) from public.captain_offers) = 5,
+  'a loop reuses the offer row — no duplicate offers per person');
+select p1517_assert((select phase from public.draft_state where cycle = 1) = 'offers'
+  and (public.get_onboarding_state(null) ->> 'offerLoop') = '2',
+  'the host poll exposes the loop count');
+
+-- Loop 2: a second full refusal auto-seats the top ranked players. No offer
+-- is issued for loop 3: the draft opens instead.
+do $$
+declare
+  pid uuid;
+begin
+  loop
+    exit when (select phase from public.draft_state where cycle = 1) <> 'offers';
+    select person_id into pid from public.captain_offers
+      where cycle = 1 and status = 'pending' order by rank limit 1;
+    exit when pid is null;
+    perform public.respond_captain_offer(pid, false);
+  end loop;
+end;
+$$;
+select p1517_assert((select phase from public.draft_state where cycle = 1) = 'draft',
+  'two refused loops open the draft without host action');
+select p1517_assert((select count(*) from public.teams where captain_person_id is null) = 0,
+  'every captainless team was auto-assigned');
+select p1517_assert((select count(*) from public.draft_log
+    where cycle = 1 and action = 'auto' and actor = 'system' and person_id is not null) = 3,
+  'auto assignments are logged with the person and team');
+select p1517_assert((select array_agg(a.rank order by d.ordinal)
+    from public.draft_order d
+    join public.teams t on t.id = d.team_id
+    join public.trivia_attempts a on a.person_id = t.captain_person_id and a.cycle = d.cycle)
+  = array[1, 2, 3],
+  'auto-assigned captains take the draft in rank order');
+select p1517_assert((select count(*) from public.captain_offers
+    where cycle = 1 and status = 'accepted' and offer_loop = 3) = 3,
+  'auto-seated captains are recorded as accepted on loop 3');
+select p1517_assert(jsonb_array_length(public.get_onboarding_state(null) -> 'autoCaptains') = 3
+  and (public.get_onboarding_state(null) ->> 'offerLoop') = '3',
+  'the host poll names who was auto-assigned');
+select p1517_assert(not exists (
+  select 1 from public.captain_offers where cycle = 1 and status = 'pending'),
+  'a converged selection leaves no pending offer');
+select p1517_assert(public.start_draft() ->> 'status' = 'started',
+  'the auto-assigned draft starts with no host recovery');
+
+do $$
+declare
+  picked uuid;
+  caps jsonb;
+begin
+  perform public.draft_auto_pick((select turn_seq from public.draft_state where cycle = 1));
+  select l.person_id into picked from public.draft_log l
+    where l.cycle = 1 and l.action = 'auto' and l.actor = 'host'
+    order by l.seq desc limit 1;
+  caps := public.get_onboarding_state(null) -> 'autoCaptains';
+  perform p1517_assert(picked is not null and jsonb_array_length(caps) = 3
+    and not exists (
+      select 1 from jsonb_array_elements(caps) c
+      where (c ->> 'personId')::uuid = picked),
+    'a normal draft auto-pick is not listed as a third-loop auto captain');
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- P-1575 follow-ups: host skips roll the loop, a loop-2 mixed accept/pass
+-- still converges, and only the captainless teams are auto-assigned.
+-- ---------------------------------------------------------------------------
+create function pg_temp.offer_loop_fixture(p_teams int, p_candidates int)
+returns void language plpgsql as $$
+begin
+  perform public.reset_game(jsonb_build_object('teams', (
+    select jsonb_agg(jsonb_build_object('join_code', 'LP' || lpad(i::text, 2, '0')))
+    from generate_series(1, p_teams) i)));
+  perform public.reset_trivia(jsonb_build_object('questions', (
+    select jsonb_agg(jsonb_build_object('ordinal', i, 'prompt', 'L' || i,
+      'options', jsonb_build_array('A', 'B'), 'answer', 'A') order by i)
+    from generate_series(1, 8) i)));
+  insert into public.people (id, name, name_key)
+    select ('cccccccc-0000-0000-0000-' || lpad(i::text, 12, '0'))::uuid,
+      'Loop ' || i, 'loop ' || i
+    from generate_series(1, p_candidates) i;
+  perform public.start_trivia();
+  insert into public.trivia_attempts
+    (cycle, person_id, started_at, submitted_at, answers, score, elapsed_ms)
+    select 1, ('cccccccc-0000-0000-0000-' || lpad(i::text, 12, '0'))::uuid,
+      clock_timestamp(), clock_timestamp(), '{}', 100 - i, i
+    from generate_series(1, p_candidates) i;
+  perform public.close_trivia();
+end;
+$$;
+
+select pg_temp.offer_loop_fixture(3, 5);
+do $$
+declare
+  pid uuid;
+  guard int := 0;
+begin
+  loop
+    exit when (select offer_loop from public.draft_state where cycle = 1) > 1;
+    select person_id into pid from public.captain_offers
+      where cycle = 1 and status = 'pending' order by rank limit 1;
+    exit when pid is null;
+    perform public.skip_current_offer(pid);
+    guard := guard + 1;
+    exit when guard > 10;
+  end loop;
+end;
+$$;
+select p1517_assert((select offer_loop from public.draft_state where cycle = 1) = 2
+  and (select count(*) from public.captain_offers where status = 'pending') = 3
+  and (select bool_and(offer_loop = 2) from public.captain_offers where status = 'pending'),
+  'host skips spend a loop and re-offer the same candidates on loop 2');
+
+-- Loop 2: one candidate accepts, the rest pass. Only the still-captainless
+-- teams auto-seat, and their captains are the highest-ranked remaining
+-- players (rank 2 and 3 here, because rank 1 accepted manually).
+select public.respond_captain_offer(
+  (select person_id from public.captain_offers
+    where cycle = 1 and status = 'pending' order by rank limit 1), true);
+do $$
+declare
+  pid uuid;
+  guard int := 0;
+begin
+  loop
+    exit when (select phase from public.draft_state where cycle = 1) <> 'offers';
+    select person_id into pid from public.captain_offers
+      where cycle = 1 and status = 'pending' order by rank limit 1;
+    if pid is null then
+      perform public.advance_offers();
+    else
+      perform public.respond_captain_offer(pid, false);
+    end if;
+    guard := guard + 1;
+    exit when guard > 10;
+  end loop;
+end;
+$$;
+select p1517_assert((select phase from public.draft_state where cycle = 1) = 'draft'
+  and (select count(*) from public.teams where captain_person_id is null) = 0,
+  'one loop-2 accept plus passes still converges to a full captain set');
+select p1517_assert((select array_agg(a.rank order by a.rank)
+    from jsonb_array_elements(public.get_onboarding_state(null) -> 'autoCaptains') c
+    join public.trivia_attempts a
+      on a.cycle = 1 and a.person_id = (c ->> 'personId')::uuid) = array[2, 3],
+  'partial auto-assign seats only the best remaining players');
+select p1517_assert((select count(*) from public.captain_offers
+    where cycle = 1 and offer_loop = 2 and status = 'accepted') = 1
+  and (select count(*) from public.captain_offers
+    where cycle = 1 and offer_loop = 3 and status = 'accepted') = 2,
+  'the loop-2 accept is kept and loop 3 fills exactly the empty teams');
+
 insert into public.people (id, name, name_key)
   values ('aaaaaaaa-0000-0000-0000-000000000001', 'Ada', 'ada');
 

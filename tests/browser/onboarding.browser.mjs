@@ -137,6 +137,8 @@ function blankOnboarding() {
     offer: null,
     candidatesExhausted: false,
     clockRunning: false,
+    offerLoop: 1,
+    autoCaptains: [],
   }
 }
 function blankFaults() {
@@ -413,6 +415,8 @@ async function openFixture(browserType, browser, width, colorScheme) {
         clockRunning: ob.clockRunning,
         attempt: ob.attempt,
         offer: ob.offer,
+        offerLoop: ob.offerLoop,
+        autoCaptains: ob.autoCaptains,
         candidatesExhausted: ob.candidatesExhausted,
       })
     }
@@ -1130,6 +1134,33 @@ async function scenarioFull(env) {
   }
 }
 
+async function scenarioReoffer(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    setOfferPending()
+    faults.respondResult = { status: 'passed' }
+    await joinChase(page, tag)
+    await page.getByRole('button', { name: 'Pass', exact: true }).click()
+    await page.getByRole('heading', { name: 'Maybe next time' }).waitFor()
+    // Loop 2 re-offers the same player: a new offeredAt is a new offer and
+    // must reopen the choice instead of leaving the pass screen up.
+    const now = Date.now()
+    ob = {
+      ...ob,
+      offer: { status: 'pending', teamId: null, offeredAt: new Date(now).toISOString() },
+    }
+    await page.getByRole('button', { name: 'Accept', exact: true }).waitFor({ timeout: 8000 })
+    check(`${tag}: a re-offer after a pass reopens Accept`, true)
+    check(
+      `${tag}: the reopened offer is not a stale decision`,
+      (await page.getByRole('button', { name: 'Pass', exact: true }).count()) === 1
+    )
+  } finally {
+    await context.close()
+  }
+}
+
 async function scenarioRoutingChrome(env) {
   const { tag } = env
   const { context, page } = await open(env)
@@ -1201,6 +1232,25 @@ async function scenarioHost(env) {
     check(`${tag}: both small-team writes were sent`, captured('set-small-team').length === 2)
     await fits(page, `${tag}: long player name`)
 
+    // P-1573: the count input follows the roster-derived recommendation.
+    const derived = page.getByText(/Recommended: 3 players \+ 1 small-team ÷ 4 = 1 team/)
+    await derived.waitFor()
+    check(`${tag}: the team count shows the roster derivation`, (await derived.count()) === 1)
+    check(
+      `${tag}: an untouched count follows the roster`,
+      await page.getByText(/· following the roster/).isVisible()
+    )
+    await page.getByLabel('Team count').fill('2')
+    check(
+      `${tag}: a typed count is marked as an override`,
+      await page.getByText(/· overriding with 2/).isVisible()
+    )
+    await page.getByRole('button', { name: 'Use recommended' }).click()
+    check(
+      `${tag}: use recommended restores the derived count`,
+      (await page.getByLabel('Team count').inputValue()) === '1'
+    )
+
     await page.getByRole('button', { name: 'Open trivia' }).click()
     await page.locator('strong', { hasText: 'Trivia open' }).waitFor()
     check(
@@ -1238,6 +1288,18 @@ async function scenarioHost(env) {
       .filter({ hasText: 'Pat M.' })
       .waitFor()
     check(`${tag}: captains come from team rows, not offers`, true)
+
+    // P-1575: the host sees the offer loop and who the loop auto-assigned.
+    ob = {
+      ...ob,
+      offerLoop: 3,
+      autoCaptains: [{ personId: PAT_ID, teamId: TEAM.id }],
+    }
+    await page.getByText('· offer loop 3 of 3').waitFor()
+    check(`${tag}: the host sees the offer loop`, true)
+    await page.getByText('Auto-assigned captains (third offer loop): Pat M.').waitFor()
+    check(`${tag}: the auto-assigned captain is named`, true)
+    ob = { ...ob, offerLoop: 1, autoCaptains: [] }
 
     ob = { ...ob, candidatesExhausted: true }
     await page.getByText('No eligible ranked candidates remain').waitFor()
@@ -1286,6 +1348,7 @@ const SCENARIOS = [
   ['offer-pass-retry', scenarioPassRetry],
   ['offer-host-skip', scenarioHostSkip],
   ['offer-full', scenarioFull],
+  ['offer-loop-reoffer', scenarioReoffer],
   ['routing-chrome', scenarioRoutingChrome],
   ['host-controls', scenarioHost],
 ]

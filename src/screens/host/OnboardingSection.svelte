@@ -4,6 +4,12 @@
   import { HostOpError, setTeamCount, type SetTeamCountResult } from '../../lib/host'
   import { serializeRefresh } from '../../lib/refresh'
   import {
+    MAX_TEAMS,
+    SMALL_TEAM_SIZE,
+    derivedTeamCount,
+    minimumTeams,
+  } from '../../lib/teamCapacity'
+  import {
     getOnboardingState,
     fetchTriviaScores,
     startTrivia,
@@ -48,8 +54,6 @@
     rank: number
   }
 
-  const MAX_TEAMS = 8
-
   let onboarding = $state<OnboardingState | null>(null)
   let players = $state<PlayerRow[]>([])
   let pendingOffers = $state<PendingOffer[]>([])
@@ -72,7 +76,9 @@
     ])
     if (stateRes) {
       onboarding = stateRes
-      if (!countTouched) teamCountInput = stateRes.teamCount ?? teams.length
+      if (!countTouched)
+        teamCountInput =
+          recommendationFor(playersRes.data ?? []) ?? stateRes.teamCount ?? teams.length
     }
     if (playersRes.data) players = playersRes.data
     if (offersRes.data) pendingOffers = offersRes.data
@@ -139,6 +145,18 @@
   const captainless = $derived(teams.filter((t) => !t.captain_person_id).length)
   const pool = $derived(players.filter((p) => !p.team_id))
   const seated = $derived(players.filter((p) => p.team_id))
+
+  function recommendationFor(roster: { small_team: boolean }[]): number | null {
+    return derivedTeamCount(roster.length, roster.filter((p) => p.small_team).length)
+  }
+
+  const flagged = $derived(players.filter((p) => p.small_team).length)
+  const recommended = $derived(recommendationFor(players))
+  const floor = $derived(minimumTeams(players.length, flagged))
+  const overridden = $derived(
+    teamCountInput != null && recommended != null && teamCountInput !== recommended
+  )
+  const infeasible = $derived(teamCountInput != null && teamCountInput < floor)
 
   function nameOf(personId: string | null): string | null {
     if (!personId) return null
@@ -226,6 +244,16 @@
     done(forced ? `${summary} Reopen trivia when ready.` : summary)
   })
 
+  function useRecommended() {
+    if (recommended == null) return
+    teamCountInput = recommended
+    countTouched = false
+  }
+
+  function onCountInput() {
+    countTouched = teamCountInput !== recommended
+  }
+
   function toggleSmallTeam(person: PlayerRow, input: HTMLInputElement) {
     const before = person.small_team
     const requested = input.checked
@@ -275,7 +303,15 @@
       · round {onboarding.cycle}{/if}
     · {liveTeams} team{liveTeams === 1 ? '' : 's'}
     · {captainless} without a captain
+    {#if onboarding?.phase === 'offers' && onboarding.offerLoop != null}
+      · offer loop {onboarding.offerLoop} of 3{/if}
   </p>
+  {#if onboarding?.autoCaptains && onboarding.autoCaptains.length > 0}
+    <p class="muted tiny" role="status">
+      Auto-assigned captains (third offer loop):
+      {onboarding.autoCaptains.map((c) => nameOf(c.personId) ?? 'Player').join(', ')}.
+    </p>
+  {/if}
   {#if onboarding?.candidatesExhausted}
     <p class="warn-box" role="status">
       No eligible ranked candidates remain. Restart captain selection (everyone replays trivia) or
@@ -358,6 +394,20 @@
   {/if}
 
   <h4 class="sub">Team count</h4>
+  <p class="muted tiny" aria-live="polite">
+    {#if recommended == null}
+      No players yet — the count stays as set ({liveTeams}).
+    {:else}
+      Recommended: {players.length} players + {flagged} small-team ÷ {SMALL_TEAM_SIZE} =
+      <strong>{recommended} team{recommended === 1 ? '' : 's'}</strong>
+      {#if overridden}· overriding with {teamCountInput}{:else}· following the roster{/if}
+    {/if}
+  </p>
+  {#if infeasible}
+    <p class="warn-box" role="status">
+      {players.length} players need at least {floor} teams — {teamCountInput} is too few.
+    </p>
+  {/if}
   <div class="setup-row count-row">
     <input
       type="number"
@@ -365,7 +415,7 @@
       max={MAX_TEAMS}
       aria-label="Team count"
       bind:value={teamCountInput}
-      oninput={() => (countTouched = true)}
+      oninput={onCountInput}
     />
     <button
       class="btn btn-sm btn-secondary"
@@ -375,9 +425,22 @@
     >
       Apply
     </button>
+    {#if recommended != null && teamCountInput !== recommended}
+      <button
+        class="btn btn-sm btn-secondary"
+        type="button"
+        disabled={ctx.busy}
+        onclick={useRecommended}
+      >
+        Use recommended
+      </button>
+    {/if}
     <span class="muted tiny">Live: {liveTeams}</span>
   </div>
-  <p class="muted tiny">Force required during offers, draft, or play.</p>
+  <p class="muted tiny">
+    Applying a lower count is refused when the roster no longer fits. Force required during offers,
+    draft, or play.
+  </p>
 
   <h4 class="sub">Captains</h4>
   {#each teams as team (team.id)}
@@ -438,6 +501,11 @@
   .count-row input {
     inline-size: 6rem;
     flex: 0 0 auto;
+  }
+
+  .count-row .btn {
+    max-inline-size: 100%;
+    white-space: normal;
   }
 
   .warn-box {

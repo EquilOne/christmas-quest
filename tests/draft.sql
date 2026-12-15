@@ -265,6 +265,49 @@ $$;
 select pg_temp.fixture(1, 0);
 select p1517_assert(public.start_draft()->>'phase' = 'complete',
   'an intentionally empty locked pool completes at start');
+
+-- ---------------------------------------------------------------------------
+-- P-1573: roster capacity for team-count changes. host-op asks
+-- team_count_error(target) BEFORE a resize clears onboarding, so a count
+-- that cannot seat the roster is refused instead of stranding the draft.
+-- ---------------------------------------------------------------------------
+select public.reset_game('{"teams":[{"join_code":"CAPA","color":"#a61b1b"},{"join_code":"CAPB","color":"#1e4e36"}]}');
+select p1517_assert(public.team_count_error(1) is null, 'an empty roster fits any team count');
+select p1517_assert(public.team_count_error(0) is null,
+  'an empty roster fits even a zero-team target');
+insert into public.people (name, name_key) values ('Cap solo', 'cap solo');
+select p1517_assert(public.team_count_error(0)
+  = '1 player (0 small-team) need at least 1 team — 0 would seat at most 0',
+  'a one-player roster refuses zero teams with singular wording');
+delete from public.people where name_key = 'cap solo';
+insert into public.people (name, name_key, small_team)
+  select 'Cap player ' || i, 'cap player ' || i, false from generate_series(1, 10) i;
+select p1517_assert(public.team_count_error(2) is null,
+  '10 players fit 2 teams at 5 seats each');
+select p1517_assert(public.team_count_error(0)
+  = '10 players (0 small-team) need at least 2 teams — 0 would seat at most 0',
+  'zero teams cannot hold a non-empty pool');
+select p1517_assert(public.team_count_error(1)
+  = '10 players (0 small-team) need at least 2 teams — 1 would seat at most 5',
+  '1 team cannot seat 10 players and says why');
+update public.people set small_team = true
+  where name_key in ('cap player 1', 'cap player 2', 'cap player 3', 'cap player 4');
+select p1517_assert(public.team_count_error(2)
+  = '10 players (4 small-team) need at least 3 teams — 2 would seat at most 9',
+  'one converted team costs its 5th seat, so 2 teams no longer fit');
+select p1517_assert(public.team_count_error(3) is null, '3 teams seat the flagged roster');
+update public.people set small_team = true where not small_team;
+delete from public.people where name_key = 'cap player 10';
+select p1517_assert(public.team_count_error(2)
+  = '9 players (9 small-team) need at least 3 teams — 2 would seat at most 8',
+  'flags that cannot spread inside the target are counted, never assumed');
+select p1517_assert(public.team_count_error(3) is null, '3 small teams seat nine flagged players');
+select p1517_assert(not has_function_privilege('anon', 'public.team_count_error(int)', 'execute')
+  and has_function_privilege('service_role', 'public.team_count_error(int)', 'execute'),
+  'capacity stays a host-op read');
+
+-- The fixture the run-sql.sh draft race depends on: 2 teams, one accepted
+-- captain, one pending offer on player 2.
 select pg_temp.fixture(2, 4, '{}', false);
 select public.respond_captain_offer(pg_temp.pid(1), true);
 
