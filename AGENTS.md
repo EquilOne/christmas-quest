@@ -16,8 +16,7 @@ Static web app (GitHub Pages + Supabase) for Christmas Quest on **Dec 23, 2026**
 
 ## Initial payload (P-1511)
 
-- The entry chunk is the only JS fetched on first paint. Static: Join, TaskList, Trivia, and the always-mounted report dialog. Deferred via `{#await import(...)}`: TaskDetail (with VideoTrim), Feed, Scoreboard (with HostPanel), Map, TeamCard, Draft, and the captain offer. Keep a screen static only if a joining player can land on it as their first view.
-- Sentry is deferred too (P-1620): `src/lib/errorReporting.ts` imports `src/lib/sentry-sdk.ts` after the first screen has painted, so error reporting is not on the join path. `scripts/check-bundle.mjs` fails if any `@sentry` module reaches the initial graph, and the entry budget is 410 kB raw / 121 kB gzip (measured ~402 kB / ~119 kB with the deploy env).
+- The entry chunk is the only JS fetched on first paint. Static: Join, TaskList, Trivia, and the always-mounted report dialog. Deferred via `{#await import(...)}`: TaskDetail (with VideoTrim), Feed, Scoreboard (with HostPanel), Map, TeamCard, Draft, and the captain offer. Keep a screen static only if a joining player can land on it as their first view. The entry budget is 408 kB raw / 120 kB gzip (measured ~402 kB / ~118 kB with the deploy env).
 - Icon artwork is `src/lib/icons/art/*.webp`, referenced by URL from the icon components. Never re-inline base64 payloads into the bundle: the browser then fetches only the icons a screen actually renders.
 
 ## Commands

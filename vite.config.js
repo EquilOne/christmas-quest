@@ -1,7 +1,6 @@
 import { defineConfig, loadEnv } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { relative } from 'node:path'
-import { sentryVitePlugin } from '@sentry/bundler-plugins/vite'
 
 function leafletTileAsset() {
   return {
@@ -50,14 +49,8 @@ function chunkReport() {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   if (process.env.QUEST_DEPLOY === '1') {
-    if (
-      !env.VITE_SUPABASE_URL?.trim() ||
-      !env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
-      !env.VITE_SENTRY_DSN?.trim()
-    ) {
-      throw new Error(
-        'Set VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, and VITE_SENTRY_DSN before deploying.'
-      )
+    if (!env.VITE_SUPABASE_URL?.trim() || !env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()) {
+      throw new Error('Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY before deploying.')
     }
   }
   const buildId = env.VITE_BUILD_ID || process.env.VITE_BUILD_ID || 'christmas-quest-unknown'
@@ -68,15 +61,6 @@ export default defineConfig(({ mode }) => {
       svelte(),
       leafletTileAsset(),
       process.env.QUEST_BUNDLE_REPORT === '1' && chunkReport(),
-      sentryVitePlugin({
-        org: 'equildev',
-        project: 'christmas-quest',
-        authToken: env.SENTRY_AUTH_TOKEN,
-        release: {
-          create: true,
-          name: buildId,
-        },
-      }),
     ],
   }
 })
