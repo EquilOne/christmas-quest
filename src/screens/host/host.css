@@ -410,6 +410,100 @@
   flex-wrap: wrap;
 }
 
+/* P-1615: the thumbnail is the fullscreen affordance (the Feed's photo-btn
+   pattern): a 44px target around the 72px thumb, zoom-in cursor. */
+.host-panel .thumb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--target-size);
+  min-height: var(--target-size);
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  cursor: zoom-in;
+}
+
+.host-panel .media-video {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+/* A video keeps its inline controls (m5), so its fullscreen affordance is a
+   separate labelled button instead of the thumbnail itself. */
+.host-panel .thumb-btn.expand {
+  width: auto;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--card-soft);
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+/* Fullscreen evidence viewer: native modal <dialog> in the top layer, media
+   letterboxed at full viewport size, pinch-zoom left to the platform (iOS
+   natively, Android via the touch-action opt-in). */
+.host-panel .viewer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: rgb(0 0 0 / 0.94);
+  overscroll-behavior: contain;
+}
+
+.host-panel .viewer::backdrop {
+  background: rgb(0 0 0 / 0.94);
+  overscroll-behavior: contain;
+}
+
+.host-panel .viewer-media {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  touch-action: pinch-zoom;
+}
+
+.host-panel .viewer-caption {
+  position: absolute;
+  inset-block-start: max(14px, env(safe-area-inset-top));
+  inset-inline: 64px;
+  margin: 0;
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-align: center;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.9);
+  /* The media underneath stays fully tappable. */
+  pointer-events: none;
+}
+
+.host-panel .viewer-close {
+  position: absolute;
+  inset-block-start: max(10px, env(safe-area-inset-top));
+  inset-inline-end: max(10px, env(safe-area-inset-right));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--target-size);
+  min-height: var(--target-size);
+  color: #ffffff;
+  background: rgb(0 0 0 / 0.5);
+  border: 1px solid rgb(255 255 255 / 0.4);
+  border-radius: 999px;
+}
+
 .host-panel .captain-row select {
   flex: 1;
   min-width: 0;

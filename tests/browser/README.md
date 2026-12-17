@@ -180,6 +180,27 @@ node tests/browser/host-code.browser.mjs
 node tests/browser/host-code.browser.mjs --browser chromium
 ```
 
+# Flagged queue fullscreen viewer (P-1615)
+
+`flagged-viewer.browser.mjs` covers the host's Flagged queue at 390 × 844 on a
+10-row fixture (photos plus one video): a flagged photo is a 44px button that
+opens the same native modal `<dialog>` viewer the feed uses, the media covers
+the whole viewport with `object-fit: contain` so the evidence is legible
+instead of a 72px thumb, and the caption names team, task and author. A flagged
+video keeps its inline controls (`m5`) and gets its own labelled fullscreen
+button; the fullscreen video has controls and a tap on it does not dismiss.
+Dismissal by ✕, Escape, or a tap on a photo returns to the queue at the offset
+the viewer took over at, with the row count intact and focus back on the
+thumbnail that opened it; Tab wraps inside the dialog instead of handing a stop
+to `<body>`; and approve/reject still work afterwards (host-op receives
+`approved`/`rejected` and the row leaves the queue). Also asserts no horizontal
+overflow. Runs in the verify suite as `browser-flagged-viewer`.
+
+```sh
+node tests/browser/flagged-viewer.browser.mjs
+node tests/browser/flagged-viewer.browser.mjs --browser chromium
+```
+
 # Hidden scrollbars (#15)
 
 `scrollbars.browser.mjs` proves scrolling still works with scrollbars hidden:

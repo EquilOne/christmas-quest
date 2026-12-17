@@ -93,6 +93,11 @@ try {
       env: { QUEST_TEST_DIST: dist },
       full: true,
     }),
+    lane('browser-flagged-viewer', ['node', 'tests/browser/flagged-viewer.browser.mjs'], {
+      after: build,
+      env: { QUEST_TEST_DIST: dist },
+      full: true,
+    }),
     ...['chromium', 'firefox'].map((engine) =>
       lane(`browser-media-${engine}`, ['node', 'tests/browser/mediaProgress.browser.mjs', engine], {
         full: true,
