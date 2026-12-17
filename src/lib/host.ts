@@ -319,10 +319,6 @@ export async function approveSubmission(supabase: Supabase, submissionId: string
   await invoke(supabase, 'reject-submission', { submissionId, status: 'approved' })
 }
 
-export async function renameTeam(supabase: Supabase, teamId: string, name: string): Promise<void> {
-  await invoke(supabase, 'rename-team', { teamId, name })
-}
-
 export async function stopGameClock(supabase: Supabase): Promise<void> {
   await invoke(supabase, 'clock-stop', {})
 }

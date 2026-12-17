@@ -10,12 +10,14 @@
     personId,
     offer,
     rank = null,
+    teamName = null,
     onresponse,
   }: {
     supabase: Supabase
     personId: string
     offer: OnboardingOffer | null
     rank?: number | null
+    teamName?: string | null
     onresponse: () => void
   } = $props()
 
@@ -31,22 +33,41 @@
   let decision = $state<boolean | null>(null)
   let actionError = $state<string | null>(null)
   let offeredAt = $state<string | null>(null)
+  let heading = $state<HTMLHeadingElement>()
+  let focusedOffer = $state<string | null>(null)
 
+  // A settled offer comes back from the server ('passed'), so the decline copy
+  // is the same after a reload as it was right after the tap.
   const current = $derived<View>(
     offer?.status === 'accepted'
       ? 'captain'
-      : sawOffer && !offer && (view === 'offer' || view === 'failed')
-        ? 'withdrawn'
-        : view
+      : offer?.status === 'passed'
+        ? 'passed'
+        : sawOffer && !offer && (view === 'offer' || view === 'failed')
+          ? 'withdrawn'
+          : view
   )
 
-  const terminalCopy: Partial<Record<View, [string, string]>> = {
-    captain: ["You're the captain!", 'Waiting for the other captains.'],
-    passed: ['Maybe next time', 'Waiting for captain selection to finish.'],
-    full: ['All teams are set', "You're in the pool."],
-    withdrawn: ['Offer withdrawn', "You're still in the draft pool."],
-  }
-  const terminal = $derived(terminalCopy[current])
+  const copy = $derived.by<{ title: string; body: string } | null>(() => {
+    switch (current) {
+      case 'captain':
+        return {
+          title: teamName ? `You're the captain of ${teamName}` : "You're the captain!",
+          body: 'Set your team name, mascot, and color in My team below.',
+        }
+      case 'passed':
+        return {
+          title: 'You passed on being a captain',
+          body: 'The next ranked candidate is being offered the spot. You stay in the draft pool.',
+        }
+      case 'full':
+        return { title: 'All teams are set', body: "You're in the pool." }
+      case 'withdrawn':
+        return { title: 'Offer withdrawn', body: "You're still in the draft pool." }
+      default:
+        return null
+    }
+  })
 
   $effect(() => {
     if (offer?.status !== 'pending') return
@@ -58,6 +79,16 @@
     view = 'offer'
     decision = null
     actionError = null
+  })
+
+  // The offer heading owns focus when an offer arrives (and on load), so the
+  // choice is announced before any other control on the screen.
+  $effect(() => {
+    const at = offer?.status === 'pending' ? offer.offeredAt : null
+    const el = heading
+    if (!at || at === focusedOffer || !el) return
+    focusedOffer = at
+    el.focus()
   })
 
   async function respond(accept: boolean) {
@@ -87,20 +118,24 @@
   }
 </script>
 
-{#if offer || terminal || current === 'sending'}
+{#if offer || copy || current === 'sending'}
   <div class="card">
-    <h3>
+    <h3 bind:this={heading} tabindex="-1">
       <CaptainBadgeIcon />
-      {terminal?.[0] ?? (rank ? `You scored #${rank}: be a captain?` : 'Be a captain?')}
+      {copy?.title ?? (rank ? `You scored #${rank}: be a captain?` : 'Be a captain?')}
     </h3>
-    {#if terminal}
-      <p class="muted" role="status">{terminal[1]}</p>
+    {#if copy}
+      <p class="muted" role="status">{copy.body}</p>
+      {#if current === 'captain'}
+        <p class="muted" role="status">Waiting for the other captains.</p>
+      {/if}
     {:else}
       <p class="muted" role="alert">
-        You have a captain offer. Accept to pick teammates in stage 2.
+        Accept and you'll captain the next team that needs one. The team is assigned when you
+        accept, so you can't choose it, and this offer doesn't expire.
       </p>
     {/if}
-    {#if !terminal}
+    {#if !copy}
       {#if current === 'sending'}
         <p class="muted tiny">Sending your answer…</p>
       {:else if view === 'failed'}

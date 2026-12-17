@@ -23,7 +23,7 @@
     onsaved,
   }: {
     supabase: Supabase
-    team: TeamRow
+    team: Pick<TeamRow, 'id' | 'name' | 'color' | 'mascot_key'>
     captainPersonId?: string
     onsaved?: () => void
   } = $props()
@@ -38,8 +38,17 @@
 
   const cleanName = $derived(normalizeTeamName(name))
   const valid = $derived(cleanName !== null && mascot !== null && color !== null)
+  // Say what is actually missing instead of one generic line (P-1594).
+  const missing = $derived.by(() => {
+    const gaps: string[] = []
+    if (cleanName === null) gaps.push(`a team name (1 to ${TEAM_NAME_MAX} characters)`)
+    if (mascot === null) gaps.push('a mascot')
+    if (color === null) gaps.push('a color')
+    if (gaps.length === 0) return null
+    return `Choose ${gaps.join(' and ')}.`
+  })
 
-  function syncFromTeam(t: TeamRow) {
+  function syncFromTeam(t: Pick<TeamRow, 'id' | 'name' | 'color' | 'mascot_key'>) {
     const hex = t.color.trim().toLowerCase()
     name = t.name ?? ''
     mascot = isTeamMascot(t.mascot_key) ? t.mascot_key : null
@@ -137,7 +146,7 @@
     <p class="error-box" role="alert">{error}</p>
   {/if}
   <p class="muted tiny" role="status">
-    {saved ? 'Team saved.' : valid ? '' : 'Choose a name, mascot, and color.'}
+    {saved ? 'Team saved.' : (missing ?? '')}
   </p>
   <button class="btn btn-primary" type="submit" disabled={saving || !valid}>
     {saving ? 'Saving…' : 'Save team'}

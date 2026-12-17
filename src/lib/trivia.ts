@@ -12,7 +12,9 @@ export interface OnboardingAttempt {
 }
 
 export interface OnboardingOffer {
-  status: 'pending' | 'accepted'
+  // 'passed' is a settled decline: it stays readable so the waiting copy
+  // survives a reload (P-1594).
+  status: 'pending' | 'accepted' | 'passed'
   teamId: string | null
   offeredAt: string
 }

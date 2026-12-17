@@ -86,16 +86,6 @@
     return session.teamId !== null && teamId === session.teamId
   }
 
-  // A captain gets the captain tools card; everyone else gets no controls
-  // card at all on the scoreboard (P-1556).
-  const captainTeam = $derived.by(() => {
-    if (!session.teamId || !session.personId) return null
-    const me = people.find((p) => p.id === session.personId && p.team_id === session.teamId)
-    if (!me) return null
-    const team = teams.find((t) => t.id === session.teamId)
-    return team?.captain_person_id === me.id ? team : null
-  })
-
   // P-1544 (GH #35): a finished game gets a recap — how long it ran and how
   // much play it produced. Derived from the same board the standings use, so
   // the numbers always agree with the cards below; the champion profile
@@ -373,24 +363,6 @@
     </div>
     {@render hostControls()}
   </section>
-{:else if captainTeam}
-  {#await import('./host/CaptainPanel.svelte')}
-    <p class="muted center-note">Loading captain tools…</p>
-  {:then { default: CaptainPanel }}
-    <CaptainPanel
-      {supabase}
-      {teams}
-      {people}
-      {tasks}
-      {gameStart}
-      {clockError}
-      {ended}
-      {limits}
-      onChanged={load}
-    />
-  {:catch}
-    <p class="error-box">Couldn't load captain tools. Reload and try again.</p>
-  {/await}
 {/if}
 
 {#snippet hostControls()}

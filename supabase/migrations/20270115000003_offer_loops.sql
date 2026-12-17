@@ -271,9 +271,11 @@ begin
   if p_person is not null then
     select * into a from public.trivia_attempts
       where cycle = ds.cycle and person_id = p_person;
+    -- A passed row stays readable so the decline copy survives a reload
+    -- (P-1594); the next loop re-offers the same row as pending.
     select * into o from public.captain_offers
       where cycle = ds.cycle and person_id = p_person
-        and status in ('pending', 'accepted');
+        and status in ('pending', 'accepted', 'passed');
   end if;
   select count(*) into pending from public.captain_offers
     where cycle = ds.cycle and status = 'pending';

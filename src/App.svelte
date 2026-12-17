@@ -123,10 +123,19 @@
   const draftMode = $derived(
     onboarding?.phase === 'offers'
       ? 'captains'
-      : draftScreen(draft, session.personId, session.teamId)
+      : (draftScreen(draft, session.personId, session.teamId) ??
+          // Pre-draft with the board still in flight: hold the draft screen
+          // instead of falling through to the app shell (P-1594).
+          (onboarding?.phase === 'draft' && session.personId ? 'loading' : null))
   )
   const draftSeatReady = $derived(seatReady(draft?.view, session.personId, session.teamId))
   const draftVisible = $derived(draftMode !== null && draft !== undefined)
+  // The phase is unknown until onboarding or the draft watcher answers. A
+  // captain's reload must never paint the Tasks shell first, so the shell
+  // waits behind a neutral card while that answer is in flight.
+  const draftPhasePending = $derived(
+    joined && draft !== undefined && !draft.loaded && onboarding === null
+  )
   let gameClock = $state.raw<GameState>()
   let clockLoadFailed = $state(false)
   let refreshGameClock: () => void = () => {}
@@ -149,7 +158,9 @@
   })
   const checkingTutorial = $derived(tutorialKey !== null && !gameClock)
   const tutorialBlocked = $derived((checkingTutorial && !draftVisible) || tutorialRequired)
-  const shellReady = $derived(joined && team !== null && !draftMode && !tutorialBlocked)
+  const shellReady = $derived(
+    joined && team !== null && !draftMode && !tutorialBlocked && !draftPhasePending
+  )
   const showShell = $derived(shellReady && screen !== 'detail')
 
   function clearOldTutorialChoices(start: number | null) {
@@ -1097,6 +1108,7 @@
     else if (checkingTutorial && !draftVisible) document.title = PHASE_TITLES.loading
     else if (hostSetup) document.title = PHASE_TITLES.hostSetup
     else if (!joined) document.title = PHASE_TITLES.welcome
+    else if (draftPhasePending) document.title = PHASE_TITLES.loading
     else if (draftMode && draft) document.title = routeTitle({ name: 'draft' })
     else if (!session.teamId) {
       document.title = onboarding?.phase === 'idle' ? PHASE_TITLES.trivia : PHASE_TITLES.pool
@@ -1441,6 +1453,13 @@
   {:catch}
     <main class="screen">{@render screenLoadFailed('draft')}</main>
   {/await}
+{:else if draftPhasePending}
+  <main class="screen">
+    <div class="card center">
+      <h1><HourglassIcon /> One moment…</h1>
+      <p class="muted" role="status">Loading the game…</p>
+    </div>
+  </main>
 {:else if !session.teamId}
   {#if onboarding?.phase === 'idle' && session.personId}
     <div class="setup-bar onboarding-actions">

@@ -81,31 +81,6 @@ export function readVideoDraft(scope: string): Promise<VideoDraft | undefined> {
   })
 }
 
-// All unexpired LOCAL drafts for the given person ids (proxy recipients),
-// oldest reservation first so the earliest failed upload resumes first.
-// Foreign-backend records are ignored (see isLocalDraft).
-export async function readVideoDraftsForPeople(personIds: string[]): Promise<VideoDraft[]> {
-  const found = await transact<VideoDraft[]>('readwrite', (store, result) => {
-    const index = store.index('personId')
-    const drafts: VideoDraft[] = []
-    let pending = personIds.length
-    if (pending === 0) return result(drafts)
-    for (const id of personIds) {
-      const request = index.getAll(id)
-      request.onsuccess = () => {
-        for (const draft of request.result as VideoDraft[]) {
-          if (isLocalDraft(draft) && draft.expiresAt > Date.now()) drafts.push(draft)
-        }
-        if (--pending === 0) result(drafts.sort((a, b) => a.expiresAt - b.expiresAt))
-      }
-      request.onerror = () => {
-        if (--pending === 0) result(drafts.sort((a, b) => a.expiresAt - b.expiresAt))
-      }
-    }
-  })
-  return found ?? []
-}
-
 export async function saveVideoDraft(draft: VideoDraft): Promise<void> {
   await transact('readwrite', (store) => {
     const expired = store.index('expiresAt').openCursor(IDBKeyRange.upperBound(Date.now()))
