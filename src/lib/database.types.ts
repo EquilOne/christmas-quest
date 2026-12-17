@@ -300,46 +300,6 @@ export type Database = {
         };
         Relationships: [];
       };
-      player_pairs: {
-        Row: {
-          created_at: string;
-          id: string;
-          label: string | null;
-          person_a: string;
-          person_b: string;
-        };
-        ComputedFields: never;
-        Insert: {
-          created_at?: string;
-          id?: string;
-          label?: string | null;
-          person_a: string;
-          person_b: string;
-        };
-        Update: {
-          created_at?: string;
-          id?: string;
-          label?: string | null;
-          person_a?: string;
-          person_b?: string;
-        };
-        Relationships: [
-          {
-            foreignKeyName: "player_pairs_person_a_fkey";
-            columns: ["person_a"];
-            isOneToOne: false;
-            referencedRelation: "people";
-            referencedColumns: ["id"];
-          },
-          {
-            foreignKeyName: "player_pairs_person_b_fkey";
-            columns: ["person_b"];
-            isOneToOne: false;
-            referencedRelation: "people";
-            referencedColumns: ["id"];
-          },
-        ];
-      };
       rate_limit: {
         Row: {
           count: number;
