@@ -201,6 +201,101 @@ select p1517_assert(
   (select count(*) = 2 from public.narrator_posts where event_key = 'halfway'),
   'a new game may post the same reminder key');
 
+-- P-1619: generic deadline and decay pushes. Each beat fires once per game,
+-- never before the start, and a team that already returned still gets the
+-- generic notices without a second return instruction.
+delete from public.notification_events
+where kind in ('deadline-warning', 'decay-start', 'hard-warning', 'game-clock', 'clock-warning');
+
+-- A game that never started queues nothing.
+update public.game_state set game_start = null, ended_at = null where id = 1;
+select public.refresh_game_notifications();
+select p1517_assert(not exists (select 1 from public.notification_events
+  where kind in ('deadline-warning', 'decay-start', 'hard-warning')
+    or (kind = 'game-clock' and title = 'Submissions closed')),
+  'no deadline push before the game starts');
+
+-- 50 minutes into a 60/90 game: the soft warning, once, for seated players.
+update public.game_state
+  set game_start = clock_timestamp() - interval '50 minutes',
+    soft_limit_minutes = 60, hard_limit_minutes = 90
+where id = 1;
+select public.refresh_game_notifications();
+select public.refresh_game_notifications();
+select p1517_assert(
+  (select count(*) = 1 from public.notification_events
+    where kind = 'deadline-warning' and audience = 'seated' and important
+      and route = 'tasks' and title = 'Full points end at minute 60'),
+  'the soft warning is one important tasks notice for seated players');
+select p1517_assert(not exists (select 1 from public.notification_events
+  where kind in ('decay-start', 'hard-warning')), 'nothing decays before the soft limit');
+select p1517_assert(
+  (select count(*) = 1 from public.notification_events
+    where kind = 'clock-warning' and team_id = 'b1531000-0000-0000-0000-000000000001'),
+  'the team still owing the return keeps the return reminder');
+select p1517_assert(
+  not exists (select 1 from public.notification_events
+    where kind = 'clock-warning' and team_id = 'b1531000-0000-0000-0000-000000000002')
+  and (select body not ilike '%return%' from public.notification_events
+    where kind = 'deadline-warning'),
+  'the team that already returned gets no second return instruction');
+
+-- Past the soft limit: one decay notice, and the closed warning window is
+-- skipped rather than announced late.
+update public.game_state set game_start = clock_timestamp() - interval '65 minutes' where id = 1;
+select public.refresh_game_notifications();
+select public.refresh_game_notifications();
+select p1517_assert(
+  (select count(*) = 1 from public.notification_events
+    where kind = 'decay-start' and audience = 'seated' and important
+      and route = 'scoreboard' and title = 'Points are now decaying'),
+  'the decay notice fires once when the soft limit passes');
+select p1517_assert(not exists (select 1 from public.notification_events
+  where kind = 'deadline-warning'), 'a passed soft-warning window is skipped');
+
+-- The last ten minutes.
+update public.game_state set game_start = clock_timestamp() - interval '85 minutes' where id = 1;
+select public.refresh_game_notifications();
+select public.refresh_game_notifications();
+select p1517_assert(
+  (select count(*) = 1 from public.notification_events
+    where kind = 'hard-warning' and audience = 'seated' and important
+      and title = 'Last 10 minutes'),
+  'the hard warning fires once in the last ten minutes');
+
+-- Past the hard stop: submissions closed once, with the frozen return penalty,
+-- and the ended_at trigger does not queue it a second time.
+update public.game_state set game_start = clock_timestamp() - interval '95 minutes' where id = 1;
+select public.refresh_game_notifications();
+select public.refresh_game_notifications();
+select p1517_assert(
+  (select count(*) = 1 from public.notification_events
+    where kind = 'game-clock' and route = 'scoreboard' and title = 'Submissions closed'
+      and body like '%return-to-start late penalty is now frozen%'
+      and event_key = 'game-end:' || (select game_start from public.game_state)),
+  'the hard stop closes submissions once and names the frozen return penalty');
+update public.game_state set ended_at = clock_timestamp() where id = 1;
+select p1517_assert(
+  (select count(*) = 1 from public.notification_events where kind = 'game-clock'
+    and event_key = 'game-end:' || (select game_start from public.game_state)),
+  'ending the game does not queue the closed notice twice');
+select public.refresh_game_notifications();
+select p1517_assert(
+  (select count(*) = 1 from public.notification_events
+    where kind = 'game-clock' and event_key like 'game-end:%'),
+  'a refresher run after the end stays quiet');
+
+-- A test game has no limits: no deadline, decay, or closed notice is invented.
+update public.game_state
+  set game_start = clock_timestamp() - interval '200 minutes',
+    ended_at = null, test_mode = true
+where id = 1;
+select public.refresh_game_notifications();
+select p1517_assert(not exists (select 1 from public.notification_events
+  where kind in ('deadline-warning', 'decay-start', 'hard-warning')
+    or (kind = 'game-clock' and title = 'Submissions closed')),
+  'a test game gets no deadline or closed push');
+
 select public.reset_game(test_game_setup(), true);
 select p1517_assert(not exists (select 1 from public.push_subscriptions)
   and not exists (select 1 from public.notification_events),

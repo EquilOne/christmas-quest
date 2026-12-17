@@ -106,6 +106,34 @@ Deno.test(
   }
 )
 
+Deno.test('deadline pushes are important: important-only devices get every phase', async () => {
+  const sent: string[] = []
+  const fake: typeof fetch = async (url, init) => {
+    const headers = new Headers(init?.headers)
+    // P-1619: a deadline must buzz through an Important-only device.
+    equal(headers.get('urgency'), 'high')
+    sent.push(`${String(url).slice(base.length)}:${headers.get('topic')}`)
+    return new Response(null, { status: 201 })
+  }
+  const phases = [
+    { kind: 'deadline-warning', route: 'tasks' },
+    { kind: 'decay-start', route: 'scoreboard' },
+    { kind: 'hard-warning', route: 'tasks' },
+    { kind: 'game-clock', route: 'scoreboard' },
+  ]
+  const result = await deliver(
+    phases.map((phase, index) =>
+      event(phase.kind, { id: index + 1, route: phase.route, audience: 'seated' })
+    ),
+    [device('player'), device('muted', 'muted')],
+    vapid,
+    async () => {},
+    fake
+  )
+  deepEqual(sent.sort(), phases.map((phase) => `player:${phase.kind}`).sort())
+  deepEqual(result, { sent: 4, stale: 0, failed: 0 })
+})
+
 Deno.test('host-only events follow the server-side host deadline (#40)', async () => {
   const sent: string[] = []
   const fake: typeof fetch = async (url) => {
