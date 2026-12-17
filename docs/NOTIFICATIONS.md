@@ -8,17 +8,15 @@ GitHub Pages can serve `manifest.webmanifest` and `sw.js` from the same HTTPS or
 
 1. Generate one VAPID pair, for example with `pnpm dlx web-push generate-vapid-keys --json`. Keep the private key out of the repo and the Pages build. Set `VITE_VAPID_PUBLIC_KEY` for the Pages build.
 2. Apply the notifications migration and deploy `host-op` and `push-notify`. Set Edge Function secrets `VAPID_PUBLIC_KEY` (same public key as the build), `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (a real `mailto:` contact), and `PUSH_DISPATCH_SECRET` (a separate random value). `push-notify` has gateway JWT checks off and rejects calls missing its dispatch secret.
-3. Enable Supabase Cron (`pg_cron`) and `pg_net`. In Vault, save the project HTTPS URL as `quest_push_project_url` and the same dispatch secret as `quest_push_dispatch_secret`. Schedule the sender for the test or event:
+3. Enable Supabase Cron (`pg_cron`) and `pg_net`. Migration `20270116000008_push_dispatch.sql` creates the single-row `public.push_dispatch_config` table (project URL and dispatch secret; RLS on, all access revoked from `anon` and `authenticated`) and schedules `quest-push` every 10 seconds against it. The secret is deliberately not in the migration: after the push, write it once as the table owner, for example with `pnpm exec supabase db query --remote --yes "update public.push_dispatch_config set dispatch_secret = '<dispatch secret>';"`, using the same value as the Edge Function secret.
 
    ```sql
    select cron.schedule('quest-push', '10 seconds', $job$
      select net.http_post(
-       url := (select decrypted_secret from vault.decrypted_secrets
-               where name = 'quest_push_project_url') || '/functions/v1/push-notify',
+       url := (select project_url from public.push_dispatch_config) || '/functions/v1/push-notify',
        headers := jsonb_build_object(
          'Content-Type', 'application/json',
-         'x-push-dispatch-secret', (select decrypted_secret from vault.decrypted_secrets
-                                    where name = 'quest_push_dispatch_secret')
+         'x-push-dispatch-secret', (select dispatch_secret from public.push_dispatch_config)
        ),
        body := '{}'::jsonb,
        timeout_milliseconds := 9000
@@ -26,7 +24,7 @@ GitHub Pages can serve `manifest.webmanifest` and `sw.js` from the same HTTPS or
    $job$);
    ```
 
-   Inspect Edge Function logs and HTTP results during the dry run; a 502 includes the count the provider rejected or timed out on. Delivery is best effort, not retried after a claim; 404/410 removes stale devices. Stop the schedule after the event with `select cron.unschedule('quest-push');`.
+   Only the `postgres` role owns the job and can read the secret. Inspect Edge Function logs and HTTP results (`net._http_response`) during the dry run; a healthy dispatch with no subscribed devices answers `{"sent":0,"stale":0,"failed":0}`, and a 502 includes the count the provider rejected or timed out on. Delivery is best effort, not retried after a claim; 404/410 removes stale devices. Stop the schedule after the event with `select cron.unschedule('quest-push');`.
 4. Join and open **Notifications** (in the Game menu, pool, or draft). On Android Chrome tap **Enable background alerts**. On iOS/iPadOS 16.4+, tap Safari **Share → Add to Home Screen**, then join from that icon and enable alerts there. **Important only** is the default; **All** also sends ordinary feed entries. Host push is authorized server-side by a deadline capped at the client's REMAINING login time (P-1550): every successful host op renews it, Lock stays logged in until the server confirms the demotion (offline Lock keeps the panel unlocked with a retry, and the deadline backstop ends delivery within the remaining login window), an expired deadline stops delivery even if the browser never wakes, and a stale-code re-gate clears the code with its own surfaced residual.
 
 ## Phone dry run
