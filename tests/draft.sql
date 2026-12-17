@@ -68,6 +68,14 @@ begin
 end;
 $$;
 
+select pg_temp.fixture(1, 1, array[1,2], false);
+update public.people set team_id = (select id from public.teams) where id = pg_temp.pid(2);
+select p1517_fails('P17TC', 'flagged_spread',
+  'select public.respond_captain_offer(pg_temp.pid(1), true)');
+select p1517_assert((select status = 'pending' from public.captain_offers where person_id = pg_temp.pid(1))
+  and (select team_id is null from public.people where id = pg_temp.pid(1)),
+  'a conflicting captain seat is rejected without consuming the offer');
+
 select pg_temp.fixture(3, 12, '{}', false);
 select public.respond_captain_offer(pg_temp.pid(1), true);
 set role service_role;
@@ -138,47 +146,30 @@ $$;
 select p1517_fails('P17TC', 'wrong_phase', 'select public.draft_skip(pg_temp.turn_seq())');
 select p1517_fails('P17TC', 'wrong_phase', 'select public.start_draft()');
 
-select pg_temp.fixture(2, 6, array[3,4,5,6]);
+select pg_temp.fixture(2, 6, array[3,4]);
 select public.start_draft();
 select pg_temp.pick(3);
 select pg_temp.pick(7);
-select p1517_assert(public.draft_pick_error(1, pg_temp.team(1), pg_temp.pid(4))
-    like 'flagged_spread:%', 'doubling blocked while the other team can legally receive');
-select pg_temp.pick(8);
-select p1517_assert((select current_pick_index = 5 and current_team_id = pg_temp.team(2)
-    from public.draft_state)
-  and (select count(*) from public.draft_log where actor = 'system' and action = 'auto') = 2,
-  'two spread-blocked turns are automatically skipped');
-update public.draft_state set current_team_id = pg_temp.team(1) where cycle = 1;
+select public.draft_skip(pg_temp.turn_seq());
 select p1517_fails('P17TC', 'flagged_spread', 'select pg_temp.pick(4)');
+select p1517_assert(public.draft_auto_pick(pg_temp.turn_seq())->>'personId' = pg_temp.pid(5)::text,
+  'the host auto-pick skips the second Small-team player');
+select pg_temp.pick(6);
+select p1517_assert((select current_team_id = pg_temp.team(2) from public.draft_state),
+  'the small team is full at four and play advances to the other team');
+update public.draft_state set current_team_id = pg_temp.team(1) where cycle = 1;
+select p1517_fails('P17TC', 'full', 'select pg_temp.pick(8)');
 select p1517_fails('P17TC', 'no_legal_pick', 'select public.draft_auto_pick(pg_temp.turn_seq())');
 update public.draft_state set current_team_id = pg_temp.team(2) where cycle = 1;
 select pg_temp.pick(4);
-select p1517_assert((select current_pick_index = 7 and current_team_id = pg_temp.team(1)
-    from public.draft_state)
-  and public.draft_pick_error(1, pg_temp.team(2), pg_temp.pid(5)) like 'full:%',
-  'the newly flagged team is full at four and its turn is skipped');
-select pg_temp.pick(5);
-select pg_temp.pick(6);
+select pg_temp.pick(8);
 select p1517_assert((select count(*) from public.draft_team_sizes(1) where size = 4 and small) = 2
-  and (select phase = 'complete' from public.draft_state), 'pigeonhole doubles only once forced');
+  and (select phase = 'complete' from public.draft_state), 'one flagged player per team at completion');
 
 select pg_temp.fixture(4, 6, array[5,6,7,8,9,10]);
-select public.start_draft();
-do $$
-declare
-  n int;
-begin
-  for n in 1..4 loop
-    perform public.draft_auto_pick(pg_temp.turn_seq());
-  end loop;
-  perform p1517_assert((select count(*) from public.draft_team_sizes(1) where small and size = 2) = 4,
-    'ten people, six flagged: no team doubles before each has a flag');
-  perform public.draft_auto_pick(pg_temp.turn_seq());
-  perform p1517_assert(public.draft_auto_pick(pg_temp.turn_seq())->>'phase' = 'complete',
-    'the extra two flags can double when forced');
-end;
-$$;
+select p1517_fails('P17TC', 'would_strand', 'select public.start_draft()');
+select pg_temp.fixture(2, 2, array[1,2,3]);
+select p1517_fails('P17TC', 'would_strand', 'select public.start_draft()');
 
 select pg_temp.fixture(2, 11);
 select p1517_fails('P17TC', 'would_strand', 'select public.start_draft()');
@@ -293,15 +284,15 @@ select p1517_assert(public.team_count_error(1)
 update public.people set small_team = true
   where name_key in ('cap player 1', 'cap player 2', 'cap player 3', 'cap player 4');
 select p1517_assert(public.team_count_error(2)
-  = '10 players (4 small-team) need at least 3 teams — 2 would seat at most 9',
-  'one converted team costs its 5th seat, so 2 teams no longer fit');
-select p1517_assert(public.team_count_error(3) is null, '3 teams seat the flagged roster');
+  = '10 players (4 small-team) need at least 4 teams — 2 would seat at most 8',
+  'each flagged player needs a different team');
+select p1517_assert(public.team_count_error(4) is null, '4 teams seat 4 flagged players');
 update public.people set small_team = true where not small_team;
 delete from public.people where name_key = 'cap player 10';
 select p1517_assert(public.team_count_error(2)
-  = '9 players (9 small-team) need at least 3 teams — 2 would seat at most 8',
+  = '9 players (9 small-team) need at least 9 teams — 2 would seat at most 8',
   'flags that cannot spread inside the target are counted, never assumed');
-select p1517_assert(public.team_count_error(3) is null, '3 small teams seat nine flagged players');
+select p1517_assert(public.team_count_error(9) is null, 'nine flagged players need nine teams');
 select p1517_assert(not has_function_privilege('anon', 'public.team_count_error(int)', 'execute')
   and has_function_privilege('service_role', 'public.team_count_error(int)', 'execute'),
   'capacity stays a host-op read');

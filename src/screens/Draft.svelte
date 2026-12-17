@@ -234,7 +234,7 @@
   {@const label = `${person.name}${person.id === team.captain_person_id ? ' (captain)' : ''}`}
   <li class="chip" class:arrival={arrivals.has(person.id)}>
     <span class="initial" aria-hidden="true">{initial(person.name)}</span>
-    <span class="name">{label}</span>
+    <span class="name">{label}{person.small_team ? ' (Small-team)' : ''}</span>
   </li>
 {/snippet}
 

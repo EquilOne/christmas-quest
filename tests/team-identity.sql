@@ -120,7 +120,8 @@ select p1517_assert((select phase = 'complete' from public.draft_state)
 
 select p1517_assert(bool_and(
   public.team_has_seat_for(t.id, false) = (t.sz < case when t.sm then 4 else 5 end)
-  and public.team_has_seat_for(t.id, true) = (t.sz < 4)), 'seat caps are 5, or 4 with a small member')
+  and public.team_has_seat_for(t.id, true) = (not t.sm and t.sz < 4)),
+  'seat caps are 5 or 4, and flagged players cannot double up')
 from (
   select tm.id,
     (select count(*) from public.people p where p.team_id = tm.id) as sz,
@@ -193,7 +194,8 @@ select public.start_draft();
 insert into public.people (id, name, name_key, small_team) values
   (pg_temp.pid(20), 'Small A', 'small a', true),
   (pg_temp.pid(21), 'Small B', 'small b', true),
-  (pg_temp.pid(22), 'Plain', 'plain', false);
+  (pg_temp.pid(22), 'Plain', 'plain', false),
+  (pg_temp.pid(23), 'Plain Two', 'plain two', false);
 select pg_temp.complete_draft();
 select pg_temp.seat_sizes();
 select p1517_assert((select count(*) from public.people where team_id = pg_temp.team_id(3)) = 4
@@ -206,10 +208,36 @@ select public.pickup_free_agent(pg_temp.captain_id(2), pg_temp.pid(20), null);
 select p1517_assert((select team_id from public.people where id = pg_temp.pid(20)) = pg_temp.team_id(2),
   'a small free agent seats on the 3-member team (cap 4 leaves one seat)');
 select p1517_fails('P17TC', 'full', format(
-  'select public.pickup_free_agent(%L, %L, null)', pg_temp.captain_id(2), pg_temp.pid(21)));
+  'select public.pickup_free_agent(null, %L, %L)', pg_temp.pid(23), pg_temp.team_id(2)));
+update public.people set team_id = null where id = pg_temp.pid(5);
+select p1517_fails('P17TC', 'full', format(
+  'select public.pickup_free_agent(null, %L, %L)', pg_temp.pid(21), pg_temp.team_id(2)));
+select p1517_fails('P17TC', 'flagged_spread', format(
+  'update public.people set team_id = %L where id = %L', pg_temp.team_id(2), pg_temp.pid(21)));
+update public.people set team_id = pg_temp.team_id(1) where id = pg_temp.pid(20);
+select p1517_assert((select small and size = 3 from public.draft_team_sizes(1)
+    where team_id = pg_temp.team_id(1))
+  and (select not small from public.draft_team_sizes(1) where team_id = pg_temp.team_id(2)),
+  'moving the marked player moves the cap to the receiving team');
+select public.pickup_free_agent(null, pg_temp.pid(23), pg_temp.team_id(2));
 select public.pickup_free_agent(pg_temp.captain_id(3), pg_temp.pid(22), null);
 select p1517_assert((select team_id from public.people where id = pg_temp.pid(22)) = pg_temp.team_id(3),
   'a plain free agent still fills a 4-member team to 5');
+
+select pg_temp.fixture(2, 5, '{}');
+update public.people set small_team = true where id = pg_temp.captain_id(1);
+update public.people set team_id = pg_temp.team_id(1)
+  where id in (pg_temp.pid(3), pg_temp.pid(4), pg_temp.pid(5));
+select p1517_fails('P17TC', 'flagged_spread', format(
+  'update public.people set small_team = true where id = %L', pg_temp.pid(3)));
+select p1517_fails('P17TC', 'full', format(
+  'update public.people set team_id = %L where id = %L', pg_temp.team_id(1), pg_temp.pid(6)));
+update public.people set small_team = false where id = pg_temp.captain_id(1);
+update public.people set team_id = pg_temp.team_id(1) where id = pg_temp.pid(6);
+select p1517_assert((select not small and size = 5 from public.draft_team_sizes(1)
+    where team_id = pg_temp.team_id(1)), 'clearing the flag restores the fifth seat');
+select p1517_fails('P17TC', 'full', format(
+  'update public.people set small_team = true where id = %L', pg_temp.pid(3)));
 
 select pg_temp.fixture(3, 6, '{}');
 select public.start_draft();

@@ -1624,6 +1624,10 @@ async function scenarioHost(env) {
     const patFlag = patRow.getByRole('checkbox')
     await patFlag.waitFor()
     check(`${tag}: the pre-draft checkbox starts unchecked`, !(await patFlag.isChecked()))
+    check(
+      `${tag}: the unchecked player is not labeled small-team`,
+      (await patRow.getByText(/small team \(max 4\)/).count()) === 0
+    )
     await patFlag.check()
     await page.getByText('Pat M.: small team, max 4 players.', { exact: true }).waitFor()
     check(`${tag}: an accepted write keeps the new value`, await patFlag.isChecked())
@@ -1663,7 +1667,7 @@ async function scenarioHost(env) {
 
     // P-1573: the count input follows the roster-derived recommendation. Pat
     // and Long are both flagged small-team here: 3 players + 2 ÷ 4 → 2 teams.
-    const derived = page.getByText(/Recommended: 3 players \+ 2 small-team ÷ 4 =/)
+    const derived = page.getByText(/Recommended: \(3 players \+ 2 small-team\) ÷ 4/)
     await derived.waitFor()
     check(`${tag}: the team count shows the roster derivation`, (await derived.count()) === 1)
     check(

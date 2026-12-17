@@ -8,6 +8,7 @@
     type DraftTeam,
   } from '../../lib/draft.svelte'
   import type { Supabase } from '../../lib/supabase'
+  import { SMALL_TEAM_SIZE } from '../../lib/teamCapacity'
 
   let { supabase }: { supabase: Supabase } = $props()
 
@@ -49,7 +50,11 @@
     if (!started) return `${waiting} waiting · ${board.teams.length} teams`
     if (complete) return 'Draft complete.'
     if (!picking) return 'Draft paused.'
-    return `${teamName(picking)}${captain ? ` · ${captain.name}` : ''} · Pick ${turn.current_pick_index + 1}`
+    const members = board.people.filter(({ team_id }) => team_id === picking.id)
+    const cap = members.some(({ small_team }) => small_team)
+      ? ` · ${members.length}/${SMALL_TEAM_SIZE} seats`
+      : ''
+    return `${teamName(picking)}${captain ? ` · ${captain.name}` : ''} · Pick ${turn.current_pick_index + 1}${cap}`
   })
 
   let busy = $state(false)

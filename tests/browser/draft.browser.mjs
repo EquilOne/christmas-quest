@@ -755,6 +755,25 @@ async function captainErrorsAt320(browser) {
   }
 }
 
+async function smallTeamLabelFollowsPick(browser) {
+  const w = newWorld()
+  w.people.find(({ id }) => id === JULES).small_team = true
+  const pat = await open(browser, w, { who: PAT, width: 320 })
+  const page = pat.page
+  try {
+    await liveHeading(page).waitFor()
+    await confirm(page, 'Avery Small-team', 'Pick Avery for Team Blue?')
+    const roster = ownTeam(page)
+    await roster.getByText('Avery (Small-team)', { exact: true }).waitFor()
+    assert.equal(await roster.getByText(/Small-team/).count(), 1)
+    assert.equal(await button(page, 'Avery Small-team').count(), 0)
+    await openHostSetup(page)
+    await wait(page, 'Team Red · Jules with a long surname · Pick 2 · 1/4 seats')
+  } finally {
+    await pat.dispose()
+  }
+}
+
 async function heldReadRecovers(browser) {
   const w = newWorld()
   const pat = await open(browser, w, { who: PAT, width: 393 })
@@ -1033,6 +1052,7 @@ async function restartIssuesOffer(browser) {
 }
 
 const scenarios = [
+  ['Small-team label follows the flagged player', smallTeamLabelFollowsPick],
   [
     'dialog dismissal focuses the page heading after its opener is removed',
     openerRemovedWhilePicking,
@@ -1055,6 +1075,7 @@ const scenarios = [
 
 const requested = process.argv.slice(2)
 const browsers = requested.length ? requested : ['chromium', 'firefox']
+const filter = process.env.DRAFT_SCENARIO
 try {
   for (const name of browsers) {
     const browser = await playwright[name].launch(
@@ -1064,10 +1085,13 @@ try {
     )
     try {
       console.log(`${name}:`)
-      for (const width of [320, 360, 393]) {
-        for (const scheme of ['light', 'dark']) await layoutAndPick(browser, width, scheme)
+      if (!filter) {
+        for (const width of [320, 360, 393]) {
+          for (const scheme of ['light', 'dark']) await layoutAndPick(browser, width, scheme)
+        }
       }
       for (const [label, scenario] of scenarios) {
+        if (filter && !label.includes(filter)) continue
         await scenario(browser)
         console.log(`  ok: ${label}`)
       }

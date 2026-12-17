@@ -319,9 +319,7 @@
   <span class="player-text">
     <strong>{person.name}</strong>
     <span class="muted tiny">
-      {person.team_id
-        ? ctx.teamLabel(person.team_id)
-        : 'In the pool'}{#if canEditSmallTeam || person.small_team}
+      {person.team_id ? ctx.teamLabel(person.team_id) : 'In the pool'}{#if person.small_team}
         {' · small team (max 4)'}{/if}
     </span>
     {#if roundOpen && progressKnown}
@@ -349,6 +347,7 @@
     <label class="player-row">
       <input
         type="checkbox"
+        aria-label={`Small team for ${person.name}`}
         checked={person.small_team}
         disabled={ctx.busy}
         onchange={(e) => toggleSmallTeam(person, e.currentTarget)}
@@ -469,7 +468,8 @@
     {#if recommended == null}
       No players yet — the count stays as set ({liveTeams}).
     {:else}
-      Recommended: {players.length} players + {flagged} small-team ÷ {SMALL_TEAM_SIZE} =
+      Recommended: ({players.length} players + {flagged} small-team) ÷ {SMALL_TEAM_SIZE}, with a
+      separate team for each Small-team player:
       <strong>{recommended} team{recommended === 1 ? '' : 's'}</strong>
       {#if overridden}· overriding with {teamCountInput}{:else}· following the roster{/if}
     {/if}
@@ -526,6 +526,9 @@
   {/each}
 
   <h4 class="sub">Pool and seats</h4>
+  {#if canEditSmallTeam && players.length > 0}
+    <p class="muted tiny">Check to mark a Small-team player: one per team, four seats maximum.</p>
+  {/if}
   {#if progressError}
     <p class="error-box" role="alert">{progressError}</p>
   {/if}

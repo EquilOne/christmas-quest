@@ -10,6 +10,7 @@ import {
   SMALL_TEAM_SIZE,
   STANDARD_TEAM_SIZE,
   derivedTeamCount,
+  hasSeatFor,
   minimumTeams,
 } from '../src/lib/teamCapacity'
 
@@ -23,6 +24,7 @@ test('derivedTeamCount: flagged players are counted in the numerator', () => {
   assert.equal(derivedTeamCount(8, 0), 2)
   assert.equal(derivedTeamCount(8, 1), 3)
   assert.equal(derivedTeamCount(12, 3), 4)
+  assert.equal(derivedTeamCount(6, 5), 5)
 })
 
 test('derivedTeamCount: clamps to the host bound and has no opinion on an empty roster', () => {
@@ -35,8 +37,8 @@ test('minimumTeams: a standard team seats 5, converting for flags costs one seat
   assert.equal(minimumTeams(9, 0), 2)
   assert.equal(minimumTeams(10, 0), 2)
   assert.equal(minimumTeams(11, 0), 3)
-  assert.equal(minimumTeams(10, 4), 3)
-  assert.equal(minimumTeams(9, 3), 2)
+  assert.equal(minimumTeams(10, 4), 4)
+  assert.equal(minimumTeams(9, 3), 3)
   assert.equal(minimumTeams(0, 0), 1)
 })
 
@@ -48,7 +50,7 @@ test('minimumTeams: never above the recommendation', () => {
     [9, 0],
     [9, 4],
     [12, 6],
-    [20, 10],
+    [20, 8],
   ]
   for (const [players, flagged] of rosters) {
     const derived = derivedTeamCount(players, flagged)
@@ -58,4 +60,14 @@ test('minimumTeams: never above the recommendation', () => {
       `${players} players / ${flagged} flagged: floor above recommendation`
     )
   }
+})
+
+test('a single flagged player lowers a live team’s cap to four', () => {
+  const plain = { small_team: false }
+  const flagged = { small_team: true }
+  assert.equal(hasSeatFor([plain, plain, plain], true), true)
+  assert.equal(hasSeatFor([flagged, plain, plain], true), false)
+  assert.equal(hasSeatFor([flagged, plain, plain], false), true)
+  assert.equal(hasSeatFor([flagged, plain, plain, plain], false), false)
+  assert.equal(hasSeatFor([plain, plain, plain, plain], false), true)
 })

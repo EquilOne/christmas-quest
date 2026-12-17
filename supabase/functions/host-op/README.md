@@ -187,12 +187,14 @@ captain_offers → teams → people — resets and polls block, never deadlock.
 
 ### Snake draft (P-1521)
 
-The draft engine lives entirely in SQL (`20261230000001_draft_picks.sql`).
+The draft engine lives entirely in SQL (`20261230000001_draft_picks.sql`,
+with P-1598 roster rules in `20270116000003_small_team_roster.sql`).
 After the last captain accepts, phase `draft` means ready, not started.
 `start_draft()` records `started_at`, freezes the pool and small-team flags,
 and shuffles `draft_order` once. Captains are already seated; later joiners
 are free agents and never block completion. Only teams in `draft_order`
-contribute capacity. The order determines snake positions (1-2-3-3-2-1
+contribute capacity. The cap follows the seated player with `people.small_team`,
+not `draft_order.initial_small_team`. The order determines snake positions (1-2-3-3-2-1
 repeating). `draft_state` publishes the 0-based `current_pick_index`,
 resolved `current_team_id`, and monotonic `turn_seq`.
 
@@ -205,9 +207,8 @@ auto-pick to handle stalls. Revisit a timeout after the event.
 - `draft-pick { personId, pickPersonId, turnSeq }` (player action): the captain's
   session `personId` is the caller. SQL checks phase, turn,
   pool membership, capacity 5/4 (a team holding a `small_team` player caps
-  at 4; captains count and are never draftable), the spread rule (a team's
-  first flagged pick is the spread; doubling is blocked while any other
-  flagless team could legally receive, allowed only under pigeonhole), and
+  at 4; captains count and are never draftable), at most one Small-team
+  player per team, and
   completion feasibility (a pick that would strand someone is refused) in
   one transaction, then logs the pick, seats the player, and advances the
   turn — auto-skipping teams with no legal pick (actor `system` in
@@ -223,7 +224,8 @@ auto-pick to handle stalls. Revisit a timeout after the event.
 - `pickup-free-agent { personId, captainPersonId? | teamId? }`: only after the
   draft completes (`wrong_phase` otherwise). Seats an unassigned person that is
   not in the draft pool. Caps: 5 seats, or 4 when the team or the person is a
-  `small_team`. Codes: `full`, `already_seated`, `in_draft_pool`.
+  `small_team`. A second Small-team player is not eligible for the team.
+  Codes: `full`, `already_seated`, `in_draft_pool`.
 - `create-team`, `update-team`, and `rename-team` (host): colors must be one of the
   8 identity palette colors and names 1–40 code points, the same rules as
   `update-team-identity`. `update-team` can no longer clear a name. `create-team`

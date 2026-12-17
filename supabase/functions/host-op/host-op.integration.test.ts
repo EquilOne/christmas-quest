@@ -1530,6 +1530,24 @@ Deno.test(
       eq(captured[0].kind, 'people.update')
       deq(captured[0].body, { small_team: true })
 
+      for (const message of [
+        'flagged_spread: this team already has a Small-team player',
+        'full: a Small-team roster can have at most four players',
+      ]) {
+        draftError = { code: 'P17TC', message }
+        try {
+          const rejected = await post(
+            JSON.stringify({ action: 'set-small-team', personId: UUID, small: true }),
+            { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
+          )
+          eq(rejected.status, 409)
+          eq(rejected.body.code, message.split(':')[0])
+          eq(rejected.body.error, message)
+        } finally {
+          draftError = null
+        }
+      }
+
       // Unknown person: the update matches nothing → 404, never a silent 200.
       const missing = await post(
         JSON.stringify({

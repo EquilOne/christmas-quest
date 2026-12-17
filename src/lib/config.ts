@@ -4,6 +4,10 @@ import type { Database } from './database.types'
 
 export type TaskRow = Database['public']['Tables']['tasks']['Row']
 export type TeamRow = Database['public']['Tables']['teams']['Row']
+export type RosterPerson = Pick<
+  Database['public']['Tables']['people']['Row'],
+  'id' | 'name' | 'team_id' | 'small_team'
+>
 export type CategoryRow = Database['public']['Tables']['categories']['Row']
 // Subset of teams columns used by the join flow / UI (join select is column-limited).
 export type TeamInfo = Pick<TeamRow, 'id' | 'join_code' | 'color' | 'name'>

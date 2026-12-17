@@ -1806,7 +1806,7 @@ Deno.serve(async (req) => {
           .update({ small_team: small })
           .eq('id', personId)
           .select('id, small_team')
-        if (error) return fail(error.message, error.code === 'P17TC' ? 409 : 400)
+        if (error) return rpcFail(error)
         if (!data?.length) return fail('Person not found', 404)
         return json({ ok: true, action: body.action, personId, smallTeam: data[0].small_team })
       }
