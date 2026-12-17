@@ -50,11 +50,6 @@
         "GameLimits": {}
       }
     },
-    "src/lib/icons/FetchQuestIcon.svelte": {
-      "files": {
-        "src/lib/icons/FetchQuestIcon.svelte": {}
-      }
-    },
     "src/lib/map.ts": {
       "exports": {
         "asCoord": {}
