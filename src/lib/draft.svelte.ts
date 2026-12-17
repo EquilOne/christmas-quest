@@ -1,3 +1,4 @@
+import type { RosterPerson } from './config'
 import type { Database } from './database.types'
 import { callFn, getHostCode, HostOpError, type HostOpResponse } from './host'
 import { serializeRefresh } from './refresh'
@@ -18,7 +19,7 @@ export type DraftTeam = Pick<
   Tables['teams']['Row'],
   'id' | 'name' | 'join_code' | 'color' | 'captain_person_id'
 >
-export type DraftPerson = Pick<Tables['people']['Row'], 'id' | 'name' | 'team_id'>
+export type DraftPerson = RosterPerson
 export type DraftLogEntry = Pick<
   Tables['draft_log']['Row'],
   'seq' | 'team_id' | 'person_id' | 'action' | 'actor'
@@ -48,7 +49,7 @@ const STALE_TURN = 'The turn changed. Check who is picking before trying again.'
 const NETWORK_FAILURE = 'Could not update the draft. Check your connection and try again.'
 const PICK_FAILURES: Record<string, string> = {
   full: 'This team has no seat for that player. Try someone else.',
-  flagged_spread: 'Small-team players must go to different teams first. Try someone else.',
+  flagged_spread: 'This team already has a Small-team player. Try someone else.',
   would_strand: 'That pick would leave someone without a seat. Try someone else.',
   not_in_pool: 'That player is no longer in the pool.',
   already_drafted: 'That player is already on a team.',
@@ -170,7 +171,11 @@ export function watchDraft(supabase: Supabase, owner: string, inSession: () => b
         .select('id, name, join_code, color, captain_person_id')
         .order('created_at')
         .abortSignal(signal),
-      supabase.from('people').select('id, name, team_id').order('name').abortSignal(signal),
+      supabase
+        .from('people')
+        .select('id, name, team_id, small_team')
+        .order('name')
+        .abortSignal(signal),
     ])
     if (order.error || pool.error || log.error || teams.error || people.error)
       throw new Error('Draft board read failed')

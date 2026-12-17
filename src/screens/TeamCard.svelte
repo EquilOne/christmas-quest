@@ -2,12 +2,13 @@
   import { onDestroy } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../lib/supabase'
-  import { colorHex, colorName, type TeamRow } from '../lib/config'
+  import { colorHex, colorName, type RosterPerson, type TeamRow } from '../lib/config'
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
   import { getOnboardingState } from '../lib/trivia'
   import StandingsMini from '../lib/StandingsMini.svelte'
   import { addFreeAgentAsCaptain, describeTeamError } from '../lib/teamIdentity'
+  import { hasSeatFor } from '../lib/teamCapacity'
   import { isTeamMascot } from '../../supabase/functions/_shared/team-identity.ts'
   import CaptainBadgeDarkIcon from '../lib/icons/CaptainBadgeDarkIcon.svelte'
   import CaptainBadgeLightIcon from '../lib/icons/CaptainBadgeLightIcon.svelte'
@@ -31,10 +32,8 @@
     darkScheme.current ? CaptainBadgeDarkIcon : CaptainBadgeLightIcon
   )
 
-  type PersonRow = { id: string; name: string; team_id: string | null; small_team: boolean }
-
   let team = $state<TeamRow | null>(null)
-  let people = $state<PersonRow[]>([])
+  let people = $state<RosterPerson[]>([])
   let phase = $state<string | null>(null)
   let loaded = $state(false)
   let loadError = $state<string | null>(null)
@@ -64,7 +63,7 @@
   const load = serializeRefresh(async () => {
     const [teamRes, peopleRes, state] = await Promise.all([
       supabase.from('teams').select('*').eq('id', teamId).maybeSingle(),
-      pagedAll<PersonRow>(
+      pagedAll<RosterPerson>(
         () => supabase.from('people').select('id, name, team_id, small_team'),
         tableOrder('people')
       ),
@@ -120,7 +119,7 @@
     heading?.focus({ preventScroll: true })
   })
 
-  async function addFreeAgent(agent: PersonRow) {
+  async function addFreeAgent(agent: RosterPerson) {
     if (busyPersonId) return
     busyPersonId = agent.id
     actionError = null
@@ -201,7 +200,9 @@
         <ul class="roster">
           {#each members as member (member.id)}
             <li>
-              <span class="member-name">{member.name}</span>
+              <span class="member-name">
+                {member.name}{member.small_team ? ' (Small-team)' : ''}
+              </span>
               {#if member.id === team.captain_person_id}
                 <span class="role"><CaptainBadgeIcon /> Captain</span>
               {/if}
@@ -226,13 +227,13 @@
           <ul class="agents">
             {#each freeAgents as agent (agent.id)}
               <li>
-                <span class="member-name">{agent.name}</span>
+                <span class="member-name">
+                  {agent.name}{agent.small_team ? ' (Small-team)' : ''}
+                </span>
                 <button
                   class="btn btn-sm btn-secondary"
                   type="button"
-                  disabled={busyPersonId !== null ||
-                    full ||
-                    (agent.small_team && members.length >= 4)}
+                  disabled={busyPersonId !== null || !hasSeatFor(members, agent.small_team)}
                   onclick={() => addFreeAgent(agent)}
                 >
                   {busyPersonId === agent.id ? 'Adding…' : 'Add to team'}

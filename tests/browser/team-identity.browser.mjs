@@ -770,12 +770,39 @@ const SCENARIOS = {
 
   async 'host edits a team through the visible identity form'(env) {
     state.teams[1].color = 'red'
+    state.people.find((p) => p.id === MEMBER).small_team = true
+    state.people.find((p) => p.id === RIVAL_CAPTAIN).small_team = true
+    state.people.find((p) => p.id === FREE_TWO).small_team = true
+    for (const id of FILLER.slice(0, 2)) {
+      state.people.push({
+        id,
+        name: `Filler ${id.slice(-2)}`,
+        team_id: TEAM_A,
+        small_team: false,
+        created_at: '2026-12-01T11:00:00Z',
+      })
+    }
     const { page } = await openAs(env.browser, env.width, env.theme, MEMBER, TEAM_A, 'Bo Member')
     await page.getByRole('button', { name: 'Game menu' }).click()
     await page.getByRole('button', { name: 'Host setup' }).click()
     await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
     await page.getByRole('button', { name: 'Unlock' }).click()
     await page.getByRole('button', { name: /^Teams & Rosters\b/ }).click()
+    const plainOptions = page.getByLabel('Team for Dee Late')
+    const flaggedOptions = page.getByLabel('Team for Eli Late')
+    check(
+      'host cannot select a fifth seat on a Small-team',
+      await plainOptions.locator(`option[value="${TEAM_A}"]`).isDisabled()
+    )
+    check(
+      'host cannot seat a second flagged player even with open seats',
+      await flaggedOptions.locator(`option[value="${TEAM_B}"]`).isDisabled()
+    )
+    check(
+      'host can still choose a legal seat',
+      await plainOptions.locator(`option[value="${TEAM_B}"]`).isEnabled()
+    )
+    await page.getByText('Blue Team · Small-team', { exact: true }).waitFor()
     const team = page.getByRole('region', { name: 'Red Team' })
     const mascots = team.getByRole('group', { name: 'Mascot', exact: true })
     await mascots.waitFor()

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
+  import type { RosterPerson } from '../../lib/config'
   import type { Supabase } from '../../lib/supabase'
   import { joinPerson, renamePerson, deletePerson } from '../../lib/host'
   import {
@@ -22,7 +23,7 @@
     done,
   }: {
     supabase: Supabase
-    people: { id: string; name: string; team_id: string | null }[]
+    people: RosterPerson[]
     onChanged: () => void | Promise<void>
     ctx: HostCtx
     wrap: HostOps['wrap']
@@ -113,7 +114,9 @@
       {#if nameProblem(personEdits[p.id] ?? '')}
         <p class="muted tiny roster-rule">{NAME_RULE}</p>
       {/if}
-      <span class="muted tiny">{p.team_id ? ctx.teamLabel(p.team_id) : 'Unassigned'}</span>
+      <span class="muted tiny">
+        {p.team_id ? ctx.teamLabel(p.team_id) : 'Unassigned'}{p.small_team ? ' · Small-team' : ''}
+      </span>
       <div class="roster-actions">
         <button
           class="btn btn-sm btn-secondary"

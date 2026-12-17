@@ -1,10 +1,11 @@
 <script lang="ts">
   import type { Supabase } from '../../lib/supabase'
-  import { colorHex, colorName, type TeamRow } from '../../lib/config'
+  import { colorHex, colorName, type RosterPerson, type TeamRow } from '../../lib/config'
   import { TEAM_COLORS, type TeamColor } from '../../../supabase/functions/_shared/team-identity.ts'
   import ColorSwatches from '../ColorSwatches.svelte'
   import { getOnboardingState } from '../../lib/trivia'
   import { assignFreeAgentAsHost } from '../../lib/teamIdentity'
+  import { hasSeatFor } from '../../lib/teamCapacity'
   import TeamIdentityForm from '../TeamIdentityForm.svelte'
   import { createTeam, deleteTeam, setTeamCount } from '../../lib/host'
   import type { HostCtx, HostOps } from './context'
@@ -21,7 +22,7 @@
   }: {
     supabase: Supabase
     teams: TeamRow[]
-    people: { id: string; name: string; team_id: string | null }[]
+    people: RosterPerson[]
     onChanged: () => void | Promise<void>
     ctx: HostCtx
     wrap: HostOps['wrap']
@@ -81,10 +82,21 @@
     })
   })
 
-  const doAssignFreeAgent = (personId: string) =>
+  function canSeat(teamId: string, agent: RosterPerson): boolean {
+    return (
+      teams.some(({ id }) => id === teamId) &&
+      hasSeatFor(
+        people.filter(({ team_id }) => team_id === teamId),
+        agent.small_team
+      )
+    )
+  }
+
+  const doAssignFreeAgent = (agent: RosterPerson) =>
     wrap(async () => {
+      const personId = agent.id
       const teamId = freeAgentTeam[personId]
-      if (!teamId) return
+      if (!canSeat(teamId, agent)) return
       await assignFreeAgentAsHost(supabase, personId, teamId)
       freeAgentTeam = { ...freeAgentTeam, [personId]: '' }
       onChanged()
@@ -183,21 +195,21 @@
     <h3 class="sub">Free agents</h3>
     {#each freeAgents as agent (agent.id)}
       <div class="setup-row">
-        <span class="team-name">{agent.name}</span>
+        <span class="team-name">{agent.name}{agent.small_team ? ' (Small-team)' : ''}</span>
         <label class="select-field">
           <span>Team for {agent.name}</span>
           <select bind:value={freeAgentTeam[agent.id]}>
             <option value="">Pick team…</option>
             {#each teams as t (t.id)}
-              <option value={t.id}>{colorName(t)}</option>
+              <option value={t.id} disabled={!canSeat(t.id, agent)}>{colorName(t)}</option>
             {/each}
           </select>
         </label>
         <button
           class="btn btn-sm btn-secondary"
           type="button"
-          disabled={ctx.busy || !freeAgentTeam[agent.id]}
-          onclick={doAssignFreeAgent(agent.id)}
+          disabled={ctx.busy || !canSeat(freeAgentTeam[agent.id], agent)}
+          onclick={doAssignFreeAgent(agent)}
         >
           Assign
         </button>

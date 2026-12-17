@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte'
   import type { Component } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
-  import { colorName, colorHex, type TeamRow } from '../lib/config'
+  import { colorName, colorHex, type RosterPerson, type TeamRow } from '../lib/config'
   import GearDarkIcon from '../lib/icons/GearDarkIcon.svelte'
   import GearLightIcon from '../lib/icons/GearLightIcon.svelte'
   import TrophyDarkIcon from '../lib/icons/TrophyDarkIcon.svelte'
@@ -58,7 +58,7 @@
   let submissions = $state<SubmissionRow[]>([])
   let bonuses = $state<BonusRow[]>([])
   let bonusAwards = $state<BonusAwardRow[]>([])
-  let people = $state<{ id: string; name: string; team_id: string | null }[]>([])
+  let people = $state<RosterPerson[]>([])
   let gameStart = $state<number | null>(null)
   let endedAt = $state<number | null>(null)
   let votesOpenAt = $state<number | null>(null)
@@ -198,8 +198,8 @@
         () => supabase.from('bonus_awards').select('*'),
         tableOrder('bonus_awards')
       ),
-      pagedAll<{ id: string; name: string; team_id: string | null }>(
-        () => supabase.from('people').select('id, name, team_id'),
+      pagedAll<RosterPerson>(
+        () => supabase.from('people').select('id, name, team_id, small_team'),
         tableOrder('people')
       ),
       getGameState(supabase),

@@ -1,6 +1,12 @@
 <script lang="ts">
   import './host/host.css'
-  import { colorName, type CategoryRow, type TeamRow, type TaskRow } from '../lib/config'
+  import {
+    colorName,
+    type CategoryRow,
+    type RosterPerson,
+    type TeamRow,
+    type TaskRow,
+  } from '../lib/config'
   import type { Supabase } from '../lib/supabase'
   import { session } from '../lib/session.svelte'
   import { verifyHostCode, getHostCode, setHostCode, clearHostCode, HostOpError } from '../lib/host'
@@ -57,7 +63,7 @@
     supabase: Supabase
     scoreboard: ScoreboardData | null
     teams: TeamRow[]
-    people: { id: string; name: string; team_id: string | null }[]
+    people: RosterPerson[]
     submissions: SubmissionRow[]
     tasks: TaskRow[]
     bonuses: BonusRow[]
