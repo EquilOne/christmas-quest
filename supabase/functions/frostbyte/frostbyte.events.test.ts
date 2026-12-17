@@ -1,6 +1,7 @@
 // P-1608: the event-driven half of Frostbyte — deterministic reminders (no
-// LLM, no API key) and lead-change narration (LLM, debounced). The tick
-// cadence itself is covered by frostbyte.integration.test.ts.
+// LLM, no API key), the halfway beat (LLM state-of-game commentary) and
+// lead-change narration (LLM, debounced). The tick cadence itself is covered by
+// frostbyte.integration.test.ts.
 import { deepEqual, equal, match, ok } from 'node:assert/strict'
 
 const TEAM_A = 'aaaa0000-0000-4000-8000-000000000001'
@@ -268,30 +269,24 @@ Deno.test('Frostbyte deterministic reminders need no LLM and post once each', as
       equal(h.prompts.length, 0)
     })
 
-    await t.step('halfway posts once, with no API key', async () => {
+    await t.step('the halfway beat posts nothing without an API key', async () => {
       h.atMinute(30)
       deepEqual(await h.post(), notConfigured)
-      equal(h.posts.length, 1)
-      const [halfway] = h.posts
-      equal(halfway.kind, 'halfway')
-      equal(halfway.event_key, 'halfway')
-      equal(halfway.tick, -101)
-      match(halfway.body, /Halfway to the soft deadline at minute 60/)
-      match(halfway.body, /30 game minutes in/)
-      match(halfway.body, /90-minute hard stop/)
+      equal(h.posts.length, 0)
+      equal(h.prompts.length, 0)
       h.atMinute(31)
       deepEqual(await h.post(), notConfigured)
-      equal(h.posts.length, 1)
+      equal(h.posts.length, 0)
     })
 
     await t.step('the soft warning explains the decay window and the penalty cap', async () => {
       h.atMinute(49)
       await h.post()
-      equal(h.posts.length, 1)
+      equal(h.posts.length, 0)
       h.atMinute(50)
       deepEqual(await h.post(), notConfigured)
-      equal(h.posts.length, 2)
-      const warning = h.posts[1]
+      equal(h.posts.length, 1)
+      const warning = h.posts[0]
       equal(warning.kind, 'soft-warning')
       equal(warning.tick, -102)
       match(warning.body, /10 minutes until the soft deadline at minute 60/)
@@ -300,14 +295,14 @@ Deno.test('Frostbyte deterministic reminders need no LLM and post once each', as
       match(warning.body, /stops growing at 50 points/)
       h.atMinute(55)
       await h.post()
-      equal(h.posts.length, 2)
+      equal(h.posts.length, 1)
     })
 
     await t.step('the hard warning explains rejection and the capped penalty', async () => {
       h.atMinute(80)
       deepEqual(await h.post(), notConfigured)
-      equal(h.posts.length, 3)
-      const warning = h.posts[2]
+      equal(h.posts.length, 2)
+      const warning = h.posts[1]
       equal(warning.kind, 'hard-warning')
       equal(warning.tick, -103)
       match(warning.body, /10 minutes until the hard stop at minute 90/)
@@ -315,33 +310,93 @@ Deno.test('Frostbyte deterministic reminders need no LLM and post once each', as
       match(warning.body, /50-point cap/)
       h.atMinute(89)
       await h.post()
-      equal(h.posts.length, 3)
+      equal(h.posts.length, 2)
     })
 
     await t.step('the game-end notice posts once and stays put', async () => {
       h.end(95)
       deepEqual(await h.post(), notConfigured)
-      equal(h.posts.length, 4)
-      const closing = h.posts[3]
+      equal(h.posts.length, 3)
+      const closing = h.posts[2]
       equal(closing.kind, 'game-end')
       equal(closing.tick, -104)
       match(closing.body, /stopped at minute 95/)
       match(closing.body, /No further submissions count/)
       deepEqual(await h.post(), notConfigured)
-      equal(h.posts.length, 4)
+      equal(h.posts.length, 3)
       equal((await h.post('over')).status, 200)
-      equal(h.posts.length, 4)
+      equal(h.posts.length, 3)
     })
 
     await t.step('every reminder is a complete post and no LLM was called', () => {
       equal(h.prompts.length, 0)
       ok(h.posts.every((post) => post.body.length > 0))
       const keys = new Set(h.posts.map((post) => `${post.kind}:${post.event_key}`))
-      equal(keys.size, 4)
+      equal(keys.size, 3)
+      equal(
+        h.posts.some((post) => post.kind === 'halfway'),
+        false
+      )
     })
   } finally {
     h.restore()
   }
+})
+
+Deno.test('Frostbyte halfway is LLM state-of-game commentary', async (t) => {
+  const h = harness({ apiKey: true })
+  try {
+    await import('./index.ts?halfway')
+
+    await t.step('nothing before halfway to the soft limit', async () => {
+      h.atMinute(29.9)
+      equal((await h.post()).body.reason, 'no due tick')
+      equal(h.posts.length, 0)
+      equal(h.prompts.length, 0)
+    })
+
+    await t.step('halfway posts once, from the real standings', async () => {
+      h.addSubmission(TEAM_A, TASK_RACE, 5)
+      h.addSubmission(TEAM_B, TASK_BAKE, 6)
+      h.atMinute(30)
+      deepEqual(await h.post(), { status: 200, body: { ok: true, tick: -101, posted: true } })
+      equal(h.posts.length, 1)
+      const [halfway] = h.posts
+      equal(halfway.kind, 'halfway')
+      equal(halfway.event_key, 'halfway')
+      equal(halfway.tick, -101)
+      equal(halfway.body, 'Narration 1: the race is on.')
+      equal(h.prompts.length, 1)
+      match(h.prompts[0], /minute 30, the halfway mark to the soft deadline at minute 60/)
+      match(h.prompts[0], /Elves: 200 pts/)
+      match(h.prompts[0], /Reindeer: 100 pts/)
+    })
+
+    await t.step('later polls never repeat the beat', async () => {
+      for (const minute of [31, 45, 60]) {
+        h.atMinute(minute)
+        await h.post()
+      }
+      equal(h.posts.filter((post) => post.kind === 'halfway').length, 1)
+      equal(h.prompts.filter((prompt) => prompt.includes('the halfway mark')).length, 1)
+    })
+  } finally {
+    h.restore()
+  }
+
+  await t.step('no API key leaves the halfway beat silent', async () => {
+    const silent = harness({ apiKey: false })
+    try {
+      await import('./index.ts?halfway-no-key')
+      silent.addSubmission(TEAM_A, TASK_RACE, 5)
+      silent.atMinute(30)
+      deepEqual(await silent.post(), { status: 200, body: { ok: false, error: 'not configured' } })
+      equal(silent.posts.length, 0)
+      equal(silent.prompts.length, 0)
+    } finally {
+      silent.restore()
+    }
+  })
 })
 
 Deno.test('Frostbyte lead changes narrate once per change and debounce', async (t) => {
@@ -406,17 +461,21 @@ Deno.test('Frostbyte lead changes narrate once per change and debounce', async (
       equal(new Set(h.posts.map((post) => post.event_key)).size, 3)
     })
 
-    await t.step('an interval tick and a reminder coexist in one poll', async () => {
+    await t.step('the halfway beat outranks a due interval tick, then the tick posts', async () => {
       h.setInterval(10)
       h.atMinute(60)
-      deepEqual(await h.post(), { status: 200, body: { ok: true, tick: 60, posted: true } })
+      deepEqual(await h.post(), { status: 200, body: { ok: true, tick: -101, posted: true } })
       const halfway = h.posts.filter((post) => post.kind === 'halfway')
       equal(halfway.length, 1)
       equal(halfway[0].tick, -101)
+      equal(halfway[0].event_key, 'halfway')
+      equal(h.posts.filter((post) => post.kind === 'interval').length, 0)
+      deepEqual(await h.post(), { status: 200, body: { ok: true, tick: 60, posted: true } })
       const tick = h.posts.filter((post) => post.kind === 'interval' && post.tick === 60)
       equal(tick.length, 1)
       equal(tick[0].event_key, null)
-      equal(h.prompts.length, 4)
+      equal(h.posts.filter((post) => post.kind === 'halfway').length, 1)
+      equal(h.prompts.length, 5)
     })
   } finally {
     h.restore()

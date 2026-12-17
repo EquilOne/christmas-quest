@@ -27,9 +27,9 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
   const game = {
     game_start: iso(),
     ended_at: null as string | null,
-    // A realistic 60/90 game: the deterministic reminders (halfway at 30,
-    // soft warning from 50, hard warning from 80) stay out of the way of the
-    // interval-cadence assertions below.
+    // A realistic 60/90 game. The halfway beat at minute 30 is an LLM post and
+    // is asserted explicitly below; the deterministic reminders (soft warning
+    // from 50, hard warning from 80) stay out of the interval-cadence steps.
     soft_limit_minutes: 60,
     hard_limit_minutes: 90,
     max_penalty: 50,
@@ -205,6 +205,10 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
         await expectPosted(20)
         atMinute(30)
         const old30 = seedPost(30, 'Old cadence')
+        // The halfway beat (soft / 2) is an LLM state-of-game post: it takes
+        // this poll, and the next one finds every due tick already posted.
+        deepEqual(await post(), { status: 200, body: { ok: true, tick: -101, posted: true } })
+        equal(posts.filter((p) => p.kind === 'halfway').length, 1)
         equal((await post()).body.reason, 'no due tick')
         atMinute(34)
         const stale = seedPost(40, '')
@@ -232,7 +236,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       equal((await post()).body.reason, 'already posted')
       equal((await post('over')).body.reason, 'already posted')
       equal((await post(130)).status, 409)
-      equal(prompts.length, 12)
+      equal(prompts.length, 13)
     })
 
     await t.step(
@@ -244,8 +248,15 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
         game.test_mode = false
         atMinute(20)
         await expectPosted(10)
+        // At 31 the halfway beat (soft / 2 = 30) is due and takes the poll; the
+        // hard-limit tick at 20 is still excluded from the schedule.
         atMinute(31)
+        deepEqual(await post(), { status: 200, body: { ok: true, tick: -101, posted: true } })
         equal((await post()).body.reason, 'no due tick')
+        equal(
+          posts.some((p) => p.game_start === game.game_start && p.tick === 20),
+          false
+        )
       }
     )
 
@@ -292,6 +303,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
         atMinute(15)
         await expectPosted(15)
         atMinute(44)
+        deepEqual(await post(), { status: 200, body: { ok: true, tick: -101, posted: true } })
         await expectPosted(30)
         // 45 is at/above the 40-minute hard limit: the watcher stops there.
         atMinute(90)

@@ -47,9 +47,10 @@ Deno.serve(async (request) => {
 
   // P-1608: this job already wakes every 10 seconds and already reads the
   // clock, so it also drives the Frostbyte watcher. That is what lets the
-  // deterministic reminders (halfway, soft/hard deadline, game end) fire with
-  // no host panel open and no LLM key. The watcher is idempotent, so the host
-  // panel's own 30-second poll can race it harmlessly.
+  // deterministic reminders (soft/hard deadline, game end) fire with no host
+  // panel open and no LLM key, and the LLM posts fire without a panel when a
+  // key is configured. The watcher is idempotent, so the host panel's own
+  // 30-second poll can race it harmlessly.
   await driveNarrator(admin, url, key)
 
   const subject = Deno.env.get('VAPID_SUBJECT')

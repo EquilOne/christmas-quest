@@ -3,14 +3,15 @@
 Narrator bot (Linear P-1451, hardened per P-1453, split per P-1608). Two kinds
 of post, both rendered as Frostbyte cards in the feed:
 
-- **Deterministic** (no LLM, no API key): halfway to the soft limit, ten
-  minutes before the soft limit, ten minutes before the hard stop, and the
-  game-end notice. The content is fixed for the game — limits, decay window,
-  penalty cap — so it is rendered from `game_state`.
+- **Deterministic** (no LLM, no API key): ten minutes before the soft limit,
+  ten minutes before the hard stop, and the game-end notice. The content is
+  fixed for the game — limits, decay window, penalty cap — so it is rendered
+  from `game_state`.
 - **LLM**: standings every configured number of game-clock minutes
   (`game_state.frostbyte_interval_minutes`, host setting, default 10, 1-60;
-  P-1586), first-place changes, and a game-over wrap-up (`tick: "over"`,
-  stored as tick 0). Degrades silently without `OPENROUTER_API_KEY`.
+  P-1586), first-place changes, the halfway beat (elapsed ≥ soft / 2,
+  state-of-game commentary) and a game-over wrap-up (`tick: "over"`, stored as
+  tick 0). Degrades silently without `OPENROUTER_API_KEY`.
 
 ## Invoke
 
@@ -47,8 +48,9 @@ Both can race; every post is claimed through a unique index, so a reminder or
 a tick is published exactly once.
 
 Order inside one watch: deterministic reminders, then (when the game has
-ended) the wrap-up, then the highest due-but-unposted interval tick, then a
-lead change.
+ended) the wrap-up, then the one-off halfway post, then the highest
+due-but-unposted interval tick, then a lead change. The halfway beat goes
+ahead of the periodic ticks so a catch-up backlog cannot starve it.
 
 In a timed game, only ticks strictly below the hard limit are eligible, even
 when the watcher catches up late. At the default 10-minute interval a
@@ -65,7 +67,6 @@ periodic ticks become due. The wrap-up still fires when the host ends the game.
 
 | Post         | Fires when                                     | Key            | Tick |
 | ------------ | ---------------------------------------------- | -------------- | ---- |
-| halfway      | elapsed ≥ soft / 2                             | `halfway`      | -101 |
 | soft warning | soft − 10 ≤ elapsed < soft (only if soft > 10) | `soft-warning` | -102 |
 | hard warning | hard − 10 ≤ elapsed < hard (only if hard > 10) | `hard-warning` | -103 |
 | game end     | `ended_at` is set                              | `game-end`     | -104 |
@@ -75,6 +76,20 @@ for the whole window skips it rather than announcing a deadline that has
 already passed. Content comes from `limitsFromRow` (the same validated limits
 the scoreboard uses) plus whether a return task exists and the penalty cap, so
 the numbers in the copy cannot disagree with the scoring mechanic.
+
+## Halfway (LLM)
+
+The halfway beat fires at `elapsed ≥ soft / 2` — the first moment the board can
+start moving backwards — but its body is **state-of-game commentary**, not
+fixed copy: the prompt gets the server-computed standings plus the decay
+window, and the reply follows the shared system prompt (2-3 sentences, no
+markdown, at most one emoji). Key `halfway`, tick -101, claimed through the
+same `(game_start, kind, event_key)` index as the other event posts, so it
+posts exactly once per game however many drivers race. An existence read gates
+the claim, so the 10-second cron stops re-attempting the key once the row
+exists. Without `OPENROUTER_API_KEY` the beat is silent — there is no
+deterministic fallback line. A halfway row left by the old deterministic
+version keeps its key and suppresses a second post.
 
 ## Lead changes (LLM)
 
@@ -102,7 +117,7 @@ without it nothing is posted and no claim is taken.
 - **Idempotency**: the function claims an LLM post by inserting a
   `narrator_posts` row (with the current `game_start`) BEFORE the LLM call.
   Tick-keyed posts use the unique index on `(tick, game_start)`; event posts
-  (reminders, lead changes) use `(game_start, kind, event_key)`
+  (halfway, reminders, lead changes) use `(game_start, kind, event_key)`
   (`20270117000001_frostbyte_events.sql`). Racing callers resolve
   deterministically — the winner generates, losers get
   `{"ok":true,"skipped":true}` (M21: claims are keyed per game, so a clock
@@ -138,6 +153,7 @@ without it nothing is posted and no claim is taken.
 Run the controlled-clock integration tests with stubbed Supabase and
 OpenRouter. `frostbyte.integration.test.ts` covers the interval cadence and
 claims; `frostbyte.events.test.ts` covers the deterministic reminders (no API
+key), the halfway LLM beat (posted once with the real standings, silent with no
 key) and lead-change debouncing:
 
 ```sh

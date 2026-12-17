@@ -173,9 +173,11 @@ should be locked later.
 - [ ] One periodic tick observed: needs ≥15 elapsed game minutes (shortest tick
       is 15 and must be strictly below the hard limit). Budget the idle time.
 - [ ] Deterministic reminders appear without `OPENROUTER_API_KEY` and with the
-      host panel closed (P-1608): halfway to the soft limit, ten minutes before
-      each deadline, and the game-end notice. The `quest-push` cron drives the
-      watcher, so closing the panel must not stop them.
+      host panel closed (P-1608): ten minutes before each deadline, and the
+      game-end notice. The `quest-push` cron drives the watcher, so closing
+      the panel must not stop them.
+- [ ] With `OPENROUTER_API_KEY` set, the halfway beat (halfway to the soft
+      limit) posts one state-of-game commentary card naming the current leader.
 - [ ] End game → wrap-up post within ~30 s; check `narrator_posts` if the feed
       card is missed.
 

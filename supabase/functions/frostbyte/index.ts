@@ -1,14 +1,15 @@
 // Frostbyte — narrator bot (P-1451, hardened per P-1453, split per P-1608).
 // Two kinds of post, both rendered as Frostbyte cards in the feed:
 //
-//   deterministic (no LLM, no API key): the halfway mark, ten minutes before
-//   the soft limit, ten minutes before the hard stop, and the game-end notice.
-//   Their content is fixed for the game (limits, decay window, penalty cap),
-//   so it is rendered from `game_state` and posted without asking a model.
+//   deterministic (no LLM, no API key): ten minutes before the soft limit, ten
+//   minutes before the hard stop, and the game-end notice. Their content is
+//   fixed for the game (limits, decay window, penalty cap), so it is rendered
+//   from `game_state` and posted without asking a model.
 //
 //   LLM: anything that narrates state that can change — standings every
 //   configured number of game-clock minutes (`game_state.frostbyte_interval_minutes`,
-//   default 10, P-1586), first-place changes, and the game-over wrap-up
+//   default 10, P-1586), first-place changes, the halfway beat (elapsed ≥
+//   soft / 2, a state-of-game commentary post), and the game-over wrap-up
 //   (tick 0). Without `OPENROUTER_API_KEY` these stay silent; they never fall
 //   back to canned text.
 //
@@ -226,6 +227,18 @@ function statusPrompt(minute: number, standings: Standing[]): string {
   return `Game clock: minute ${minute} of the hunt. Write the status post for this moment. Current standings:\n\n${standingsBlock(standings)}\n\nNarrate where the race stands right now — who leads, who's lurking, what it means for the rest of the hunt.`
 }
 
+// The halfway beat (P-1608 trigger, LLM content): halfway to the SOFT limit is
+// the first moment the board can start moving backwards, so this post reads as
+// a mid-game state-of-the-game commentary: who leads, who is chasing, and what
+// the fading clock means for them.
+function halfwayPrompt(
+  minute: number,
+  standings: Standing[],
+  limits: { soft: number; hard: number }
+): string {
+  return `Game clock: minute ${minute}, the halfway mark to the soft deadline at minute ${limits.soft}. From minute ${limits.soft} every task's points slide from full value down to zero at the ${limits.hard}-minute hard stop. Write the halfway post for this moment. Current standings:\n\n${standingsBlock(standings)}\n\nNarrate the state of the game at halfway — who leads, who's lurking, and what the fading clock means for everyone chasing.`
+}
+
 function overPrompt(minute: number, standings: Standing[]): string {
   return `The game just ended (it ran ${minute} minutes total). Write the final wrap-up post. Final standings:\n\n${standingsBlock(standings)}\n\nCelebrate the winner, give the chase a dramatic send-off, and wish everyone a merry finish.`
 }
@@ -292,8 +305,8 @@ async function generatePost(prompt: string): Promise<string | null> {
 // means generation is in flight; older than CLAIM_STALE_MS it is recyclable
 // (M18) — the claiming instance died before posting.
 // ---------------------------------------------------------------------------
-type EventKind = 'halfway' | 'soft-warning' | 'hard-warning' | 'game-end'
-type PostKind = 'interval' | 'over' | 'lead-change' | EventKind
+type EventKind = 'soft-warning' | 'hard-warning' | 'game-end'
+type PostKind = 'interval' | 'over' | 'lead-change' | 'halfway' | EventKind
 
 interface PostKey {
   kind: PostKind
@@ -434,8 +447,6 @@ function penaltyClause(ctx: EventContext, open: boolean): string {
 
 function eventBody(kind: EventKind, ctx: EventContext, elapsedMin: number): string {
   switch (kind) {
-    case 'halfway':
-      return `Halfway to the soft deadline at minute ${ctx.soft}: ${elapsedMin} game minutes in, and every approved task still scores its full value until ${ctx.soft}, then fades in a straight line to zero at the ${ctx.hard}-minute hard stop. If you are still holding tasks, bank the big ones now.`
     case 'soft-warning':
       return `${DEADLINE_WARNING_MIN} minutes until the soft deadline at minute ${ctx.soft}. From then on every approved task loses value minute by minute: full points at ${ctx.soft}, sliding to nothing at the ${ctx.hard}-minute hard stop, and the board updates live as it goes. Submit what you have now.${penaltyClause(ctx, true)}`
     case 'hard-warning':
@@ -445,11 +456,9 @@ function eventBody(kind: EventKind, ctx: EventContext, elapsedMin: number): stri
   }
 }
 
-// The schedule, in game-clock minutes. Halfway is halfway to the SOFT limit:
-// that is the first moment the board can start moving backwards. A warning
-// only fires while its window is still open, so a watcher that was down for
-// the whole window skips the post instead of announcing a deadline that has
-// already passed.
+// The reminder schedule, in game-clock minutes. A warning only fires while its
+// window is still open, so a watcher that was down for the whole window skips
+// the post instead of announcing a deadline that has already passed.
 function dueEvents(
   gs: GameStateLite,
   limits: { soft: number; hard: number },
@@ -457,7 +466,6 @@ function dueEvents(
 ): EventKind[] {
   if (gs.ended_at) return ['game-end']
   const due: EventKind[] = []
-  if (elapsedMin >= limits.soft / 2) due.push('halfway')
   if (
     limits.soft > DEADLINE_WARNING_MIN &&
     elapsedMin >= limits.soft - DEADLINE_WARNING_MIN &&
@@ -512,6 +520,34 @@ async function postDueEvents(
     // 23505: another driver already posted this reminder.
     if (error && error.code !== '23505') return
   }
+}
+
+// ---------------------------------------------------------------------------
+// Halfway (P-1608 trigger, LLM post). Same beat as the old fixed line —
+// elapsed ≥ soft / 2, the first moment the board can start moving backwards —
+// but the body is now state-of-game commentary from the model, so it is
+// claimed and generated like every other LLM post. The pre-check skips the
+// claim attempt once the row exists, so the 10-second cron does not hammer a
+// duplicate key for the rest of the game; the claim row is still the durable
+// guard against two racers generating at once.
+// ---------------------------------------------------------------------------
+async function halfwayDue(
+  admin: SupabaseClient,
+  gs: GameStateLite,
+  elapsedMin: number
+): Promise<PostKey | null> {
+  if (gs.ended_at) return null
+  if (elapsedMin < limitsFromRow(gs).soft / 2) return null
+  const { data, error } = await admin
+    .from('narrator_posts')
+    .select('id')
+    .eq('game_start', gs.game_start)
+    .eq('kind', 'halfway')
+    .eq('event_key', 'halfway')
+    .neq('body', '')
+    .limit(1)
+  if (error || data?.length) return null
+  return { kind: 'halfway', tick: EVENT_TICK.halfway, eventKey: 'halfway' }
 }
 
 // ---------------------------------------------------------------------------
@@ -635,7 +671,8 @@ Deno.serve(async (req) => {
       // Scheduler entry point. Deterministic reminders go first: they must
       // fire with no API key and with no host panel open. Then, when a model
       // is configured, the wrap-up (M19: from the real end) or the highest due
-      // unposted tick (due-ness from server time) or a lead change.
+      // unposted tick (due-ness from server time), the one-off halfway post,
+      // or a lead change.
       await postDueEvents(admin, gs, elapsedMin)
 
       if (endedAtMs != null) {
@@ -647,6 +684,16 @@ Deno.serve(async (req) => {
       }
 
       if (!OPENROUTER_API_KEY) return json({ ok: false, error: 'not configured' })
+
+      // Halfway before the periodic ticks: it fires once per game, so a
+      // catch-up backlog of missed ticks must not starve it.
+      const halfway = await halfwayDue(admin, gs, elapsedMin)
+      if (halfway) {
+        const limits = limitsFromRow(gs)
+        return await runTick(admin, halfway, gs, (standings) =>
+          halfwayPrompt(Math.floor(elapsedMin), standings, limits)
+        )
+      }
 
       const due: number[] = []
       for (
