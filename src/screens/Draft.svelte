@@ -435,10 +435,10 @@
     {/if}
   {/if}
 
-  <div class="actions">
+  <div class="footer-links">
     <button class="text-link-button" type="button" onclick={onhostsetup}>Host setup</button>
     {@render notifications()}
-    <button class="btn btn-secondary btn-sm" type="button" onclick={onleave}>Leave game</button>
+    <button class="text-link-button" type="button" onclick={onleave}>Leave game</button>
     {#if mode === 'captains'}{@render report()}{/if}
   </div>
 </main>
@@ -538,8 +538,12 @@
     flex-wrap: wrap;
     gap: 8px;
   }
-  .actions .text-link-button {
-    align-self: center;
+  /* P-1595: the review link comes from ReviewAffordance, so it carries no
+     Draft scope class: :global keeps the selector matching it. Left
+     unstyled it is a stretched grid item and its label centres under the
+     left-aligned content. */
+  .draft > :global(.text-link-button) {
+    justify-self: start;
   }
   .chips {
     margin-block-start: 8px;

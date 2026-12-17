@@ -840,6 +840,76 @@ async function fitActionChecks(page, tag) {
   )
 }
 
+// P-1595: the pool screen's two action rows (the card's Leave game / Report a
+// bug and the footer's Notifications / Host setup) are the shared .footer-links
+// row of quiet text links, so the destructive Leave game is not promoted.
+async function footerLinks(page, tag) {
+  const rows = await page.evaluate(() =>
+    [...document.querySelectorAll('.footer-links')].map((row) => {
+      const boxes = [...row.querySelectorAll('button')].map((b) => {
+        const r = b.getBoundingClientRect()
+        const s = getComputedStyle(b)
+        return {
+          label: b.textContent.trim(),
+          top: Math.round(r.top),
+          left: r.left,
+          right: r.right,
+          width: r.width,
+          height: r.height,
+          underline: s.textDecorationLine,
+          border: s.borderTopWidth,
+          background: s.backgroundColor,
+          minHeight: s.minHeight,
+        }
+      })
+      const gaps = []
+      for (let i = 1; i < boxes.length; i++)
+        if (boxes[i].top === boxes[i - 1].top)
+          gaps.push(Math.round(boxes[i].left - boxes[i - 1].right))
+      return {
+        labels: boxes.map((b) => b.label),
+        boxes,
+        gaps,
+        columnGap: getComputedStyle(row).columnGap,
+        width: row.getBoundingClientRect().width,
+      }
+    })
+  )
+  check(`${tag}: the pool renders two shared footer rows (${rows.length})`, rows.length === 2)
+  const labels = rows.flatMap((row) => row.labels)
+  check(
+    `${tag}: footer rows carry Leave game, Report a bug, Notifications and Host setup (${labels.join(', ')})`,
+    ['Leave game', 'Report a bug', 'Notifications', 'Host setup'].every((label) =>
+      labels.includes(label)
+    )
+  )
+  for (const row of rows) {
+    check(
+      `${tag}: every footer action is the same quiet link (${row.labels.join(', ')})`,
+      row.boxes.every(
+        (b) =>
+          b.underline === 'underline' &&
+          b.border === '0px' &&
+          b.background === 'rgba(0, 0, 0, 0)' &&
+          b.minHeight === '48px' &&
+          b.height >= 44
+      )
+    )
+    check(
+      `${tag}: no footer action is promoted to a full-width button (${row.boxes.map((b) => `${b.label} ${Math.round(b.width)}/${Math.round(row.width)}`).join(', ')})`,
+      row.boxes.every((b) => b.width < row.width - 1)
+    )
+    check(`${tag}: the footer row keeps its even 12px gap`, row.columnGap === '12px')
+    check(
+      `${tag}: footer gaps are even (${row.gaps.join(',') || 'stacked'})`,
+      row.gaps.every((gap) => gap === 12)
+    )
+  }
+  console.log(
+    `  ${tag}: footer rows ${rows.map((r) => `${r.labels.join('+')} (${r.boxes.length === 1 ? 1 : new Set(r.boxes.map((b) => b.top)).size} line(s))`).join(' / ')}`
+  )
+}
+
 async function poolCheck(page, tag, name = 'Chase K.') {
   await page.getByRole('heading', { name: /You're in the pool/ }).waitFor()
   const h1 = await page.locator('main h1').textContent()
@@ -847,26 +917,31 @@ async function poolCheck(page, tag, name = 'Chase K.') {
     `${tag}: pool card addresses the player (${h1})`,
     h1.includes("You're in the pool") && h1.includes(name)
   )
+  await footerLinks(page, tag)
   check(`${tag}: 44px target — Leave button`, await targetOk(page, 'main .card button'))
   check(
     `${tag}: host setup reachable from the pool`,
     (await page.getByRole('button', { name: 'Host setup' }).count()) === 1
   )
+  // P-1595: the footer row is centred as a row (Notifications + Host setup),
+  // and each link stays content-width inside it.
   const poolHost = await page.evaluate(() => {
     const el = [...document.querySelectorAll('button')].find(
       (b) => b.textContent.trim() === 'Host setup'
     )
-    if (!el) return null
+    const row = el?.closest('.footer-links')
+    if (!el || !row) return null
     const r = el.getBoundingClientRect()
+    const rr = row.getBoundingClientRect()
     return {
       width: r.width,
-      offset: Math.abs((r.left + r.right) / 2 - innerWidth / 2),
+      rowOffset: Math.abs((rr.left + rr.right) / 2 - innerWidth / 2),
       viewport: innerWidth,
     }
   })
   check(
-    `${tag}: pool host setup is a content-width centred link (${poolHost?.width}px, offset ${poolHost?.offset}px)`,
-    poolHost !== null && poolHost.width < poolHost.viewport * 0.75 && poolHost.offset < 2
+    `${tag}: the pool footer row is centred (${poolHost?.rowOffset}px off) with a content-width host link (${poolHost?.width}px)`,
+    poolHost !== null && poolHost.width < poolHost.viewport * 0.75 && poolHost.rowOffset < 2
   )
   if (poolHost)
     console.log(

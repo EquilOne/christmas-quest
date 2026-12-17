@@ -318,7 +318,7 @@ function onboardingPayload(w) {
     currentPickIndex: 0,
     serverTime: new Date().toISOString(),
     clockRunning: false,
-    attempt: null,
+    attempt: w.attempt ?? null,
     offer: w.onboarding.offer,
     candidatesExhausted: false,
   }
@@ -549,6 +549,161 @@ async function openHostSetup(page) {
   await page.getByRole('region', { name: 'Draft', exact: true }).waitFor()
 }
 
+// P-1595: one footer action row. Every action is the same quiet text link
+// (Leave game included), the row's gaps are even and its baselines line up,
+// and every action keeps a 44px target.
+async function footerRowAtPhone(browser) {
+  for (const scheme of ['light', 'dark']) {
+    const w = newWorld()
+    w.onboarding = { phase: 'draft', offer: null }
+    w.attempt = {
+      startedAt: '2026-12-09T19:00:00Z',
+      submittedAt: '2026-12-09T19:20:00Z',
+      score: 4,
+      total: 5,
+    }
+    const pat = await open(browser, w, { who: PAT, width: 390, scheme, font: 16 })
+    const page = pat.page
+    const tag = `390px / 16px ${scheme}`
+    try {
+      await liveHeading(page).waitFor()
+      await footerRow(page, tag, { sharedLine: true })
+      // P-1595: Review your answers starts on the content's left edge instead
+      // of centring inside a full-width grid cell.
+      const review = page.getByRole('button', { name: 'Review your answers', exact: true })
+      await review.waitFor()
+      const boxes = await page.evaluate(() => {
+        const el = [...document.querySelectorAll('button')].find(
+          (b) => b.textContent.trim() === 'Review your answers'
+        )
+        const r = el.getBoundingClientRect()
+        const h1 = document.querySelector('main.draft h1').getBoundingClientRect()
+        const main = document.querySelector('main.draft').getBoundingClientRect()
+        return {
+          left: r.left,
+          width: r.width,
+          h1Left: h1.left,
+          mainLeft: main.left,
+          mainWidth: main.width,
+        }
+      })
+      assert.ok(
+        Math.abs(boxes.left - boxes.h1Left) <= 1,
+        `${tag}: review link aligns with the content (${boxes.left} vs ${boxes.h1Left})`
+      )
+      assert.ok(
+        boxes.width < boxes.mainWidth * 0.8,
+        `${tag}: review link is content-width, not a stretched cell (${boxes.width}/${boxes.mainWidth})`
+      )
+      console.log(
+        `  ${tag}: review link starts at ${Math.round(boxes.left)}px, content at ${Math.round(boxes.h1Left)}px`
+      )
+    } finally {
+      await pat.dispose()
+    }
+  }
+}
+
+async function footerRow(page, tag, { sharedLine = false } = {}) {
+  const row = await page.evaluate(() => {
+    const el = document.querySelector('main.draft > .footer-links')
+    if (!el) return null
+    const buttons = [...el.querySelectorAll('button')]
+    const boxes = buttons.map((b) => {
+      const r = b.getBoundingClientRect()
+      const s = getComputedStyle(b)
+      return {
+        label: b.textContent.trim(),
+        top: r.top,
+        left: r.left,
+        right: r.right,
+        width: r.width,
+        height: r.height,
+        underline: s.textDecorationLine,
+        border: s.borderTopWidth,
+        background: s.backgroundColor,
+        fontSize: s.fontSize,
+        minHeight: s.minHeight,
+      }
+    })
+    const gaps = []
+    for (let i = 1; i < boxes.length; i++) {
+      if (Math.abs(boxes[i].top - boxes[i - 1].top) <= 1)
+        gaps.push(Math.round(boxes[i].left - boxes[i - 1].right))
+    }
+    return {
+      boxes,
+      gaps,
+      columnGap: getComputedStyle(el).columnGap,
+      rowWidth: el.getBoundingClientRect().width,
+    }
+  })
+  assert.ok(row, `${tag}: the draft footer row is the shared .footer-links row`)
+  assert.deepEqual(
+    row.boxes.map((b) => b.label),
+    ['Host setup', 'Notifications', 'Leave game'],
+    `${tag}: footer actions`
+  )
+  assert.ok(
+    row.boxes.every(
+      (b) =>
+        b.underline === 'underline' &&
+        b.border === '0px' &&
+        b.background === 'rgba(0, 0, 0, 0)' &&
+        b.minHeight === '48px' &&
+        b.height >= 44
+    ),
+    `${tag}: every footer action is the same quiet link with a 44px target: ${JSON.stringify(
+      row.boxes.map(({ label, underline, border, background, minHeight, height }) => ({
+        label,
+        underline,
+        border,
+        background,
+        minHeight,
+        height,
+      }))
+    )}`
+  )
+  assert.equal(
+    new Set(row.boxes.map((b) => b.fontSize)).size,
+    1,
+    `${tag}: footer actions share one type size`
+  )
+  // Items either share a line or wrap whole; on a shared line equal heights
+  // and equal tops put every label on one baseline.
+  const lines = new Map()
+  for (const box of row.boxes) {
+    const key = Math.round(box.top)
+    lines.set(key, [...(lines.get(key) ?? []), box])
+  }
+  for (const line of lines.values()) {
+    assert.equal(
+      new Set(line.map((b) => Math.round(b.height))).size,
+      1,
+      `${tag}: one baseline per line (${line.map((b) => b.label).join(', ')})`
+    )
+  }
+  assert.ok(
+    row.boxes.every((b) => b.width < row.rowWidth * 0.8),
+    `${tag}: no footer action is promoted to a full-width button (${row.boxes
+      .map((b) => `${b.label} ${Math.round(b.width)}/${Math.round(row.rowWidth)}`)
+      .join(', ')})`
+  )
+  assert.equal(row.columnGap, '12px', `${tag}: the row's even gap`)
+  assert.ok(
+    row.gaps.every((gap) => gap === 12),
+    `${tag}: even horizontal gaps (${row.gaps.join(',')})`
+  )
+  if (sharedLine)
+    assert.ok(
+      row.gaps.length > 0,
+      `${tag}: at least two actions share a line (${lines.size} line(s))`
+    )
+  console.log(
+    `  ${tag}: footer row ${row.boxes.map((b) => `${b.label} ${Math.round(b.width)}px`).join(' | ')} in ${lines.size} line(s), gaps ${row.gaps.join(',')}`
+  )
+}
+
 async function layoutAndPick(browser, width, scheme) {
   const motion = scheme === 'dark' ? 'reduce' : 'no-preference'
   const w = newWorld()
@@ -620,6 +775,7 @@ async function layoutAndPick(browser, width, scheme) {
       motion === 'reduce' ? /draft-fade/ : /draft-arrival/
     )
     await fit(page, width)
+    await footerRow(page, `${width}px / 32px ${scheme}`)
     console.log(
       `  ${width}px / 32px ${scheme}: layout, keyboard pick, focus restoration, announcement, ${motion} motion`
     )
@@ -1098,6 +1254,7 @@ const scenarios = [
   ['member realtime, poll, and reconnect', memberRealtime],
   ['pending offer beats a stale live draft', pendingOfferBeatsStaleDraft],
   ['restart issues an offer after the draft', restartIssuesOffer],
+  ['footer row at 390px in light and dark', footerRowAtPhone],
 ]
 
 const requested = process.argv.slice(2)

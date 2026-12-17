@@ -1409,7 +1409,7 @@
       {@render screenLoadFailed('host setup')}
     {/await}
   </main>
-  <div class="report-footer">{@render reportButton('scoreboard')}</div>
+  <div class="footer-links report-footer">{@render reportButton('scoreboard')}</div>
 {:else if !joined}
   <Join onjoined={handleJoined} notice={leftNotice} />
   <div class="welcome-actions">
@@ -1421,7 +1421,7 @@
     >
       Host setup
     </button>
-    <div class="report-footer">{@render reportButton('join')}</div>
+    <div class="footer-links report-footer">{@render reportButton('join')}</div>
   </div>
 {:else if draftMode && draft}
   {#await import('./screens/Draft.svelte')}
@@ -1462,8 +1462,8 @@
   </main>
 {:else if !session.teamId}
   {#if onboarding?.phase === 'idle' && session.personId}
-    <div class="setup-bar onboarding-actions">
-      <button class="top-action" type="button" onclick={leaveGame}>Leave game</button>
+    <div class="setup-bar footer-links">
+      <button class="text-link-button" type="button" onclick={leaveGame}>Leave game</button>
       {@render reportButton('join')}
     </div>
     {#key triviaRound}
@@ -1490,12 +1490,14 @@
           <p class="error-box" role="alert">Can't reach the game. Showing the last known state.</p>
           <button class="btn btn-secondary" type="button" onclick={retryPerson}>Retry</button>
         {/if}
-        <button class="btn btn-secondary" type="button" onclick={leaveGame}>Leave game</button>
-        {@render reportButton('join')}
+        <div class="footer-links pool-actions">
+          <button class="text-link-button" type="button" onclick={leaveGame}>Leave game</button>
+          {@render reportButton('join')}
+        </div>
       </div>
     </main>
   {/if}
-  <div class="report-footer">
+  <div class="footer-links report-footer">
     {@render notificationButton()}
     <button
       class="text-link-button"
@@ -1817,8 +1819,10 @@
     background: var(--card-soft);
   }
 
+  /* P-1595: the shell's footer row is the shared .footer-links row
+     (app.css) plus this shell's centring and safe-area padding. */
   .report-footer {
-    text-align: center;
+    justify-content: center;
     padding: 8px env(safe-area-inset-right, 0px) calc(8px + env(safe-area-inset-bottom, 0px))
       env(safe-area-inset-left, 0px);
   }
@@ -1851,6 +1855,11 @@
     padding: 0;
   }
 
+  /* Pool card actions: the same shared row, centred inside the card. */
+  .pool-actions {
+    justify-content: center;
+  }
+
   /* Same inset treatment as the shell bars — the setup view replaces them.
      Insets flow through the :root tokens (app.css), so fixtures can fake a
      notch by overriding --inset-*. */
@@ -1867,12 +1876,6 @@
     z-index: 45;
     background: var(--bg);
     border-bottom: 1px solid var(--border);
-  }
-
-  .onboarding-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
   }
 
   .nav-report {

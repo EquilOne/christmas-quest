@@ -304,6 +304,18 @@ html:has(dialog[open]) {
   text-underline-offset: 2px;
 }
 
+/* P-1595: one footer action row everywhere it appears (trivia, draft, pool,
+   welcome). Every action in it is a .text-link-button, so the destructive
+   Leave game reads as a sibling instead of an outlined pill; the row owns the
+   even gaps and the shared baseline, and each screen sets its own alignment
+   and padding. */
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+}
+
 .error-box {
   background: var(--danger-bg);
   color: var(--danger-text);
