@@ -89,7 +89,7 @@ begin
 
   perform public.host_clock_reset(true, true);
   update public.game_state set test_mode = true where id = 1;
-  perform public.reset_game('{}', true);
+  perform public.reset_game(test_game_setup(), true);
   perform p1517_assert((select not test_mode from public.game_state where id = 1),
     'full reset clears test mode even before the clock starts');
 end $$;

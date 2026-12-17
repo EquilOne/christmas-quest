@@ -72,8 +72,16 @@ assertEqual(
   [red.teamId, blue.teamId],
   'ranking is by total'
 )
-assertEqual([red.base, red.bonusTotal, red.total], [81, 81, 162], 'Reds: base, bonus, total')
-assertEqual([blue.base, blue.bonusTotal, blue.total], [75, 20, 95], 'Blues: base, bonus, total')
+assertEqual(
+  [red.base, red.bonusTotal, red.latePenalty, red.total],
+  [81, 65, 50, 96],
+  'Reds: base, bonus, penalty, total'
+)
+assertEqual(
+  [blue.base, blue.bonusTotal, blue.latePenalty, blue.total],
+  [75, 20, 50, 45],
+  'Blues: base, bonus, penalty, total'
+)
 assertEqual(
   dumpBoard.sweeps.map((s) => [s.category, s.teams[0]?.teamId]),
   [['fetch', red.teamId]],

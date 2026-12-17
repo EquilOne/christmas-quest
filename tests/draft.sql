@@ -40,9 +40,9 @@ returns void language plpgsql as $$
 declare
   n int;
 begin
-  perform public.reset_game(jsonb_build_object('teams', (
+  perform public.reset_game(test_game_setup(jsonb_build_object('teams', (
     select jsonb_agg(jsonb_build_object('join_code', 'D' || lpad(i::text, 3, '0')))
-    from generate_series(1, n_teams) i)), true);
+    from generate_series(1, n_teams) i))), true);
   perform public.reset_trivia(jsonb_build_object('questions', (
     select jsonb_agg(jsonb_build_object('ordinal', i, 'prompt', 'Question ' || i,
       'options', jsonb_build_array('A', 'B'), 'answer', 'A') order by i)
@@ -262,7 +262,7 @@ select p1517_assert(public.start_draft()->>'phase' = 'complete',
 -- team_count_error(target) BEFORE a resize clears onboarding, so a count
 -- that cannot seat the roster is refused instead of stranding the draft.
 -- ---------------------------------------------------------------------------
-select public.reset_game('{"teams":[{"join_code":"CAPA","color":"#a61b1b"},{"join_code":"CAPB","color":"#1e4e36"}]}');
+select public.reset_game(test_game_setup('{"teams":[{"join_code":"CAPA","color":"#a61b1b"},{"join_code":"CAPB","color":"#1e4e36"}]}'));
 select p1517_assert(public.team_count_error(1) is null, 'an empty roster fits any team count');
 select p1517_assert(public.team_count_error(0) is null,
   'an empty roster fits even a zero-team target');

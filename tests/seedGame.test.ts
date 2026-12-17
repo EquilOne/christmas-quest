@@ -21,6 +21,7 @@ import {
   TEAM_MASCOTS,
 } from '../supabase/functions/_shared/team-identity.ts'
 
+const returnTask = gameJson.tasks.find((task) => task.is_return === true)!
 const definition = {
   teams: [
     { join_code: 'AAAA', color: '#a61b1b', name: 'Red' },
@@ -37,6 +38,7 @@ const definition = {
       points: 10,
       votable: true,
     },
+    returnTask,
   ],
   bonuses: [
     { name: 'Vote', description: '', points: 10, ruleType: 'vote', config: { taskTitle: 'T1' } },
@@ -59,15 +61,33 @@ test('configured teams have four distinct, valid palette colors', () => {
   assert.ok(colors.every(isTeamColor))
 })
 
+test('the game seed includes exactly one return task with the team-selfie criteria', () => {
+  assert.equal(gameJson.tasks.filter((task) => task.is_return === true).length, 1)
+  assert.equal(returnTask.title, 'Return to start')
+  assert.match(returnTask.description, /team selfie at the start location/)
+  assert.ok(Number.isInteger(returnTask.points))
+})
+
+test('missing and duplicate return tasks are refused before any seed RPC', async () => {
+  for (const tasks of [[], [...definition.tasks, returnTask]]) {
+    const result = await seedGame(
+      { ...definition, tasks },
+      { transport: async () => assert.fail('invalid seed reached the RPC') }
+    )
+    assert.equal(result.ok, false)
+    assert.match(result.error.message, /exactly one task with is_return: true/)
+  }
+})
+
 test('seed posts the whole definition and supplies team mascots (taskTitle is resolved in SQL)', async () => {
   calls.length = 0
   const result = await seedGame(definition, {
     baseUrl: 'http://mock',
     apiKey: 'k',
-    transport: transportOf(200, { teams: 2, categories: 2, tasks: 1, bonuses: 1 }),
+    transport: transportOf(200, { teams: 2, categories: 2, tasks: 2, bonuses: 1 }),
   })
   assert.equal(result.ok, true)
-  assert.deepEqual(result.counts, { teams: 2, categories: 2, tasks: 1, bonuses: 1 })
+  assert.deepEqual(result.counts, { teams: 2, categories: 2, tasks: 2, bonuses: 1 })
   assert.equal(calls.length, 2)
   assert.equal(calls[0].path, '/rest/v1/rpc/reset_game')
   assert.equal(calls[0].payload.p_force, false)
@@ -156,16 +176,23 @@ test('an explicit config name is preserved even when the mascot has a label', as
 })
 
 const execFileAsync = promisify(execFile)
-const gameCounts = { teams: 4, categories: 4, tasks: 10, bonuses: 1 }
+const gameCounts = { teams: 4, categories: 4, tasks: 11, bonuses: 1 }
 
 async function runSeedCli(t, replies) {
   const requests = []
   const server = createServer(async (request, response) => {
+    assert.equal(request.method, 'POST', `Unexpected ${request.method} ${request.url}`)
     let payload = ''
     for await (const chunk of request) payload += chunk
+    assert.ok(
+      payload,
+      `No body for ${request.url}; content-length=${request.headers['content-length']}`
+    )
     const [status, body] = replies[requests.length] ?? [500, { message: 'Unexpected RPC' }]
     requests.push({ path: request.url, payload: JSON.parse(payload) })
-    response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+    response
+      .writeHead(status, { 'content-type': 'application/json', connection: 'close' })
+      .end(JSON.stringify(body))
   })
   await once(server.listen(0, '127.0.0.1'), 'listening')
   t.after(

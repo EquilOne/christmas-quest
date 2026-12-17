@@ -62,6 +62,17 @@ psqlq -c "select schemaname || '.' || tablename from pg_publication_tables where
 if [[ ${1:-} == --realtime-only ]]; then
   exit 0
 fi
+return_task=$(node -p 'JSON.stringify(require("./config/game.json").tasks.find(task => task.is_return))')
+psqlq -v return_task="$return_task" <<'SQL'
+create function test_game_setup(setup jsonb default '{}')
+returns jsonb language sql immutable
+return setup || jsonb_build_object(
+  'tasks', coalesce(setup->'tasks', '[]'::jsonb) || jsonb_build_array(:'return_task'::jsonb),
+  'categories', case when setup->'categories' ? (:'return_task'::jsonb->>'category')
+    then setup->'categories'
+    else coalesce(setup->'categories', '[]'::jsonb) || jsonb_build_array(:'return_task'::jsonb->>'category') end
+);
+SQL
 psqlq -f tests/identity.sql
 psqlq -f tests/trivia.sql
 
@@ -314,7 +325,7 @@ psqlq -c "select p1517_assert(
     join public.draft_pool dp using (cycle, person_id)) = 3
   and (select team_id is null and not small_team from public.people where name_key = 'player 6'),
   'one pick per turn and per player; stale auto-pick did not seat the last player')"
-psqlq -c "select public.reset_game('{}'::jsonb, true)" >/dev/null
+psqlq -c "select public.reset_game(test_game_setup(), true)" >/dev/null
 psqlq -c "select p1517_assert(not exists (select 1 from public.draft_pool)
   and not exists (select 1 from public.draft_log), 'full reset clears the locked snapshot and log')"
 
@@ -357,7 +368,7 @@ ballot_pid=$!
 for _ in $(seq 1 300); do [[ -f "$root/ballot-ready" ]] && break; sleep 0.01; done
 [[ -f "$root/ballot-ready" ]] || { echo "reset vs ballot: the ballot never took its lock" >&2; exit 1; }
 reset_rc=0
-psql -X -qAt -c "select public.reset_game('{}'::jsonb, false)" >"$root/reset.out" 2>&1 || reset_rc=$?
+psql -X -qAt -c "select public.reset_game(test_game_setup(), false)" >"$root/reset.out" 2>&1 || reset_rc=$?
 wait "$ballot_pid" || true
 if grep -q "deadlock" "$root/reset.out" "$root/ballot.out"; then
   echo "reset vs ballot deadlocked:" >&2
@@ -374,7 +385,7 @@ echo "reset vs ballot: refused on the changed archive, no deadlock"
 # P-1527 scoring mechanic (settings lock, start marker, return-task GPS,
 # task flags). It resets the game, so it must not disturb the draft fixtures
 # above; P-1514's toggle race and engagement suite append after it.
-psqlq -f tests/scoring.sql
+psqlq -v game_config="$(<config/game.json)" -f tests/scoring.sql
 
 # Issue #17 reset (clock-reset wipe/non-wipe, setup data untouched, and the
 # WHERE-clause guard the hosted delete rule needs). Reseeds its own game.
@@ -389,7 +400,7 @@ psqlq -f tests/stored-setup.sql
 # insert attempts race the unique constraint and at least one transaction
 # errors; with it, every call succeeds and the final row count is 5 mod 2 = 1.
 psqlq <<'SQL'
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 insert into public.teams (id, join_code, color) values
   ('eeeeeeee-0000-0000-0000-000000000001', 'TOGL', '#123456');
 insert into public.categories (name, display_order) values ('toggle', 1);
@@ -443,7 +454,7 @@ psqlq -f tests/vote-ballot.sql
 # on an open ballot. The loser's insert hits the vote_ballots primary key; the
 # migration maps that onto P17VB "already in" instead of a raw 23505.
 psqlq <<'SQL' >/dev/null
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 insert into public.teams (id, join_code, color) values
   ('b2100000-0000-0000-0000-000000000001', 'QBR1', '#a61b1b'),
   ('b2100000-0000-0000-0000-000000000002', 'QBR2', '#1e4e36');
@@ -502,7 +513,7 @@ if [[ $(psqlq -c "select count(*) from public.vote_ballots") != 1 ]]; then
   exit 1
 fi
 echo "duplicate ballot race: the loser got P17VB"
-psqlq -c "select public.reset_game('{}'::jsonb, true)" >/dev/null
+psqlq -c "select public.reset_game(test_game_setup(), true)" >/dev/null
 
 psqlq -f tests/notifications.sql
 

@@ -607,8 +607,14 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     return json([{ id: UUID, small_team: true }])
   }
   if (url.pathname === '/rest/v1/tasks' && req.method === 'GET' && !url.searchParams.has('id')) {
-    // replace-tasks' frozen pre-check reads the existing list (empty here).
-    return json([])
+    return json([{ id: RETURN_TASK_ID, title: 'Back to base', is_return: true, first_team: false }])
+  }
+  if (
+    url.pathname === '/rest/v1/tasks' &&
+    req.method === 'DELETE' &&
+    url.searchParams.get('id') === `eq.${RETURN_TASK_ID}`
+  ) {
+    return json({ code: 'P17RT', message: 'The seeded return task cannot be deleted' }, 400)
   }
   if (url.pathname === '/rest/v1/tasks' && req.method === 'GET' && url.searchParams.has('id')) {
     const id = url.searchParams.get('id')?.replace(/^eq\./, '') ?? UUID
@@ -2696,13 +2702,13 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     }
   })
 
-  await t.step('set-task-flags needs at least one boolean flag', async () => {
+  await t.step('set-task-flags requires firstTeam', async () => {
     const { status, body } = await post(
       JSON.stringify({ action: 'set-task-flags', taskId: UUID }),
       host
     )
     eq(status, 400)
-    ok(String(body.error).includes('At least one flag'))
+    ok(String(body.error).includes('firstTeam is required'))
   })
 
   await t.step('set-task-flags validates the task id and flag types', async () => {
@@ -2720,12 +2726,11 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     ok(String(badType.body.error).includes('firstTeam'))
   })
 
-  await t.step('set-task-flags refuses a task that would be both roles', async () => {
+  await t.step('set-task-flags refuses firstTeam on the seeded return task', async () => {
     const { status, body } = await post(
       JSON.stringify({
         action: 'set-task-flags',
-        taskId: UUID,
-        isReturn: true,
+        taskId: RETURN_TASK_ID,
         firstTeam: true,
       }),
       host
@@ -2736,7 +2741,7 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
 
   for (const action of ['set-task-flags', 'update-task']) {
     await t.step(
-      `${action} requires the host code, saves roles, and refuses frozen tasks`,
+      `${action} requires the host code, saves first-team, and refuses frozen tasks`,
       async () => {
         taskFlagRow = {
           id: UUID,
@@ -2753,10 +2758,10 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
           action === 'set-task-flags'
             ? { firstTeam: true }
             : { patch: { first_team: true, title: 'Christmas lights', ...details } }
-        const swap =
+        const unset =
           action === 'set-task-flags'
-            ? { isReturn: true, firstTeam: false }
-            : { patch: { is_return: true, first_team: false, ...cleared } }
+            ? { firstTeam: false }
+            : { patch: { first_team: false, ...cleared } }
         const submit = (fields: object, headers?: Record<string, string>) =>
           post(JSON.stringify({ action, taskId: UUID, ...fields }), headers)
         const read = async () => {
@@ -2775,14 +2780,10 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
             eq(title, 'Christmas lights')
             deq({ description, lat, lng }, details)
             eq((await submit({ patch: { first_team: 'true' } }, host)).status, 400)
-            const conflict = await submit({ patch: { is_return: true } }, host)
-            eq(conflict.status, 409)
-            ok(String(conflict.body.error).includes('cannot be both'))
-            eq((await read()).is_return, false)
           }
 
           taskHasSubmissions = true
-          const refused = await submit(swap, host)
+          const refused = await submit(unset, host)
           eq(refused.status, 409)
           ok(String(refused.body.error).includes('Task has submissions'))
           eq((await read()).first_team, true)
@@ -2793,10 +2794,10 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
           }
 
           taskHasSubmissions = false
-          eq((await submit(swap, host)).status, 200)
+          eq((await submit(unset, host)).status, 200)
           const reloaded = await read()
           eq(reloaded.first_team, false)
-          eq(reloaded.is_return, true)
+          eq(reloaded.is_return, false)
           if (action === 'update-task') {
             const { description, lat, lng } = reloaded
             deq({ description, lat, lng }, cleared)
@@ -2834,7 +2835,43 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     ok(String(body.error).includes('scoring-start'))
   })
 
-  await t.step('replace-tasks forwards the task flags (C1)', async () => {
+  await t.step('host actions cannot create, remove, or change the seeded role', async () => {
+    const returnTask = {
+      title: 'Back to base',
+      category: 'challenges',
+      difficulty: 'easy',
+      points: 10,
+    }
+    const otherTask = { ...returnTask, title: 'Other task' }
+    for (const [body, message] of [
+      [{ action: 'create-task', ...otherTask, is_return: true }, 'set by the game seed'],
+      [
+        { action: 'update-task', taskId: RETURN_TASK_ID, patch: { is_return: false } },
+        'set by the game seed',
+      ],
+      [{ action: 'update-task', taskId: UUID, patch: { is_return: true } }, 'set by the game seed'],
+      [
+        { action: 'set-task-flags', taskId: RETURN_TASK_ID, isReturn: false },
+        'set by the game seed',
+      ],
+      [{ action: 'delete-task', taskId: RETURN_TASK_ID }, 'cannot be deleted'],
+      [{ action: 'replace-tasks', tasks: [otherTask] }, 'Include the seeded return task'],
+      [
+        { action: 'replace-tasks', tasks: [{ ...returnTask, is_return: false }] },
+        'set by the game seed',
+      ],
+      [
+        { action: 'replace-tasks', tasks: [returnTask, { ...otherTask, is_return: true }] },
+        'set by the game seed',
+      ],
+    ] as const) {
+      const response = await post(JSON.stringify(body), host)
+      eq(response.status, 409)
+      ok(String(response.body.error).includes(message))
+    }
+  })
+
+  await t.step('replace-tasks accepts the seeded role when echoed unchanged', async () => {
     captured.length = 0
     const { status } = await post(
       JSON.stringify({

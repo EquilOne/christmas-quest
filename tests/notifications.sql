@@ -1,7 +1,7 @@
 \set ON_ERROR_STOP on
 
 begin;
-select public.reset_game('{}', true);
+select public.reset_game(test_game_setup(), true);
 
 select p1517_assert(has_table_privilege('anon', 'public.notification_events', 'select')
   and not has_table_privilege('anon', 'public.notification_events', 'insert')
@@ -52,9 +52,8 @@ select p1517_assert((select array_agg(person_id::text) = array['a1531000-0000-00
   'a new turn invalidates the previous captain’s alert');
 
 insert into public.categories (name) values ('notification');
-insert into public.tasks (id, title, category, difficulty, points, votable, is_return) values
-  ('c1531000-0000-0000-0000-000000000001', 'Photo', 'notification', 'easy', 10, true, false),
-  ('c1531000-0000-0000-0000-000000000002', 'Return', 'notification', 'easy', 10, false, true);
+insert into public.tasks (id, title, category, difficulty, points, votable) values
+  ('c1531000-0000-0000-0000-000000000001', 'Photo', 'notification', 'easy', 10, true);
 update public.game_state set game_start = clock_timestamp() - interval '1 minute',
   soft_limit_minutes = 5, hard_limit_minutes = 10 where id = 1;
 select public.refresh_game_notifications();
@@ -76,7 +75,7 @@ select p1517_assert((select count(*) = 1 from public.notification_events where k
 insert into public.submissions (id, task_id, team_id, person_id, person_name) values
   ('e1531000-0000-0000-0000-000000000002', 'c1531000-0000-0000-0000-000000000001',
     'b1531000-0000-0000-0000-000000000002', 'a1531000-0000-0000-0000-000000000002', 'Notification Two'),
-  ('e1531000-0000-0000-0000-000000000003', 'c1531000-0000-0000-0000-000000000002',
+  ('e1531000-0000-0000-0000-000000000003', (select id from public.tasks where is_return),
     'b1531000-0000-0000-0000-000000000002', 'a1531000-0000-0000-0000-000000000002', 'Notification Two');
 insert into public.media (submission_id, type, storage_path)
 values ('e1531000-0000-0000-0000-000000000002', 'video', 'video');
@@ -158,7 +157,7 @@ reset role;
 
 insert into public.push_subscriptions (endpoint, person_id, auth, p256dh)
 values ('example-endpoint', 'a1531000-0000-0000-0000-000000000001', 'auth', 'key');
-select public.reset_game('{}', true);
+select public.reset_game(test_game_setup(), true);
 select p1517_assert(not exists (select 1 from public.push_subscriptions)
   and not exists (select 1 from public.notification_events),
   'full game reset clears subscriptions and queued alerts');

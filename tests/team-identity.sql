@@ -16,10 +16,10 @@ select p1517_assert(has_column_privilege('anon', 'public.teams', 'mascot_key', '
 select p1517_assert((select pg_get_constraintdef(oid) like '%''team''%' from pg_constraint
   where conname = 'bug_reports_screen_check'), 'bug reports accept the team screen');
 
-select public.reset_game('{"teams":[{"join_code":"REDA","mascot_key":"Santa"},{"join_code":"REDB","mascot_key":"Santa"}]}', true);
+select public.reset_game(test_game_setup('{"teams":[{"join_code":"REDA","mascot_key":"Santa"},{"join_code":"REDB","mascot_key":"Santa"}]}'), true);
 select p1517_assert((select array_agg(mascot_key order by join_code) from public.teams)
   = array['Santa', 'Santa'], 'reset_game stores seeded mascot keys and permits duplicates');
-select public.reset_game('{"teams":[{"join_code":"REDA","mascot_key":"Penguin"},{"join_code":"REDB","mascot_key":"Elf"}]}', true);
+select public.reset_game(test_game_setup('{"teams":[{"join_code":"REDA","mascot_key":"Penguin"},{"join_code":"REDB","mascot_key":"Elf"}]}'), true);
 select p1517_assert((select array_agg(mascot_key order by join_code) from public.teams)
   = array['Penguin', 'Elf'], 'reseed stores the new mascot keys');
 
@@ -38,9 +38,9 @@ $$;
 create function pg_temp.fixture(n_teams int, pool int, flagged int[])
 returns void language plpgsql as $$
 begin
-  perform public.reset_game(jsonb_build_object('teams', (
+  perform public.reset_game(test_game_setup(jsonb_build_object('teams', (
     select jsonb_agg(jsonb_build_object('join_code', 'E' || lpad(i::text, 3, '0')))
-    from generate_series(1, n_teams) i)), true);
+    from generate_series(1, n_teams) i))), true);
   perform public.reset_trivia(jsonb_build_object('questions', (
     select jsonb_agg(jsonb_build_object('ordinal', i, 'prompt', 'Question ' || i,
       'options', jsonb_build_array('A', 'B'), 'answer', 'A') order by i)

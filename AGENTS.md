@@ -73,6 +73,10 @@ The complete verify lane list and setup contract are maintained in `scripts/veri
   teams/categories/tasks/bonuses (bonus `config.taskTitle` → `task_id`
   resolved inside SQL). It then seeds `config/trivia.json`, if present, via
   `rpc/reset_trivia`. People are never seeded; joining creates them.
+- The seed must contain exactly one `is_return: true` task: the team selfie
+  at the start location. Reset rejects missing or duplicate return tasks.
+  The host can edit its points like other tasks but cannot delete it or
+  change its role; bulk replacement must include it by its current title.
 - Set `"votable": true` on a task to allow a player vote round. An explicitly
   configured player vote bonus supplies the award; otherwise the task gets a
   10-point vote bonus. Omit `votable` or set it to `false` to leave voting off.

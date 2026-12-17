@@ -3,7 +3,7 @@
 \set ON_ERROR_STOP on
 
 delete from public.rate_limit;
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 
 -- Empty game.
 select public.export_game_results() as doc \gset
@@ -17,8 +17,12 @@ select p1517_assert(:'doc'::jsonb ->> 'schema_version' = '1', 'empty game: schem
 select p1517_assert((:'doc'::jsonb ->> 'fingerprint') ~ '^[0-9a-f]{32}$', 'empty game: fingerprint is an md5');
 select p1517_assert((select count(*) from jsonb_each(:'doc'::jsonb) e where jsonb_typeof(e.value) = 'array') = 17
   and not exists (select 1 from jsonb_each(:'doc'::jsonb) e
-    where case when jsonb_typeof(e.value) = 'array' then jsonb_array_length(e.value) end > 0),
-  'empty game: all seventeen lists are present and empty');
+    where e.key not in ('categories', 'tasks')
+      and case when jsonb_typeof(e.value) = 'array' then jsonb_array_length(e.value) end > 0)
+  and jsonb_array_length(:'doc'::jsonb -> 'categories') = 1
+  and jsonb_array_length(:'doc'::jsonb -> 'tasks') = 1
+  and (:'doc'::jsonb -> 'tasks' -> 0 -> 'is_return') = 'true'::jsonb,
+  'unplayed game: lists are empty except for the seeded return task and its category');
 select p1517_assert((:'doc'::jsonb -> 'game' ->> 'game_start') is null
   and (:'doc'::jsonb -> 'game' ->> 'ended_at') is null
   and (:'doc'::jsonb -> 'game' ->> 'soft_limit_minutes') = '60'
@@ -38,7 +42,7 @@ select p1517_assert((select results_exported_at is not null and results_fingerpr
   'an acknowledged export stamps the game with its fingerprint');
 
 -- Played game: teams, people, categories, tasks, bonuses.
-select public.reset_game('{
+select public.reset_game(test_game_setup('{
   "teams": [{"join_code": "RED1", "color": "#c0392b", "name": "Reds"},
             {"join_code": "BLU1", "color": "#2471a3", "name": "Blues"}],
   "categories": ["fetch", "sightings"],
@@ -50,7 +54,7 @@ select public.reset_game('{
               {"name": "Best sighting", "points": 20, "ruleType": "vote",
                "config": {"taskTitle": "Reindeer", "tiebreak": "latest"}},
               {"name": "Good catch", "points": 15, "ruleType": "manual", "config": {}}]
-}'::jsonb, false);
+}'), false);
 
 -- Trivia seeds, before seating (reset_trivia clears seats).
 select public.reset_trivia('{"questions": [
@@ -202,7 +206,7 @@ select p1517_assert((select jsonb_agg((p ->> 'small_team')::boolean order by p -
   from jsonb_array_elements(:'doc'::jsonb -> 'people') p) = '[false, false, false, false, true]'::jsonb,
   'people.small_team is exported per person');
 select p1517_assert((select jsonb_agg(c ->> 'name' || ':' || (c ->> 'display_order') order by (c ->> 'display_order')::int)
-  from jsonb_array_elements(:'doc'::jsonb -> 'categories') c) = '["fetch:1", "sightings:2"]'::jsonb,
+  from jsonb_array_elements(:'doc'::jsonb -> 'categories') c) = '["fetch:1", "sightings:2", "challenges:3"]'::jsonb,
   'categories.display_order is exported');
 select p1517_assert((select t ->> 'description' || '|' || (t ->> 'lat') || '|' || (t ->> 'lng')
   from jsonb_array_elements(:'doc'::jsonb -> 'tasks') t where t ->> 'title' = 'Snowball') = 'Find the snowball|44.5|-88.5',
@@ -217,9 +221,11 @@ select p1517_assert((select b -> 'config' from jsonb_array_elements(:'doc'::json
   and (select b -> 'config' ->> 'tiebreak' from jsonb_array_elements(:'doc'::jsonb -> 'bonuses') b where b ->> 'name' = 'Best sighting') = 'latest'
   and (select b -> 'config' from jsonb_array_elements(:'doc'::jsonb -> 'bonuses') b where b ->> 'name' = 'Good catch') = '{}'::jsonb,
   'bonuses.config is exported verbatim, with the vote task resolved');
-select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'tasks') = 3
+select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'tasks') = 4
   and jsonb_array_length(:'doc'::jsonb -> 'bonuses') = 3
-  and jsonb_array_length(:'doc'::jsonb -> 'categories') = 2,
+  and jsonb_array_length(:'doc'::jsonb -> 'categories') = 3
+  and (select count(*) from jsonb_array_elements(:'doc'::jsonb -> 'tasks') t
+    where t @> '{"title":"Return to start","is_return":true}'::jsonb) = 1,
   'categories, tasks, and bonuses are complete');
 select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'submissions') = 9
   and (select count(*) from jsonb_array_elements(:'doc'::jsonb -> 'submissions') s
@@ -297,7 +303,7 @@ select p1517_assert((select results_fingerprint = :'fp' and results_exported_at 
 
 -- Acknowledged: both reset paths proceed unforced (rolled back).
 begin;
-select public.reset_game('{}'::jsonb);
+select public.reset_game(test_game_setup());
 select p1517_assert((select count(*) from public.submissions) = 0
   and (select results_exported_at from public.game_state where id = 1) is null,
   'an acknowledged export resets without force');
@@ -336,7 +342,7 @@ begin
   foreach stmt in array mutations loop
     begin
       execute stmt;
-      perform public.reset_game('{}'::jsonb, false);
+      perform public.reset_game(test_game_setup(), false);
       raise exception 'ASSERT FAILED: reset allowed after: %', stmt;
     exception when sqlstate 'P17IX' then
       if sqlerrm not like '%export again%' then
@@ -359,7 +365,7 @@ begin
   ] loop
     begin
       execute stmt;
-      perform public.reset_game('{}'::jsonb, false);
+      perform public.reset_game(test_game_setup(), false);
       raise exception using errcode = 'P0001', message = 'NOOP_ALLOWED';
     exception
       when sqlstate 'P0001' then
@@ -377,7 +383,7 @@ begin;
 update public.submissions set status = 'approved' where id = '50000000-0000-0000-0000-000000000009';
 select p1517_fails('P17IX', 'export again', $f$select public.host_clock_reset(false, false)$f$);
 select public.acknowledge_game_results_export(public.export_game_results()->>'fingerprint');
-select public.reset_game('{}'::jsonb);
+select public.reset_game(test_game_setup());
 select p1517_assert((select count(*) from public.submissions) = 0,
   'a re-exported game resets without force');
 rollback;

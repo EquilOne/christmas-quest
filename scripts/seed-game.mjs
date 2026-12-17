@@ -51,6 +51,18 @@ export async function seedGame(definition, { baseUrl, apiKey, force = false, tra
       },
     }
   }
+  if (
+    !Array.isArray(definition.tasks) ||
+    definition.tasks.filter((task) => task?.is_return === true).length !== 1
+  ) {
+    return {
+      ok: false,
+      error: {
+        message:
+          'The game definition must include exactly one task with is_return: true. Nothing was reset.',
+      },
+    }
+  }
   // P-1528: first_team bonus rows are retired — first-mover is a per-task
   // toggle (tasks.first_team), not a bonus row. Reject before the RPC; the
   // DB CHECK is the backstop for direct RPC callers.

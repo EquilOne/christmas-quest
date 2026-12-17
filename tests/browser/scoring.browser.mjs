@@ -28,6 +28,9 @@ const repoRoot = (() => {
   if (!existsSync(join(dir, 'package.json'))) throw new Error('repo root not found')
   return dir
 })()
+const seededReturn = JSON.parse(
+  await readFile(join(repoRoot, 'config/game.json'), 'utf8')
+).tasks.find((task) => task.is_return === true)
 
 const args = process.argv.slice(2)
 const phase1Only = args.includes('--phase1')
@@ -58,7 +61,7 @@ async function loadPlaywright() {
   throw new Error('playwright module not found')
 }
 
-const { chromium, firefox } = await loadPlaywright()
+const { chromium, devices, firefox } = await loadPlaywright()
 const scoring = await build({
   stdin: {
     contents: `
@@ -187,11 +190,7 @@ function fixtureTasks() {
     tasks.push({
       ...tasks[1],
       id: TASK_RETURN,
-      title: 'Back to base',
-      description: 'The finish line.',
-      difficulty: 'hard',
-      points: 10,
-      is_return: true,
+      ...seededReturn,
     })
   }
   return tasks.map((task) => ({ ...task, ...taskPatches.get(task.id) }))
@@ -318,6 +317,7 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
     isMobile: browserType === 'chromium',
     hasTouch: true,
     colorScheme,
+    userAgent: devices['iPhone 13'].userAgent,
   })
   context.setDefaultTimeout(15_000)
 
@@ -571,7 +571,9 @@ async function scenarioBadgesAndPenalty(env) {
     )
     check(
       `${tag}: return-to-start badge on the task list`,
-      (await page.getByText('Return to start').count()) === 1
+      (
+        await page.locator(`[data-task-id="${TASK_RETURN}"] .badge-return`).textContent()
+      )?.trim() === 'Return to start'
     )
     check(`${tag}: task list does not overflow horizontally`, await noHorizontalOverflow(page))
 
@@ -607,7 +609,7 @@ async function scenarioBadgesAndPenalty(env) {
 
     // The return task explains the 150 m / team-selfie rule.
     await page.getByRole('button', { name: 'Tasks' }).click()
-    await page.getByText('Back to base').first().click()
+    await page.getByText(seededReturn.title, { exact: true }).first().click()
     await page.getByText(/within 150 m of start/i).waitFor()
     check(
       `${tag}: return task shows the 150 m + selfie instructions`,
@@ -685,7 +687,7 @@ async function scenarioTaskBadgeStates(env) {
   const back = () => page.getByRole('button', { name: /Back to tasks/ }).click()
   const open = (id) => card(id).getByRole('button').click()
   const cases = [
-    { minute: 59, text: '10 pts', palette: 'danger' },
+    { minute: 59, text: '10 pts', palette: 'success' },
     { minute: 60, text: '10 pts · decaying', palette: 'warn' },
     { minute: 75, text: '5 pts · decaying', palette: 'warn' },
     {
@@ -706,7 +708,7 @@ async function scenarioTaskBadgeStates(env) {
       done: 1,
     },
     { minute: 59, text: 'Closed', palette: 'danger', ended: true, unscored: true, done: 0 },
-    { minute: 105, text: '10 pts', palette: 'danger', testMode: true },
+    { minute: 105, text: '10 pts', palette: 'success', testMode: true },
   ]
   const checkBadge = async (scope, { minute, text, palette, ended, testMode }, screen) => {
     const badge = scope.getByText(text, { exact: true })
@@ -777,8 +779,14 @@ async function scenarioTaskBadgeStates(env) {
       }
       if (state.minute === 90) await page.getByText("Time's up — submissions closed.").waitFor()
       if (state.ended) await page.getByText('Game over.', { exact: true }).waitFor()
-      if (state.testMode)
+      if (state.testMode) {
         await page.getByRole('button', { name: 'Take a selfie', exact: true }).waitFor()
+        check(
+          `${tag}: the seeded return task requests the front camera`,
+          (await page.locator('input[type=file][accept="image/*"]').getAttribute('capture')) ===
+            'user'
+        )
+      }
       await back()
       const [approvals] = await Promise.all([
         page.waitForResponse((response) => {
@@ -801,7 +809,7 @@ async function scenarioTaskBadgeStates(env) {
 }
 
 async function scenarioTaskFlagEditor(env) {
-  resetFixture({ started: false, hasReturn: false })
+  resetFixture({ started: false })
   const { context, page } = await openFixture(env.type, env.browser, 390, env.theme)
   const tag = `${env.type}/390/${env.theme}`
   const panel = page.getByRole('region', { name: 'Host panel' })
@@ -811,7 +819,11 @@ async function scenarioTaskFlagEditor(env) {
     .locator('.task-edit')
     .filter({ has: page.getByRole('button', { name: taskName }) })
   const firstTeam = editor.getByRole('checkbox', { name: 'First team +20%', exact: true })
-  const isReturn = editor.getByRole('checkbox', { name: /Return-to-start/ })
+  const returnTaskName = new RegExp(`^${seededReturn.title}\\b`)
+  const returnTask = panel.getByRole('button', { name: returnTaskName })
+  const returnEditor = panel
+    .locator('.task-edit')
+    .filter({ has: page.getByRole('button', { name: returnTaskName }) })
   const votable = editor.getByRole('checkbox', { name: 'Votable' })
   const save = editor.getByRole('button', { name: 'Save task' })
   const updates = () =>
@@ -860,28 +872,25 @@ async function scenarioTaskFlagEditor(env) {
     await page.reload()
     await openEditor()
     check(`${tag}: first-team stays checked after reload`, await firstTeam.isChecked())
-    await isReturn.check()
-    await save.click()
-    await editor.getByRole('status').filter({ hasText: 'Task saved.' }).waitFor()
-    await page.reload()
-    await openEditor()
+
+    await returnTask.click()
+    await returnEditor.getByText(/Seeded return task/).waitFor()
     check(
-      `${tag}: return-to-start stays checked after reload and replaces first-team`,
-      (await isReturn.isChecked()) &&
-        updates()[1].body.patch.is_return === true &&
-        updates()[1].body.patch.first_team === false &&
-        (await task.getByText(/Return to start/).isVisible()) &&
-        !(await task.getByText(/First team/).isVisible())
+      `${tag}: the seeded return role is read-only and excluded from task edits`,
+      (await panel.getByRole('checkbox', { name: /Return-to-start/ }).count()) === 0 &&
+        (await returnEditor.getByRole('checkbox', { name: /First team/ }).count()) === 0 &&
+        !('is_return' in updates()[0].body.patch)
     )
 
+    await task.click()
     gameState.game_start = new Date(Date.now() - 5 * MINUTE).toISOString()
-    await firstTeam.check()
+    await firstTeam.uncheck()
     await save.click()
     const refusal = editor.getByRole('alert').filter({ hasText: /Task has submissions/ })
     await refusal.waitFor()
     check(
       `${tag}: a frozen task reverts the checkbox and explains the refusal beside Save`,
-      (await isReturn.isChecked()) && !(await firstTeam.isChecked()) && (await save.isDisabled())
+      (await firstTeam.isChecked()) && (await save.isDisabled())
     )
   } finally {
     await context.close()
@@ -1128,7 +1137,7 @@ async function scenarioTestMode(env) {
     )
 
     await card.getByRole('button', { name: /Find a tree/ }).click()
-    await page.getByRole('button', { name: 'Take / pick a photo' }).waitFor()
+    await page.getByRole('button', { name: 'Take a photo', exact: true }).waitFor()
     check(
       `${tag}: test mode keeps submissions open past hard`,
       (await page.getByText(/decaying|Time's up/).count()) === 0

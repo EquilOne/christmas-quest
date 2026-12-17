@@ -10,14 +10,14 @@
 \set ON_ERROR_STOP on
 
 delete from public.rate_limit;
-select public.reset_game('{
+select public.reset_game(test_game_setup('{
   "teams": [{"join_code": "RST1", "color": "#a61b1b", "name": "Resetters"}],
   "categories": ["reset"],
   "tasks": [{"title": "Reset photo", "category": "reset", "difficulty": "easy", "points": 10}],
   "bonuses": [{"name": "Reset vote", "points": 5, "ruleType": "vote",
                "config": {"taskTitle": "Reset photo", "tiebreak": "latest"}},
               {"name": "Reset manual", "points": 5, "ruleType": "manual", "config": {}}]
-}'::jsonb, true);
+}'), true);
 
 -- Fixture: a played game. Submissions must land while the clock runs
 -- (submission_admission), so ended_at goes on afterwards.
@@ -101,7 +101,8 @@ select p1517_assert(
 
 select p1517_assert(
   (select count(*) from public.teams) = 1
-    and (select count(*) from public.tasks) = 1
+    and (select count(*) from public.tasks) = 2
+    and (select count(*) from public.tasks where is_return) = 1
     and (select count(*) from public.bonuses) = 2
     and (select count(*) from public.people) = 2,
   'a clock-reset never touches setup data or the roster');

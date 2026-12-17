@@ -98,6 +98,14 @@
       "category": "test",
       "difficulty": "easy",
       "points": 10
+    },
+    {
+      "title": "Return to start",
+      "description": "Take a team selfie at the start location before the clock runs out. This is the only task checked against the start point.",
+      "category": "challenges",
+      "difficulty": "easy",
+      "points": 10,
+      "is_return": true
     }
   ],
   "bonuses": [

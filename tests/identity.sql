@@ -541,15 +541,15 @@ select p1517_assert((select count(*) from public.evidence_intents
 delete from public.rate_limit;
 delete from public.evidence_intents;
 
-select public.reset_game('{
+select public.reset_game(test_game_setup('{
   "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"}],
   "categories": ["fetch", "test"],
   "tasks": [{"title": "T1", "category": "test", "difficulty": "easy", "points": 10},
             {"title": "T2", "category": "test", "difficulty": "hard", "points": 50}],
   "bonuses": [{"name": "Best of T1", "points": 5, "ruleType": "vote",
                "config": {"taskTitle": "T1", "tiebreak": "latest"}}]
-}'::jsonb, false) as seeded \gset
-select p1517_assert((:'seeded'::jsonb->>'teams')::int = 1 and (:'seeded'::jsonb->>'tasks')::int = 2,
+}'), false) as seeded \gset
+select p1517_assert((:'seeded'::jsonb->>'teams')::int = 1 and (:'seeded'::jsonb->>'tasks')::int = 3,
   'reset_game reports counts');
 select p1517_assert((select config->>'task_id' from public.bonuses where name = 'Best of T1')
     = (select id::text from public.tasks where title = 'T1'),
@@ -593,23 +593,23 @@ insert into public.bug_reports (id, description, screen, request_hash, task_id, 
    (select id from public.teams where join_code = 'TEST'));
 
 -- Unknown category: the whole payload rolls back, nothing is touched.
-select p1517_fails('23503', 'unknown category', $f$select public.reset_game('{
+select p1517_fails('23503', 'unknown category', $f$select public.reset_game(test_game_setup('{
   "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"}],
   "categories": ["fetch"],
   "tasks": [{"title": "T9", "category": "nope", "difficulty": "easy", "points": 10}]
-}'::jsonb)$f$);
+}'))$f$);
 select p1517_assert((select count(*) from public.tasks where title in ('T1', 'T2')) = 2,
   'failed reset rolls back cleanly');
 select p1517_assert(exists (select 1 from public.people where name_key = 'wipe me'),
   'failed reset does not wipe');
 
 -- Unknown vote taskTitle: rejected loudly.
-select p1517_fails('23503', 'unknown taskTitle', $f$select public.reset_game('{
+select p1517_fails('23503', 'unknown taskTitle', $f$select public.reset_game(test_game_setup('{
   "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"}],
   "categories": ["fetch"],
   "tasks": [],
   "bonuses": [{"name": "B", "points": 5, "ruleType": "vote", "config": {"taskTitle": "Missing"}}]
-}'::jsonb)$f$);
+}'))$f$);
 
 -- P-1526 export guard: ended + unexported refuses to reset.
 update public.game_state set game_start = now() - interval '2 hours', ended_at = now() - interval '1 hour';
@@ -621,11 +621,11 @@ select p1517_fails('P17IX', 'export first, or call reset with force',
 
 -- Acknowledged export: reset succeeds...
 select public.acknowledge_game_results_export(public.export_game_results()->>'fingerprint');
-select public.reset_game('{
+select public.reset_game(test_game_setup('{
   "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"}],
   "categories": ["fetch"],
   "tasks": [{"title": "T1", "category": "fetch", "difficulty": "easy", "points": 10}]
-}'::jsonb, false);
+}'), false);
 select p1517_assert((select results_exported_at from public.game_state where id = 1) is null,
   'reset clears results_exported_at');
 select p1517_assert((select game_start is null and ended_at is null from public.game_state where id = 1),
@@ -641,11 +641,11 @@ select p1517_assert(exists (select 1 from public.bug_reports
   'reset preserves bug_reports (FK columns land on SET NULL)');
 
 -- Not ended: reset succeeds even unexported.
-select public.reset_game('{}'::jsonb, false);
+select public.reset_game(test_game_setup(), false);
 
 -- force bypasses the guard, deliberately.
 update public.game_state set game_start = now() - interval '2 hours', ended_at = now() - interval '1 hour';
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 select p1517_assert((select ended_at is null from public.game_state where id = 1), 'forced reset succeeds');
 
 -- ---------------------------------------------------------------------------

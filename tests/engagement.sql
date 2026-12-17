@@ -8,7 +8,7 @@
 
 \set ON_ERROR_STOP on
 
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 
 -- ---------------------------------------------------------------------------
 -- Schema surface: publication, grants, index.
@@ -234,7 +234,7 @@ select p1517_assert(
 -- ---------------------------------------------------------------------------
 -- reset_game clears engagement with the submissions it hangs off.
 -- ---------------------------------------------------------------------------
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 select p1517_assert(
   not exists (select 1 from public.submission_reactions)
     and not exists (select 1 from public.submission_comments),
@@ -280,7 +280,7 @@ select p1517_assert(
 -- ---------------------------------------------------------------------------
 -- Actions: a toggle FLIPS and reports the stored { liked, count }.
 -- ---------------------------------------------------------------------------
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 insert into public.teams (id, join_code, color) values
   ('eeeeeeee-0000-0000-0000-000000000001', 'ENGC', '#123456');
 insert into public.categories (name, display_order) values ('engagement', 1);
@@ -442,7 +442,7 @@ insert into public.submission_comment_reactions (comment_id, person_id) values
   ('dddddddd-0000-0000-0000-0000000000ac', 'aaaaaaaa-0000-0000-0000-000000000002');
 select p1517_fails('23503', 'violates foreign key constraint',
   $q$delete from public.people where id = 'aaaaaaaa-0000-0000-0000-000000000002'$q$);
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 select p1517_assert(not exists (select 1 from public.submission_comment_reactions),
   'reset_game clears comment reactions');
 
@@ -478,15 +478,14 @@ select p1517_assert(
   not exists (select 1 from public.submission_comment_reactions),
   'clock reset with wipe clears comment reactions');
 
--- Clean up the fixture so later suites start from the usual empty state.
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 
 -- ---------------------------------------------------------------------------
 -- P-1551: post emoji reactions. One reaction per person per post from the
 -- fixed set; the RPC toggles: same emoji off, a different allowed emoji
 -- switches, and counts come back ordered count desc then first-created.
 -- ---------------------------------------------------------------------------
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 insert into public.teams (id, join_code, color) values
   ('eeeeeeee-0000-0000-0000-000000000001', 'ENGE', '#123456');
 insert into public.categories (name, display_order) values ('engagement', 1);
@@ -600,7 +599,7 @@ select p1517_fails('23503', 'violates foreign key constraint',
   $q$delete from public.people where id = 'aaaaaaaa-0000-0000-0000-000000000002'$q$);
 
 -- reset_game clears emoji reactions with the submissions they hang off.
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 select p1517_assert(not exists (select 1 from public.submission_emoji_reactions),
   'reset_game clears emoji reactions');
 
@@ -634,5 +633,4 @@ select p1517_assert(
   not exists (select 1 from public.submission_emoji_reactions),
   'clock reset with wipe clears emoji reactions');
 
--- Clean up so later suites start from the usual empty state.
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
