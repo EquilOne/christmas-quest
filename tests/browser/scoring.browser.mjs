@@ -273,7 +273,7 @@ const eqParam = (url, key) => {
 }
 
 // Host-op edge function: records the action, answers with the shapes the app
-// consumes, and mutates the fixture clock for scoring-start.
+// consumes, and mutates the fixture clock for starts.
 function hostOp(body, fulfill) {
   capturedOps.push({ action: body.action, body })
   switch (body.action) {
@@ -289,12 +289,13 @@ function hostOp(body, fulfill) {
       taskPatches.set(body.taskId, { ...taskPatches.get(body.taskId), ...body.patch })
       return fulfill({ ok: true, action: body.action, taskId: body.taskId })
     case 'scoring-start':
+    case 'clock-start':
       gameState.test_mode = body.testMode ?? gameState.test_mode
       gameState.game_start = new Date(
         Date.now() - (gameState.test_mode ? 120.5 * 60_000 : 0)
       ).toISOString()
-      gameState.start_lat = body.startLat
-      gameState.start_lng = body.startLng
+      gameState.start_lat = body.startLat ?? null
+      gameState.start_lng = body.startLng ?? null
       gameState.start_accuracy = body.startAccuracy <= 50000 ? body.startAccuracy : null
       return fulfill({ ok: true, action: body.action })
     case 'set-scoring-settings':
@@ -320,7 +321,8 @@ async function openFixture(
   colorScheme,
   accuracy = 8,
   fixedTime,
-  rootFont = 32
+  rootFont = 32,
+  useClock = false
 ) {
   const context = await browser.newContext({
     viewport: { width, height: 900 },
@@ -428,6 +430,7 @@ async function openFixture(
   })
 
   const page = await context.newPage()
+  if (useClock) await page.clock.install()
   if (fixedTime !== undefined) await page.clock.setFixedTime(fixedTime)
   await page.addInitScript(
     ({ person, accuracy, gameStart, rootFont }) => {
@@ -451,8 +454,6 @@ async function openFixture(
       document.addEventListener('DOMContentLoaded', () => {
         document.documentElement.style.fontSize = `${rootFont}px`
       })
-      // Mock geolocation for the clock-start scenarios: window.__geoMode is
-      // 'ok' (resolve with the fixture position) or 'deny' (permission error).
       window.__geoMode = 'deny'
       const position = {
         coords: { latitude: 32.78, longitude: -96.8, accuracy },
@@ -461,6 +462,7 @@ async function openFixture(
       const geoMock = {
         getCurrentPosition(ok, err) {
           if (window.__geoMode === 'ok') return ok(position)
+          if (window.__geoMode === 'stall') return
           const error = new Error('denied')
           error.code = 1
           error.PERMISSION_DENIED = 1
@@ -1138,11 +1140,28 @@ async function scenarioResetControl(env) {
   }
 }
 
-async function scenarioClockStart(env, accuracy) {
+async function scenarioClockStart(env, accuracy, withoutMarker = false) {
   resetFixture({ started: false })
-  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme, accuracy)
+  const { context, page } = await openFixture(
+    env.type,
+    env.browser,
+    env.width,
+    env.theme,
+    accuracy,
+    undefined,
+    env.font,
+    withoutMarker
+  )
   const tag = `${env.type}/${env.width}/${env.theme}`
-  page.on('dialog', (d) => void d.accept())
+  let fallbackPrompt = ''
+  let acceptFallback = false
+  page.on('dialog', (d) => {
+    if (d.message().startsWith('Start without a marker?')) {
+      fallbackPrompt = d.message()
+      if (!acceptFallback) return void d.dismiss()
+    }
+    void d.accept()
+  })
   page.on('pageerror', (e) => console.log('PAGEERROR:', e.message))
   page.on('console', (m) => {
     if (m.type() === 'error') console.log('CONSOLE:', m.text())
@@ -1177,24 +1196,76 @@ async function scenarioClockStart(env, accuracy) {
         throw e
       })
 
-    // Failure path: location denied must block the start with an actionable
-    // message and never call scoring-start.
-    await page.getByRole('button', { name: /Start game/ }).click()
-    await page.getByText(/allow location/i).waitFor()
+    const startBtn = page.getByRole('button', { name: /Start game/ })
+    const fallbackBtn = page.getByRole('button', { name: 'Start without a marker', exact: true })
+    const noStart = () =>
+      gameState.game_start === null &&
+      capturedOps.every(({ action }) => action !== 'scoring-start' && action !== 'clock-start')
+    if (withoutMarker) {
+      await page.evaluate(() => {
+        window.__geoMode = 'stall'
+      })
+    }
+    await startBtn.click()
+    if (withoutMarker) {
+      const pending = page.getByRole('status').filter({ hasText: 'Finding this phone’s location' })
+      await pending.waitFor()
+      check(`${tag}: a stalled lookup shows progress without writing`, noStart())
+      await page.clock.fastForward(15000)
+    }
+    const failure = page
+      .getByRole('alert')
+      .filter({ hasText: withoutMarker ? 'Location timed out' : 'allow location' })
+    await failure.waitFor()
     check(
-      `${tag}: denied location blocks the start`,
-      capturedOps.every((o) => o.action !== 'scoring-start')
+      `${tag}: ${withoutMarker ? 'a timed-out' : 'denied'} location leaves the game unstarted`,
+      noStart() && (await page.getByText("Game hasn't started.", { exact: true }).isVisible())
     )
     check(
-      `${tag}: the failure names the fix`,
-      (await page.getByText(/tap Start again/i).count()) >= 1
+      `${tag}: the failure names the fix and Start is usable`,
+      (await failure.innerText()).includes('tap Start again') && (await startBtn.isEnabled())
     )
+
+    if (withoutMarker) {
+      await fallbackBtn.click()
+      check(
+        `${tag}: the fallback confirmation explains review and cancel does not start`,
+        fallbackPrompt.includes('location cannot be verified') &&
+          fallbackPrompt.includes('host review') &&
+          noStart() &&
+          (await startBtn.isEnabled())
+      )
+      acceptFallback = true
+      await fallbackBtn.click()
+      await page.getByText(/min elapsed/).waitFor()
+      check(
+        `${tag}: confirmed fallback starts with a null marker`,
+        capturedOps.filter((o) => o.action === 'clock-start').length === 1 &&
+          capturedOps.every((o) => o.action !== 'scoring-start') &&
+          Number.isFinite(Date.parse(gameState.game_start)) &&
+          gameState.start_lat === null &&
+          gameState.start_lng === null &&
+          gameState.start_accuracy === null
+      )
+      await page.getByRole('button', { name: 'Skip tutorial', exact: true }).click()
+      await page.getByRole('button', { name: /Back to game/ }).click()
+      await page.locator(`[data-task-id="${TASK_RETURN}"]`).getByRole('button').click()
+      const taskWarning = page
+        .getByRole('status')
+        .filter({ hasText: 'started without a start marker' })
+      await taskWarning.waitFor()
+      check(
+        `${tag}: the return task visibly requires manual host review`,
+        (await taskWarning.innerText()).includes('will need host review') &&
+          (await page.getByRole('button', { name: 'Take a selfie', exact: true }).isVisible())
+      )
+      return
+    }
 
     await page.evaluate(() => {
       window.__geoMode = 'ok'
     })
-    const startBtn = page.locator('button', { hasText: 'Start game' })
-    await startBtn.first().click()
+    await startBtn.click()
     await page.getByText(/min elapsed/).waitFor()
     const warning = page.getByText('Location is coarse — the start marker may be off', {
       exact: true,
@@ -1340,6 +1411,7 @@ for (const env of envs) {
     }
     if (env.font) {
       await scenarioChampCaret(env)
+      if (!phase1Only && env.theme === 'light') await scenarioClockStart(env, 8, true)
       continue
     }
     await scenarioBadgesAndPenalty(env)

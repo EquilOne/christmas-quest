@@ -77,6 +77,7 @@
   const WarningIcon = $derived(darkScheme.current ? WarningDarkIcon : WarningLightIcon)
 
   let gameStart = $state<number | null>(null)
+  let hasStartMarker = $state(false)
   let endedAt = $state<number | null>(null)
   let limits = $state<GameLimits>(DEFAULT_LIMITS)
   // C21: query error ≠ "not started" — keep last known good state, disable submit.
@@ -214,6 +215,7 @@
     }
     clockError = false
     gameStart = gs.gameStart
+    hasStartMarker = gs.startMarker !== null
     endedAt = gs.endedAt
     limits = gs.limits
   }
@@ -448,9 +450,16 @@
       </p>
     {/if}
     {#if task.is_return}
-      <p class="flag-note">
-        <LocationPinIcon /> Within 150 m of start: <strong>team selfie</strong> or video.
-      </p>
+      {#if gameStart !== null && !clockError && !hasStartMarker}
+        <p class="error-box" role="status">
+          <WarningIcon /> This game started without a start marker, so your return location can’t be verified.
+          Your team selfie or video will need host review.
+        </p>
+      {:else}
+        <p class="flag-note">
+          <LocationPinIcon /> Within 150 m of start: <strong>team selfie</strong> or video.
+        </p>
+      {/if}
     {/if}
     {#if task.description}<p class="desc">{task.description}</p>{/if}
     {#if clockError}

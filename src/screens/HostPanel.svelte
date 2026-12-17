@@ -223,8 +223,9 @@
       } catch (e) {
         if (e instanceof HostOpError && e.status === 401) regate()
         error = e instanceof HostOpError || e instanceof Error ? e.message : 'Something went wrong.'
+      } finally {
+        busy = false
       }
-      busy = false
     }
   }
 

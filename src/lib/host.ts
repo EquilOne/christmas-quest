@@ -616,10 +616,14 @@ export interface StartMarkerInput {
   accuracy?: number | null
 }
 
-// Clock start WITH the start marker (P-1527): the caller captures the
-// host phone's lowest-effort position BEFORE calling; a failed capture
-// never reaches here (the host UI blocks the start instead). Optional
-// limits + maxPenalty apply atomically with the fresh game_start.
+export async function startGameClockWithoutMarker(
+  supabase: Supabase,
+  testMode: boolean
+): Promise<void> {
+  await invoke(supabase, 'clock-start', { testMode })
+}
+
+// Optional limits + maxPenalty apply atomically with the fresh game_start.
 //
 // A restart (force=true) is a NEW game: the server wipes the previous
 // game's records in the same transaction (H1 owner decision). The P-1526

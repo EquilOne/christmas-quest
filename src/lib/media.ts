@@ -186,11 +186,6 @@ export interface StartPosition extends GeoPosition {
   accuracy: number | null
 }
 
-// P-1527: the host phone's start marker. UNLIKE the submit-path GPS above
-// this MUST resolve (or throw an actionable error) — starting the clock
-// without a marker silently breaks return-task validation, so the host UI
-// blocks Start until this succeeds. The permission prompt is the browser's;
-// the thrown messages name the fix (enable location, retry).
 export function captureStartPosition(deadlineMs = 15000): Promise<StartPosition> {
   return new Promise((resolve, reject) => {
     if (!('geolocation' in navigator)) {

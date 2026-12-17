@@ -2926,6 +2926,27 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     ok(String(body.error).includes('scoring-start'))
   })
 
+  await t.step('clock-start sets the clock and clears all marker fields in one write', async () => {
+    captured.length = 0
+    const { status, body } = await post(
+      JSON.stringify({ action: 'clock-start', testMode: true }),
+      host
+    )
+    eq(status, 200)
+    const gameStart = body.game_start
+    ok(typeof gameStart === 'string' && Number.isFinite(Date.parse(gameStart)))
+    const writes = captured.filter((c) => c.kind === 'game_state.update')
+    eq(writes.length, 1)
+    deq(writes[0].body, {
+      game_start: gameStart,
+      ended_at: null,
+      start_lat: null,
+      start_lng: null,
+      start_accuracy: null,
+      test_mode: true,
+    })
+  })
+
   await t.step('host actions cannot create, remove, or change the seeded role', async () => {
     const returnTask = {
       title: 'Back to base',

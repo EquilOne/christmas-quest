@@ -812,7 +812,6 @@ Deno.serve(async (req) => {
       }
 
       case 'clock-start': {
-        // Legacy marker-less start (kept for scripted/non-panel callers).
         // Restarts are REFUSED here: a restart is a new game that wipes the
         // previous records (P-1527 H1), and only `scoring-start` carries the
         // start marker and runs that atomic wipe. A force restart through this
@@ -834,7 +833,13 @@ Deno.serve(async (req) => {
         }
         if (testMode !== undefined && typeof testMode !== 'boolean')
           return fail('testMode must be a boolean')
-        const patch: Record<string, unknown> = { game_start: now, ended_at: null }
+        const patch: Record<string, unknown> = {
+          game_start: now,
+          ended_at: null,
+          start_lat: null,
+          start_lng: null,
+          start_accuracy: null,
+        }
         if (testMode !== undefined) patch.test_mode = testMode
         if (softLimitMinutes !== undefined || hardLimitMinutes !== undefined) {
           if (!isInt(softLimitMinutes, 1)) return fail('softLimitMinutes must be an integer ≥ 1')

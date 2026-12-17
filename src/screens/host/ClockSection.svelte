@@ -2,13 +2,14 @@
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
   import {
+    startGameClockWithoutMarker,
     startGameClockWithMarker,
     stopGameClock,
     setScoringSettings,
     resetStoredGame,
     HostOpError,
   } from '../../lib/host'
-  import { captureStartPosition } from '../../lib/media'
+  import { captureStartPosition, type StartPosition } from '../../lib/media'
   import {
     DEFAULT_FROSTBYTE_INTERVAL_MIN,
     DEFAULT_LIMITS,
@@ -77,12 +78,12 @@
   const clockRunning = $derived(gameStart != null && !ended)
   const activeLimits = $derived(limits ?? DEFAULT_LIMITS)
   let coarseStartLocation = $state(false)
+  let locating = $state(false)
+  let locationError = $state<string | null>(null)
 
   // -------------------------------------------------------------------------
   // Game clock.
   // -------------------------------------------------------------------------
-  // P-1527: the start marker is load-bearing (the return task validates
-  // against it) — it is captured below and blocks the start on failure.
   const doStartClock = wrapOp(async () => {
     if (clockError) return
     const testMode = limitsTestMode
@@ -96,19 +97,37 @@
       return
     }
     coarseStartLocation = false
-    let marker: { lat: number; lng: number; accuracy: number | null }
+    locationError = null
+    locating = true
+    let marker: StartPosition
     try {
       marker = await captureStartPosition()
     } catch (e) {
-      fail(
+      locationError =
         e instanceof Error ? e.message : 'Location capture failed — enable location and try again.'
-      )
       return
+    } finally {
+      locating = false
     }
-    coarseStartLocation = marker.accuracy != null && marker.accuracy > 150
     await startGameClockWithMarker(supabase, { marker, testMode })
+    coarseStartLocation = marker.accuracy != null && marker.accuracy > 150
     await onChanged()
     done('Game on!')
+  })
+
+  const doStartWithoutMarker = wrapOp(async () => {
+    if (clockError || gameStart != null || !locationError) return
+    if (
+      !confirm(
+        'Start without a marker? The return task’s location cannot be verified. Return submissions will need host review.'
+      )
+    ) {
+      return
+    }
+    await startGameClockWithoutMarker(supabase, limitsTestMode)
+    locationError = null
+    await onChanged()
+    done('Game on! Return submissions will need host review.')
   })
 
   const doStopClock = wrapOp(async () => {
@@ -307,6 +326,21 @@
     <button class="btn btn-sm btn-primary" type="button" disabled={ctx.busy} onclick={doStartClock}>
       ▶ Start game
     </button>
+    {#if locating}
+      <p class="muted" role="status">Finding this phone’s location…</p>
+    {:else if locationError}
+      <p class="error-box" role="alert">
+        {locationError} You can also start without a marker, but return submissions will need host review.
+      </p>
+      <button
+        class="btn btn-sm btn-secondary"
+        type="button"
+        disabled={ctx.busy}
+        onclick={doStartWithoutMarker}
+      >
+        Start without a marker
+      </button>
+    {/if}
   {:else if !activeLimits.testMode && minutes >= activeLimits.hard}
     <p class="muted"><ClockIcon /> Submissions closed.</p>
     <button
