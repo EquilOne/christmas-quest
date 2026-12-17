@@ -132,11 +132,21 @@ The complete verify lane list and setup contract are maintained in `scripts/veri
   failures are reported (`failed`) and skipped, never fatal.
 - The host panel's Results card and reset dialog use one Download button with
   Media/JSON checkboxes: JSON runs the P-1526 export → download →
-  acknowledge protocol, Media sweeps then saves every archived file to the
-  device. The Media option is disabled (and labelled "available after the game
-  ends") while the clock runs. Media is not in the JSON archive and is not
-  covered by the P-1526 guard (the guard protects the results record, not the
-  blobs).
+  acknowledge protocol, Media sweeps then saves the whole folder as ONE zip
+  (P-1611). The Media option is disabled (and labelled "available after the
+  game ends") while the clock runs. Media is not in the JSON archive and is
+  not covered by the P-1526 guard (the guard protects the results record, not
+  the blobs).
+- **One download (P-1611)**: the host-op `media-zip` action plans it (names
+  `christmas-quest-media-<stamp>.zip`, refuses an empty folder) and a
+  `GET /host-op?action=media-zip&folder=…` route streams the zip out of
+  storage, so the phone performs one navigation instead of one save, prompt,
+  and wait per file. The route carries no host code (a navigation cannot send
+  a header; the archived media is already public) and is STORE-only, one
+  object in memory at a time, so a few hundred MB costs no phone memory and no
+  second copy in the buckets (which cap an object at 50 MiB). An unreadable
+  object is skipped and listed in a `failed-files.txt` entry inside the zip.
+  The per-file public URLs stay in the panel as an explicit manual fallback.
 
 ## Hard rules
 

@@ -14,12 +14,8 @@ import {
   validateTeamIdentity,
 } from '../_shared/team-identity.ts'
 import { withScoreboard, type ResultsDocument } from '../_shared/results.ts'
-import {
-  archiveMedia,
-  type MediaArchive,
-  type MediaBucket,
-  type StoragePort,
-} from './media-archive.ts'
+import { archiveMedia, type MediaArchive, type MediaBucket } from './media-archive.ts'
+import { isArchiveFolder, planMediaZip, type ArchiveReadPort, zipArchive } from './media-zip.ts'
 import { parsePushSubscription, pushEndpoint } from '../_shared/push-subscription.ts'
 import { isReactionEmoji } from '../_shared/reaction-emoji.ts'
 
@@ -65,7 +61,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers':
     'authorization, x-client-info, apikey, content-type, x-host-code, x-host-instance',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Expose-Headers': 'Retry-After',
+  'Access-Control-Expose-Headers': 'Retry-After, Content-Disposition',
 }
 
 function json(body: unknown, status = 200, headers?: Record<string, string>): Response {
@@ -77,6 +73,10 @@ function json(body: unknown, status = 200, headers?: Record<string, string>): Re
 
 function fail(error: string, status = 400): Response {
   return json({ ok: false, error }, status)
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 // Constant-time-ish compare: a family game, not a bank — but free to do right.
@@ -403,7 +403,7 @@ function rpcFail(error: { code?: string; message: string }): Response {
 // P-1566/P-1567: the sweep runs on the service-role storage client so the
 // host's phone never has to list or move a bucket. Storage errors surface per
 // object inside the summary instead of failing the call.
-function storagePort(admin: SupabaseClient): StoragePort {
+function storagePort(admin: SupabaseClient): ArchiveReadPort {
   return {
     async listPage(bucket: MediaBucket, prefix: string, offset: number, limit: number) {
       const { data, error } = await admin.storage
@@ -420,6 +420,17 @@ function storagePort(admin: SupabaseClient): StoragePort {
       const { error } = await admin.storage.from(bucket).move(from, to)
       if (error) throw new Error(error.message)
     },
+    // P-1611: one object at a time for the zip. `storage-js`'s `download`
+    // buffers the same way, so this reads the object endpoint directly and
+    // keeps the service-role key off the phone.
+    async read(bucket: MediaBucket, path: string) {
+      const encoded = path.split('/').map(encodeURIComponent).join('/')
+      const response = await fetch(`${SUPABASE_URL}/storage/v1/object/${bucket}/${encoded}`, {
+        headers: { Authorization: `Bearer ${SERVICE_ROLE_KEY}`, apikey: SERVICE_ROLE_KEY },
+      })
+      if (!response.ok) throw new Error(`storage returned HTTP ${response.status}`)
+      return new Uint8Array(await response.arrayBuffer())
+    },
   }
 }
 
@@ -434,23 +445,55 @@ async function sweepMedia(admin: SupabaseClient): Promise<MediaArchive | { error
   }
 }
 
+// P-1611: ONE download for the whole archive. Streamed out of storage on the
+// way to the browser: a stored zip would have to be uploaded first, and the
+// buckets cap an object at 50 MiB while a game's evidence does not.
+//
+// No host code: a download triggered from an anchor is a plain navigation, so
+// it cannot carry a header, and the archived media is already public (the
+// buckets are, and the fallback file links point straight at them).
+async function mediaZip(admin: SupabaseClient, req: Request): Promise<Response> {
+  const folder = new URL(req.url).searchParams.get('folder') ?? ''
+  if (!isArchiveFolder(folder)) return fail('Unknown archive folder', 404)
+
+  const port = storagePort(admin)
+  let plan
+  try {
+    plan = await planMediaZip(port, folder)
+  } catch (error) {
+    return fail(`Could not list the archive folder: ${message(error)}`, 502)
+  }
+  if (!plan.files.length) return fail('No archived media in that folder', 404)
+
+  const headers = {
+    ...corsHeaders,
+    'Content-Type': 'application/zip',
+    'Content-Disposition': `attachment; filename="${plan.filename}"`,
+    'Cache-Control': 'no-store',
+  }
+  return new Response(zipArchive(port, plan), { status: 200, headers })
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
-  if (req.method !== 'POST') return fail('POST only', 405)
+  const isZip = req.method === 'GET'
+  if (!isZip && req.method !== 'POST') return fail('POST only', 405)
 
   if (!SUPABASE_URL || !SERVICE_ROLE_KEY) {
     return fail('Server misconfigured: service-role env not set', 500)
   }
+
+  const admin: SupabaseClient = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
+    auth: { persistSession: false },
+  })
+
+  if (isZip) return mediaZip(admin, req)
 
   const parsed = await readHostBody(req, HOST_BODY_LIMIT)
   if (!parsed) return fail('Request is too large', 413)
   const body = parsed.body as HostRequest | null
   if (!body || typeof body.action !== 'string') return fail('Missing action')
   const presentedCode = req.headers.get('x-host-code') ?? ''
-
-  const admin: SupabaseClient = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-    auth: { persistSession: false },
-  })
 
   try {
     // Player actions need no host code; everything else does.
@@ -876,6 +919,19 @@ Deno.serve(async (req) => {
         }
         const media = await archiveMedia(storagePort(admin))
         return json({ ok: true, action: 'archive-media', ...media })
+      }
+
+      case 'media-zip': {
+        // P-1611: the plan behind the one download. It names the file, proves
+        // the folder is readable, and reports anything the listing could not
+        // read — so the panel can tell the host before the phone navigates to
+        // the GET route that streams the zip.
+        const folder = (body as { folder?: unknown }).folder
+        if (typeof folder !== 'string' || !isArchiveFolder(folder))
+          return fail('Unknown archive folder', 404)
+        const plan = await planMediaZip(storagePort(admin), folder)
+        if (!plan.files.length) return fail('No archived media in that folder', 404)
+        return json({ ok: true, action: 'media-zip', folder, ...plan })
       }
 
       case 'clock-reset': {

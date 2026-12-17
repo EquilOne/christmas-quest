@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   archivedFilename,
+  archivedMediaZipUrl,
   formatBytes,
   isArchivedVideo,
   type ArchivedMediaFile,
@@ -87,4 +88,16 @@ test('sizes read like a phone file list', () => {
   assert.equal(formatBytes(2048), '2 kB')
   assert.equal(formatBytes(3 * 1024 * 1024), '3.0 MB')
   assert.equal(formatBytes(null), '')
+})
+
+// P-1611: the whole archive is one download, so the panel builds one URL.
+test('one URL for the whole archive, on the host-op function', () => {
+  assert.equal(
+    archivedMediaZipUrl('https://ref.supabase.co', 'archive/2026-12-23T0130Z'),
+    'https://ref.supabase.co/functions/v1/host-op?action=media-zip&folder=archive%2F2026-12-23T0130Z'
+  )
+  assert.equal(
+    archivedMediaZipUrl('https://ref.supabase.co/', 'archive/2026-12-23T0130Z'),
+    'https://ref.supabase.co/functions/v1/host-op?action=media-zip&folder=archive%2F2026-12-23T0130Z'
+  )
 })

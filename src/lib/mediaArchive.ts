@@ -1,9 +1,9 @@
-// P-1566/P-1567 client side of the media archive: the phone download list the
-// host panel receives from `archive-media`, plus the one-tap save.
+// P-1566/P-1567 client side of the media archive: the folder the host panel
+// receives from `archive-media`, plus the one-tap save (P-1611: one zip).
 //
-// The sweep itself runs in the host-op Edge Function (service role) — the
-// phone never lists or moves a bucket. This module only turns the returned
-// object list into saveable files.
+// The sweep and the zip both run in the host-op Edge Function (service role) —
+// the phone never lists, moves, or buffers a bucket. This module only turns
+// the returned folder into one download.
 import type { Supabase } from './supabase'
 
 type MediaBucket = 'images' | 'media'
@@ -30,14 +30,21 @@ export interface MediaArchiveResult {
   files: ArchivedMediaFile[]
 }
 
-// Some phones refuse back-to-back saves ("download" is user-gesture scoped
-// on iOS); a short gap lets each one land before the next starts.
-const SAVE_GAP_MS = 400
+export interface MediaZipResult {
+  /** Dated folder the zip covers. */
+  folder: string
+  /** Name the single download will carry. */
+  filename: string
+  files: ArchivedMediaFile[]
+  /** Folders the listing could not read; reported, never fatal. */
+  failed: MediaArchiveFailure[]
+}
 
 // `archive/<stamp>/evidence/<submissionId>/photo.jpg`
 //   -> `<stamp>-<submissionId8>-photo.jpg`
 // The stamp keeps files sortable, the short id keeps same-named photos in
-// one game's folder from colliding in the phone's Downloads/Photos.
+// one game's folder from colliding in the phone's Downloads/Photos. Used for
+// the individual fallback links; the zip names its entries itself.
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // Videos are stored extensionless (`evidence/<id>/video`). iOS Files/Photos
@@ -78,42 +85,27 @@ export function formatBytes(size: number | null): string {
   return `${(size / (1024 * 1024)).toFixed(1)} MB`
 }
 
-function saveBlob(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob)
+// P-1611: the whole archive is ONE download. The host-op edge function
+// streams the zip straight out of storage, so this page never holds it: one
+// URL goes to the browser, which writes it to disk. That is one permission
+// prompt instead of one per file, and hundreds of MB cost the phone no
+// memory at all.
+export function archivedMediaZipUrl(functionsBase: string, folder: string): string {
+  const base = functionsBase.endsWith('/') ? functionsBase : `${functionsBase}/`
+  const url = new URL('functions/v1/host-op', base)
+  url.searchParams.set('action', 'media-zip')
+  url.searchParams.set('folder', folder)
+  return url.toString()
+}
+
+// One anchor, one download: the browser streams the response to disk, so no
+// blob is built here and no save is sequenced behind another.
+export function saveArchive(url: string, filename: string): void {
   const link = document.createElement('a')
   link.href = url
-  link.download = name
+  link.download = filename
+  link.rel = 'noopener'
   document.body.append(link)
   link.click()
   link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 10_000)
-}
-
-// Saves each archived file to the device one at a time. A single failed file
-// is reported and skipped — one bad object must not cost the host the rest of
-// the game's photos.
-export async function downloadArchivedMedia(
-  supabase: Supabase,
-  files: ArchivedMediaFile[],
-  options: { onProgress?: (done: number, total: number, file: ArchivedMediaFile) => void } = {}
-): Promise<{ saved: number; failed: string[] }> {
-  const failed: string[] = []
-  let saved = 0
-  for (const [index, file] of files.entries()) {
-    try {
-      const response = await fetch(archivedMediaUrl(supabase, file))
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const blob = await response.blob()
-      saveBlob(
-        file.contentType && !blob.type ? blob.slice(0, blob.size, file.contentType) : blob,
-        archivedFilename(file.path, file.contentType)
-      )
-      saved++
-    } catch (e) {
-      failed.push(`${archivedFilename(file.path)}: ${e instanceof Error ? e.message : String(e)}`)
-    }
-    options.onProgress?.(index + 1, files.length, file)
-    if (index + 1 < files.length) await new Promise((resolve) => setTimeout(resolve, SAVE_GAP_MS))
-  }
-  return { saved, failed }
 }

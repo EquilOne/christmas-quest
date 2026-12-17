@@ -1,5 +1,5 @@
 import type { Supabase } from './supabase'
-import type { MediaArchiveResult } from './mediaArchive'
+import type { MediaArchiveResult, MediaZipResult } from './mediaArchive'
 import type { ResultsExport } from './results'
 
 // Host ops all go through the `host-op` Edge Function, which holds the
@@ -382,6 +382,25 @@ export async function archiveMedia(supabase: Supabase): Promise<MediaArchiveResu
     moved: typeof res.moved === 'number' ? res.moved : 0,
     failed: Array.isArray(res.failed) ? res.failed : [],
     files: Array.isArray(res.files) ? res.files : [],
+  }
+}
+
+// P-1611: the plan for the one-download archive. It names the zip and proves
+// the folder is readable before the phone navigates to the streaming GET, so a
+// broken archive is reported in the panel instead of replacing it with an
+// error page.
+export async function mediaZip(supabase: Supabase, folder: string): Promise<MediaZipResult> {
+  const res = await invoke<HostOpResponse & Partial<MediaZipResult>>(supabase, 'media-zip', {
+    folder,
+  })
+  if (typeof res.error === 'string' && res.error) throw new HostOpError(res.error)
+  if (typeof res.filename !== 'string' || !Array.isArray(res.files))
+    throw new HostOpError('The archive could not be prepared.')
+  return {
+    folder: typeof res.folder === 'string' ? res.folder : folder,
+    filename: res.filename,
+    files: res.files,
+    failed: Array.isArray(res.failed) ? res.failed : [],
   }
 }
 

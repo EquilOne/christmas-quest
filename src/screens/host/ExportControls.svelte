@@ -4,15 +4,17 @@
     archiveMedia,
     exportResults,
     acknowledgeResultsExport,
+    mediaZip,
     HostOpError,
   } from '../../lib/host'
   import { downloadResults } from '../../lib/results'
   import {
     archivedFilename,
     archivedMediaUrl,
-    downloadArchivedMedia,
+    archivedMediaZipUrl,
     formatBytes,
     isArchivedVideo,
+    saveArchive,
     type MediaArchiveResult,
   } from '../../lib/mediaArchive'
   import type { HostCtx, HostOps } from './context'
@@ -20,7 +22,7 @@
   // P-1567: one tap for the post-game dump. The host ticks what they want and
   // presses Download once: JSON results go through the P-1526 protocol
   // (export → download → acknowledge), and Media sweeps the evidence buckets
-  // into a dated folder (P-1566) before saving every file to the device.
+  // into a dated folder (P-1566) then saves that folder as ONE zip (P-1611).
   // Both steps report separately — a media hiccup never blocks the results
   // export or its acknowledgement, and vice versa.
   let {
@@ -84,7 +86,7 @@
     if (sweep.failed.length) {
       problems.push(`${sweep.failed.length} media file(s) could not be archived and stay in place.`)
     }
-    if (!sweep.files.length) {
+    if (!sweep.folder || !sweep.files.length) {
       notes.push(
         sweep.failed.length
           ? 'No media was archived — the files above stay where they are.'
@@ -93,16 +95,26 @@
       return
     }
     if (sweep.moved) notes.push(`${sweep.moved} file(s) archived to ${sweep.folder}.`)
-    progress = `Saving ${sweep.files.length} media file(s) to this phone…`
-    const saved = await downloadArchivedMedia(supabase, sweep.files, {
-      onProgress: (done, total) => (progress = `Saving media ${done}/${total}…`),
-    })
-    if (saved.failed.length) {
-      problems.push(
-        `${saved.failed.length} media file(s) could not be saved to this phone — tap them in the list below instead.`
-      )
+    // P-1611: ONE download. The zip is streamed by the edge function, so the
+    // phone never buffers it and never sees a prompt per file. Planning it
+    // first keeps a broken archive out of the navigation.
+    progress = 'Preparing one archive…'
+    const plan = await mediaZip(supabase, sweep.folder)
+    if (plan.failed.length) {
+      problems.push(`${plan.failed.length} archived folder(s) could not be read into the zip.`)
     }
-    notes.push(`${saved.saved} of ${sweep.files.length} media file(s) saved.`)
+    const bytes = plan.files.reduce<number | null>(
+      (total, file) => (total == null || file.size == null ? null : total + file.size),
+      0
+    )
+    const size = bytes == null ? '' : `, ${formatBytes(bytes)}`
+    saveArchive(
+      archivedMediaZipUrl(import.meta.env.VITE_SUPABASE_URL ?? '', plan.folder),
+      plan.filename
+    )
+    notes.push(
+      `One download for the whole archive: ${plan.filename} (${plan.files.length} file(s)${size}).`
+    )
   }
 
   function download(): void {
@@ -154,7 +166,7 @@
 </button>
 {#if mediaAvailable}
   <p class="muted tiny">
-    Media sweeps every photo and video into one dated folder, then saves it here.
+    Media sweeps every photo and video into one dated folder, then saves it here as a single zip.
   </p>
 {:else}
   <p class="muted tiny">
@@ -169,8 +181,8 @@
 
 {#if media?.files.length}
   <p class="muted tiny">
-    On a phone: tap a file below, then press and hold it to save to Photos. Archived in
-    {media.folder ?? 'the archive folder'}.
+    One download holds the whole archive. Individual files are listed below if you need one on its
+    own. Archived in {media.folder ?? 'the archive folder'}.
   </p>
   <details class="media-list">
     <summary class="muted tiny">{media.files.length} media file(s)</summary>
