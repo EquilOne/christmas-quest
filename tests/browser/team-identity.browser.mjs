@@ -756,6 +756,7 @@ const SCENARIOS = {
   },
 
   async 'a non-captain sees the roster only'(env) {
+    state.people.find((p) => p.id === MEMBER).small_team = true
     const { page } = await openAs(env.browser, env.width, env.theme, MEMBER, TEAM_A, 'Bo Member')
     await openMyTeam(page)
     await page.locator('#roster-heading').waitFor()
@@ -765,6 +766,13 @@ const SCENARIOS = {
       (await page.locator('#agents-heading').count()) === 0
     )
     await page.getByText('(you)', { exact: true }).waitFor()
+    const roster = page.locator('#roster-heading').locator('xpath=following-sibling::ul[1]')
+    await roster.getByText('Bo Member', { exact: true }).waitFor()
+    // P-1618: the flag is host logistics; a player never sees it on their team.
+    check(
+      'the roster never labels a flagged player',
+      (await page.getByText(/Small-team/i).count()) === 0
+    )
     await noOverflow(page, `${env.tag} member`)
   },
 

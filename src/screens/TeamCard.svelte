@@ -201,7 +201,7 @@
           {#each members as member (member.id)}
             <li>
               <span class="member-name">
-                {member.name}{member.small_team ? ' (Small-team)' : ''}
+                {member.name}
               </span>
               {#if member.id === team.captain_person_id}
                 <span class="role"><CaptainBadgeIcon /> Captain</span>
@@ -228,7 +228,7 @@
             {#each freeAgents as agent (agent.id)}
               <li>
                 <span class="member-name">
-                  {agent.name}{agent.small_team ? ' (Small-team)' : ''}
+                  {agent.name}
                 </span>
                 <button
                   class="btn btn-sm btn-secondary"
