@@ -343,7 +343,17 @@ async function hostOp(body, fulfill) {
       const result = faults.respondResult ?? { status: 'accepted', teamId: TEAM.id }
       if (result.status === 'accepted')
         ob = { ...ob, offer: { ...ob.offer, status: 'accepted', teamId: TEAM.id } }
-      if (result.status === 'passed') ob = { ...ob, offer: null }
+      // A passed offer stays readable (P-1594), exactly like the SQL contract,
+      // so the decline copy is the same after a reload.
+      if (result.status === 'passed')
+        ob = {
+          ...ob,
+          offer: {
+            status: 'passed',
+            teamId: null,
+            offeredAt: ob.offer?.offeredAt ?? new Date().toISOString(),
+          },
+        }
       return fulfill({ ok: true, action: body.action, personId: body.personId, ...result })
     }
     case 'skip-current-offer': {
@@ -1387,7 +1397,7 @@ async function scenarioAccept(env, viaRealtime) {
     check(`${tag}: accept target is at least 44px`, await targetsOk(page, '.accept'))
     await fits(page, `${tag}: offer`)
     await page.getByRole('button', { name: 'Accept', exact: true }).click()
-    await page.getByRole('heading', { name: /You.re the captain!/ }).waitFor()
+    await page.getByRole('heading', { name: /You.re the captain of Fixture Team/ }).waitFor()
     await page.getByRole('status').filter({ hasText: 'Waiting for the other captains.' }).waitFor()
     const resps = captured('respond-captain-offer')
     check(
@@ -1425,7 +1435,11 @@ async function scenarioAccept(env, viaRealtime) {
     faults.gameStateDelayMs = 0
     ob = { ...ob, phase: 'draft' }
     await page.getByRole('heading', { name: 'Stage 2: Pick teammates' }).waitFor()
-    await page.getByText('Captains are set. Waiting for the host to start picks.').waitFor()
+    await page
+      .getByText(
+        'Captains are set. Waiting for the host to start picks, then each captain picks teammates in turn.'
+      )
+      .waitFor()
     await page.getByText('Trivia score: 6/8', { exact: true }).waitFor()
     ob = { ...ob, phase: 'complete' }
     await page.locator('.bottom-nav').waitFor()
@@ -1451,13 +1465,89 @@ async function scenarioPassRetry(env) {
       (await page.getByRole('button', { name: 'Accept', exact: true }).count()) === 0
     )
     await page.getByRole('button', { name: 'Try again', exact: true }).click()
-    await page.getByRole('heading', { name: 'Maybe next time' }).waitFor()
+    await page.getByRole('heading', { name: 'You passed on being a captain' }).waitFor()
     const resps = captured('respond-captain-offer')
     check(`${tag}: two pass requests`, resps.length === 2)
     check(
       `${tag}: the retry resends accept=false both times`,
       resps.every((r) => r.body.accept === false)
     )
+  } finally {
+    await context.close()
+  }
+}
+
+// P-1594: the offer names no team until accept, the waiting screens name the
+// team, the decline survives a reload, the offer heading takes focus ahead of
+// the review link, and every reload lands in the draft instead of the shell.
+async function scenarioCaptainWait(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    setOfferPending()
+    await joinChase(page, tag)
+    await page.getByRole('heading', { name: /be a captain\?/ }).waitFor()
+    await waitFocus(page, 'be a captain?')
+    check(`${tag}: the offer heading takes focus`, true)
+    check(
+      `${tag}: the offer says it does not expire`,
+      (await page.getByText("this offer doesn't expire").count()) === 1
+    )
+    const beforeReview = await page.evaluate(() => {
+      const buttons = [...document.querySelectorAll('button')]
+      const accept = buttons.find((b) => b.textContent?.trim() === 'Accept')
+      const review = buttons.find((b) => /Review your answers/.test(b.textContent ?? ''))
+      return (
+        !!accept &&
+        !!review &&
+        !!(accept.compareDocumentPosition(review) & Node.DOCUMENT_POSITION_FOLLOWING)
+      )
+    })
+    check(`${tag}: Accept precedes Review your answers in the tab order`, beforeReview)
+
+    faults.respondResult = { status: 'passed' }
+    await page.getByRole('button', { name: 'Pass', exact: true }).click()
+    await page.getByRole('heading', { name: 'You passed on being a captain' }).waitFor()
+    await page.getByText('The next ranked candidate is being offered the spot.').waitFor()
+    await page.reload()
+    await page.getByRole('heading', { name: 'You passed on being a captain' }).waitFor()
+    check(
+      `${tag}: the decline copy survives a reload`,
+      (await page.locator('.bottom-nav').count()) === 0
+    )
+
+    // The next loop re-offers the same player; accepting names the team and
+    // opens the My team editor right on the waiting screen.
+    faults.respondResult = null
+    ob = {
+      ...ob,
+      offer: { status: 'pending', teamId: null, offeredAt: new Date().toISOString() },
+    }
+    await page.getByRole('button', { name: 'Accept', exact: true }).click()
+    await page.getByRole('heading', { name: /You.re the captain of Fixture Team/ }).waitFor()
+    await page.getByRole('heading', { name: 'My team: Fixture Team' }).waitFor()
+    await page.getByLabel('Team name', { exact: true }).waitFor()
+    check(`${tag}: the waiting screen carries the My team editor`, true)
+    await fits(page, `${tag}: captain waiting`)
+    await page.reload()
+    await page.getByRole('heading', { name: /You.re the captain of Fixture Team/ }).waitFor()
+    check(
+      `${tag}: reload after accept stays on the captain screen`,
+      (await page.locator('.bottom-nav').count()) === 0
+    )
+
+    // Stage 2 waiting, then a reload: the draft screen, never the app shell.
+    ob = { ...ob, phase: 'draft' }
+    await page.getByRole('heading', { name: 'Stage 2: Pick teammates' }).waitFor({ timeout: 8000 })
+    await page.getByText('then each captain picks teammates in turn.').waitFor()
+    await page.reload()
+    await page.getByRole('heading', { name: 'Draft', level: 1 }).waitFor()
+    check(
+      `${tag}: reload during the draft lands on the draft screen`,
+      (await page.locator('.bottom-nav').count()) === 0 &&
+        (await page.getByRole('heading', { name: /in the pool/ }).count()) === 0
+    )
+    await page.getByRole('heading', { name: 'Stage 2: Pick teammates' }).waitFor()
   } finally {
     await context.close()
   }
@@ -1508,7 +1598,7 @@ async function scenarioReoffer(env) {
     faults.respondResult = { status: 'passed' }
     await joinChase(page, tag)
     await page.getByRole('button', { name: 'Pass', exact: true }).click()
-    await page.getByRole('heading', { name: 'Maybe next time' }).waitFor()
+    await page.getByRole('heading', { name: 'You passed on being a captain' }).waitFor()
     // Loop 2 re-offers the same player: a new offeredAt is a new offer and
     // must reopen the choice instead of leaving the pass screen up.
     const now = Date.now()
@@ -1794,6 +1884,7 @@ const SCENARIOS = [
   ['offer-accept-realtime', (env) => scenarioAccept(env, true)],
   ['offer-accept-poll', (env) => scenarioAccept(env, false)],
   ['offer-pass-retry', scenarioPassRetry],
+  ['offer-captain-wait', scenarioCaptainWait],
   ['offer-host-skip', scenarioHostSkip],
   ['offer-full', scenarioFull],
   ['offer-loop-reoffer', scenarioReoffer],
@@ -1811,6 +1902,7 @@ const FIREFOX_SCENARIOS = new Set([
   'trivia-review',
   'trivia-short-height',
   'offer-accept-poll',
+  'offer-captain-wait',
   'host-controls',
 ])
 const FIREFOX_RUNS = [{ width: 320, theme: 'light' }]

@@ -1111,30 +1111,48 @@ async function runTaskEditor(browserType, browser) {
   }
 }
 
-// #44: captain tools render only for captains, outside the host menu, and a
-// captain who has not unlocked the host code never sees host chrome.
-// #44/P-1556: the scoreboard carries captain tools only. A captain gets the
-// card with no host chrome, a host who is also captain still gets only the
-// card, and everyone else gets no controls card at all.
+// #44/P-1556/P-1594: the scoreboard is standings only. It carries no captain
+// card, no team rename, and no submit-for-a-teammate panel; the one captain
+// editing surface is My team, and it holds only the identity editor.
 async function runCaptainGating(browserType, browser) {
-  const captainHeading = (page) => page.getByRole('heading', { name: /^Captain — /, level: 2 })
   const hostChrome = async (page) =>
     (await page.getByLabel('Host code', { exact: true }).count()) +
     (await page.getByRole('heading', { name: 'Host controls', exact: true }).count()) +
     (await page.getByRole('button', { name: 'Host & captain controls', exact: true }).count())
+  const captainSurfaces = async (page) =>
+    (await page.locator('.controls').count()) +
+    (await page.getByRole('heading', { name: /^Captain — /, level: 2 }).count()) +
+    (await page.getByRole('heading', { name: 'Submit for a teammate', exact: true }).count()) +
+    (await page.getByRole('button', { name: 'Rename', exact: true }).count())
+  const openMyTeam = async (page) => {
+    await page.getByRole('button', { name: 'Game menu' }).click()
+    await page.getByRole('button', { name: 'My team', exact: true }).click()
+    await page.locator('#team-card-heading').waitFor()
+  }
 
-  const locked = await openFixture(browserType, browser, 320, 640, 16, 'light', false, true)
+  const captain = await openFixture(browserType, browser, 320, 640, 16, 'light', false, true)
   try {
-    const page = locked.page
+    const page = captain.page
     await page.getByRole('button', { name: 'Scores', exact: true }).click()
-    await captainHeading(page).waitFor()
+    await page.getByRole('region', { name: 'First place', exact: true }).waitFor()
     check('a captain sees no host gate or host menu', (await hostChrome(page)) === 0)
     check(
-      'the captain card has no back button',
-      (await page.getByRole('button', { name: '‹ Host panel', exact: true }).count()) === 0
+      'the scoreboard carries no captain card, rename, or teammate submit panel',
+      (await captainSurfaces(page)) === 0
+    )
+    await openMyTeam(page)
+    await page.getByRole('heading', { name: 'Team identity', exact: true }).waitFor()
+    check(
+      'My team is the one captain editing surface',
+      (await page.getByLabel('Team name', { exact: true }).count()) === 1 &&
+        (await page.getByRole('button', { name: 'Save team', exact: true }).count()) === 1 &&
+        (await page
+          .getByRole('heading', { name: 'Submit for a teammate', exact: true })
+          .count()) === 0 &&
+        (await hostChrome(page)) === 0
     )
   } finally {
-    await locked.context.close()
+    await captain.context.close()
   }
 
   const unlocked = await openFixture(browserType, browser, 320, 640, 16, 'light', false, true)
@@ -1148,13 +1166,44 @@ async function runCaptainGating(browserType, browser) {
     })
     await page.reload()
     await page.getByRole('button', { name: 'Scores', exact: true }).click()
-    await captainHeading(page).waitFor()
+    await page.getByRole('region', { name: 'First place', exact: true }).waitFor()
     check(
-      'a host who is also captain still sees only the captain card',
-      (await hostChrome(page)) === 0
+      'a host who is also captain still sees no controls card on the scoreboard',
+      (await captainSurfaces(page)) === 0 && (await hostChrome(page)) === 0
     )
   } finally {
     await unlocked.context.close()
+  }
+
+  // P-1594: removing the captain card must not leave a dangling gap at phone
+  // width; the standings list starts where the header ends.
+  const narrow = await openFixture(browserType, browser, 390, 844, 16, 'light', false, true)
+  try {
+    const page = narrow.page
+    await page.getByRole('button', { name: 'Scores', exact: true }).click()
+    await page.getByRole('region', { name: 'First place', exact: true }).waitFor()
+    const layout = await page.evaluate(() => {
+      const header = document.querySelector('main header.header')
+      const list = document.querySelector('main .list')
+      const rect = (el) => (el ? el.getBoundingClientRect() : null)
+      return {
+        scroll: document.documentElement.scrollWidth,
+        client: document.documentElement.clientWidth,
+        gap: header && list ? rect(list).top - rect(header).bottom : -1,
+        controls: document.querySelectorAll('.controls').length,
+      }
+    })
+    check(
+      `390px scoreboard keeps no dangling space (gap ${layout.gap})`,
+      layout.gap >= 0 && layout.gap < 32
+    )
+    check(
+      `390px scoreboard does not overflow (${layout.scroll} > ${layout.client})`,
+      layout.scroll <= layout.client
+    )
+    check('390px scoreboard carries no controls card', layout.controls === 0)
+  } finally {
+    await narrow.context.close()
   }
 
   const player = await openFixture(browserType, browser, 320, 640, 16, 'light')
@@ -1164,9 +1213,12 @@ async function runCaptainGating(browserType, browser) {
     await page.getByRole('region', { name: 'First place', exact: true }).waitFor()
     check(
       'a non-captain sees no controls card on the scoreboard',
-      (await page.locator('.controls').count()) === 0 &&
-        (await page.getByRole('heading', { name: /^Captain — /, level: 2 }).count()) === 0 &&
-        (await hostChrome(page)) === 0
+      (await captainSurfaces(page)) === 0 && (await hostChrome(page)) === 0
+    )
+    await openMyTeam(page)
+    check(
+      'a non-captain gets no team identity editor',
+      (await page.getByRole('heading', { name: 'Team identity', exact: true }).count()) === 0
     )
   } finally {
     await player.context.close()
@@ -1542,7 +1594,7 @@ try {
           await runTaskEditor(type, browser)
           console.log(`PASS ${type} task editor at 390px: description and coordinates`)
           await runCaptainGating(type, browser)
-          console.log(`PASS ${type} captain gating and standalone captain card`)
+          console.log(`PASS ${type} captain gating: standings-only scoreboard, My team editor`)
           await runNotifications(type, browser)
           console.log(`PASS ${type} notification tray, unread persistence, and mute`)
           await runTutorial(type, browser)

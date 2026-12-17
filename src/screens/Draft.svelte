@@ -3,7 +3,7 @@
   import {
     draftFailure,
     draftMove,
-    type draftScreen,
+    type DraftMode,
     type DraftLogEntry,
     type DraftPerson,
     type DraftStore,
@@ -33,7 +33,7 @@
   }: {
     supabase: Supabase
     store: DraftStore
-    mode: NonNullable<ReturnType<typeof draftScreen>>
+    mode: NonNullable<DraftMode>
     attempt: OnboardingAttempt | null
     offer: OnboardingOffer | null
     oncaptainresponse: () => void
@@ -63,6 +63,19 @@
     )
   )
   const amCaptain = $derived(myTeam?.captain_person_id === personId)
+  // The team a seated captain now owns while the draft waits to start. The
+  // accepted offer carries the team id before the board refresh that sets
+  // captain_person_id, so the waiting card never waits on that round trip.
+  const captainTeamId = $derived(
+    offer?.status === 'accepted' && offer.teamId
+      ? offer.teamId
+      : amCaptain && myTeam
+        ? myTeam.id
+        : null
+  )
+  const captainTeam = $derived(
+    captainTeamId === null ? null : (board?.teams.find(({ id }) => id === captainTeamId) ?? null)
+  )
   const poolFlags = $derived(
     new Map(board?.pool.map(({ person_id, small_team }) => [person_id, small_team]))
   )
@@ -168,6 +181,9 @@
 
   $effect(() => {
     void mode
+    // Stage 1 belongs to the offer card: its heading takes focus there, and
+    // re-focusing the page title would steal it back (P-1594).
+    if (mode === 'captains') return
     heading?.focus()
   })
 
@@ -180,6 +196,14 @@
     const timer = setTimeout(oncontinue, 1_800)
     return () => clearTimeout(timer)
   })
+
+  function captainResponded() {
+    oncaptainresponse()
+    // The accepted offer seats the captain in teams, which the draft watcher
+    // only re-reads on a draft_state change; refresh so the team name and the
+    // identity editor land without waiting for the poll.
+    void store.refresh()
+  }
 
   async function ask(person: DraftPerson, trigger: HTMLButtonElement) {
     if (busy || pending || !turn || !canPick || !picking || !captain || !store.isCurrent()) return
@@ -272,6 +296,25 @@
   </section>
 {/snippet}
 
+{#snippet teamEditor(team: DraftTeam)}
+  <section class="card team-wait" aria-labelledby="draft-team-heading">
+    <h2 id="draft-team-heading">My team: {teamDisplayName(team)}</h2>
+    <p class="muted">Rename your team, choose a mascot, or pick a color while you wait.</p>
+    {#await import('./TeamIdentityForm.svelte')}
+      <p class="muted" role="status">Loading the team editor…</p>
+    {:then { default: TeamIdentityForm }}
+      <TeamIdentityForm
+        {supabase}
+        {team}
+        captainPersonId={personId}
+        onsaved={() => void store.refresh()}
+      />
+    {:catch}
+      <p class="error-box" role="alert">Couldn't load the team editor. Reload and try again.</p>
+    {/await}
+  </section>
+{/snippet}
+
 <main class="draft">
   <h1 bind:this={heading} tabindex="-1">
     {complete ? 'Draft complete' : mode === 'live' ? 'Live draft' : 'Draft'}
@@ -279,7 +322,6 @@
   {#if attempt?.score != null && attempt.total != null}
     <p>Trivia score: {attempt.score}/{attempt.total}</p>
   {/if}
-  {@render review()}
   {#if mode === 'captains'}
     <h2>Stage 1: Choose captains</h2>
     <CaptainOffer
@@ -287,16 +329,29 @@
       {personId}
       {offer}
       rank={attempt?.rank}
-      onresponse={oncaptainresponse}
+      teamName={captainTeam ? teamDisplayName(captainTeam) : null}
+      onresponse={captainResponded}
     />
-  {:else if !complete}
-    <h2>Stage 2: Pick teammates</h2>
+    {#if captainTeam}{@render teamEditor(captainTeam)}{/if}
+    {@render review()}
+  {:else if mode === 'loading'}
+    {@render review()}
+    <p class="muted" role="status">Loading the draft…</p>
+  {:else}
+    {@render review()}
+    {#if !complete}
+      <h2>Stage 2: Pick teammates</h2>
+    {/if}
   {/if}
   {#if myTeam && mode !== 'captains'}
     {@render roster(myTeam, true)}
   {/if}
   {#if mode === 'ready'}
-    <p class="muted" role="status">Captains are set. Waiting for the host to start picks.</p>
+    <p class="muted" role="status">
+      Captains are set. Waiting for the host to start picks, then each captain picks teammates in
+      turn.
+    </p>
+    {#if captainTeam}{@render teamEditor(captainTeam)}{/if}
   {:else if complete}
     {#if completeCopy}
       <p class="muted">{completeCopy}</p>
@@ -309,11 +364,16 @@
       {#if picking}
         <strong>{teamDisplayName(picking)} is picking{captain ? ` — ${captain.name}` : ''}</strong>
         <span class="muted">Pick {(turn?.current_pick_index ?? 0) + 1}</span>
+        {#if !canPick}
+          <p class="muted" role="status">
+            Waiting for {captain?.name ?? 'the captain'} to pick.
+          </p>
+        {/if}
       {:else}
         <strong>Draft paused.</strong>
       {/if}
     </div>
-  {:else if mode !== 'captains'}
+  {:else if mode !== 'captains' && mode !== 'loading'}
     <p class="muted">Loading draft…</p>
   {/if}
 
@@ -334,6 +394,8 @@
       <h2 id="draft-pool-heading">Available players ({available.length})</h2>
       {#if canPick}
         <p>Your turn: pick someone.</p>
+      {:else if picking && turnOpen}
+        <p role="status">Waiting for {captain?.name ?? 'the captain'} to pick.</p>
       {:else if !turnOpen && picking}
         <p>Updating turn…</p>
       {/if}

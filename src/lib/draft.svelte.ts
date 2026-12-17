@@ -17,7 +17,7 @@ type Turn = Pick<
 >
 export type DraftTeam = Pick<
   Tables['teams']['Row'],
-  'id' | 'name' | 'join_code' | 'color' | 'captain_person_id'
+  'id' | 'name' | 'join_code' | 'color' | 'mascot_key' | 'captain_person_id'
 >
 export type DraftPerson = RosterPerson
 export type DraftLogEntry = Pick<
@@ -109,11 +109,13 @@ export function seatReady(
   return (view.people.find(({ id }) => id === personId)?.team_id ?? null) === null
 }
 
+export type DraftMode = 'captains' | 'ready' | 'live' | 'complete' | 'syncing' | 'loading'
+
 export function draftScreen(
   store: DraftStore | undefined,
   personId: string | null,
   teamId: string | null
-): 'captains' | 'ready' | 'live' | 'complete' | 'syncing' | null {
+): DraftMode | null {
   const view = store?.view
   if (!store || !personId || store.owner !== personId || !view) return null
   if (view.state.phase === 'offers') return 'captains'
@@ -168,7 +170,7 @@ export function watchDraft(supabase: Supabase, owner: string, inSession: () => b
         .abortSignal(signal),
       supabase
         .from('teams')
-        .select('id, name, join_code, color, captain_person_id')
+        .select('id, name, join_code, color, mascot_key, captain_person_id')
         .order('created_at')
         .abortSignal(signal),
       supabase

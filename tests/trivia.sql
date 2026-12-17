@@ -536,6 +536,12 @@ select p1517_assert((public.respond_captain_offer(
   'Ada passes');
 select p1517_assert((select status from public.captain_offers
     where person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 'passed', 'Ada offer passed');
+-- P-1594: the decline survives a reload, so the client keeps the passed copy.
+set role anon;
+select p1517_assert((public.get_onboarding_state(
+    'aaaaaaaa-0000-0000-0000-000000000001') -> 'offer' ->> 'status') = 'passed',
+  'a passed offer stays readable so the decline copy survives a reload');
+reset role;
 select p1517_assert((select status from public.captain_offers
     where person_id = 'aaaaaaaa-0000-0000-0000-000000000004') = 'pending',
   'rank 4 (Dov) gets the next offer');

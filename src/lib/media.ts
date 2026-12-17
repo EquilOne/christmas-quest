@@ -2,7 +2,6 @@ import type { Supabase } from './supabase'
 import {
   deleteVideoDraft,
   readVideoDraft,
-  readVideoDraftsForPeople,
   saveVideoDraft,
   videoUrlStorage,
   type VideoDraft,
@@ -291,31 +290,6 @@ export async function restorePendingVideo(sb: Supabase, personId: string, taskId
     taskId: draft.taskId,
     personId: draft.personId,
   }
-}
-
-// Proxy restore (captain panel): a failed proxy upload saved its draft under
-// the RECIPIENT's person id, not the captain's — sweep the team's member ids
-// and resume the first pending draft found (its draft carries the taskId).
-export async function restorePendingVideoForPeople(sb: Supabase, personIds: string[]) {
-  const drafts = await readVideoDraftsForPeople(personIds).catch(() => [])
-  for (const draft of drafts) {
-    if (await evidenceCommitted(sb, draft.id, `evidence/${draft.id}/video`)) {
-      await deleteVideoDraft(draft).catch(() => undefined)
-      continue
-    }
-    attempts.set(draft.file, {
-      id: draft.id,
-      key: evidenceKey(draft.scope, draft.taskId, draft.personId, 'video'),
-      draft,
-    })
-    return {
-      committed: false as const,
-      file: draft.file,
-      taskId: draft.taskId,
-      personId: draft.personId,
-    }
-  }
-  return undefined
 }
 
 export async function discardPendingVideo(file: Blob | null): Promise<void> {
