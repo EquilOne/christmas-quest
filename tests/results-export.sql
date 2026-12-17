@@ -65,7 +65,11 @@ select public.reset_trivia('{"questions": [
   {"ordinal": 5, "prompt": "Q5", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Alpha"},
   {"ordinal": 6, "prompt": "Q6", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Bravo"},
   {"ordinal": 7, "prompt": "Q7", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Charlie"},
-  {"ordinal": 8, "prompt": "Q8", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Delta"}]}'::jsonb);
+  {"ordinal": 8, "prompt": "Q8", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Delta"},
+  {"ordinal": 9, "prompt": "Q9", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Alpha"},
+  {"ordinal": 10, "prompt": "Q10", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Bravo"},
+  {"ordinal": 11, "prompt": "Q11", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Charlie"},
+  {"ordinal": 12, "prompt": "Q12", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Delta"}]}'::jsonb);
 
 select public.join_person('Ada', 'ada');
 select public.join_person('Bea', 'bea');
@@ -275,7 +279,7 @@ select p1517_assert(
 select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'narrator_posts') = 1
   and (:'doc'::jsonb -> 'narrator_posts' -> 0 ->> 'body') = 'Snowball race is on',
   'narrator posts are archived, claim placeholders are not');
-select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'trivia_questions') = 8
+select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'trivia_questions') = 12
   and (select array_agg(k order by k) from jsonb_object_keys(:'doc'::jsonb -> 'trivia_questions' -> 0) k)
     = array['active', 'created_at', 'cycle', 'id', 'options', 'ordinal', 'prompt'],
   'trivia questions are archived with prompts and options only');

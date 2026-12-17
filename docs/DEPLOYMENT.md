@@ -149,7 +149,7 @@ The seeder is `scripts/seed-game.mjs`. It needs two env vars: `SUPABASE_URL` and
    ```
    Expected output:
    ```
-   Seed complete (reset) — teams: 4, categories: 4, tasks: 10, bonuses: 1, trivia: 8 questions. Source: config/game.json
+   Seed complete (reset) — teams: 4, categories: 4, tasks: 10, bonuses: 1, trivia: 12 questions. Source: config/game.json
    ```
 3. Seeding **resets** setup and scoring data. People are not seeded; they join by name. Export an ended game's results before reseeding.
 4. To reseed only trivia, run `node scripts/seed-trivia.mjs` with the same credentials. If a game reset succeeds but trivia seeding fails, `seed-game.mjs` exits nonzero and reports the partial failure. Fix the error and run the trivia-only command rather than resetting the game again.
@@ -343,7 +343,7 @@ Run through this before touching the hosted stack, and confirm each item with th
 - [ ] **Operator approval recorded** for the staging environment and every destructive action below (restart with wipe, data resets).
 - [ ] The rehearsal runs against a **disposable, isolated staging project** (its own Supabase project ref) — never against the game-day production project. Destructive drills belong here, not in production.
 - [ ] Migrations applied and current (`pnpm exec supabase migration list` shows nothing pending).
-- [ ] Game and trivia data seeded (`scripts/seed-game.mjs` run against the staging ref; output includes `trivia: 8 questions`).
+- [ ] Game and trivia data seeded (`scripts/seed-game.mjs` run against the staging ref; output includes `trivia: 12 questions`).
 - [ ] Secrets set (`pnpm exec supabase secrets list`: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, plus bug-report secrets if rehearsing reports) and step 7 curls pass.
 - [ ] `.env` points at the **staging** project URL and publishable key, and the deployed build was produced from that `.env`.
 - [ ] Clock state is known before starting: fresh (not started), running, or ended — because restart and reset behave differently in each state.

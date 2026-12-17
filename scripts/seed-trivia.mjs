@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Trivia seed (P-1519): the question set is posted to reset_trivia(p_questions),
-// which validates the whole payload FIRST (exactly 8 questions, ordinal 1..8 in
+// which validates the whole payload FIRST (exactly 12 questions, ordinal 1..12 in
 // order, 2–6 options, answer ∈ options) and only then replaces the questions +
 // answer keys and wipes the onboarding chain (attempts, offers, draft state) in
 // ONE transaction. The answers travel in the same checked-in file — a spoiler

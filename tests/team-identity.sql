@@ -44,7 +44,7 @@ begin
   perform public.reset_trivia(jsonb_build_object('questions', (
     select jsonb_agg(jsonb_build_object('ordinal', i, 'prompt', 'Question ' || i,
       'options', jsonb_build_array('A', 'B'), 'answer', 'A') order by i)
-    from generate_series(1, 8) i)));
+    from generate_series(1, 12) i)));
   insert into public.people (id, name, name_key, created_at, small_team)
     select pg_temp.pid(i), 'Player ' || i, 'player ' || i,
       timestamptz '2026-12-23 10:00:00Z' + i * interval '1 second', i = any(flagged)

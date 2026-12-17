@@ -2,51 +2,90 @@
   "questions": [
     {
       "ordinal": 1,
-      "prompt": "What color is Santa's suit?",
-      "options": ["Red", "Blue", "Green", "Purple"],
-      "answer": "Red"
+      "prompt": "In \"Frosty the Snowman\", what magical item brings Frosty to life?",
+      "options": ["A silk hat", "A scarf", "A carrot", "A broom"],
+      "answer": "A silk hat"
     },
     {
       "ordinal": 2,
-      "prompt": "How many reindeer pull Santa's sleigh in 'Twas the Night Before Christmas'?",
-      "options": ["Six", "Seven", "Eight", "Nine"],
-      "answer": "Eight"
+      "prompt": "In \"Elf\", what is Buddy's job at the North Pole?",
+      "options": ["Toy tester", "Cookie baker", "Reindeer trainer", "Letter sorter"],
+      "answer": "Toy tester"
     },
     {
       "ordinal": 3,
-      "prompt": "Which spiced holiday cookie is often baked in the shape of little people?",
-      "options": ["Gingerbread", "Snickerdoodle", "Macaron", "Biscotti"],
-      "answer": "Gingerbread"
+      "prompt": "In \"A Christmas Story\", what famous lamp does the dad win?",
+      "options": ["A leg lamp", "A hand lamp", "A star lamp", "A sleigh lamp"],
+      "answer": "A leg lamp"
     },
     {
       "ordinal": 4,
-      "prompt": "Under which plant are people traditionally kissed at Christmas?",
-      "options": ["Mistletoe", "Holly", "Poinsettia", "Ivy"],
-      "answer": "Mistletoe"
+      "prompt": "In \"Jingle Bells\", what kind of sleigh is mentioned?",
+      "options": [
+        "A one-horse open sleigh",
+        "A two-horse closed sleigh",
+        "A reindeer sleigh",
+        "A silver sleigh"
+      ],
+      "answer": "A one-horse open sleigh"
     },
     {
       "ordinal": 5,
-      "prompt": "In the famous song, what was the name of the snowman who came to life?",
-      "options": ["Frosty", "Snowy", "Chilly", "Flurry"],
-      "answer": "Frosty"
+      "prompt": "In \"We Wish You a Merry Christmas\", what dessert do the carolers ask for?",
+      "options": ["Figgy pudding", "Fruitcake", "Gingerbread", "Plum cake"],
+      "answer": "figgy pudding"
     },
     {
       "ordinal": 6,
-      "prompt": "Which country is credited with starting the Christmas tree tradition?",
-      "options": ["Germany", "Norway", "Italy", "France"],
-      "answer": "Germany"
+      "prompt": "Which classic Christmas song was originally written for Thanksgiving?",
+      "options": ["Jingle Bells", "Winter Wonderland", "Deck the Halls", "Sleigh Ride"],
+      "answer": "Jingle Bells"
     },
     {
       "ordinal": 7,
-      "prompt": "What is the day after Christmas called in the UK and Commonwealth?",
-      "options": ["Boxing Day", "Feast Day", "Second Christmas", "Saint Steven's Day"],
-      "answer": "Boxing Day"
+      "prompt": "In \"The Twelve Days of Christmas\", what is given on the 7th day?",
+      "options": [
+        "Seven swans a-swimming",
+        "Seven geese a-laying",
+        "Seven maids a-milking",
+        "Seven lords a-leaping"
+      ],
+      "answer": "Seven swans a-swimming"
     },
     {
       "ordinal": 8,
-      "prompt": "In 'Home Alone', where is Kevin's family flying when they leave him behind?",
-      "options": ["Paris", "London", "New York", "Chicago"],
-      "answer": "Paris"
+      "prompt": "Which country is credited with starting the modern tradition of bringing an evergreen Christmas tree indoors in the 16th century?",
+      "options": ["Germany", "Norway", "England", "Switzerland"],
+      "answer": "Germany"
+    },
+    {
+      "ordinal": 9,
+      "prompt": "In Norway, what household item do some people traditionally hide on Christmas Eve to keep mischievous spirits from taking them?",
+      "options": ["Brooms", "Shoes", "Spoons", "Lanterns"],
+      "answer": "Brooms"
+    },
+    {
+      "ordinal": 10,
+      "prompt": "What fruit was traditionally placed in the toe of a Christmas stocking in the 19th and early 20th centuries?",
+      "options": ["An orange", "An apple", "A pear", "A pomegranate"],
+      "answer": "An orange"
+    },
+    {
+      "ordinal": 11,
+      "prompt": "In the German-American \"Christmas pickle\" tradition, what does the person who spots the hidden pickle ornament on the tree usually get?",
+      "options": [
+        "An extra gift or good luck",
+        "The first slice of pie",
+        "A gold coin",
+        "To skip cleanup"
+      ],
+      "answer": "An extra gift or good luck"
+    },
+    {
+      "ordinal": 12,
+      "prompt": "Which beverage company's 1930s ads helped cement the modern image of Santa in a red-and-white suit?",
+      "options": ["Coca-Cola", "Pepsi", "Hershey's", "Nestlé"],
+      "answer": "Coca-Cola"
     }
   ]
 }

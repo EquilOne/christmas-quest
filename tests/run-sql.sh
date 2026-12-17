@@ -160,7 +160,7 @@ fi
 # P-1519 review races (trivia.sql leaves the field ready: phase idle, Ada's
 # attempt submitted, 3 captainless teams). ON_ERROR_STOP fails the suite on
 # any 40P01, so a deadlock anywhere here is caught.
-TRIVIA_8='{"questions":[{"ordinal":1,"prompt":"P1","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},{"ordinal":2,"prompt":"P2","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},{"ordinal":3,"prompt":"P3","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},{"ordinal":4,"prompt":"P4","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"},{"ordinal":5,"prompt":"P5","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},{"ordinal":6,"prompt":"P6","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},{"ordinal":7,"prompt":"P7","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},{"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}]}'
+TRIVIA_12='{"questions":[{"ordinal":1,"prompt":"P1","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},{"ordinal":2,"prompt":"P2","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},{"ordinal":3,"prompt":"P3","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},{"ordinal":4,"prompt":"P4","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"},{"ordinal":5,"prompt":"P5","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},{"ordinal":6,"prompt":"P6","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},{"ordinal":7,"prompt":"P7","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},{"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"},{"ordinal":9,"prompt":"P9","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},{"ordinal":10,"prompt":"P10","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},{"ordinal":11,"prompt":"P11","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},{"ordinal":12,"prompt":"P12","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}]}'
 
 # Race 1 — reset vs poll: a poll-shaped holder keeps draft_state FOR UPDATE
 # while reset_trivia (which truncates that table) runs. Lock discipline
@@ -171,7 +171,7 @@ psql -X -qAt -v ON_ERROR_STOP=1 \
 hold_pid=$!
 sleep 0.4
 psql -X -qAt -v ON_ERROR_STOP=1 \
-  -c "select public.reset_trivia('$TRIVIA_8'::jsonb)" >/dev/null
+  -c "select public.reset_trivia('$TRIVIA_12'::jsonb)" >/dev/null
 wait "$hold_pid"
 
 # Race 2 — contended close: close_trivia waits out a long draft_state holder,
@@ -213,7 +213,7 @@ fi
 # other failure) fails the suite.
 race_log="$root/looprace.log"
 cat > "$root/loop.sql" <<SQL
-select public.reset_trivia('$TRIVIA_8'::jsonb);
+select public.reset_trivia('$TRIVIA_12'::jsonb);
 select public.start_trivia();
 insert into public.teams (join_code, color) values ('LOOP', '#123123') on conflict (join_code) do nothing;
 delete from public.teams where join_code = 'LOOP';

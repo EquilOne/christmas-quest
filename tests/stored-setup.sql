@@ -78,7 +78,11 @@ $json$::jsonb, $json$
     {"ordinal": 5, "prompt": "Stored Q5", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Alpha"},
     {"ordinal": 6, "prompt": "Stored Q6", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Bravo"},
     {"ordinal": 7, "prompt": "Stored Q7", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Charlie"},
-    {"ordinal": 8, "prompt": "Stored Q8", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Delta"}
+    {"ordinal": 8, "prompt": "Stored Q8", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Delta"},
+    {"ordinal": 9, "prompt": "Stored Q9", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Alpha"},
+    {"ordinal": 10, "prompt": "Stored Q10", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Bravo"},
+    {"ordinal": 11, "prompt": "Stored Q11", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Charlie"},
+    {"ordinal": 12, "prompt": "Stored Q12", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Delta"}
   ]
 }
 $json$::jsonb);
@@ -86,7 +90,7 @@ $json$::jsonb);
 select p1517_assert(
   (select count(*) from public.game_setup) = 1
     and (select game -> 'teams' -> 0 ->> 'name' from public.game_setup where id = 1) = 'Reindeer Rush'
-    and (select jsonb_array_length(trivia -> 'questions') from public.game_setup where id = 1) = 8,
+    and (select jsonb_array_length(trivia -> 'questions') from public.game_setup where id = 1) = 12,
   'store_setup creates the singleton with both payloads');
 
 -- A trivia-only store (scripts/seed-trivia.mjs) replaces the questions and
@@ -101,7 +105,11 @@ select public.store_setup(null, $json$
     {"ordinal": 5, "prompt": "Edited Q5", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Alpha"},
     {"ordinal": 6, "prompt": "Edited Q6", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Bravo"},
     {"ordinal": 7, "prompt": "Edited Q7", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Charlie"},
-    {"ordinal": 8, "prompt": "Edited Q8", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Delta"}
+    {"ordinal": 8, "prompt": "Edited Q8", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Delta"},
+    {"ordinal": 9, "prompt": "Edited Q9", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Alpha"},
+    {"ordinal": 10, "prompt": "Edited Q10", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Bravo"},
+    {"ordinal": 11, "prompt": "Edited Q11", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Charlie"},
+    {"ordinal": 12, "prompt": "Edited Q12", "options": ["Alpha", "Bravo", "Charlie", "Delta"], "answer": "Delta"}
   ]
 }
 $json$::jsonb);
@@ -140,8 +148,8 @@ select p1517_assert(
    where t.title = 'Snowman' and t.votable and b.rule_type = 'vote' and b.active and b.points = 10) = 1,
   'an enabled seed task without a configured bonus gets one default round');
 select p1517_assert(
-  (select count(*) from public.trivia_questions where active) = 8
-    and (select count(*) from public.trivia_answer_key) = 8
+  (select count(*) from public.trivia_questions where active) = 12
+    and (select count(*) from public.trivia_answer_key) = 12
     and (select prompt from public.trivia_questions where ordinal = 1) = 'Edited Q1',
   'trivia reopens with the stored question cycle');
 select p1517_assert(
@@ -166,7 +174,7 @@ select p1517_assert(
     and (:'reset'::jsonb ->> 'categories')::int = 2
     and (:'reset'::jsonb ->> 'tasks')::int = 3
     and (:'reset'::jsonb ->> 'bonuses')::int = 3
-    and (:'reset'::jsonb ->> 'trivia')::int = 8
+    and (:'reset'::jsonb ->> 'trivia')::int = 12
     and (:'reset'::jsonb ->> 'phase') = 'idle',
   'the reset reports the rebuilt counts, trivia cycle, and phase');
 
@@ -217,7 +225,7 @@ select p1517_assert(
        from public.game_state where id = 1)
     and (select phase = 'idle' from public.draft_state order by cycle desc limit 1)
     and (select count(*) from public.teams) = 2
-    and (select count(*) from public.trivia_questions where active) = 8
+    and (select count(*) from public.trivia_questions where active) = 12
     and (select votable from public.tasks where title = 'Snowman'),
   'an acknowledged archive lets the stored reset rebuild a clean game');
 select p1517_assert(

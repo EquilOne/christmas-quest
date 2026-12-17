@@ -1,5 +1,5 @@
 // seed-trivia.mjs (P-1519): the script posts the question set to
-// rpc/reset_trivia — validation happens inside SQL (exactly 8 questions,
+// rpc/reset_trivia — validation happens inside SQL (exactly 12 questions,
 // answer ∈ options), so the suite pins the wire contract: payload
 // passthrough, object-shape refusal, and message/detail/hint error
 // propagation with a nonzero exit path.
@@ -19,6 +19,10 @@ const definition = {
     { ordinal: 6, prompt: 'P6', options: ['Alpha', 'Bravo'], answer: 'Alpha' },
     { ordinal: 7, prompt: 'P7', options: ['Alpha', 'Bravo'], answer: 'Alpha' },
     { ordinal: 8, prompt: 'P8', options: ['Alpha', 'Bravo'], answer: 'Bravo' },
+    { ordinal: 9, prompt: 'P9', options: ['Alpha', 'Bravo'], answer: 'Alpha' },
+    { ordinal: 10, prompt: 'P10', options: ['Alpha', 'Bravo'], answer: 'Alpha' },
+    { ordinal: 11, prompt: 'P11', options: ['Alpha', 'Bravo'], answer: 'Alpha' },
+    { ordinal: 12, prompt: 'P12', options: ['Alpha', 'Bravo'], answer: 'Bravo' },
   ],
 }
 
@@ -36,10 +40,10 @@ test('seed posts the WHOLE definition to reset_trivia (answers included — scor
   const result = await seedTrivia(definition, {
     baseUrl: 'http://mock',
     apiKey: 'k',
-    transport: transportOf(200, { questions: 8 }),
+    transport: transportOf(200, { questions: 12 }),
   })
   assert.equal(result.ok, true)
-  assert.deepEqual(result.counts, { questions: 8 })
+  assert.deepEqual(result.counts, { questions: 12 })
   assert.equal(calls.length, 2)
   assert.equal(calls[0].path, '/rest/v1/rpc/reset_trivia')
   // Passthrough — the payload is NOT rewritten client-side; the answers ride
@@ -71,13 +75,13 @@ test('Postgres errors surface message, detail, and hint', async () => {
     baseUrl: 'http://mock',
     apiKey: 'k',
     transport: transportOf(400, {
-      message: 'Exactly 8 questions are required (got 7)',
+      message: 'Exactly 12 questions are required (got 7)',
       details: null,
       hint: 'Check the questions array.',
     }),
   })
   assert.equal(result.ok, false)
-  assert.equal(result.error.message, 'Exactly 8 questions are required (got 7)')
+  assert.equal(result.error.message, 'Exactly 12 questions are required (got 7)')
   assert.equal(result.error.hint, 'Check the questions array.')
   assert.equal(calls.length, 1)
 })
@@ -92,7 +96,7 @@ test('a failed snapshot save is an error even though the questions were seeded',
       calls.push({ path, payload })
       n += 1
       return new Response(
-        JSON.stringify(n === 1 ? { questions: 8 } : { message: 'snapshot unavailable' }),
+        JSON.stringify(n === 1 ? { questions: 12 } : { message: 'snapshot unavailable' }),
         { status: n === 1 ? 200 : 400, headers: { 'content-type': 'application/json' } }
       )
     },

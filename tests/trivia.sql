@@ -2,7 +2,7 @@
 -- disposable cluster after tests/identity.sql, reusing its assertion helpers
 -- (p1517_assert / p1517_fails — they persist as real functions). Pins:
 -- the private answer key is anon-invisible AND not in the realtime
--- publication, exactly-8-per-round, one attempt with idempotent-equal /
+-- publication, exactly-12-per-round, one attempt with idempotent-equal /
 -- refused-different submissions, person-scoped score after submission,
 -- rank and host leaderboard only after close, the player-scoped key-resolved
 -- review (P-1571) and the host completion/score progress read (P-1569/P-1574),
@@ -44,9 +44,10 @@ select p1517_assert((select count(*) from pg_publication_tables
   'the draft surfaces are in the realtime publication');
 
 -- ---------------------------------------------------------------------------
--- Seed: 8 questions; Q1..Q8 correct options are Alpha..Delta cycling so
+-- Seed: 12 questions; Q1..Q12 correct options are Alpha..Delta cycling so
 -- submissions can be crafted to exact scores. Q1→Alpha, Q2→Bravo, Q3→Charlie,
--- Q4→Delta, Q5→Alpha, Q6→Bravo, Q7→Charlie, Q8→Delta.
+-- Q4→Delta, Q5→Alpha, Q6→Bravo, Q7→Charlie, Q8→Delta, Q9→Alpha, Q10→Bravo,
+-- Q11→Charlie, Q12→Delta.
 -- ---------------------------------------------------------------------------
 select p1517_fails('P17TC', 'has not started', 'select public.start_trivia_attempt(null::uuid)');
 select '{"questions": [
@@ -57,10 +58,14 @@ select '{"questions": [
   {"ordinal":5,"prompt":"P5","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
   {"ordinal":6,"prompt":"P6","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
   {"ordinal":7,"prompt":"P7","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
-  {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}
+  {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"},
+  {"ordinal":9,"prompt":"P9","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
+  {"ordinal":10,"prompt":"P10","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
+  {"ordinal":11,"prompt":"P11","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
+  {"ordinal":12,"prompt":"P12","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}
  ]}' as trivia_seed \gset
 
-select p1517_assert((public.reset_trivia(:'trivia_seed') ->> 'questions') = '8',
+select p1517_assert((public.reset_trivia(:'trivia_seed') ->> 'questions') = '12',
   'reset_trivia returns the count');
 select p1517_assert((select count(*) = 1 and bool_and(
     cycle = 1 and phase = 'idle' and team_count = 3 and current_pick_index = 0)
@@ -69,13 +74,13 @@ select public.reset_trivia(:'trivia_seed');
 select p1517_assert((select count(*) = 1 and bool_and(phase = 'idle')
   from public.draft_state), 'seeding twice still leaves one idle round');
 
-select p1517_assert((select count(*) from public.trivia_questions) = 8, '8 questions seeded');
-select p1517_assert((select count(*) from public.trivia_answer_key) = 8, '8 answer keys seeded');
+select p1517_assert((select count(*) from public.trivia_questions) = 12, '12 questions seeded');
+select p1517_assert((select count(*) from public.trivia_answer_key) = 12, '12 answer keys seeded');
 select p1517_assert((select count(*) from public.trivia_questions where not active) = 0,
   'all seeded questions are active');
 
 -- A bad payload must be refused BEFORE any write: the standing round survives.
-select p1517_fails('P0001', 'Exactly 8', $f$select public.reset_trivia('{"questions": [
+select p1517_fails('P0001', 'Exactly 12', $f$select public.reset_trivia('{"questions": [
   {"ordinal":1,"prompt":"P1","options":["Alpha","Bravo"],"answer":"Alpha"},
   {"ordinal":2,"prompt":"P2","options":["Alpha","Bravo"],"answer":"Bravo"},
   {"ordinal":3,"prompt":"P3","options":["Alpha","Bravo"],"answer":"Alpha"},
@@ -94,7 +99,7 @@ select p1517_fails('P0001', 'one of the options', $f$select public.reset_trivia(
   {"ordinal":7,"prompt":"P7","options":["Alpha","Bravo"],"answer":"Alpha"},
   {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo"],"answer":"Nope"}
  ]}')$f$);
-select p1517_fails('P0001', 'ordinals 1..8', $f$select public.reset_trivia('{"questions": [
+select p1517_fails('P0001', 'ordinals 1..12', $f$select public.reset_trivia('{"questions": [
   {"ordinal":1,"prompt":"P1","options":["Alpha","Bravo"],"answer":"Alpha"},
   {"ordinal":1,"prompt":"P2","options":["Alpha","Bravo"],"answer":"Bravo"},
   {"ordinal":3,"prompt":"P3","options":["Alpha","Bravo"],"answer":"Alpha"},
@@ -102,7 +107,11 @@ select p1517_fails('P0001', 'ordinals 1..8', $f$select public.reset_trivia('{"qu
   {"ordinal":5,"prompt":"P5","options":["Alpha","Bravo"],"answer":"Alpha"},
   {"ordinal":6,"prompt":"P6","options":["Alpha","Bravo"],"answer":"Alpha"},
   {"ordinal":7,"prompt":"P7","options":["Alpha","Bravo"],"answer":"Alpha"},
-  {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo"],"answer":"Bravo"}
+  {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo"],"answer":"Bravo"},
+  {"ordinal":9,"prompt":"P9","options":["Alpha","Bravo"],"answer":"Alpha"},
+  {"ordinal":10,"prompt":"P10","options":["Alpha","Bravo"],"answer":"Alpha"},
+  {"ordinal":11,"prompt":"P11","options":["Alpha","Bravo"],"answer":"Alpha"},
+  {"ordinal":12,"prompt":"P12","options":["Alpha","Bravo"],"answer":"Bravo"}
  ]}')$f$);
 -- Option elements: strings or numbers only (booleans/objects rejected with
 -- an actionable type error); a number and its string twin are duplicates.
@@ -126,15 +135,15 @@ select p1517_fails('P0001', 'Options must not repeat', $f$select public.reset_tr
   {"ordinal":7,"prompt":"P7","options":["Alpha","Bravo"],"answer":"Alpha"},
   {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo"],"answer":"Bravo"}
  ]}')$f$);
-select p1517_assert((select count(*) from public.trivia_questions) = 8,
+select p1517_assert((select count(*) from public.trivia_questions) = 12,
   'a refused payload leaves the standing round intact');
 
--- Exactly 8 active per round, enforced outside seeding too (fresh cycle so
+-- Exactly 12 active per round, enforced outside seeding too (fresh cycle so
 -- the row-level ordinal guard doesn't fire first).
-select p1517_fails('P0001', 'exactly 8',
+select p1517_fails('P0001', 'exactly 12',
   $f$insert into public.trivia_questions (cycle, ordinal, prompt, options)
    values (2, 1, 'P9', '["Alpha","Bravo"]'::jsonb)$f$);
-select p1517_assert((select count(*) from public.trivia_questions) = 8,
+select p1517_assert((select count(*) from public.trivia_questions) = 12,
   'the rejected 9th question is gone');
 
 -- ---------------------------------------------------------------------------
@@ -187,7 +196,7 @@ select p1517_assert(
 set role anon;
 select p1517_fails('42501', '', 'select * from public.trivia_answer_key');
 select p1517_fails('42501', '', 'select * from public.trivia_attempts');
-select p1517_assert((select count(*) from public.trivia_questions) = 8,
+select p1517_assert((select count(*) from public.trivia_questions) = 12,
   'anon can read the questions');
 select p1517_assert((select count(*) from public.draft_state) = 1, 'anon can read draft_state');
 select p1517_assert(public.get_onboarding_state(null) ->> 'phase' = 'idle',
@@ -234,12 +243,12 @@ select p1517_assert((select jsonb_agg(entry - 'personId' order by position)
   from jsonb_array_elements(public.get_trivia_progress()) with ordinality as p(entry, position)
   where entry ->> 'name' in ('Ada', 'Ben', 'Cleo', 'Dov', 'Eve', 'Finn'))
   = '[
-    {"name":"Ada","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":8,"rank":null,"place":null},
-    {"name":"Ben","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":8,"rank":null,"place":null},
-    {"name":"Cleo","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":8,"rank":null,"place":null},
-    {"name":"Dov","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":8,"rank":null,"place":null},
-    {"name":"Eve","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":8,"rank":null,"place":null},
-    {"name":"Finn","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":8,"rank":null,"place":null}
+    {"name":"Ada","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":12,"rank":null,"place":null},
+    {"name":"Ben","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":12,"rank":null,"place":null},
+    {"name":"Cleo","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":12,"rank":null,"place":null},
+    {"name":"Dov","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":12,"rank":null,"place":null},
+    {"name":"Eve","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":12,"rank":null,"place":null},
+    {"name":"Finn","teamId":null,"smallTeam":false,"submitted":false,"score":null,"total":12,"rank":null,"place":null}
   ]'::jsonb,
   'host progress starts with every player unplayed and no scores');
 
@@ -286,26 +295,26 @@ select p1517_fails('P17TC', 'Fetch the questions before submitting',
   $f$select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000006'::uuid, '{}'::jsonb)$f$);
 
 -- Scoring: Ada 8, Ben 6, Cleo 6 (exact tie with Ben), Dov 1, Eve 0.
-select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid, pg_temp._answers_for(8))
+select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid, pg_temp._answers_for(12))
   as ada_submit \gset
 select p1517_assert(:'ada_submit'::jsonb = (select jsonb_build_object(
-    'status', 'submitted', 'submittedAt', submitted_at, 'score', 8, 'total', 8)
+    'status', 'submitted', 'submittedAt', submitted_at, 'score', 12, 'total', 12)
     from public.trivia_attempts where person_id = 'aaaaaaaa-0000-0000-0000-000000000001'),
   'fresh submit returns only the timestamp, status and aggregate result');
 
 -- P-1571: Ada's review resolves the key for her own submitted attempt only.
 select p1517_assert(public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid)
     - 'questions'
-    = '{"cycle": 1, "score": 8, "total": 8}'::jsonb,
+    = '{"cycle": 1, "score": 12, "total": 12}'::jsonb,
   'the review reports the cycle, score and total');
 select p1517_assert((select count(*) from jsonb_array_elements(
-    public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'questions')) = 8,
+    public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'questions')) = 12,
   'the review carries one entry per active question');
 select p1517_assert((select bool_and((q ->> 'isCorrect')::boolean
       and q ->> 'correct' is not null and q ->> 'picked' is not null)
     from jsonb_array_elements(
       public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'questions') q),
-  'a perfect attempt reviews as eight correct picks with the key resolved');
+  'a perfect attempt reviews as twelve correct picks with the key resolved');
 select p1517_assert((select q ->> 'correct'
     from jsonb_array_elements(
       public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'questions') q
@@ -320,7 +329,7 @@ select p1517_assert((select q ->> 'correct'
 -- inside it had no service_role grant and every review 400ed).
 set role service_role;
 select p1517_assert(
-  public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'score' = '8'::jsonb,
+  public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'score' = '12'::jsonb,
   'service_role can execute the review (no permission denied on the key matcher)');
 reset role;
 -- Someone else's unsubmitted attempt is still refused.
@@ -345,17 +354,17 @@ select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000004'::uuid, pg_tem
 select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000005'::uuid, pg_temp._answers_for(0));
 
 select p1517_assert((select score from public.trivia_attempts
-    where person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 8, 'Ada scored 8');
+    where person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 12, 'Ada scored 12');
 select p1517_assert((select score from public.trivia_attempts
     where person_id = 'aaaaaaaa-0000-0000-0000-000000000005') = 0, 'Eve scored 0 (all wrong)');
 
 select p1517_assert(public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
-    pg_temp._answers_for(8)) = :'ada_submit'::jsonb, 'identical resubmission returns the same result');
+    pg_temp._answers_for(12)) = :'ada_submit'::jsonb, 'identical resubmission returns the same result');
 
 set role anon;
 select p1517_assert((public.get_onboarding_state(
     'aaaaaaaa-0000-0000-0000-000000000002'::uuid) -> 'attempt') - 'startedAt' - 'submittedAt'
-    = '{"score": 6, "total": 8}'::jsonb,
+    = '{"score": 6, "total": 12}'::jsonb,
   'a submitted poll returns only the scoped score and total, with no rank or answers');
 select p1517_assert((public.get_onboarding_state(
     'aaaaaaaa-0000-0000-0000-000000000005'::uuid) -> 'attempt' -> 'score') = '0'::jsonb,
@@ -367,7 +376,7 @@ reset role;
 select p1517_assert((select count(*) from jsonb_array_elements(
     public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000002'::uuid) -> 'questions') q
     where (q ->> 'isCorrect')::boolean) = 6,
-  'Ben reviews six correct of eight');
+  'Ben reviews six correct of twelve');
 select p1517_assert((select q ->> 'picked'
     from jsonb_array_elements(
       public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000002'::uuid) -> 'questions') q
@@ -429,18 +438,18 @@ set role service_role;
 select p1517_assert((select jsonb_agg(entry - 'personId' order by position)
   from jsonb_array_elements(public.get_trivia_scores()) with ordinality as scores(entry, position))
   = '[
-    {"name":"Ada","rank":1,"score":8,"total":8},
-    {"name":"Ben","rank":2,"score":6,"total":8},
-    {"name":"Cleo","rank":3,"score":6,"total":8},
-    {"name":"Dov","rank":4,"score":1,"total":8},
-    {"name":"Eve","rank":5,"score":0,"total":8}
+    {"name":"Ada","rank":1,"score":12,"total":12},
+    {"name":"Ben","rank":2,"score":6,"total":12},
+    {"name":"Cleo","rank":3,"score":6,"total":12},
+    {"name":"Dov","rank":4,"score":1,"total":12},
+    {"name":"Eve","rank":5,"score":0,"total":12}
   ]'::jsonb,
   'host leaderboard follows persisted rank without answers or unsubmitted players');
 reset role;
 
 select p1517_assert((public.get_onboarding_state(
     'aaaaaaaa-0000-0000-0000-000000000001'::uuid) -> 'attempt') - 'startedAt' - 'submittedAt'
-    = '{"score": 8, "total": 8, "rank": 1}'::jsonb,
+    = '{"score": 12, "total": 12, "rank": 1}'::jsonb,
   'onboarding state adds the scoped rank after close');
 
 -- P-1569/P-1574: after close the host progress read keeps the same order in
@@ -462,14 +471,14 @@ select p1517_assert((select entry -> 'submitted'
   'an unplayed player reports submitted false');
 select p1517_assert((select entry ->> 'score'
   from jsonb_array_elements(public.get_trivia_progress()) with ordinality as p(entry, position)
-  where entry ->> 'name' = 'Ada') = '8',
+  where entry ->> 'name' = 'Ada') = '12',
   'host progress carries the submitted score');
 
 -- Identical retry AFTER close still returns the persisted submission (the
 -- idempotency check precedes any phase rejection); changed answers refuse.
 select p1517_assert(public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
-    pg_temp._answers_for(8)) = (select jsonb_build_object(
-    'status', 'submitted', 'submittedAt', submitted_at, 'score', 8, 'total', 8)
+    pg_temp._answers_for(12)) = (select jsonb_build_object(
+    'status', 'submitted', 'submittedAt', submitted_at, 'score', 12, 'total', 12)
     from public.trivia_attempts where person_id = 'aaaaaaaa-0000-0000-0000-000000000001'),
   'post-close retry returns the persisted submission and score');
 select p1517_fails('P17TC', 'one attempt per person',
@@ -646,8 +655,12 @@ select p1517_assert((public.reset_trivia('{"questions": [
   {"ordinal":5,"prompt":"P5","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
   {"ordinal":6,"prompt":"P6","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
   {"ordinal":7,"prompt":"P7","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
-  {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}
- ]}') ->> 'questions') = '8', 'reset_trivia re-seeds');
+  {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"},
+  {"ordinal":9,"prompt":"P9","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
+  {"ordinal":10,"prompt":"P10","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
+  {"ordinal":11,"prompt":"P11","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
+  {"ordinal":12,"prompt":"P12","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}
+ ]}') ->> 'questions') = '12', 'reset_trivia re-seeds');
 select p1517_assert((select count(*) from public.teams where captain_person_id is not null) = 0,
   'reset_trivia clears captains');
 select p1517_assert((select count(*) from public.people where team_id is not null) = 0,
@@ -660,7 +673,7 @@ select p1517_assert((select count(*) from public.trivia_attempts) = 0
   and (select count(*) from public.teams where join_code in ('TRVA', 'TRVB', 'TRVC')) = 3
   and (select count(*) from public.people where id::text like 'aaaaaaaa-%') = 6,
   'reset_trivia wipes the chain, reopens trivia and keeps teams/people');
-select p1517_assert((select count(*) from public.trivia_questions) = 8,
+select p1517_assert((select count(*) from public.trivia_questions) = 12,
   'reset_trivia re-seeded the questions');
 select p1517_assert(public.get_trivia_scores() = '[]'::jsonb, 'reset clears the trivia leaderboard');
 
@@ -681,7 +694,7 @@ select p1517_assert((public.restart_captains() ->> 'status') = 'restarted',
 select p1517_assert((select phase from public.draft_state) = 'idle'
   and (select count(*) from public.captain_offers) = 0
   and (select count(*) from public.trivia_attempts) = 0
-  and (select count(*) from public.trivia_questions) = 8,
+  and (select count(*) from public.trivia_questions) = 12,
   'restart clears offers/attempts and keeps the questions');
 select p1517_fails('P17TC', 'already open', 'select public.restart_captains()');
 
@@ -696,7 +709,7 @@ create temp table _q3 as
   select id, ordinal, correct_option, options from public.trivia_questions q
     join public.trivia_answer_key k on k.question_id = q.id where q.cycle = 1;
 select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
-  (select jsonb_object_agg(q.id::text, case when q.ordinal <= 8 then q.correct_option end)
+  (select jsonb_object_agg(q.id::text, case when q.ordinal <= 12 then q.correct_option end)
    from _q3 q));
 select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000002'::uuid,
   (select jsonb_object_agg(q.id::text, case when q.ordinal <= 6 then q.correct_option
@@ -742,8 +755,12 @@ select p1517_assert((public.reset_trivia('{"questions": [
   {"ordinal":5,"prompt":"N5","options":[1,2,3,4],"answer":1.0},
   {"ordinal":6,"prompt":"N6","options":[1,2,3,4],"answer":1.0},
   {"ordinal":7,"prompt":"N7","options":[1,2,3,4],"answer":1.0},
-  {"ordinal":8,"prompt":"N8","options":[1,2,3,4],"answer":1.0}
- ]}') ->> 'questions') = '8', 'numeric option round seeds (answer 1.0)');
+  {"ordinal":8,"prompt":"N8","options":[1,2,3,4],"answer":1.0},
+  {"ordinal":9,"prompt":"N9","options":[1,2,3,4],"answer":1.0},
+  {"ordinal":10,"prompt":"N10","options":[1,2,3,4],"answer":1.0},
+  {"ordinal":11,"prompt":"N11","options":[1,2,3,4],"answer":1.0},
+  {"ordinal":12,"prompt":"N12","options":[1,2,3,4],"answer":1.0}
+ ]}') ->> 'questions') = '12', 'numeric option round seeds (answer 1.0)');
 select public.start_trivia();
 select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000001'::uuid);
 create temp table _nq as select id from public.trivia_questions where cycle = 1 order by ordinal;
@@ -751,16 +768,16 @@ create temp table _nq as select id from public.trivia_questions where cycle = 1 
 select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
   (select jsonb_object_agg(id::text, to_jsonb(1)) from _nq));
 select p1517_assert((select score from public.trivia_attempts
-    where person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 8,
+    where person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 12,
   '1 and 1.0 normalize to the same option (numeric-aware scoring)');
 -- P-1571: an attempt submitted with NO answers reviews as unanswered — every
 -- question carries a null pick and a false verdict, and the score stays 0.
 select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000004'::uuid);
 select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000004'::uuid, '{}'::jsonb);
 select p1517_assert(public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000004'::uuid)
-    - 'questions' = '{"cycle": 1, "score": 0, "total": 8}'::jsonb
+    - 'questions' = '{"cycle": 1, "score": 0, "total": 12}'::jsonb
   and (select count(*) from jsonb_array_elements(
-      public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000004'::uuid) -> 'questions')) = 8
+      public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000004'::uuid) -> 'questions')) = 12
   and (select count(*) from jsonb_array_elements(
       public.get_trivia_review('aaaaaaaa-0000-0000-0000-000000000004'::uuid) -> 'questions') q
     where q -> 'picked' <> 'null'::jsonb or (q ->> 'isCorrect')::boolean) = 0,
@@ -777,8 +794,12 @@ select p1517_assert((public.reset_trivia('{"questions": [
   {"ordinal":5,"prompt":"P5","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
   {"ordinal":6,"prompt":"P6","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
   {"ordinal":7,"prompt":"P7","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
-  {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}
- ]}') ->> 'questions') = '8', 'round re-seeded for the re-close test');
+  {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"},
+  {"ordinal":9,"prompt":"P9","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
+  {"ordinal":10,"prompt":"P10","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
+  {"ordinal":11,"prompt":"P11","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
+  {"ordinal":12,"prompt":"P12","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}
+ ]}') ->> 'questions') = '12', 'round re-seeded for the re-close test');
 select public.start_trivia();
 select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000001'::uuid);
 select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000002'::uuid);
@@ -786,7 +807,7 @@ create temp table _q5 as
   select id, ordinal, correct_option, options from public.trivia_questions q
     join public.trivia_answer_key k on k.question_id = q.id where q.cycle = 1;
 select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
-  (select jsonb_object_agg(q.id::text, case when q.ordinal <= 8 then q.correct_option end) from _q5 q));
+  (select jsonb_object_agg(q.id::text, case when q.ordinal <= 12 then q.correct_option end) from _q5 q));
 select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000002'::uuid,
   (select jsonb_object_agg(q.id::text, case when q.ordinal <= 6 then q.correct_option
      else (select o from jsonb_array_elements_text(q.options) as t(o)
@@ -823,7 +844,11 @@ select p1517_fails('P17TC', 'live game', $f$select public.reset_trivia('{"questi
   {"ordinal":5,"prompt":"P5","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
   {"ordinal":6,"prompt":"P6","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
   {"ordinal":7,"prompt":"P7","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
-  {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}
+  {"ordinal":8,"prompt":"P8","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"},
+  {"ordinal":9,"prompt":"P9","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Alpha"},
+  {"ordinal":10,"prompt":"P10","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Bravo"},
+  {"ordinal":11,"prompt":"P11","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Charlie"},
+  {"ordinal":12,"prompt":"P12","options":["Alpha","Bravo","Charlie","Delta"],"answer":"Delta"}
  ]}')$f$);
 select p1517_fails('P17TC', 'live game', 'select public.clear_onboarding_for_team_change()');
 select p1517_fails('P17TC', 'live game',
@@ -993,7 +1018,7 @@ begin
   perform public.reset_trivia(jsonb_build_object('questions', (
     select jsonb_agg(jsonb_build_object('ordinal', i, 'prompt', 'L' || i,
       'options', jsonb_build_array('A', 'B'), 'answer', 'A') order by i)
-    from generate_series(1, 8) i)));
+    from generate_series(1, 12) i)));
   insert into public.people (id, name, name_key)
     select ('cccccccc-0000-0000-0000-' || lpad(i::text, 12, '0'))::uuid,
       'Loop ' || i, 'loop ' || i
@@ -1077,7 +1102,7 @@ insert into public.people (id, name, name_key)
 -- attempt pinned into the future so elapsed clamps to 0 (never negative),
 -- submitted, round left OPEN for close_trivia under lock contention.
 -- ---------------------------------------------------------------------------
-select p1517_assert((public.reset_trivia(:'trivia_seed') ->> 'questions') = '8',
+select p1517_assert((public.reset_trivia(:'trivia_seed') ->> 'questions') = '12',
   'standard round re-seeded');
 select p1517_assert(public.get_onboarding_state('aaaaaaaa-0000-0000-0000-000000000001') ->> 'phase' = 'idle',
   'reset_game followed by reset_trivia opens trivia for a new player');
@@ -1089,13 +1114,13 @@ create temp table _f as select id, ordinal, correct_option, options from public.
 update public.trivia_attempts set started_at = clock_timestamp() + interval '10 seconds'
   where cycle = 1 and person_id = 'aaaaaaaa-0000-0000-0000-000000000001';
 select public.submit_trivia('aaaaaaaa-0000-0000-0000-000000000001'::uuid,
-  (select jsonb_object_agg(q.id::text, case when q.ordinal <= 8 then q.correct_option end)
+  (select jsonb_object_agg(q.id::text, case when q.ordinal <= 12 then q.correct_option end)
    from _f q));
 select p1517_assert((select elapsed_ms from public.trivia_attempts
     where cycle = 1 and person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 0,
   'elapsed clamps at zero (never negative)');
 select p1517_assert((select score from public.trivia_attempts
-    where cycle = 1 and person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 8,
+    where cycle = 1 and person_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 12,
   'the clamped submission still scores');
 -- The round stays OPEN here: run-sql.sh races close_trivia against a long
 -- draft_state holder and asserts the offer is issued after the wait.

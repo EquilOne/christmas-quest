@@ -226,7 +226,7 @@ test('game seed CLI posts checked-in trivia after reset_game and reports the que
   } = await runSeedCli(t, [
     [200, gameCounts],
     [200, { stored: true }],
-    [200, { questions: 8 }],
+    [200, { questions: 12 }],
     [200, { stored: true }],
   ])
   assert.equal(code, 0, stderr)
@@ -254,7 +254,7 @@ test('game seed CLI posts checked-in trivia after reset_game and reports the que
   assert.deepEqual(requests[2].payload, { p_questions: triviaJson })
   assert.equal(requests[3].path, '/rest/v1/rpc/store_setup')
   assert.deepEqual(requests[3].payload, { p_game: null, p_trivia: triviaJson })
-  assert.match(stdout, /trivia: 8 questions/)
+  assert.match(stdout, /trivia: 12 questions/)
 })
 
 test('game seed CLI stops without reseeding trivia if reset_game fails', async (t) => {

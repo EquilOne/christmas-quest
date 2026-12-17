@@ -123,7 +123,7 @@ captain_offers → teams → people — resets and polls block, never deadlock.
 
 - `trivia-questions { personId }` → starts the person's attempt idempotently
   (server wall-clock `started_at`, recorded once on first fetch, serialized
-  against the close via a shared phase lock) and serves the 8 questions
+  against the close via a shared phase lock) and serves the 12 questions
   without ever touching the answer key.
 - `submit-trivia { personId, answers }` → one attempt per person per cycle;
   scoring happens INSIDE SQL against the private key

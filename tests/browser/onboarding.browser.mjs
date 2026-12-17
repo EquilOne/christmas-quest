@@ -119,7 +119,7 @@ const PAT_ID = '99999999-4321-4321-4321-432143214322'
 const LONG_ID = '99999999-4321-4321-4321-432143214323'
 const OFFER_ROW_ID = '33333333-3333-3333-3333-333333333331'
 const HOST_CODE = 'fixture-host-code-123'
-const QUESTIONS = Array.from({ length: 8 }, (_, i) => ({
+const QUESTIONS = Array.from({ length: 12 }, (_, i) => ({
   id: `22222222-2222-4222-8222-2222222222${String(i + 1).padStart(2, '0')}`,
   ordinal: i + 1,
   prompt: `Fixture question ${i + 1}?`,
@@ -389,7 +389,7 @@ async function hostOp(body, fulfill) {
       return fulfill({
         ok: true,
         scores: [
-          { personId: PAT_ID, name: 'Pat M.', rank: 1, score: 8, total: QUESTIONS.length },
+          { personId: PAT_ID, name: 'Pat M.', rank: 1, score: 12, total: QUESTIONS.length },
           { personId: CHASE_ID, name: 'Chase K.', rank: 2, score: 6, total: QUESTIONS.length },
         ],
       })
@@ -733,17 +733,17 @@ async function scenarioTrivia(env) {
       captured('join-person').length === 1 && captured('start-trivia').length === 0
     )
     check(
-      `${tag}: progress reads 1 / 8`,
-      (await page.getByText('Question 1 / 8', { exact: true }).count()) === 1
+      `${tag}: progress reads 1 / 12`,
+      (await page.getByText('Question 1 / 12', { exact: true }).count()) === 1
     )
-    check(`${tag}: eight progress dots`, (await page.locator('.dot').count()) === 8)
+    check(`${tag}: twelve progress dots`, (await page.locator('.dot').count()) === 12)
     check(`${tag}: option targets are at least 44px`, await targetsOk(page, '.option'))
     await fits(page, `${tag}: question`)
-    for (let n = 1; n <= 8; n++) {
+    for (let n = 1; n <= 12; n++) {
       await waitQuestion(page, n)
       check(
-        `${tag}: progress reads ${n} / 8`,
-        (await page.getByText(`Question ${n} / 8`, { exact: true }).count()) === 1
+        `${tag}: progress reads ${n} / 12`,
+        (await page.getByText(`Question ${n} / 12`, { exact: true }).count()) === 1
       )
       await page
         .getByRole('button', { name: n === 3 ? 'Green' : n === 5 ? 'Blue' : 'Red', exact: true })
@@ -772,8 +772,8 @@ async function scenarioTrivia(env) {
     await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
     await page.reload()
     await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
-    await page.getByText('8 of 8 answered.').waitFor()
-    check(`${tag}: review lists eight rows`, (await page.locator('.review-row').count()) === 8)
+    await page.getByText('12 of 12 answered.').waitFor()
+    check(`${tag}: review lists twelve rows`, (await page.locator('.review-row').count()) === 12)
     await fits(page, `${tag}: review`)
     await page.getByRole('button', { name: /Fixture question 3\?/ }).click()
     await waitQuestion(page, 3)
@@ -783,7 +783,7 @@ async function scenarioTrivia(env) {
     await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
     check(`${tag}: an edit from review returns to review`, true)
     check(`${tag}: no score before submit`, (await page.getByText(/^Score:/).count()) === 0)
-    const score = page.getByRole('status').filter({ hasText: /^Score: 6\/8$/ })
+    const score = page.getByRole('status').filter({ hasText: /^Score: 10\/12$/ })
     faults.state = Infinity
     const draftBeforeSubmit = await readDraft(page)
     check(`${tag}: draft exists before submission`, draftBeforeSubmit !== null)
@@ -793,8 +793,8 @@ async function scenarioTrivia(env) {
     // P-1571: the completion screen carries the review under the score.
     await page.getByRole('heading', { name: 'Your answers' }).waitFor()
     check(
-      `${tag}: the review lists all eight questions with the two wrong picks`,
-      (await page.locator('.answer-row').count()) === 8 &&
+      `${tag}: the review lists all twelve questions with the two wrong picks`,
+      (await page.locator('.answer-row').count()) === 12 &&
         (await page.locator('.answer-row:not(.correct)').count()) === 2
     )
     check(`${tag}: successful submission clears the draft`, (await readDraft(page)) === null)
@@ -804,7 +804,7 @@ async function scenarioTrivia(env) {
     check(`${tag}: exactly one submit`, subs.length === 1)
     const answers = subs[0].body.answers
     check(
-      `${tag}: payload keys are exactly the eight question ids`,
+      `${tag}: payload keys are exactly the twelve question ids`,
       sameIds(Object.keys(answers), QUESTION_IDS)
     )
     check(`${tag}: the edited answer is in the payload`, answers[QUESTIONS[2].id] === 'Blue')
@@ -831,7 +831,7 @@ async function scenarioTrivia(env) {
     )
     ob = { ...ob, phase: 'offers' }
     await page.getByRole('heading', { name: 'Stage 1: Choose captains' }).waitFor()
-    await page.getByText('Trivia score: 6/8', { exact: true }).waitFor()
+    await page.getByText('Trivia score: 10/12', { exact: true }).waitFor()
     check(
       `${tag}: no captain choice for an unoffered player`,
       (await page.getByRole('button', { name: 'Accept', exact: true }).count()) === 0
@@ -892,7 +892,7 @@ async function scenarioTriviaRetry(env) {
       JSON.stringify(subs[0].body.answers) === JSON.stringify(subs[1].body.answers)
     )
     check(
-      `${tag}: payload keys are exactly the eight question ids`,
+      `${tag}: payload keys are exactly the twelve question ids`,
       sameIds(Object.keys(subs[1].body.answers), QUESTION_IDS)
     )
     check(
@@ -972,13 +972,13 @@ async function scenarioPollFailure(env) {
     await waitQuestion(page, 2)
     check(
       `${tag}: still on question 2 after failed polls`,
-      (await page.getByText('Question 2 / 8', { exact: true }).count()) === 1
+      (await page.getByText('Question 2 / 12', { exact: true }).count()) === 1
     )
     check(
       `${tag}: no pool fallback after failed polls`,
       (await page.getByRole('heading', { name: /in the pool/ }).count()) === 0
     )
-    for (let n = 2; n <= 8; n++) {
+    for (let n = 2; n <= 12; n++) {
       await waitQuestion(page, n)
       await page.getByRole('button', { name: 'Red', exact: true }).click()
     }
@@ -1089,7 +1089,7 @@ async function scenarioKeyboard(env) {
   try {
     ob = { ...ob, phase: 'idle' }
     await joinChase(page, tag)
-    for (let n = 1; n <= 8; n++) {
+    for (let n = 1; n <= 12; n++) {
       await waitQuestion(page, n)
       await page.keyboard.press('Tab')
       await page.keyboard.press('Enter')
@@ -1100,7 +1100,7 @@ async function scenarioKeyboard(env) {
     await page.keyboard.press('Enter')
     await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
     check(
-      `${tag}: keyboard-only play submits all eight`,
+      `${tag}: keyboard-only play submits all twelve`,
       sameIds(Object.keys(captured('submit-trivia')[0].body.answers), QUESTION_IDS)
     )
   } finally {
@@ -1124,14 +1124,14 @@ async function scenarioReview(env) {
     await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
     await page
       .getByRole('status')
-      .filter({ hasText: /^Score: 7\/8$/ })
+      .filter({ hasText: /^Score: 11\/12$/ })
       .waitFor()
     await page.getByRole('heading', { name: 'Your answers' }).waitFor()
     const rows = page.locator('.answer-row')
-    check(`${tag}: review lists all eight questions`, (await rows.count()) === 8)
+    check(`${tag}: review lists all twelve questions`, (await rows.count()) === 12)
     check(
-      `${tag}: seven rows are correct`,
-      (await page.locator('.answer-row.correct').count()) === 7
+      `${tag}: eleven rows are correct`,
+      (await page.locator('.answer-row.correct').count()) === 11
     )
     check(
       `${tag}: one row is wrong`,
@@ -1172,8 +1172,8 @@ async function scenarioReview(env) {
     await page.reload()
     await page.getByRole('heading', { name: 'Your answers' }).waitFor()
     check(
-      `${tag}: reload restores seven correct rows`,
-      (await page.locator('.answer-row.correct').count()) === 7
+      `${tag}: reload restores eleven correct rows`,
+      (await page.locator('.answer-row.correct').count()) === 11
     )
     check(`${tag}: reload refetches the review`, captured('trivia-review').length > before)
 
@@ -1191,7 +1191,7 @@ async function scenarioReview(env) {
     const beforeClose = captured('trivia-review').length
     ob = { ...ob, phase: 'offers', offer: null }
     await page.getByRole('heading', { name: 'Stage 1: Choose captains' }).waitFor()
-    await page.getByText('Trivia score: 7/8', { exact: true }).waitFor()
+    await page.getByText('Trivia score: 11/12', { exact: true }).waitFor()
     await page.getByRole('button', { name: 'Review your answers' }).click()
     await page.getByRole('heading', { name: 'Your answers' }).waitFor()
     check(
@@ -1212,12 +1212,12 @@ async function scenarioReview(env) {
       attempt: {
         startedAt: '2026-12-15T00:08:00.000Z',
         submittedAt: '2026-12-15T00:09:00.000Z',
-        score: 8,
-        total: 8,
+        score: 12,
+        total: 12,
       },
       answers: Object.fromEntries(QUESTIONS.map((q) => [q.id, CORRECT_OPTION])),
     }
-    await page.getByText('Trivia score: 8/8', { exact: true }).waitFor()
+    await page.getByText('Trivia score: 12/12', { exact: true }).waitFor()
     check(
       `${tag}: the previous round's review is not left on screen`,
       (await page.getByRole('heading', { name: 'Your answers' }).count()) === 0
@@ -1230,8 +1230,8 @@ async function scenarioReview(env) {
     )
     check(
       `${tag}: the restarted review shows the new attempt`,
-      (await page.locator('.answer-row').count()) === 8 &&
-        (await page.locator('.answer-row.correct').count()) === 8
+      (await page.locator('.answer-row').count()) === 12 &&
+        (await page.locator('.answer-row.correct').count()) === 12
     )
     await fits(page, `${tag}: restarted review`)
   } finally {
@@ -1393,7 +1393,7 @@ async function scenarioAccept(env, viaRealtime) {
       (await page.title()) === 'Draft — Christmas Quest'
     )
     check(`${tag}: no countdown`, (await page.getByRole('timer').count()) === 0)
-    await page.getByText('Trivia score: 6/8', { exact: true }).waitFor()
+    await page.getByText('Trivia score: 6/12', { exact: true }).waitFor()
     check(`${tag}: accept target is at least 44px`, await targetsOk(page, '.accept'))
     await fits(page, `${tag}: offer`)
     await page.getByRole('button', { name: 'Accept', exact: true }).click()
@@ -1440,11 +1440,11 @@ async function scenarioAccept(env, viaRealtime) {
         'Captains are set. Waiting for the host to start picks, then each captain picks teammates in turn.'
       )
       .waitFor()
-    await page.getByText('Trivia score: 6/8', { exact: true }).waitFor()
+    await page.getByText('Trivia score: 6/12', { exact: true }).waitFor()
     ob = { ...ob, phase: 'complete' }
     await page.locator('.bottom-nav').waitFor()
     await page.evaluate(() => (location.hash = '#/scoreboard'))
-    await page.getByText('Your trivia score: 6/8', { exact: true }).waitFor()
+    await page.getByText('Your trivia score: 6/12', { exact: true }).waitFor()
   } finally {
     await context.close()
   }
@@ -1720,7 +1720,7 @@ async function scenarioHost(env) {
     // sort above or below a pool player; the unplayed player is always last.
     // The section polls, so a player finishing appears without a reload.
     progressState = new Map([
-      [PAT_ID, { submitted: true, score: 8, place: 1 }],
+      [PAT_ID, { submitted: true, score: 12, place: 1 }],
       [CHASE_ID, { submitted: true, score: 6, place: 2 }],
     ])
     await page.getByText('2 of 3 players finished trivia').waitFor()
@@ -1728,12 +1728,12 @@ async function scenarioHost(env) {
     check(`${tag}: one row per player`, (await progressRowsUi.count()) === 3)
     const ranked = await progressRowsUi.allInnerTexts()
     check(
-      `${tag}: the seated captain ranks 1st at 8/8, above the pool`,
-      ranked[0].includes('Pat M.') && /1st/.test(ranked[0]) && /8\/8/.test(ranked[0])
+      `${tag}: the seated captain ranks 1st at 12/12, above the pool`,
+      ranked[0].includes('Pat M.') && /1st/.test(ranked[0]) && /12\/12/.test(ranked[0])
     )
     check(
       `${tag}: the pool player follows in place order at 2nd`,
-      ranked[1].includes('Chase K.') && /2nd/.test(ranked[1]) && /6\/8/.test(ranked[1])
+      ranked[1].includes('Chase K.') && /2nd/.test(ranked[1]) && /6\/12/.test(ranked[1])
     )
     check(
       `${tag}: the unplayed player sorts last with a marker`,
@@ -1835,7 +1835,7 @@ async function scenarioHost(env) {
     check(
       `${tag}: leaderboard shows the ranked names, scores, and team labels`,
       (await scores.allTextContents()).join('|').replace(/\s+/g, ' ').trim() ===
-        'Pat M.: 8/8 · Fixture Team|Chase K.: 6/8 · In the pool'
+        'Pat M.: 12/12 · Fixture Team|Chase K.: 6/12 · In the pool'
     )
     setOfferPending()
     await page.locator('.setup-row', { hasText: 'Chase K., rank 2 · In the pool' }).waitFor()

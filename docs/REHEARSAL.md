@@ -27,7 +27,7 @@ retention testing.
       build was produced from that `.env`.
 - [ ] `pnpm exec supabase migration list` shows nothing pending.
 - [ ] `node scripts/seed-game.mjs` run against that ref — output reads
-      `teams: 4, categories: 4, tasks: 10, bonuses: 1, trivia: 8 questions`.
+      `teams: 4, categories: 4, tasks: 10, bonuses: 1, trivia: 12 questions`.
       Both seeders must have run at least once, or the host-panel reset has no
       stored setup to rebuild from.
 - [ ] Edge function secrets set (`HOST_CODE` ≥12 chars, `OPENROUTER_*`,
@@ -75,7 +75,7 @@ should be locked later.
 
 ### 1.3 Trivia
 
-- [ ] 8 questions, one per screen, progress visible, no per-answer feedback.
+- [ ] 12 questions, one per screen, progress visible, no per-answer feedback.
 - [ ] Reload mid-quiz returns to the same question with answers intact.
 - [ ] One attempt per person: resubmitting identical answers returns the same
       score; changed answers return 409.
