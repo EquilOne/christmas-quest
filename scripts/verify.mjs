@@ -98,6 +98,9 @@ try {
       env: { QUEST_TEST_DIST: dist },
       full: true,
     }),
+    lane('browser-error-reporting', ['node', 'tests/browser/error-reporting.browser.mjs'], {
+      full: true,
+    }),
     ...['chromium', 'firefox'].map((engine) =>
       lane(`browser-media-${engine}`, ['node', 'tests/browser/mediaProgress.browser.mjs', engine], {
         full: true,

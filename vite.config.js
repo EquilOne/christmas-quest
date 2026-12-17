@@ -34,6 +34,7 @@ function chunkReport() {
         if (chunk.isEntry) entry.push(chunk.fileName)
         chunks[chunk.fileName] = {
           imports: chunk.imports,
+          dynamicImports: chunk.dynamicImports,
           modules: Object.keys(chunk.modules).map((id) => relative(process.cwd(), id)),
         }
       }

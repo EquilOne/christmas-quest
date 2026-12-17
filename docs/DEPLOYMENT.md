@@ -224,9 +224,10 @@ Verify with curl (use your project ref; no auth needed for these two endpoints �
    pnpm check
    pnpm build
    ```
-   ✅ Verify: both pass. The env-present build is **~540 kB / ~158 kB gzip** (supabase-js + leaflet bundled). If you see a deceptively small bundle (~100 kB range), the `.env` wasn't picked up — env-less builds tree-shake supabase-js. Confirm `dist/` contains the URL by `grep -l "<project-ref>" dist/assets/*`.
+   ✅ Verify: both pass. The env-present entry chunk is **~402 kB / ~119 kB gzip** (`scripts/check-bundle.mjs` fails above 410 kB / 121 kB; leaflet, mediabunny, the screens and Sentry are all separate lazy chunks). If you see a deceptively small bundle (~100 kB range), the `.env` wasn't picked up — env-less builds tree-shake supabase-js. Confirm `dist/` contains the URL by `grep -l "<project-ref>" dist/assets/*`.
 3. Sentry release and source maps:
    - `VITE_SENTRY_DSN` is required for deploys (the `QUEST_DEPLOY` guard enforces it). Paste the project's **Default DSN** from Sentry → Project Settings into `.env`; it is public-by-design, but never commit `.env`.
+   - The SDK is not in the entry chunk (P-1620): `src/lib/errorReporting.ts` imports it after the first screen has painted, so a joining phone plays before it downloads error reporting. Crash reporting only — no tracing, no replay (`tracesSampleRate: 0`). Errors thrown before the SDK arrives are queued and forwarded, so an early crash is still reported.
    - Set `VITE_BUILD_ID` to a release/commit identifier (e.g. `git rev-parse --short HEAD`; 1–64 letters, digits, dots, underscores or hyphens). The app sends it as Sentry's `release` and the build names the uploaded source maps to match; without it both fall back to `christmas-quest-unknown`. Bug reports use it too; a production build otherwise uses the hashed JavaScript asset name.
    - To upload hidden source maps, set `SENTRY_AUTH_TOKEN` in the **build-time environment only** (e.g. in the gitignored `.env`, never committed). Without it, builds succeed locally and simply skip the upload.
 

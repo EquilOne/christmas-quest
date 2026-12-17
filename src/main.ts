@@ -1,19 +1,11 @@
-import * as Sentry from '@sentry/svelte'
 import { mount } from 'svelte'
 import './app.css'
 import App from './App.svelte'
-
-const dsn = import.meta.env.VITE_SENTRY_DSN
-if (dsn) {
-  Sentry.init({
-    dsn,
-    environment: import.meta.env.MODE,
-    release: import.meta.env.VITE_BUILD_ID || undefined,
-    integrations: [Sentry.browserTracingIntegration()],
-    tracesSampleRate: import.meta.env.PROD ? 0.1 : 1.0,
-  })
-}
+import { startErrorReporting } from './lib/errorReporting'
 
 const app = mount(App, { target: document.getElementById('app')! })
+
+// P-1620: after mount, so the join screen paints before Sentry is fetched.
+startErrorReporting()
 
 export default app
