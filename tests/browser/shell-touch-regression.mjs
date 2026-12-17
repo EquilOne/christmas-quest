@@ -74,6 +74,8 @@ const tasks = Array.from({ length: 24 }, (_, i) => ({
   category: 'sightings',
   difficulty: 'easy',
   points: 10,
+  lat: i === 0 ? 0 : null,
+  lng: i === 0 ? -122.3321 : null,
   votable: false,
 }))
 const tables = {
@@ -291,7 +293,7 @@ async function openFixture(
               json: { error: 'Missing votable flag' },
             })
           }
-          task.votable = body.patch.votable
+          Object.assign(task, body.patch)
           return route.fulfill({ headers: h, json: { ok: true, action: 'update-task' } })
         }
         if (body?.action === 'list-bug-reports') {
@@ -1043,6 +1045,72 @@ async function runAdminNavigation(browserType, browser) {
   }
 }
 
+async function runTaskEditor(browserType, browser) {
+  const { context, page } = await openFixture(browserType, browser, 390, 740, 16, 'light')
+  try {
+    await page.getByRole('button', { name: 'Game menu' }).click()
+    await page.getByRole('button', { name: 'Host setup', exact: true }).click()
+    await page.getByLabel('Host code', { exact: true }).fill('fixture-host-code')
+    await page.getByRole('button', { name: 'Unlock', exact: true }).click()
+    await page.getByRole('button', { name: /^Tasks & categories\b/ }).click()
+    const toggle = page.getByRole('button', { name: /^Task 01\b/ })
+    const editor = page.locator('.task-edit').filter({ has: toggle })
+    await toggle.click()
+    const description = editor.getByLabel('Description (optional)', { exact: true })
+    const lat = editor.getByLabel('Latitude (optional)', { exact: true })
+    const lng = editor.getByLabel('Longitude (optional)', { exact: true })
+    const save = editor.getByRole('button', { name: 'Save task' })
+    check('description is prefilled', (await description.inputValue()) === tasks[0].description)
+    check(
+      'coordinates are prefilled (including zero)',
+      (await lat.inputValue()) === '0' && (await lng.inputValue()) === '-122.3321'
+    )
+    check('unchanged task cannot be saved', await save.isDisabled())
+    check(
+      'task editor fits a 390px viewport',
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
+    )
+
+    const updatedDescription = 'Find a wreath.\nTake a photo beside it.'
+    await description.fill(updatedDescription)
+    check('editing only the description enables Save', await save.isEnabled())
+    await lat.fill('91')
+    await save.click()
+    await editor.getByRole('alert').getByText('Latitude must be between -90 and 90.').waitFor()
+    await lat.fill('47.6')
+    await lng.fill('-181')
+    await save.click()
+    await editor.getByRole('alert').getByText('Longitude must be between -180 and 180.').waitFor()
+    await lng.fill('-122.3')
+    const [request] = await Promise.all([
+      page.waitForRequest(
+        (req) =>
+          req.method() === 'POST' &&
+          req.url().endsWith('/host-op') &&
+          req.postDataJSON()?.action === 'update-task'
+      ),
+      save.click(),
+    ])
+    const { patch } = request.postDataJSON()
+    check(
+      'one Save sends the multiline description and numeric coordinates together',
+      patch.description === updatedDescription && patch.lat === 47.6 && patch.lng === -122.3
+    )
+    await editor.getByRole('status').getByText('Task saved.').waitFor()
+
+    await page.reload()
+    await page.locator('.task-open').first().click()
+    const detail = page.getByText(updatedDescription, { exact: true })
+    await detail.waitFor()
+    check(
+      'player task detail shows the saved description after reload',
+      (await detail.textContent()) === updatedDescription
+    )
+  } finally {
+    await context.close()
+  }
+}
+
 // #44: captain tools render only for captains, outside the host menu, and a
 // captain who has not unlocked the host code never sees host chrome.
 // #44/P-1556: the scoreboard carries captain tools only. A captain gets the
@@ -1471,6 +1539,8 @@ try {
         if (!mutate) {
           await runAdminNavigation(type, browser)
           console.log(`PASS ${type} admin navigation, sticky back, and menu focus`)
+          await runTaskEditor(type, browser)
+          console.log(`PASS ${type} task editor at 390px: description and coordinates`)
           await runCaptainGating(type, browser)
           console.log(`PASS ${type} captain gating and standalone captain card`)
           await runNotifications(type, browser)

@@ -75,8 +75,15 @@ const RETURN_TASK_ID = '44444444-4444-4444-4444-444444444444'
 const RETURN_SUB_ID = '55555555-5555-5555-5555-555555555555'
 const OTHER_SUB_ID = '66666666-6666-6666-6666-666666666666'
 let shrinkArtifact: 'submissions' | 'bonus_awards' | null = null
-let taskFlagRow: { id: string; title: string; is_return: boolean; first_team: boolean } | null =
-  null
+let taskFlagRow: {
+  id: string
+  title: string
+  description: string
+  lat: number | null
+  lng: number | null
+  is_return: boolean
+  first_team: boolean
+} | null = null
 let taskHasSubmissions = false
 
 // P-1514 feed engagement state: one like per (submission, person), plus a
@@ -2713,15 +2720,25 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     await t.step(
       `${action} requires the host code, saves roles, and refuses frozen tasks`,
       async () => {
-        taskFlagRow = { id: UUID, title: 'Lights', is_return: false, first_team: false }
+        taskFlagRow = {
+          id: UUID,
+          title: 'Lights',
+          description: 'Find the lights.',
+          lat: 32.78,
+          lng: -96.8,
+          is_return: false,
+          first_team: false,
+        }
+        const details = { description: 'Find the lights.\nTake a photo.', lat: 0, lng: -97.1 }
+        const cleared = { description: '', lat: null, lng: null }
         const first =
           action === 'set-task-flags'
             ? { firstTeam: true }
-            : { patch: { first_team: true, title: 'Christmas lights' } }
+            : { patch: { first_team: true, title: 'Christmas lights', ...details } }
         const swap =
           action === 'set-task-flags'
             ? { isReturn: true, firstTeam: false }
-            : { patch: { is_return: true, first_team: false } }
+            : { patch: { is_return: true, first_team: false, ...cleared } }
         const submit = (fields: object, headers?: Record<string, string>) =>
           post(JSON.stringify({ action, taskId: UUID, ...fields }), headers)
         const read = async () => {
@@ -2736,7 +2753,9 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
           eq(saved.body.ok, true)
           eq((await read()).first_team, true)
           if (action === 'update-task') {
-            eq((await read()).title, 'Christmas lights')
+            const { title, description, lat, lng } = await read()
+            eq(title, 'Christmas lights')
+            deq({ description, lat, lng }, details)
             eq((await submit({ patch: { first_team: 'true' } }, host)).status, 400)
             const conflict = await submit({ patch: { is_return: true } }, host)
             eq(conflict.status, 409)
@@ -2750,12 +2769,20 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
           ok(String(refused.body.error).includes('Task has submissions'))
           eq((await read()).first_team, true)
           eq((await read()).is_return, false)
+          if (action === 'update-task') {
+            const { description, lat, lng } = await read()
+            deq({ description, lat, lng }, details)
+          }
 
           taskHasSubmissions = false
           eq((await submit(swap, host)).status, 200)
           const reloaded = await read()
           eq(reloaded.first_team, false)
           eq(reloaded.is_return, true)
+          if (action === 'update-task') {
+            const { description, lat, lng } = reloaded
+            deq({ description, lat, lng }, cleared)
+          }
         } finally {
           taskFlagRow = null
           taskHasSubmissions = false
