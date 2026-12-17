@@ -1,0 +1,424 @@
+// P-1608: the event-driven half of Frostbyte — deterministic reminders (no
+// LLM, no API key) and lead-change narration (LLM, debounced). The tick
+// cadence itself is covered by frostbyte.integration.test.ts.
+import { deepEqual, equal, match, ok } from 'node:assert/strict'
+
+const TEAM_A = 'aaaa0000-0000-4000-8000-000000000001'
+const TEAM_B = 'bbbb0000-0000-4000-8000-000000000002'
+const TASK_RACE = 'cccc0000-0000-4000-8000-000000000001'
+const TASK_BAKE = 'cccc0000-0000-4000-8000-000000000002'
+const TASK_SELFIE = 'cccc0000-0000-4000-8000-000000000003'
+const TASK_FINALE = 'cccc0000-0000-4000-8000-000000000004'
+
+interface NarratorPost {
+  id: string
+  tick: number
+  kind: string
+  event_key: string | null
+  game_start: string
+  body: string
+  created_at: string
+}
+
+interface Harness {
+  now: () => number
+  atMinute: (minute: number) => void
+  end: (minute: number) => void
+  post: (tick?: unknown) => Promise<{ status: number; body: Record<string, unknown> }>
+  posts: NarratorPost[]
+  prompts: string[]
+  submissions: Record<string, unknown>[]
+  addSubmission: (teamId: string, taskId: string, minute: number) => void
+  setInterval: (minutes: number) => void
+  restore: () => void
+}
+
+function harness(options: { apiKey: boolean }): Harness {
+  const originalEnv = [
+    'SUPABASE_URL',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'OPENROUTER_API_KEY',
+    'OPENROUTER_BASE_URL',
+  ].map((key) => [key, Deno.env.get(key)] as const)
+  const originalFetch = globalThis.fetch
+  const originalNow = Date.now
+  const originalServe = Deno.serve
+
+  let now = Date.parse('2026-12-23T18:00:00Z')
+  const iso = () => new Date(now).toISOString()
+  const game = {
+    game_start: iso(),
+    ended_at: null as string | null,
+    soft_limit_minutes: 60,
+    hard_limit_minutes: 90,
+    max_penalty: 50,
+    test_mode: false,
+    frostbyte_interval_minutes: 60,
+  }
+  const teams = [
+    { id: TEAM_A, name: 'Reindeer', color: null, join_code: 'A' },
+    { id: TEAM_B, name: 'Elves', color: null, join_code: 'B' },
+  ]
+  const tasks = [
+    {
+      id: TASK_RACE,
+      title: 'Snowball race',
+      category: 'quest',
+      difficulty: 'easy',
+      points: 100,
+      first_team: false,
+      is_return: false,
+    },
+    {
+      id: TASK_BAKE,
+      title: 'Cookie bake',
+      category: 'quest',
+      difficulty: 'easy',
+      points: 200,
+      first_team: false,
+      is_return: false,
+    },
+    {
+      id: TASK_SELFIE,
+      title: 'Team selfie',
+      category: 'quest',
+      difficulty: 'easy',
+      points: 50,
+      first_team: false,
+      is_return: true,
+    },
+    {
+      id: TASK_FINALE,
+      title: 'Grand finale',
+      category: 'quest',
+      difficulty: 'easy',
+      points: 500,
+      first_team: false,
+      is_return: false,
+    },
+  ]
+  const submissions: Record<string, unknown>[] = []
+  const posts: NarratorPost[] = []
+  const prompts: string[] = []
+  let handler: (req: Request) => Response | Promise<Response>
+
+  const atMinute = (minute: number) => {
+    now = Date.parse(game.game_start) + minute * 60_000
+  }
+  const addSubmission = (teamId: string, taskId: string, minute: number) => {
+    submissions.push({
+      id: crypto.randomUUID(),
+      team_id: teamId,
+      task_id: taskId,
+      person_id: null,
+      status: 'approved',
+      created_at: new Date(Date.parse(game.game_start) + minute * 60_000).toISOString(),
+    })
+  }
+
+  const IGNORED = new Set(['select', 'order', 'or', 'limit', 'offset'])
+  function matchesFilters(row: Record<string, unknown>, url: URL): boolean {
+    for (const [key, value] of url.searchParams) {
+      if (IGNORED.has(key)) continue
+      const field = String(row[key])
+      if (value.startsWith('eq.')) {
+        if (field !== value.slice(3)) return false
+      } else if (value.startsWith('neq.')) {
+        if (field === value.slice(4)) return false
+      } else if (value.startsWith('in.(')) {
+        if (!value.slice(4, -1).split(',').includes(field)) return false
+      } else {
+        throw new Error(`Unexpected filter: ${key}=${value}`)
+      }
+    }
+    return true
+  }
+
+  async function stubFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const req = new Request(input, init)
+    const url = new URL(req.url)
+    if (req.url === 'https://router.test/v1/chat/completions') {
+      const { messages } = await req.json()
+      prompts.push(messages[1].content)
+      return Response.json({
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: { content: `Narration ${prompts.length}: the race is on.` },
+          },
+        ],
+      })
+    }
+    equal(url.origin, 'https://quest.test')
+    const table = url.pathname.replace('/rest/v1/', '')
+    const single = req.headers.get('accept')?.includes('vnd.pgrst.object')
+    if (table === 'game_state') return Response.json(single ? game : [game])
+    if (table === 'tasks') {
+      const rows = tasks.filter((task) => matchesFilters(task, url))
+      const limit = Number(url.searchParams.get('limit') ?? rows.length)
+      return Response.json(rows.slice(0, limit))
+    }
+    if (table === 'teams') return Response.json(teams)
+    if (table === 'submissions') return Response.json(submissions)
+    if (table === 'bonuses' || table === 'bonus_awards') return Response.json([])
+    equal(table, 'narrator_posts')
+    if (req.method === 'POST') {
+      const { tick, kind, event_key, game_start, body } = await req.json()
+      equal(game_start, game.game_start)
+      equal(typeof body, 'string')
+      const clash = posts.some((p) => {
+        if (p.game_start !== game_start) return false
+        return event_key == null
+          ? p.event_key == null && p.tick === tick
+          : p.event_key === event_key && p.kind === kind
+      })
+      if (clash) {
+        return Response.json({ code: '23505', message: 'duplicate narrator post' }, { status: 409 })
+      }
+      const row = {
+        id: crypto.randomUUID(),
+        tick,
+        kind,
+        event_key: event_key ?? null,
+        game_start,
+        body,
+        created_at: iso(),
+      }
+      posts.push(row)
+      return Response.json({ id: row.id }, { status: 201 })
+    }
+
+    const matches = posts.filter((row) => matchesFilters({ ...row }, url))
+    if (req.method === 'PATCH') {
+      const { body } = await req.json()
+      for (const row of matches) row.body = body
+      return Response.json(matches)
+    }
+    if (req.method === 'DELETE') {
+      for (const row of matches) posts.splice(posts.indexOf(row), 1)
+      return Response.json(matches)
+    }
+    const offset = Number(url.searchParams.get('offset') ?? '0')
+    const limit = Number(url.searchParams.get('limit') ?? matches.length)
+    const page = matches.slice(offset, offset + limit)
+    return Response.json(single ? (page[0] ?? null) : page)
+  }
+
+  for (const [key, value] of Object.entries({
+    SUPABASE_URL: 'https://quest.test',
+    SUPABASE_SERVICE_ROLE_KEY: 'fixture-service-role',
+    OPENROUTER_BASE_URL: 'https://router.test/v1',
+  })) {
+    Deno.env.set(key, value)
+  }
+  if (options.apiKey) Deno.env.set('OPENROUTER_API_KEY', 'fixture-openrouter-key')
+  else Deno.env.delete('OPENROUTER_API_KEY')
+  Date.now = () => now
+  Deno.serve = ((serveHandler: typeof handler) => {
+    handler = serveHandler
+  }) as typeof Deno.serve
+  globalThis.fetch = stubFetch
+
+  return {
+    now: () => now,
+    atMinute,
+    end: (minute: number) => {
+      atMinute(minute)
+      game.ended_at = iso()
+    },
+    post: async (tick: unknown = 'watch') => {
+      const response = await handler(
+        new Request('https://edge.test/frostbyte', {
+          method: 'POST',
+          body: JSON.stringify({ tick }),
+        })
+      )
+      return { status: response.status, body: await response.json() }
+    },
+    posts,
+    prompts,
+    submissions,
+    addSubmission,
+    setInterval: (minutes: number) => {
+      game.frostbyte_interval_minutes = minutes
+    },
+    // Restore the module-global stubs the caller replaced.
+    restore: () => {
+      Deno.serve = originalServe
+      Date.now = originalNow
+      globalThis.fetch = originalFetch
+      for (const [key, value] of originalEnv) {
+        if (value === undefined) Deno.env.delete(key)
+        else Deno.env.set(key, value)
+      }
+    },
+  }
+}
+
+Deno.test('Frostbyte deterministic reminders need no LLM and post once each', async (t) => {
+  const h = harness({ apiKey: false })
+  try {
+    await import('./index.ts?deterministic')
+    const notConfigured = { status: 200, body: { ok: false, error: 'not configured' } }
+
+    await t.step('nothing fires before halfway', async () => {
+      h.atMinute(29.9)
+      deepEqual(await h.post(), notConfigured)
+      equal(h.posts.length, 0)
+      equal(h.prompts.length, 0)
+    })
+
+    await t.step('halfway posts once, with no API key', async () => {
+      h.atMinute(30)
+      deepEqual(await h.post(), notConfigured)
+      equal(h.posts.length, 1)
+      const [halfway] = h.posts
+      equal(halfway.kind, 'halfway')
+      equal(halfway.event_key, 'halfway')
+      equal(halfway.tick, -101)
+      match(halfway.body, /Halfway to the soft deadline at minute 60/)
+      match(halfway.body, /30 game minutes in/)
+      match(halfway.body, /90-minute hard stop/)
+      h.atMinute(31)
+      deepEqual(await h.post(), notConfigured)
+      equal(h.posts.length, 1)
+    })
+
+    await t.step('the soft warning explains the decay window and the penalty cap', async () => {
+      h.atMinute(49)
+      await h.post()
+      equal(h.posts.length, 1)
+      h.atMinute(50)
+      deepEqual(await h.post(), notConfigured)
+      equal(h.posts.length, 2)
+      const warning = h.posts[1]
+      equal(warning.kind, 'soft-warning')
+      equal(warning.tick, -102)
+      match(warning.body, /10 minutes until the soft deadline at minute 60/)
+      match(warning.body, /full points at 60/)
+      match(warning.body, /nothing at the 90-minute hard stop/)
+      match(warning.body, /stops growing at 50 points/)
+      h.atMinute(55)
+      await h.post()
+      equal(h.posts.length, 2)
+    })
+
+    await t.step('the hard warning explains rejection and the capped penalty', async () => {
+      h.atMinute(80)
+      deepEqual(await h.post(), notConfigured)
+      equal(h.posts.length, 3)
+      const warning = h.posts[2]
+      equal(warning.kind, 'hard-warning')
+      equal(warning.tick, -103)
+      match(warning.body, /10 minutes until the hard stop at minute 90/)
+      match(warning.body, /submissions after that are rejected/)
+      match(warning.body, /50-point cap/)
+      h.atMinute(89)
+      await h.post()
+      equal(h.posts.length, 3)
+    })
+
+    await t.step('the game-end notice posts once and stays put', async () => {
+      h.end(95)
+      deepEqual(await h.post(), notConfigured)
+      equal(h.posts.length, 4)
+      const closing = h.posts[3]
+      equal(closing.kind, 'game-end')
+      equal(closing.tick, -104)
+      match(closing.body, /stopped at minute 95/)
+      match(closing.body, /No further submissions count/)
+      deepEqual(await h.post(), notConfigured)
+      equal(h.posts.length, 4)
+      equal((await h.post('over')).status, 200)
+      equal(h.posts.length, 4)
+    })
+
+    await t.step('every reminder is a complete post and no LLM was called', () => {
+      equal(h.prompts.length, 0)
+      ok(h.posts.every((post) => post.body.length > 0))
+      const keys = new Set(h.posts.map((post) => `${post.kind}:${post.event_key}`))
+      equal(keys.size, 4)
+    })
+  } finally {
+    h.restore()
+  }
+})
+
+Deno.test('Frostbyte lead changes narrate once per change and debounce', async (t) => {
+  const h = harness({ apiKey: true })
+  try {
+    await import('./index.ts?lead-change')
+
+    await t.step('no leader posts nothing', async () => {
+      h.atMinute(4)
+      equal((await h.post()).body.reason, 'no due tick')
+      equal(h.posts.length, 0)
+      equal(h.prompts.length, 0)
+    })
+
+    await t.step('the first leader is announced', async () => {
+      h.addSubmission(TEAM_A, TASK_RACE, 5)
+      h.atMinute(5)
+      deepEqual(await h.post(), { status: 200, body: { ok: true, tick: -110, posted: true } })
+      equal(h.posts.length, 1)
+      equal(h.posts[0].kind, 'lead-change')
+      equal(h.posts[0].event_key, 'lead:aaaa0000-0000-4000-8000-000000000001:5')
+      match(h.prompts[0], /Reindeer has just taken first place/)
+      match(h.prompts[0], /Current standings/)
+    })
+
+    await t.step('a second poll does not repeat the same change', async () => {
+      h.atMinute(6)
+      equal((await h.post()).body.reason, 'no due tick')
+      equal(h.posts.length, 1)
+      equal(h.prompts.length, 1)
+    })
+
+    await t.step('a change inside the five-minute window is debounced', async () => {
+      h.addSubmission(TEAM_B, TASK_BAKE, 7)
+      h.atMinute(7)
+      equal((await h.post()).body.reason, 'no due tick')
+      equal(h.posts.length, 1)
+      equal(h.prompts.length, 1)
+    })
+
+    await t.step('the pending change posts once the window closes', async () => {
+      h.atMinute(11)
+      deepEqual(await h.post(), { status: 200, body: { ok: true, tick: -110, posted: true } })
+      equal(h.posts.length, 2)
+      equal(h.posts[1].event_key, 'lead:bbbb0000-0000-4000-8000-000000000002:11')
+      match(h.prompts[1], /Elves has just taken first place from Reindeer/)
+      h.atMinute(12)
+      equal((await h.post()).body.reason, 'no due tick')
+      equal(h.posts.length, 2)
+    })
+
+    await t.step('a team that takes the lead back gets a fresh key', async () => {
+      h.addSubmission(TEAM_A, TASK_FINALE, 12)
+      h.atMinute(13)
+      equal((await h.post()).body.reason, 'no due tick')
+      equal(h.posts.length, 2)
+      h.atMinute(17)
+      deepEqual(await h.post(), { status: 200, body: { ok: true, tick: -110, posted: true } })
+      equal(h.posts.length, 3)
+      equal(h.posts[2].event_key, 'lead:aaaa0000-0000-4000-8000-000000000001:17')
+      match(h.prompts[2], /Reindeer has just taken first place from Elves/)
+      equal(new Set(h.posts.map((post) => post.event_key)).size, 3)
+    })
+
+    await t.step('an interval tick and a reminder coexist in one poll', async () => {
+      h.setInterval(10)
+      h.atMinute(60)
+      deepEqual(await h.post(), { status: 200, body: { ok: true, tick: 60, posted: true } })
+      const halfway = h.posts.filter((post) => post.kind === 'halfway')
+      equal(halfway.length, 1)
+      equal(halfway[0].tick, -101)
+      const tick = h.posts.filter((post) => post.kind === 'interval' && post.tick === 60)
+      equal(tick.length, 1)
+      equal(tick[0].event_key, null)
+      equal(h.prompts.length, 4)
+    })
+  } finally {
+    h.restore()
+  }
+})

@@ -3,6 +3,8 @@ import { deepEqual, equal, fail, match } from 'node:assert/strict'
 interface NarratorPost {
   id: string
   tick: number
+  kind: string
+  event_key: string | null
   game_start: string
   body: string
   created_at: string
@@ -25,8 +27,12 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
   const game = {
     game_start: iso(),
     ended_at: null as string | null,
-    soft_limit_minutes: 1,
-    hard_limit_minutes: 2,
+    // A realistic 60/90 game: the deterministic reminders (halfway at 30,
+    // soft warning from 50, hard warning from 80) stay out of the way of the
+    // interval-cadence assertions below.
+    soft_limit_minutes: 60,
+    hard_limit_minutes: 90,
+    max_penalty: 50,
     test_mode: true,
     frostbyte_interval_minutes: 10 as number | null,
   }
@@ -40,10 +46,17 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
   const completeResponse = { choices: [completeChoice] }
   let routerResponse: unknown = completeResponse
   let generationGate: (() => Promise<void>) | undefined
-  const seedPost = (tick: number, body: string) => {
+  const seedPost = (
+    tick: number,
+    body: string,
+    kind = 'interval',
+    eventKey: string | null = null
+  ) => {
     const post = {
       id: crypto.randomUUID(),
       tick,
+      kind,
+      event_key: eventKey,
       game_start: game.game_start,
       body,
       created_at: iso(),
@@ -93,13 +106,24 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       }
       equal(table, 'narrator_posts')
       if (req.method === 'POST') {
-        const { tick, game_start, body } = await req.json()
+        const { tick, kind, event_key, game_start, body } = await req.json()
         equal(game_start, game.game_start)
-        equal(body, '')
-        if (posts.some((p) => p.tick === tick && p.game_start === game_start)) {
-          return Response.json({ code: '23505', message: 'duplicate tick claim' }, { status: 409 })
+        equal(typeof body, 'string')
+        // The two unique indexes: (tick, game_start) for tick-keyed rows,
+        // (game_start, kind, event_key) for event rows.
+        const clash = posts.some((p) => {
+          if (p.game_start !== game_start) return false
+          return event_key == null
+            ? p.event_key == null && p.tick === tick
+            : p.event_key === event_key && p.kind === kind
+        })
+        if (clash) {
+          return Response.json(
+            { code: '23505', message: 'duplicate narrator post' },
+            { status: 409 }
+          )
         }
-        return Response.json({ id: seedPost(tick, body).id }, { status: 201 })
+        return Response.json({ id: seedPost(tick, body, kind, event_key).id }, { status: 201 })
       }
 
       const matches = posts.filter((p) => {
