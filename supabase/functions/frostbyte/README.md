@@ -1,10 +1,16 @@
 # Frostbyte — narrator Edge Function
 
-LLM narrator bot (Linear P-1451, hardened per P-1453). Posts game-status
-updates to `narrator_posts` every configured number of game-clock minutes
-(`game_state.frostbyte_interval_minutes`, host setting, default 10, 1–60;
-P-1586) and a game-over wrap-up (`tick: "over"`, stored as tick 0). The feed
-renders these via realtime.
+Narrator bot (Linear P-1451, hardened per P-1453, split per P-1608). Two kinds
+of post, both rendered as Frostbyte cards in the feed:
+
+- **Deterministic** (no LLM, no API key): halfway to the soft limit, ten
+  minutes before the soft limit, ten minutes before the hard stop, and the
+  game-end notice. The content is fixed for the game — limits, decay window,
+  penalty cap — so it is rendered from `game_state`.
+- **LLM**: standings every configured number of game-clock minutes
+  (`game_state.frostbyte_interval_minutes`, host setting, default 10, 1-60;
+  P-1586), first-place changes, and a game-over wrap-up (`tick: "over"`,
+  stored as tick 0). Degrades silently without `OPENROUTER_API_KEY`.
 
 ## Invoke
 
@@ -27,9 +33,22 @@ never reach the prompt (C6/C18).
 ## Scheduler (tick-watch)
 
 `{ tick: 'watch' }` makes the function self-sufficient: it computes the elapsed
-game minute from server time, fires the highest due-but-unposted tick, and
-fires the wrap-up once `ended_at` is set. Keep an unlocked Host Panel open at
-base camp; it invokes the watcher every 30s. Player feeds don't invoke it.
+game minute from server time, posts whatever is due, and returns. Two drivers
+call it, and either one alone is enough:
+
+- **`push-notify` cron** (primary): the `quest-push` pg_cron job already runs
+  every 10 seconds and already refreshes the clock, so it also POSTs
+  `{ tick: 'watch' }` here with the service-role key while the game clock is
+  live (and for 30 minutes after the end, so the closing posts can retry).
+  No host panel, no browser, no LLM key needed. See `docs/NOTIFICATIONS.md`.
+- **Host panel** (secondary): an unlocked panel invokes the watcher every 30s.
+
+Both can race; every post is claimed through a unique index, so a reminder or
+a tick is published exactly once.
+
+Order inside one watch: deterministic reminders, then (when the game has
+ended) the wrap-up, then the highest due-but-unposted interval tick, then a
+lead change.
 
 In a timed game, only ticks strictly below the hard limit are eligible, even
 when the watcher catches up late. At the default 10-minute interval a
@@ -42,11 +61,30 @@ a test game is left running overnight. After minute
 120, the watcher can still finish missed ticks from that window, but no new
 periodic ticks become due. The wrap-up still fires when the host ends the game.
 
-Alternative driver: a Supabase cron schedule
-(`supabase functions schedule` / a `pg_cron`+`net.http_post` job or an
-external cron hitting the function URL with the anon key) invoking
-`{ tick: 'watch' }` every 30s — the function is idempotent, so overlapping
-drivers are safe.
+## Deterministic schedule (P-1608)
+
+| Post         | Fires when                                     | Key            | Tick |
+| ------------ | ---------------------------------------------- | -------------- | ---- |
+| halfway      | elapsed ≥ soft / 2                             | `halfway`      | -101 |
+| soft warning | soft − 10 ≤ elapsed < soft (only if soft > 10) | `soft-warning` | -102 |
+| hard warning | hard − 10 ≤ elapsed < hard (only if hard > 10) | `hard-warning` | -103 |
+| game end     | `ended_at` is set                              | `game-end`     | -104 |
+
+A warning fires only while its window is still open: a watcher that was down
+for the whole window skips it rather than announcing a deadline that has
+already passed. Content comes from `limitsFromRow` (the same validated limits
+the scoreboard uses) plus whether a return task exists and the penalty cap, so
+the numbers in the copy cannot disagree with the scoring mechanic.
+
+## Lead changes (LLM)
+
+First place is checked on every watch that has no interval tick waiting. A
+change posts once, debounced to one post per 5 minutes: a change inside the
+window is announced when the window closes, and only if the new leader still
+leads. A tie at the top is not a lead. The key is
+`lead:<team id>:<clock minute>`, so a team that takes the lead back later gets
+a fresh key while the same change can never post twice. Requires the API key;
+without it nothing is posted and no claim is taken.
 
 ## Secrets / env
 
@@ -61,12 +99,17 @@ drivers are safe.
 - **Server-side standings**: never trust client payloads; the prompt is built
   from DB state only. The standings block is bounded by **characters, not team
   count** (M20) — extra teams truncate with a "+N more" line.
-- **Idempotency**: the function claims the tick by inserting a `narrator_posts`
-  row (with the current `game_start`) BEFORE the LLM call. The unique index on
-  `(tick, game_start)` makes racing callers resolve deterministically — the
-  winner generates, losers get `{"ok":true,"skipped":true}` (M21: claims are
-  keyed per game, so a clock restart gets a fresh namespace; `clock-start
-force` is the restart entry point in host-op).
+- **Idempotency**: the function claims an LLM post by inserting a
+  `narrator_posts` row (with the current `game_start`) BEFORE the LLM call.
+  Tick-keyed posts use the unique index on `(tick, game_start)`; event posts
+  (reminders, lead changes) use `(game_start, kind, event_key)`
+  (`20270117000001_frostbyte_events.sql`). Racing callers resolve
+  deterministically — the winner generates, losers get
+  `{"ok":true,"skipped":true}` (M21: claims are keyed per game, so a clock
+  restart gets a fresh namespace; `clock-start force` is the restart entry
+  point in host-op). Deterministic reminders are inserted complete in one
+  statement, so they need no claim at all: a duplicate key is a 23505 and
+  nothing else happens.
 - **Stale claims (M18)**: a claim row with an empty body older than 5 minutes
   is recyclable — deleted and re-claimed — so a crashed generator never
   suppresses a tick. Rollback of any post-claim failure covers the "winner
@@ -87,12 +130,15 @@ force` is the restart entry point in host-op).
   clock (server time) has reached the tick; the scheduler limits apply only
   to `"watch"`. `"over"` requires `ended_at` and is stored as tick 0. Existing
   rows from the old cadence stay in the feed, and shared ticks are not reposted.
-- **Abuse limit**: in-memory, >1 LLM attempt per tick per 10s → 429 (bounding
-  retry bursts; the unique index is the durable guard).
+- **Abuse limit**: in-memory, >1 LLM attempt per post key per 10s → 429
+  (bounding retry bursts; the unique indexes are the durable guard).
 
 ## Local verification
 
-Run the controlled-clock integration test with stubbed Supabase and OpenRouter:
+Run the controlled-clock integration tests with stubbed Supabase and
+OpenRouter. `frostbyte.integration.test.ts` covers the interval cadence and
+claims; `frostbyte.events.test.ts` covers the deterministic reminders (no API
+key) and lead-change debouncing:
 
 ```sh
 mise exec -- deno test --allow-env --deny-net --config supabase/functions/deno.json --no-lock supabase/functions/frostbyte

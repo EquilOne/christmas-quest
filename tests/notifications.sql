@@ -158,6 +158,49 @@ reset role;
 
 insert into public.push_subscriptions (endpoint, person_id, auth, p256dh)
 values ('example-endpoint', 'a1531000-0000-0000-0000-000000000001', 'auth', 'key');
+
+-- P-1608: event posts are keyed by kind + event_key instead of by tick, so a
+-- reminder can only exist once per game while several lead changes can share
+-- the reserved tick. Tick-keyed posts (interval, wrap-up, host test post) keep
+-- their own unique index.
+insert into public.narrator_posts (tick, kind, event_key, body, game_start)
+values (-101, 'halfway', 'halfway', 'Halfway there.', '2026-12-23T18:00:00Z'),
+  (-110, 'lead-change', 'lead:a:10', 'Reindeer take the lead.', '2026-12-23T18:00:00Z'),
+  (-110, 'lead-change', 'lead:b:12', 'Elves take the lead.', '2026-12-23T18:00:00Z');
+select p1517_assert(
+  (select count(*) = 2 from public.narrator_posts where tick = -110),
+  'event posts may share a reserved tick');
+
+do $$
+begin
+  begin
+    insert into public.narrator_posts (tick, kind, event_key, body, game_start)
+    values (-101, 'halfway', 'halfway', 'Halfway again.', '2026-12-23T18:00:00Z');
+    raise exception 'P-1608: a duplicate reminder was accepted';
+  exception when unique_violation then null;
+  end;
+  begin
+    insert into public.narrator_posts (tick, body, game_start)
+    values (77, 'Tick 77.', '2026-12-23T18:00:00Z');
+    insert into public.narrator_posts (tick, body, game_start)
+    values (77, 'Tick 77 again.', '2026-12-23T18:00:00Z');
+    raise exception 'P-1608: a duplicate interval tick was accepted';
+  exception when unique_violation then null;
+  end;
+  begin
+    insert into public.narrator_posts (tick, kind, body) values (78, 'nonsense', 'Not a kind.');
+    raise exception 'P-1608: an unknown narrator kind was accepted';
+  exception when check_violation then null;
+  end;
+end $$;
+
+-- A clock restart is a new namespace: the same reminder key posts again.
+insert into public.narrator_posts (tick, kind, event_key, body, game_start)
+values (-101, 'halfway', 'halfway', 'Halfway there.', '2026-12-24T18:00:00Z');
+select p1517_assert(
+  (select count(*) = 2 from public.narrator_posts where event_key = 'halfway'),
+  'a new game may post the same reminder key');
+
 select public.reset_game(test_game_setup(), true);
 select p1517_assert(not exists (select 1 from public.push_subscriptions)
   and not exists (select 1 from public.notification_events),

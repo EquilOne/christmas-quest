@@ -532,8 +532,8 @@ export type Database = {
         ];
       };
       narrator_posts: {
-        Row: { id: string; tick: number; body: string; created_at: string; game_start: string | null };
-        Insert: { id?: string; tick: number; body: string; created_at?: string; game_start?: string | null };
+        Row: { id: string; tick: number; kind: string; event_key: string | null; body: string; created_at: string; game_start: string | null };
+        Insert: { id?: string; tick: number; kind?: string; event_key?: string | null; body: string; created_at?: string; game_start?: string | null };
         Update: { body?: string };
         Relationships: [];
       };
