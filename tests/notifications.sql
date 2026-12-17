@@ -82,8 +82,12 @@ values ('e1531000-0000-0000-0000-000000000002', 'video', 'video');
 insert into public.submission_comments (submission_id, person_id, body)
 values ('e1531000-0000-0000-0000-000000000001', 'a1531000-0000-0000-0000-000000000002', 'Nice!');
 select public.refresh_game_notifications();
+select p1517_assert((select count(*) = 1 from public.notification_events
+  where kind = 'clock-warning' and expires_at > clock_timestamp()),
+  'an approved return retires the returning team’s warning');
+update public.game_state set ended_at = clock_timestamp() where id = 1;
 select p1517_assert(not exists (select 1 from public.notification_events
-  where kind = 'vote-open'), 'the ballot does not announce itself before the host opens it');
+  where kind = 'vote-open'), 'ending the game does not announce voting before the host opens it');
 select public.open_votes();
 select p1517_assert((select count(*) = 1 from public.notification_events
   where kind = 'vote-open' and audience = 'seated' and route = 'feed'
@@ -108,9 +112,6 @@ select public.close_votes();
 select p1517_assert((select count(*) = 1 from public.notification_events
   where kind like 'comment-%' and team_id = 'b1531000-0000-0000-0000-000000000001'
     and exclude_person_id = 'a1531000-0000-0000-0000-000000000002'), 'comment alerts target the team');
-select p1517_assert((select count(*) = 1 from public.notification_events
-  where kind = 'clock-warning' and expires_at > clock_timestamp()),
-  'an approved return retires the returning team’s warning');
 
 insert into public.narrator_posts (tick, body) values (15, 'Frozen news.');
 insert into public.bonuses (id, name, points, rule_type)

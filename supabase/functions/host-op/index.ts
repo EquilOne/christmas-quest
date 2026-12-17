@@ -819,17 +819,10 @@ Deno.serve(async (req) => {
       }
 
       case 'clock-stop': {
-        const now = new Date().toISOString()
-        const { data, error } = await admin
-          .from('game_state')
-          .update({ ended_at: now })
-          .eq('id', 1)
-          .not('game_start', 'is', null)
-          .is('ended_at', null)
-          .select('id')
+        const { data: endedAt, error } = await admin.rpc('host_clock_stop')
         if (error) return fail(error.message, 400)
-        if (!data.length) return fail('Game clock is not running', 409)
-        return json({ ok: true, action: 'clock-stop', ended_at: now })
+        if (endedAt === null) return fail('Game clock is not running', 409)
+        return json({ ok: true, action: 'clock-stop', ended_at: endedAt })
       }
 
       case 'reset-game': {

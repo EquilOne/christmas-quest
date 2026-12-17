@@ -17,6 +17,7 @@
     submissions,
     tasks,
     bonuses,
+    ended,
     votesOpenAt,
     onChanged,
     ctx,
@@ -31,6 +32,7 @@
     submissions: SubmissionRow[]
     tasks: TaskRow[]
     bonuses: BonusRow[]
+    ended: boolean
     /** game_state.votes_open_at (ms epoch) — the host's quiz-ballot switch. */
     votesOpenAt: number | null
     onChanged: () => void | Promise<void>
@@ -130,7 +132,7 @@
   // P-1529: one ballot across every votable task. The host opens it once and
   // closes it once; closing awards every round in a single transaction.
   const votableVoteBonuses = $derived(voteBonuses.filter((b) => !isJudged(b) && votingEnabled(b)))
-  const votesOpen = $derived(votesOpenAt !== null)
+  let votesOpen = $derived(votesOpenAt !== null)
 
   const doOpenVotes = wrapOp(async () => {
     if (
@@ -140,6 +142,7 @@
     )
       return
     const result = await openVotes(supabase)
+    votesOpen = result.votesOpenAt !== null
     onChanged()
     done(
       result.opened > 0
@@ -151,6 +154,7 @@
   const doCloseVotes = wrapOp(async () => {
     if (!confirm('Close voting and award every vote task? Ballots close for everyone.')) return
     const result = await closeVotes(supabase)
+    votesOpen = false
     onChanged()
     const winners = result.results.filter((r) => r.awarded).length
     done(
@@ -275,6 +279,8 @@
           <li>{voteBonusTaskTitle(b)}</li>
         {/each}
       </ul>
+    {/if}
+    {#if votesOpen || votableVoteBonuses.length > 0}
       {#if votesOpen}
         <button
           class="btn btn-sm btn-primary"
@@ -288,14 +294,18 @@
         <button
           class="btn btn-sm btn-secondary"
           type="button"
-          disabled={ctx.busy}
+          disabled={ctx.busy || !ended}
           onclick={doOpenVotes}
         >
           Open votes
         </button>
       {/if}
       <p class="muted tiny">
-        {votesOpen ? 'Ballots are open now.' : 'Voting is closed.'}
+        {votesOpen
+          ? 'Ballots are open now.'
+          : ended
+            ? 'Voting is closed.'
+            : 'Available after the game ends'}
       </p>
     {/if}
   </div>

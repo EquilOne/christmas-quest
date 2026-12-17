@@ -473,6 +473,7 @@
       {submissions}
       {tasks}
       {bonuses}
+      {ended}
       {votesOpenAt}
       {...sectionProps}
     />
