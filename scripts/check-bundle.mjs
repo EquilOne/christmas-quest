@@ -15,7 +15,7 @@ const deferred = [
   // Mediabunny is a large, lazily imported trim engine: it must stay in its own
   // chunk and out of the initial graph.
   /\/node_modules\/mediabunny\//,
-  /^src\/lib\/(?:NotificationSettings\.svelte|web-push\.ts)$/,
+  /^src\/lib\/(?:NotificationSettings|NotificationPrompt|web-push)\.(?:svelte|ts)$/,
   ...[
     'Map',
     'Feed',

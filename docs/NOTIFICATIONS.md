@@ -2,6 +2,8 @@
 
 The in-app tray and unread dots work without Web Push or notification permission. New alerts come from committed Supabase rows; the app also reconciles them when it comes back into view. A quiet device still gets unread dots. Captain offers stay untimed in draft stage 1 (P-1535); pass or have the host skip to advance the offer.
 
+After joining, a dismissible prompt offers background alerts (P-1613). It is additive: dismissing it, denying permission, or running a build without a VAPID key all leave the tray, unread dots, and the Notifications panel working.
+
 ## Enable Web Push on a test deployment
 
 GitHub Pages can serve `manifest.webmanifest` and `sw.js` from the same HTTPS origin as the app. The worker does not cache assets. Supabase stores the browser subscription privately and sends VAPID-authenticated pushes; a Supabase Cron job runs the sender and clock checks even when no game screen is open.
@@ -25,7 +27,7 @@ GitHub Pages can serve `manifest.webmanifest` and `sw.js` from the same HTTPS or
    ```
 
    Only the `postgres` role owns the job and can read the secret. Inspect Edge Function logs and HTTP results (`net._http_response`) during the dry run; a healthy dispatch with no subscribed devices answers `{"sent":0,"stale":0,"failed":0}`, and a 502 includes the count the provider rejected or timed out on. Delivery is best effort, not retried after a claim; 404/410 removes stale devices. Stop the schedule after the event with `select cron.unschedule('quest-push');`.
-4. Join and open **Notifications** (in the Game menu, pool, or draft). On Android Chrome tap **Enable background alerts**. On iOS/iPadOS 16.4+, tap Safari **Share → Add to Home Screen**, then join from that icon and enable alerts there. **Important only** is the default; **All** also sends ordinary feed entries. Host push is authorized server-side by a deadline capped at the client's REMAINING login time (P-1550): every successful host op renews it, Lock stays logged in until the server confirms the demotion (offline Lock keeps the panel unlocked with a retry, and the deadline backstop ends delivery within the remaining login window), an expired deadline stops delivery even if the browser never wakes, and a stale-code re-gate clears the code with its own surfaced residual.
+4. Join and answer the opt-in prompt that appears in the pool (P-1613): **Enable alerts** asks the browser for permission from that tap, then saves the subscription. **Not now** is remembered for the rest of that game (a new game start asks again); the **Notifications** panel stays available either way. The prompt never appears when the build has no `VITE_VAPID_PUBLIC_KEY`. On Android Chrome tap **Enable background alerts** in the panel instead if you dismissed the prompt. On iOS/iPadOS 16.4+, the prompt shows Safari **Share → Add to Home Screen** guidance and no Enable button (a Safari tab cannot receive push); open the app from its Home Screen icon and enable alerts there. **Important only** is the default; **All** also sends ordinary feed entries. Host push is authorized server-side by a deadline capped at the client's REMAINING login time (P-1550): every successful host op renews it, Lock stays logged in until the server confirms the demotion (offline Lock keeps the panel unlocked with a retry, and the deadline backstop ends delivery within the remaining login window), an expired deadline stops delivery even if the browser never wakes, and a stale-code re-gate clears the code with its own surfaced residual.
 
 ## Phone dry run
 

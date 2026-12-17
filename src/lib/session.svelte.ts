@@ -1,3 +1,5 @@
+import { clearPushPrompt } from './pushPrompt'
+
 export interface SessionData {
   teamCode: string | null
   teamId: string | null
@@ -45,6 +47,8 @@ export function setSession(next: Partial<SessionData>): void {
 }
 
 export function clearSession(): void {
+  // P-1613: a cleared session asks about notifications again on the next join.
+  if (session.personId) clearPushPrompt(session.personId)
   Object.assign(session, { teamCode: null, teamId: null, personId: null, personName: null })
   try {
     localStorage.removeItem(KEY)

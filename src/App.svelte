@@ -6,6 +6,7 @@
   import { session, setSession, clearSession } from './lib/session.svelte'
   import { fetchTeam } from './lib/join'
   import { getGameState, subscribeGameState, type GameState } from './lib/game'
+  import { clearPushPrompt } from './lib/pushPrompt'
   import { getOnboardingState, type OnboardingState } from './lib/trivia'
   import { serializeRefresh } from './lib/refresh'
   import {
@@ -47,6 +48,9 @@
   import type { NotificationEvent } from '../supabase/functions/_shared/notifications'
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  // P-1613: nothing to opt into without a VAPID key, so the prompt chunk is
+  // never even fetched on an unconfigured build.
+  const pushConfigured = Boolean(import.meta.env.VITE_VAPID_PUBLIC_KEY?.trim())
   const TasksIcon = $derived(darkScheme.current ? TasksDarkIcon : TasksLightIcon)
   const FeedIcon = $derived(darkScheme.current ? FeedDarkIcon : FeedLightIcon)
   const MapIcon = $derived(darkScheme.current ? MapDarkIcon : MapLightIcon)
@@ -173,7 +177,13 @@
       if (stopped) return
       clockLoadFailed = next.status === 'error'
       if (next.status === 'ok') {
-        if (next.gameStart !== gameClock?.gameStart) clearOldTutorialChoices(next.gameStart)
+        if (next.gameStart !== gameClock?.gameStart) {
+          // P-1613: a reset is a new game, so the notification prompt asks
+          // again instead of inheriting the previous game's answer.
+          if (gameClock?.gameStart != null && next.gameStart == null && session.personId)
+            clearPushPrompt(session.personId)
+          clearOldTutorialChoices(next.gameStart)
+        }
         gameClock = next
       }
     })
@@ -1320,6 +1330,18 @@
   <ToastStack events={alerts.toasts} onopen={openAlert} ondismiss={alerts.dismiss} />
 {/if}
 
+{#if pushConfigured && joined && alerts && !tutorialBlocked && !settingsOpen}
+  {#await import('./lib/NotificationPrompt.svelte') then { default: NotificationPrompt }}
+    <NotificationPrompt
+      supabase={supabase!}
+      personId={session.personId!}
+      gameStart={gameClock?.gameStart ?? null}
+      level={alerts.level}
+      onlevel={alerts.setLevel}
+    />
+  {/await}
+{/if}
+
 {#if ENV_MISSING}
   <main class="screen">
     <div class="card center">
@@ -1645,6 +1667,7 @@
     <NotificationSettings
       {supabase}
       personId={session.personId}
+      gameStart={gameClock?.gameStart ?? null}
       level={alerts.level}
       signal={signalEnabled}
       onlevel={alerts.setLevel}

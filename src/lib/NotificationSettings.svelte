@@ -3,6 +3,7 @@
   import { getHostCode } from './host'
   import { session } from './session.svelte'
   import type { Supabase } from './supabase'
+  import { setPushPromptChoice } from './pushPrompt'
   import {
     pushAvailability,
     registerPushWorker,
@@ -16,6 +17,7 @@
   let {
     supabase,
     personId,
+    gameStart,
     level,
     signal,
     onlevel,
@@ -24,6 +26,7 @@
   }: {
     supabase: Supabase
     personId: string
+    gameStart: number | null
     level: AlertLevel
     signal: boolean
     onlevel: (level: AlertLevel) => void
@@ -78,6 +81,8 @@
           throw e
         }
         subscription = sub
+        // P-1613: enabling here answers the opt-in prompt for this game.
+        setPushPromptChoice(personId, gameStart, 'enabled')
       }
       onlevel(next)
       host = nextHost
