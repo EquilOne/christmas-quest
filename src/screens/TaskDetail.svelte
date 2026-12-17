@@ -426,18 +426,21 @@
   <div class="card">
     <div class="task-top">
       <h1 tabindex="-1">{task.title}</h1>
-      {#if badge === 'closed'}
-        <span class="badge badge-hard">Closed</span>
-      {:else if clockLoaded}
-        <span class="badge badge-{task.difficulty}" class:badge-decaying={badge === 'decaying'}>
-          {badge === 'decaying'
-            ? `${decayedPoints(task.points, minutes, limits)} pts · decaying`
-            : `${earnedPoints ?? task.points} pts`}
-        </span>
-      {/if}
-      {#if badge === 'approved'}
-        <span class="badge badge-easy"><ApprovedIcon /> Approved</span>
-      {/if}
+      <div class="task-badges">
+        <span class="badge badge-difficulty">{task.difficulty}</span>
+        {#if badge === 'closed'}
+          <span class="badge badge-hard">Closed</span>
+        {:else if clockLoaded}
+          <span class="badge badge-{task.difficulty}" class:badge-decaying={badge === 'decaying'}>
+            {badge === 'decaying'
+              ? `${decayedPoints(task.points, minutes, limits)} pts · decaying`
+              : `${earnedPoints ?? task.points} pts`}
+          </span>
+        {/if}
+        {#if badge === 'approved'}
+          <span class="badge badge-easy"><ApprovedIcon /> Approved</span>
+        {/if}
+      </div>
     </div>
     {#if task.first_team}
       <p class="flag-note">
@@ -678,6 +681,15 @@
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
+  }
+
+  /* P-1597: the badges stay one group on the header's right, so the title's
+     wrap behaviour and the space-between layout are unchanged. */
+  .task-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
   }
 
   .desc {

@@ -382,6 +382,15 @@ html:has(dialog[open]) {
   border-color: var(--warn-text);
 }
 
+/* P-1597: difficulty as a readable label. The points badge already carries
+   the difficulty colour, so the label stays neutral instead of doubling it. */
+.badge-difficulty {
+  background: var(--card-soft);
+  color: var(--muted);
+  border-color: var(--border);
+  text-transform: capitalize;
+}
+
 /* P-1527 task flags: first-mover award and the return-to-start task. */
 .badge-first {
   background: var(--warn-bg);

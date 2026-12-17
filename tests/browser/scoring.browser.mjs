@@ -575,7 +575,68 @@ async function scenarioBadgesAndPenalty(env) {
         await page.locator(`[data-task-id="${TASK_RETURN}"] .badge-return`).textContent()
       )?.trim() === 'Return to start'
     )
+    // P-1597: difficulty is a readable label, not just the points badge's hue.
+    const difficulty = await page.evaluate(
+      (ids) => {
+        const read = (root) => {
+          const el = root?.querySelector('.badge-difficulty')
+          if (!el) return null
+          const s = getComputedStyle(el)
+          const r = el.getBoundingClientRect()
+          return {
+            text: el.textContent.trim(),
+            transform: s.textTransform,
+            height: Math.round(r.height),
+            fontSize: parseFloat(s.fontSize),
+            background: s.backgroundColor,
+            border: s.borderTopWidth,
+          }
+        }
+        return {
+          easy: read(document.querySelector(`[data-task-id="${ids.easy}"]`)),
+          medium: read(document.querySelector(`[data-task-id="${ids.medium}"]`)),
+        }
+      },
+      { easy: TASK_PHOTO, medium: TASK_LIGHTS }
+    )
+    check(
+      `${tag}: the task list labels each task's difficulty (${difficulty.easy?.text}, ${difficulty.medium?.text})`,
+      difficulty.easy?.text === 'easy' && difficulty.medium?.text === 'medium'
+    )
+    check(
+      `${tag}: the difficulty label reads as a capitalised badge (${difficulty.easy?.transform})`,
+      difficulty.easy?.transform === 'capitalize' &&
+        difficulty.easy.height >= 16 &&
+        difficulty.easy.border === '1px'
+    )
     check(`${tag}: task list does not overflow horizontally`, await noHorizontalOverflow(page))
+
+    // The same label on the task detail, inside the header badge group.
+    await page.locator(`[data-task-id="${TASK_LIGHTS}"]`).getByRole('button').click()
+    await page.getByRole('button', { name: /Back to tasks/ }).waitFor()
+    const detailDifficulty = await page.evaluate(() => {
+      const group = document.querySelector('.task-top .task-badges')
+      const el = group?.querySelector('.badge-difficulty')
+      const h1 = document.querySelector('.task-top h1')?.getBoundingClientRect()
+      const badges = group?.getBoundingClientRect()
+      return el
+        ? {
+            text: el.textContent.trim(),
+            inGroup: Boolean(group),
+            belowTitle: h1 && badges ? badges.top >= h1.top : null,
+            overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+          }
+        : null
+    })
+    check(
+      `${tag}: the task detail shows the difficulty next to the points badge (${detailDifficulty?.text})`,
+      detailDifficulty?.text === 'medium' && detailDifficulty.inGroup
+    )
+    check(
+      `${tag}: the detail header does not overflow with the extra badge`,
+      detailDifficulty && !detailDifficulty.overflow
+    )
+    await page.getByRole('button', { name: /Back to tasks/ }).click()
 
     await page.getByRole('button', { name: 'Scores', exact: true }).click()
     for (const [i, now] of times.entries()) {

@@ -253,6 +253,7 @@
               {/if}
             </span>
             <span class="task-bottom">
+              <span class="badge badge-difficulty">{task.difficulty}</span>
               {#if badge === 'closed'}
                 <span class="badge badge-hard">Closed</span>
               {:else}
