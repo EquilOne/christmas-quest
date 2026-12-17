@@ -70,6 +70,9 @@
   // -------------------------------------------------------------------------
   interface TaskEdit {
     title: string
+    description: string
+    lat: string
+    lng: string
     category: string
     difficulty: 'easy' | 'medium' | 'hard'
     points: number
@@ -89,6 +92,9 @@
     const difficulty = t.difficulty as TaskEdit['difficulty']
     return {
       title: t.title,
+      description: t.description,
+      lat: t.lat?.toString() ?? '',
+      lng: t.lng?.toString() ?? '',
       category: t.category,
       difficulty,
       points: t.points,
@@ -128,6 +134,24 @@
 
   let openTaskEditorId = $state<string | null>(null)
 
+  function parseCoordinates(
+    latitude: string,
+    longitude: string
+  ): { lat: number | null; lng: number | null } | { error: string } {
+    const lat = latitude.trim() === '' ? null : Number(latitude)
+    const lng = longitude.trim() === '' ? null : Number(longitude)
+    if ((lat !== null && !Number.isFinite(lat)) || (lng !== null && !Number.isFinite(lng))) {
+      return { error: 'Lat/lng must be numbers (or blank).' }
+    }
+    if (lat !== null && Math.abs(lat) > 90) {
+      return { error: 'Latitude must be between -90 and 90.' }
+    }
+    if (lng !== null && Math.abs(lng) > 180) {
+      return { error: 'Longitude must be between -180 and 180.' }
+    }
+    return { lat, lng }
+  }
+
   const doSaveTask = (taskId: string) =>
     wrap(async () => {
       const edit = taskEdit(taskId)
@@ -136,6 +160,11 @@
       const title = edit.title.trim()
       if (!title) {
         saveFeedback = { taskId, error: true, text: 'Task title cannot be empty.' }
+        return
+      }
+      const coordinates = parseCoordinates(edit.lat, edit.lng)
+      if ('error' in coordinates) {
+        saveFeedback = { taskId, error: true, text: coordinates.error }
         return
       }
       const points = Number(edit.points)
@@ -150,6 +179,8 @@
       try {
         await updateTask(supabase, taskId, {
           title,
+          description: edit.description.trim(),
+          ...coordinates,
           category: edit.category,
           difficulty: edit.difficulty,
           points,
@@ -215,10 +246,9 @@
       fail('Give the task a title and category.')
       return
     }
-    const lat = taskLat.trim() === '' ? null : Number(taskLat)
-    const lng = taskLng.trim() === '' ? null : Number(taskLng)
-    if ((lat !== null && !Number.isFinite(lat)) || (lng !== null && !Number.isFinite(lng))) {
-      fail('Lat/lng must be numbers (or blank).')
+    const coordinates = parseCoordinates(taskLat, taskLng)
+    if ('error' in coordinates) {
+      fail(coordinates.error)
       return
     }
     const title = taskTitle.trim()
@@ -236,8 +266,7 @@
       category: taskCategory,
       difficulty: taskDifficulty,
       points,
-      lat,
-      lng,
+      ...coordinates,
       is_return: taskIsReturn,
       first_team: taskFirstTeam,
       votable: taskVotable,
@@ -519,6 +548,38 @@
               disabled={ctx.busy}
               oninput={(e) => setTaskEdit(t.id, { title: (e.target as HTMLInputElement).value })}
             />
+            <label class="select-field">
+              <span>Description (optional)</span>
+              <textarea
+                rows="3"
+                maxlength="500"
+                value={edit.description}
+                disabled={ctx.busy}
+                oninput={(e) => setTaskEdit(t.id, { description: e.currentTarget.value })}
+              ></textarea>
+            </label>
+            <div class="two-col">
+              <label class="select-field">
+                <span>Latitude (optional)</span>
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  value={edit.lat}
+                  disabled={ctx.busy}
+                  oninput={(e) => setTaskEdit(t.id, { lat: e.currentTarget.value })}
+                />
+              </label>
+              <label class="select-field">
+                <span>Longitude (optional)</span>
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  value={edit.lng}
+                  disabled={ctx.busy}
+                  oninput={(e) => setTaskEdit(t.id, { lng: e.currentTarget.value })}
+                />
+              </label>
+            </div>
             <div class="two-col">
               <label class="select-field">
                 <span>Category for {t.title}</span>
