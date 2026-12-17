@@ -105,6 +105,11 @@ should be locked later.
       `scoring-start` and appear on the map.
 - [ ] Second start returns 409; `set-limits` after start returns 409; point
       values freeze per task once that task has a submission.
+- [ ] Each deadline beat lands once (P-1619): the soft warning in the last 15
+      minutes before the soft limit, "Points are now decaying" at the soft
+      limit, the hard warning in the final 10 minutes, and "Submissions closed"
+      with the frozen return penalty at the hard stop. Check the tray with no
+      push subscription; the same rows are what the devices receive.
 
 ### 1.7 Submissions
 
@@ -244,7 +249,8 @@ Headless tests cannot verify the native UI.
 - [ ] **Push, locked phone**: recipient gets the alert with the screen locked and
       the app backgrounded; tapping it lands on the right screen under the
       deployed path. Test captain offer, draft turn, feed post (with All), vote
-      open, bonus award, and return deadline.
+      open, bonus award, the four deadline beats (soft warning, decay, hard
+      warning, closed), a Frostbyte post, and the return deadline.
 - [ ] **Upload over cellular**: a 30 s video posts on the venue's real network
       (or a throttled hotspot), with progress and a working retry.
 

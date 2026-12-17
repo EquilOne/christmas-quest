@@ -48,6 +48,9 @@
   import type { NotificationEvent } from '../supabase/functions/_shared/notifications'
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
+  // P-1619: the clock beats buzz like the end notice does; ordinary feed and
+  // score alerts stay silent unless they are sticky.
+  const SIGNAL_KINDS = ['game-clock', 'deadline-warning', 'decay-start', 'hard-warning']
   // P-1613: nothing to opt into without a VAPID key, so the prompt chunk is
   // never even fetched on an unconfigured build.
   const pushConfigured = Boolean(import.meta.env.VITE_VAPID_PUBLIC_KEY?.trim())
@@ -312,7 +315,9 @@
   $effect(() => {
     if (!alertsVisible || !signalEnabled || !alerts || alerts.level === 'muted') return
     const offer = onboarding?.offer
-    const next = alerts.toasts.filter((event) => event.sticky || event.kind === 'game-clock').at(-1)
+    const next = alerts.toasts
+      .filter((event) => event.sticky || SIGNAL_KINDS.includes(event.kind))
+      .at(-1)
     const key = offer?.status === 'pending' ? offer.offeredAt : next?.id.toString()
     if (!key || key === lastSignal) return
     lastSignal = key
