@@ -31,6 +31,9 @@
   const BUBBLE_TITLE_ID = 'map-bubble-title'
   const MAP_GAP = 8
   const SELECTED_Z_OFFSET = 1000
+  // P-1606: the start star is the return-task anchor, not a check-in. It sits
+  // under every pill so a check-in drawn on the same spot still wins the tap.
+  const START_Z_OFFSET = -1000
   const DRAG_SLOP = 6
   const MIN_FIT_BAND = 48
   const MIN_SHEET_NORMAL_HEIGHT = 96
@@ -218,7 +221,7 @@
       iconAnchor: [15, 15],
       popupAnchor: [0, -16],
     })
-    L.marker(pos, { icon, title: 'Start' })
+    L.marker(pos, { icon, title: 'Start', zIndexOffset: START_Z_OFFSET })
       .bindPopup(
         `<div class="map-popup">
           <strong>Start / finish</strong>
@@ -327,7 +330,11 @@
 
   function syncPillState(id: string, pill: Pill): void {
     const open = id === selectedId
-    pill.marker.setZIndexOffset(open ? SELECTED_Z_OFFSET : 0)
+    // P-1606: coincident pills stack in check-in order, so the most recent
+    // check-in is the one a direct tap opens. The selected pill stays on top
+    // of all of them.
+    const order = checkIns.findIndex((c) => c.id === id) + 1
+    pill.marker.setZIndexOffset(open ? SELECTED_Z_OFFSET : order)
     const btn = pill.marker.getElement()?.querySelector<HTMLButtonElement>('.map-pill')
     if (!btn) return
     btn.setAttribute('aria-expanded', String(open))

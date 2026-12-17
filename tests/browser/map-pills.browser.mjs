@@ -2025,6 +2025,137 @@ async function runTileFailure(
   }
 }
 
+// P-1606: the Start star is the return-task anchor, not a check-in. Where the
+// two coincide a direct tap must open the check-in (the newest one), and the
+// star must still be openable where it is not covered.
+async function runStartMarker(browserType, browser) {
+  const same = { lat: 47.6062, lng: -122.3321 }
+  const withStart = (lat, lng) => {
+    const tables = buildTables()
+    tables.game_state = [{ ...tables.game_state[0], start_lat: lat, start_lng: lng }]
+    return tables
+  }
+  const label = `${browserType} start marker`
+  const first = await openMap(browserType, browser, {
+    width: 390,
+    height: 844,
+    tables: withStart(same.lat, same.lng),
+  })
+  let scale
+  try {
+    const { page } = first
+    await page.locator('.start-marker').waitFor()
+    const point = await page.evaluate(() => {
+      const target = document.querySelector('.map-pill[data-check-in="sub-c"]')
+      const r = target.getBoundingClientRect()
+      const star = document.querySelector('.start-marker').getBoundingClientRect()
+      const x = r.left + r.width / 2
+      const y = r.top + r.height / 2
+      const hit = document.elementFromPoint(x, y)
+      return {
+        x,
+        y,
+        hit: hit === target || target.contains(hit) ? 'check-in' : hit ? hit.className : 'nothing',
+        star: { left: star.left, top: star.top, width: star.width, height: star.height },
+      }
+    })
+    check(
+      `${label}: a tap on the shared point resolves to the check-in (${point.hit})`,
+      point.hit === 'check-in'
+    )
+    // The newest check-in on that point wins: sub-c (30 min ago) over sub-a (40).
+    await page.mouse.click(point.x, point.y)
+    await dialog(page).waitFor({ state: 'visible' })
+    check(
+      `${label}: the newest coincident check-in opens (${await page
+        .locator('[role="dialog"] h3')
+        .first()
+        .textContent()})`,
+      (await page.locator('[role="dialog"] h3').first().textContent()).trim() === 'Hunt the sled'
+    )
+    check(
+      `${label}: the Start popup did not open`,
+      (await page.locator('.leaflet-popup').count()) === 0
+    )
+    const order = await page.evaluate(() => {
+      const z = (sel) => Number(getComputedStyle(document.querySelector(sel)).zIndex)
+      return {
+        star: z('.leaflet-marker-icon:has(.start-marker)'),
+        older: z('.leaflet-marker-icon:has(.map-pill[data-check-in="sub-a"])'),
+        newer: z('.leaflet-marker-icon:has(.map-pill[data-check-in="sub-c"])'),
+      }
+    })
+    check(
+      `${label}: the star paints under every pill and the newest pill on top (${JSON.stringify(order)})`,
+      order.star < order.older && order.older < order.newer
+    )
+    // Pixel scale of the fitted view and the own-team pill's width, so the
+    // second run can place the star a fixed number of pixels clear of it
+    // instead of guessing at a zoom level.
+    scale = await page.evaluate(() => {
+      const centre = (id) => {
+        const r = document.querySelector(`.map-pill[data-check-in="${id}"]`).getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width }
+      }
+      const a = centre('sub-a')
+      const f = centre('sub-f')
+      // sub-a 47.6062/-122.3321, sub-f 47.604/-122.336
+      return {
+        pxPerLng: (f.x - a.x) / (-122.336 + 122.3321),
+        pxPerLat: (f.y - a.y) / (47.604 - 47.6062),
+        pillWidth: a.w,
+      }
+    })
+  } finally {
+    await first.context.close()
+  }
+
+  // Clear the own-team pill's right edge by 15px, so the star's right rim is
+  // the only thing under that point.
+  const OFFSET = scale.pillWidth / 2 + 30
+  const second = await openMap(browserType, browser, {
+    width: 390,
+    height: 844,
+    tables: withStart(same.lat, same.lng + OFFSET / scale.pxPerLng),
+  })
+  try {
+    const { page } = second
+    await page.locator('.start-marker').waitFor()
+    const exposed = await page.evaluate(() => {
+      const star = document.querySelector('.start-marker').getBoundingClientRect()
+      const pillBox = document
+        .querySelector('.map-pill[data-check-in="sub-c"]')
+        .getBoundingClientRect()
+      const x = star.right - 5
+      const y = star.top + star.height / 2
+      const hit = document.elementFromPoint(x, y)
+      return {
+        x,
+        y,
+        hit: hit?.closest('.start-marker') ? 'start' : (hit?.className ?? 'nothing'),
+        gap: Math.round(star.left - pillBox.right),
+      }
+    })
+    check(
+      `${label}: the offset star is individually openable (${JSON.stringify(exposed)})`,
+      exposed.hit === 'start' && exposed.gap > 0
+    )
+    await page.mouse.click(exposed.x, exposed.y)
+    await page.locator('.leaflet-popup').waitFor({ state: 'visible' })
+    check(
+      `${label}: the star opens its own Start popup`,
+      (await page.locator('.leaflet-popup').textContent()).includes('Start / finish')
+    )
+    check(
+      `${label}: no check-in bubble was opened by the star tap`,
+      (await page.locator('[role="dialog"]').count()) === 0
+    )
+  } finally {
+    await second.context.close()
+  }
+  return `${label} coincident tap, paint order, offset star`
+}
+
 let exitCode = 0
 // Use Playwright's bundled chromium (no system /usr/bin/chromium here); an
 // explicit CHROME_BIN still wins when a host wants a system build.
@@ -2061,6 +2192,7 @@ try {
         `PASS ${(await runBandClearance(type, browser)).join(', ')} peek clears countdown pill + nav, pill above sheet`
       )
       console.log(`PASS ${await runRealtime(type, browser)} resync, focus, reconcile`)
+      console.log(`PASS ${await runStartMarker(type, browser)}`)
       console.log(`PASS ${await runTileFailure(type, browser, 320, 32)}`)
       console.log(`PASS ${await runTileFailure(type, browser, 393, 16)}`)
       console.log(
