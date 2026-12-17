@@ -339,6 +339,7 @@
         // panel closes, so opening the alert leaves host setup as part of it.
         if (hostSetup) void exitHostSetup()
         pushRoute(route)
+        if (event.kind === 'vote-open' && screen === 'feed') void focusViewHeading()
       }
     }
     alerts?.dismiss(event.id)

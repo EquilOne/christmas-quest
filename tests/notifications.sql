@@ -87,11 +87,24 @@ select p1517_assert(not exists (select 1 from public.notification_events
   where kind = 'vote-open'), 'the ballot does not announce itself before the host opens it');
 select public.open_votes();
 select p1517_assert((select count(*) = 1 from public.notification_events
-  where kind = 'vote-open' and audience = 'seated'), 'opening the ballot records the alert once');
+  where kind = 'vote-open' and audience = 'seated' and route = 'feed'
+    and sticky and expires_at = 'infinity'), 'opening the ballot records one sticky Feed alert');
 select public.open_votes();
 select p1517_assert((select count(*) = 1 from public.notification_events
   where kind = 'vote-open' and audience = 'seated'),
   'opening again while it is open does not duplicate the alert');
+update public.notification_events set created_at = created_at - interval '11 minutes',
+  expires_at = expires_at - interval '11 minutes' where kind = 'vote-open';
+select p1517_assert((select count(*) = 1 from public.notification_events
+  where kind = 'vote-open' and created_at < clock_timestamp() - interval '10 minutes'
+    and expires_at > clock_timestamp()), 'vote alert is still active after ten minutes');
+select public.close_votes();
+select public.refresh_game_notifications();
+select p1517_assert((select count(*) = 1 and bool_and(expires_at <= clock_timestamp())
+  from public.notification_events where kind = 'vote-open'), 'closing votes retires the existing alert');
+select public.open_votes();
+select p1517_assert((select count(*) = 2 and count(*) filter (where expires_at = 'infinity') = 1
+  from public.notification_events where kind = 'vote-open'), 'reopening alerts only for the new round');
 select public.close_votes();
 select p1517_assert((select count(*) = 1 from public.notification_events
   where kind like 'comment-%' and team_id = 'b1531000-0000-0000-0000-000000000001'

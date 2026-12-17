@@ -62,6 +62,7 @@ async function loadPlaywright() {
 const { chromium, firefox } = await loadPlaywright()
 
 const APP_PATH = '/quest/'
+const VOTES_OPEN_AT = '2026-12-23T14:00:00Z'
 const MIME = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -234,7 +235,7 @@ const PIXEL = Buffer.from(
 
 // The ballot is open and the game ran earlier that day; both rival entries sit
 // inside the tally's window (12:00 start, 90-minute hard limit, 13:00 end).
-function tableRows(path) {
+function tableRows(path, emptyBallot) {
   switch (path) {
     case '/rest/v1/teams':
       return TEAMS
@@ -243,9 +244,9 @@ function tableRows(path) {
     case '/rest/v1/tasks':
       return TASKS
     case '/rest/v1/submissions':
-      return SUBMISSIONS
+      return emptyBallot ? [] : SUBMISSIONS
     case '/rest/v1/media':
-      return MEDIA
+      return emptyBallot ? [] : MEDIA
     case '/rest/v1/bonuses':
       return BONUSES
     case '/rest/v1/bonus_awards':
@@ -254,8 +255,27 @@ function tableRows(path) {
       return []
     case '/rest/v1/categories':
       return [{ name: 'sightings', display_order: 1 }]
-    case '/rest/v1/bug_reports':
     case '/rest/v1/notification_events':
+      return emptyBallot
+        ? [
+            {
+              id: 1,
+              kind: 'vote-open',
+              title: 'Voting is open',
+              body: 'Best decoration',
+              route: 'feed',
+              audience: 'seated',
+              person_id: null,
+              team_id: null,
+              exclude_person_id: null,
+              important: true,
+              sticky: true,
+              created_at: VOTES_OPEN_AT,
+              expires_at: 'infinity',
+            },
+          ]
+        : []
+    case '/rest/v1/bug_reports':
     case '/rest/v1/narrator_posts':
       return []
     case '/rest/v1/game_state':
@@ -268,7 +288,7 @@ function tableRows(path) {
           hard_limit_minutes: 90,
           max_penalty: 50,
           test_mode: false,
-          votes_open_at: '2026-12-23T14:00:00Z',
+          votes_open_at: VOTES_OPEN_AT,
           results_exported_at: null,
         },
       ]
@@ -279,9 +299,9 @@ function tableRows(path) {
 
 // PostgREST `eq.` filters matter here: the app re-reads its own person row
 // with maybeSingle(), which errors if the fixture answers with every row.
-function restBody(path, u) {
-  if (u.searchParams.has('or')) return []
-  return tableRows(path).filter((row) =>
+function restBody(path, u, emptyBallot) {
+  if (u.searchParams.has('or') && path !== '/rest/v1/notification_events') return []
+  return tableRows(path, emptyBallot).filter((row) =>
     [...u.searchParams].every(([key, value]) => {
       if (!value.startsWith('eq.')) return true
       return String(row[key]) === value.slice(3).replace(/^"|"$/g, '')
@@ -289,10 +309,10 @@ function restBody(path, u) {
   )
 }
 
-async function openFixture(browserType, browser, width, colorScheme) {
+async function openFixture(browserType, browser, width, colorScheme, emptyBallot = false) {
   const captured = []
   const context = await browser.newContext({
-    viewport: { width, height: 780 },
+    viewport: { width, height: 844 },
     isMobile: browserType === 'chromium',
     hasTouch: true,
     colorScheme,
@@ -328,6 +348,16 @@ async function openFixture(browserType, browser, width, colorScheme) {
     if (u.pathname === '/functions/v1/host-op') {
       const body = req.postDataJSON() ?? {}
       captured.push(body)
+      if (body.action === 'join-person') {
+        return fulfill({
+          ok: true,
+          action: body.action,
+          personId: ME,
+          name: 'Ada',
+          teamId: RED,
+          created: false,
+        })
+      }
       if (body.action === 'submit-ballot') {
         return fulfill({
           ok: true,
@@ -338,7 +368,7 @@ async function openFixture(browserType, browser, width, colorScheme) {
       }
       return fulfill({ ok: true, action: body.action })
     }
-    if (u.pathname.startsWith('/rest/v1/')) return fulfill(restBody(u.pathname, u))
+    if (u.pathname.startsWith('/rest/v1/')) return fulfill(restBody(u.pathname, u, emptyBallot))
     return fulfill([])
   })
   await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
@@ -373,16 +403,19 @@ async function openFixture(browserType, browser, width, colorScheme) {
       }
     })
   })
-  await context.addInitScript(
-    ({ teamId, personId, personName }) => {
-      localStorage.setItem(
-        'csh-session',
-        JSON.stringify({ teamCode: null, teamId, personId, personName })
-      )
-    },
-    { teamId: RED, personId: ME, personName: 'Ada' }
-  )
+  if (!emptyBallot) {
+    await context.addInitScript(
+      ({ teamId, personId, personName }) => {
+        localStorage.setItem(
+          'csh-session',
+          JSON.stringify({ teamCode: null, teamId, personId, personName })
+        )
+      },
+      { teamId: RED, personId: ME, personName: 'Ada' }
+    )
+  }
   const page = await context.newPage()
+  await page.clock.setFixedTime(new Date('2026-12-23T14:11:00Z'))
   // A thrown component error is invisible in a bare assertion message; keep
   // the last few page errors so a failure says why.
   const pageErrors = []
@@ -393,9 +426,12 @@ async function openFixture(browserType, browser, width, colorScheme) {
     }
   })
   await page.goto(appUrl)
+  if (emptyBallot) {
+    await page.getByLabel('Your name').fill('Ada')
+    await page.getByRole('button', { name: 'Join', exact: true }).click()
+    await page.getByRole('button', { name: /That's me.*sign in/ }).click()
+  }
   await page.getByRole('button', { name: 'Skip tutorial', exact: true }).click()
-  await page.locator('button.nav-item', { hasText: 'Feed' }).click()
-  await page.locator('[data-thread-key]').first().waitFor()
   return { context, page, captured, pageErrors }
 }
 
@@ -410,6 +446,9 @@ async function scenarioBallot(env) {
   const { context, page, captured } = await openFixture(env.type, env.browser, env.width, env.theme)
   try {
     // ---- entry point -----------------------------------------------------
+    await page.locator('button.nav-item', { hasText: 'Feed' }).click()
+    await page.locator('[data-thread-key]').first().waitFor()
+    await page.reload()
     const take = page.getByRole('button', { name: 'Take the ballot' })
     await take.waitFor()
     check(
@@ -539,13 +578,52 @@ async function scenarioBallot(env) {
   }
 }
 
+async function scenarioEmptyBallot(env) {
+  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme, true)
+  try {
+    const alert = page.getByRole('button', { name: 'Open Voting is open' })
+    const explanation = page
+      .locator('.ballot-call')
+      .getByText('There are no entries you can vote on yet.')
+    await alert.tap()
+    await page.waitForURL('**/#/feed')
+    await explanation.waitFor()
+    check(
+      `${env.tag}: the alert brings the voting explanation into view`,
+      await explanation.evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        return box.top >= 0 && box.bottom <= window.innerHeight
+      })
+    )
+    check(
+      `${env.tag}: no ballot button is offered without eligible entries`,
+      (await page.getByRole('button', { name: 'Take the ballot' }).count()) === 0
+    )
+
+    await page.reload()
+    await explanation.waitFor()
+    await alert.tap()
+    await page.waitForFunction(() => document.activeElement === document.querySelector('main h1'))
+
+    await page.evaluate(() => localStorage.setItem('cq:alert-level', 'muted'))
+    await page.reload()
+    await explanation.waitFor()
+    check(
+      `${env.tag}: the empty voting card needs no alert to be visible`,
+      !(await alert.isVisible())
+    )
+  } finally {
+    await context.close()
+  }
+}
+
 let failed = 0
 for (const browserName of browserFilter ? [browserFilter] : ['chromium', 'firefox']) {
   const browserType = browserName === 'chromium' ? chromium : firefox
   const executablePath = browserName === 'chromium' ? process.env.CHROME_BIN : null
   const browser = await browserType.launch(executablePath ? { executablePath } : {})
   try {
-    for (const width of [393]) {
+    for (const width of [390]) {
       for (const theme of ['light']) {
         const env = {
           type: browserName,
@@ -558,6 +636,8 @@ for (const browserName of browserFilter ? [browserFilter] : ['chromium', 'firefo
         try {
           await scenarioBallot(env)
           console.log(`✔ ${env.tag}: quiz ballot`)
+          await scenarioEmptyBallot(env)
+          console.log(`✔ ${env.tag}: fresh sign-in, sticky alert, and empty ballot after reload`)
         } catch (e) {
           failed += 1
           // Page errors explain an assertion far better than the assertion.

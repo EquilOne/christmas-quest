@@ -816,9 +816,7 @@
       window: snap?.voteWindow ?? null,
     })
   )
-  const ballotAvailable = $derived(
-    votesOpenAt !== null && !hasBallot && session.teamId !== null && ballotSets.length > 0
-  )
+  const showBallotCall = $derived(votesOpenAt !== null && !hasBallot && session.teamId !== null)
 
   const threads = $derived(snap ? buildThreads(snap, rejectionTimes) : [])
   const bonusEvents = $derived(snap ? buildBonusEvents(snap) : [])
@@ -911,18 +909,22 @@
 </div>
 
 <div class="feed">
-  {#if ballotAvailable}
+  {#if showBallotCall}
     <div class="card ballot-call">
       <p class="ballot-call-title">Voting is open</p>
-      <p class="muted tiny">
-        Pick your favorite entry for each of the {ballotSets.length} vote task{ballotSets.length ===
-        1
-          ? ''
-          : 's'}. One ballot, final when you submit.
-      </p>
-      <button class="btn btn-primary" type="button" onclick={() => (showBallot = true)}>
-        Take the ballot
-      </button>
+      {#if ballotSets.length > 0}
+        <p class="muted tiny">
+          Pick your favorite entry for each of the {ballotSets.length} vote task{ballotSets.length ===
+          1
+            ? ''
+            : 's'}. One ballot, final when you submit.
+        </p>
+        <button class="btn btn-primary" type="button" onclick={() => (showBallot = true)}>
+          Take the ballot
+        </button>
+      {:else}
+        <p class="muted tiny">There are no entries you can vote on yet.</p>
+      {/if}
     </div>
   {:else if votesOpenAt !== null && hasBallot && session.teamId !== null}
     <p class="muted tiny ballot-done">Your ballot is in — thanks for voting.</p>
