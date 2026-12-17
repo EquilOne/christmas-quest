@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Supabase } from '../../lib/supabase'
-  import { colorName, type TeamRow } from '../../lib/config'
+  import { teamDisplayName, type TeamRow } from '../../lib/config'
   import { HostOpError, setTeamCount, type SetTeamCountResult } from '../../lib/host'
   import { serializeRefresh } from '../../lib/refresh'
   import {
@@ -516,7 +516,7 @@
   <h4 class="sub">Captains</h4>
   {#each teams as team (team.id)}
     <div class="setup-row">
-      <span class="row-label">{colorName(team)}{team.name ? ` · ${team.name}` : ''}</span>
+      <span class="row-label">{teamDisplayName(team)}</span>
       <span class="muted tiny">
         {team.captain_person_id
           ? (nameOf(team.captain_person_id) ?? 'Captain set')

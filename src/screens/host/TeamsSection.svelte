@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Supabase } from '../../lib/supabase'
-  import { colorHex, colorName, type RosterPerson, type TeamRow } from '../../lib/config'
+  import { colorHex, teamDisplayName, type RosterPerson, type TeamRow } from '../../lib/config'
   import { TEAM_COLORS, type TeamColor } from '../../../supabase/functions/_shared/team-identity.ts'
   import ColorSwatches from '../ColorSwatches.svelte'
   import { getOnboardingState } from '../../lib/trivia'
@@ -153,14 +153,14 @@
     <section class="team-identity" aria-labelledby={`team-identity-${team.id}`}>
       <h4 class="team-heading" id={`team-identity-${team.id}`}>
         <span class="dot" style="background: {colorHex(team)}"></span>
-        <span class="team-name">{colorName(team)}</span>
+        <span class="team-name">{teamDisplayName(team)}</span>
       </h4>
       <TeamIdentityForm {supabase} {team} onsaved={() => onChanged()} />
       <button
         class="btn btn-sm btn-danger delete-team"
         type="button"
         disabled={ctx.busy}
-        aria-label={`Delete team ${colorName(team)}`}
+        aria-label={`Delete team ${teamDisplayName(team)}`}
         onclick={doDeleteTeam(team.id)}
       >
         Delete team
@@ -201,7 +201,7 @@
           <select bind:value={freeAgentTeam[agent.id]}>
             <option value="">Pick team…</option>
             {#each teams as t (t.id)}
-              <option value={t.id} disabled={!canSeat(t.id, agent)}>{colorName(t)}</option>
+              <option value={t.id} disabled={!canSeat(t.id, agent)}>{teamDisplayName(t)}</option>
             {/each}
           </select>
         </label>

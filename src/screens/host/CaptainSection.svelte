@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Supabase } from '../../lib/supabase'
-  import { colorName, type TeamRow, type TaskRow } from '../../lib/config'
+  import { teamDisplayName, type TeamRow, type TaskRow } from '../../lib/config'
   import { renameTeam, HostOpError } from '../../lib/host'
   import { session } from '../../lib/session.svelte'
   import {
@@ -228,7 +228,7 @@
   })
 </script>
 
-<SectionShell title="Captain — {captainTeam ? colorName(captainTeam) : ''}">
+<SectionShell title="Captain — {captainTeam ? teamDisplayName(captainTeam) : ''}">
   {#snippet icon()}
     <CaptainBadgeIcon />
   {/snippet}

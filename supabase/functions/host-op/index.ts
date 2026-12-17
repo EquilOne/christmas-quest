@@ -10,6 +10,7 @@ import {
   TEAM_MASCOTS,
   TEAM_MASCOT_LABELS,
   TEAM_NAME_MAX,
+  teamDisplayName,
   validateTeamIdentity,
 } from '../_shared/team-identity.ts'
 import { withScoreboard, type ResultsDocument } from '../_shared/results.ts'
@@ -221,7 +222,6 @@ async function teamRemovalBlocker(
   teams: { id: string; name: string | null; color: string }[],
   checkMembers = true
 ): Promise<string | null> {
-  const label = (t: { name: string | null; color: string }) => t.name ?? `the ${t.color} team`
   for (const team of teams) {
     const [{ data: members }, { data: subs }, { data: awards }] = await Promise.all([
       checkMembers
@@ -230,10 +230,12 @@ async function teamRemovalBlocker(
       admin.from('submissions').select('id').eq('team_id', team.id).limit(1).throwOnError(),
       admin.from('bonus_awards').select('id').eq('team_id', team.id).limit(1).throwOnError(),
     ])
-    if (members?.length) return `${label(team)} still has members — move or remove them first`
-    if (subs?.length) return `${label(team)} has submissions — they must be preserved for scoring`
+    if (members?.length)
+      return `${teamDisplayName(team)} still has members — move or remove them first`
+    if (subs?.length)
+      return `${teamDisplayName(team)} has submissions — they must be preserved for scoring`
     if (awards?.length)
-      return `${label(team)} has bonus awards — they must be preserved for scoring`
+      return `${teamDisplayName(team)} has bonus awards — they must be preserved for scoring`
   }
   return null
 }

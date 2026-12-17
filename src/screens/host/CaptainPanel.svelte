@@ -1,6 +1,6 @@
 <script lang="ts">
   import './host.css'
-  import { colorName, type TaskRow, type TeamRow } from '../../lib/config'
+  import { teamDisplayName, type TaskRow, type TeamRow } from '../../lib/config'
   import { DEFAULT_LIMITS, elapsedMinutes, type GameLimits } from '../../lib/game'
   import { HostOpError } from '../../lib/host'
   import type { Supabase } from '../../lib/supabase'
@@ -86,7 +86,7 @@
     },
     teamLabel: (teamId) => {
       const t = teamById.get(teamId)
-      return t ? colorName(t) : 'Unknown team'
+      return t ? teamDisplayName(t) : 'Unknown team'
     },
     taskTitle: (taskId) => taskById.get(taskId)?.title ?? taskId,
   }

@@ -259,10 +259,10 @@ test('task list pill summarizes progress from the loaded data', async () => {
   assert.match(taskList, /aria-expanded=\{pillOpen\}/)
   assert.match(taskList, /aria-controls="tasks-pill-body"/)
   assert.match(taskList, /id="tasks-pill-body" hidden=\{!pillOpen\}/)
-  // Collapsed count is the team's done-of-total, named through colorName.
+  // Collapsed count is the team's done-of-total, named through teamDisplayName.
   assert.match(
     taskList,
-    /\{colorName\(team\)\}: \{pillStats\.done\} of \{pillStats\.total\} tasks done/
+    /\{teamDisplayName\(team\)\}: \{pillStats\.done\} of \{pillStats\.total\} tasks done/
   )
   // Expanded breakdown: the grouped categories with their labels and counts.
   assert.match(taskList, /\{part\.label\} \{part\.done\}\/\{part\.total\}/)

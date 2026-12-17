@@ -1,6 +1,6 @@
 import type { Supabase } from './supabase'
 import type { TaskRow, TeamRow, SubmissionRow } from './config'
-import { colorHex, colorName } from './config'
+import { colorHex, teamDisplayName } from './config'
 import type { Database } from './database.types'
 import { flagSubmission as flagViaHostOp } from './host'
 import { effectiveBonusAwards, sweepBasePoints } from './bonuses'
@@ -260,7 +260,7 @@ export interface TeamView {
 }
 
 export function teamView(team: TeamRow): TeamView {
-  return { id: team.id, name: colorName(team), hex: colorHex(team) }
+  return { id: team.id, name: teamDisplayName(team), hex: colorHex(team) }
 }
 
 export function fmtFeedTime(iso: string, now: number = Date.now()): string {

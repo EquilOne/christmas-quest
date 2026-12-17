@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte'
   import type { Component } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
-  import { colorName, colorHex, type RosterPerson, type TeamRow } from '../lib/config'
+  import { teamDisplayName, colorHex, type RosterPerson, type TeamRow } from '../lib/config'
   import GearDarkIcon from '../lib/icons/GearDarkIcon.svelte'
   import GearLightIcon from '../lib/icons/GearLightIcon.svelte'
   import TrophyDarkIcon from '../lib/icons/TrophyDarkIcon.svelte'
@@ -540,7 +540,7 @@
         </span>
         <span class="champ-meta">
           <span class="champ-kicker">First place</span>
-          <span class="champ-name">{champTeam ? colorName(champTeam) : 'Unknown team'}</span>
+          <span class="champ-name">{champTeam ? teamDisplayName(champTeam) : 'Unknown team'}</span>
           {#if isOwnTeam(champ.teamId)}
             <span class="own-team-tag">Your team</span>
           {/if}
@@ -593,7 +593,7 @@
             {/if}
           </span>
           <span class="name">
-            {team ? colorName(team) : 'Unknown team'}
+            {team ? teamDisplayName(team) : 'Unknown team'}
             {#if isOwnTeam(score.teamId)}
               <span class="own-team-tag">Your team</span>
             {/if}

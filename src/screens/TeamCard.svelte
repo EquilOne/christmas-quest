@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../lib/supabase'
-  import { colorHex, colorName, type RosterPerson, type TeamRow } from '../lib/config'
+  import { colorHex, teamDisplayName, type RosterPerson, type TeamRow } from '../lib/config'
   import { pagedAll, tableOrder } from '../lib/paged'
   import { serializeRefresh } from '../lib/refresh'
   import { getOnboardingState } from '../lib/trivia'
@@ -159,7 +159,7 @@
         <span class="dot" style="background: {colorHex(team)}"></span>
       {/if}
       <div class="head-text">
-        <h1 id="team-card-heading" tabindex="-1" bind:this={heading}>{colorName(team)}</h1>
+        <h1 id="team-card-heading" tabindex="-1" bind:this={heading}>{teamDisplayName(team)}</h1>
         <p class="muted captain-line">
           {#if isCaptain}
             <CaptainBadgeIcon /> You are the captain

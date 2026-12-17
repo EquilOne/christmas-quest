@@ -1,7 +1,7 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
-  import { colorName, type TeamRow, type TaskRow } from '../../lib/config'
+  import { teamDisplayName, type TeamRow, type TaskRow } from '../../lib/config'
   import type { BonusRow, SubmissionRow } from '../../lib/scoring'
   import { awardBonus, closeVotes, insertBonus, openVotes } from '../../lib/host'
   import StarDarkIcon from '../../lib/icons/StarDarkIcon.svelte'
@@ -326,7 +326,7 @@
       <select bind:value={awardTeamId} onchange={() => (awardSubmissionId = '')}>
         <option value="">Pick team…</option>
         {#each teams as t (t.id)}
-          <option value={t.id}>{colorName(t)}</option>
+          <option value={t.id}>{teamDisplayName(t)}</option>
         {/each}
       </select>
     </label>

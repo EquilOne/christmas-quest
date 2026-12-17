@@ -46,7 +46,7 @@ import type {
 } from '../_shared/scoring.ts'
 import { pagedAll, tableOrder } from '../_shared/paged.ts'
 import { preciseTimestamp, limitsFromRow } from '../_shared/game.ts'
-import { isTeamColor, TEAM_COLOR_NAMES } from '../_shared/team-identity.ts'
+import { teamDisplayName } from '../_shared/team-identity.ts'
 
 const OPENROUTER_API_KEY = Deno.env.get('OPENROUTER_API_KEY') ?? ''
 const OPENROUTER_MODEL = Deno.env.get('OPENROUTER_MODEL') ?? 'google/gemini-3.8-flash'
@@ -127,13 +127,6 @@ interface Standing {
   lastActivityMin: number | null
 }
 
-function teamName(t: TeamRow): string {
-  if (t.name) return t.name
-  const c = (t.color ?? '').trim()
-  const hex = c.toLowerCase()
-  return `Team ${isTeamColor(hex) ? TEAM_COLOR_NAMES[hex] : c}`
-}
-
 interface GameStateLite {
   game_start: string
   ended_at: string | null
@@ -192,7 +185,7 @@ async function computeStandings(
     )
     return {
       teamId: sc.teamId,
-      name: (team ? teamName(team) : 'Unknown team').slice(0, MAX_NAME_LEN),
+      name: (team ? teamDisplayName(team) : 'Unknown team').slice(0, MAX_NAME_LEN),
       score: sc.total,
       lastActivityMin,
     }

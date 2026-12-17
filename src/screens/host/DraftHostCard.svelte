@@ -5,10 +5,10 @@
     hostDraftAction,
     watchDraft,
     type DraftAction,
-    type DraftTeam,
   } from '../../lib/draft.svelte'
   import type { Supabase } from '../../lib/supabase'
   import { SMALL_TEAM_SIZE } from '../../lib/teamCapacity'
+  import { teamDisplayName } from '../../lib/config'
 
   let { supabase }: { supabase: Supabase } = $props()
 
@@ -54,7 +54,7 @@
     const cap = members.some(({ small_team }) => small_team)
       ? ` · ${members.length}/${SMALL_TEAM_SIZE} seats`
       : ''
-    return `${teamName(picking)}${captain ? ` · ${captain.name}` : ''} · Pick ${turn.current_pick_index + 1}${cap}`
+    return `${teamDisplayName(picking)}${captain ? ` · ${captain.name}` : ''} · Pick ${turn.current_pick_index + 1}${cap}`
   })
 
   let busy = $state(false)
@@ -71,10 +71,6 @@
     live = false
   })
 
-  function teamName(team: DraftTeam): string {
-    return team.name ?? `Team ${team.join_code}`
-  }
-
   function reveal(node: HTMLElement) {
     node.scrollIntoView({ block: 'nearest' })
   }
@@ -82,7 +78,7 @@
   async function ask(action: HostAction, button: HTMLButtonElement) {
     if (busy || pending || !turn || !store.isCurrent()) return
     if (action !== 'start-draft' && !turnOpen) return
-    const team = picking ? teamName(picking) : 'the current team'
+    const team = picking ? teamDisplayName(picking) : 'the current team'
     trigger = button
     inlineError = ''
     pending =

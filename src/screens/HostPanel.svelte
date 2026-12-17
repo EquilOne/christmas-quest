@@ -1,7 +1,7 @@
 <script lang="ts">
   import './host/host.css'
   import {
-    colorName,
+    teamDisplayName,
     type CategoryRow,
     type RosterPerson,
     type TeamRow,
@@ -241,7 +241,7 @@
   const taskById = $derived(new Map(tasks.map((t) => [t.id, t])))
   function teamLabel(teamId: string): string {
     const t = teamById.get(teamId)
-    return t ? colorName(t) : 'Unknown team'
+    return t ? teamDisplayName(t) : 'Unknown team'
   }
   function taskTitle(taskId: string): string {
     return taskById.get(taskId)?.title ?? taskId

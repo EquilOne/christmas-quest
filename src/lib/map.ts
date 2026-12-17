@@ -1,6 +1,6 @@
 import type { Supabase } from './supabase'
 import type { TaskRow, TeamRow, SubmissionRow } from './config'
-import { colorHex, colorName, teamInk } from './config'
+import { colorHex, teamDisplayName, teamInk } from './config'
 import { pagedTable } from './paged'
 import { getGameState } from './game'
 
@@ -66,7 +66,7 @@ export function escapeHtml(s: string): string {
 export function teamInitial(team: TeamRow | undefined): string {
   if (!team) return '?'
   const name = team.name?.trim()
-  const label = name || colorName({ color: team.color }).replace(/^Team\s+/, '')
+  const label = name || teamDisplayName({ color: team.color }).replace(/^Team\s+/, '')
   return label.match(/\p{L}/u)?.[0].toUpperCase() ?? '?'
 }
 
@@ -107,7 +107,7 @@ export function buildCheckIns(snap: MapSnapshot, teamId: string | null = null): 
       personName: s.person_name,
       taskTitle: task?.title ?? 'Task',
       category: task?.category ?? '',
-      teamName: colorName(team ?? {}),
+      teamName: teamDisplayName(team ?? {}),
       teamHex: colorHex(team ?? {}),
       teamInitial: teamInitial(team),
       isOwn: teamId !== null && s.team_id === teamId,
@@ -150,7 +150,7 @@ export function buildTeamPaths(snap: MapSnapshot): TeamPath[] {
     const lastSub = subs[subs.length - 1] ?? null
     paths.push({
       team,
-      label: colorName(team),
+      label: teamDisplayName(team),
       hex: colorHex(team),
       points,
       last: points.length ? points[points.length - 1] : null,

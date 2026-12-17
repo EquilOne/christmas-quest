@@ -58,6 +58,29 @@ export interface TeamIdentity {
   color: TeamColor
 }
 
+export interface TeamDisplaySource {
+  name?: string | null
+  color?: string | null
+}
+
+// P-1596: the ONE display name for a team — draft, app shell, scoreboard,
+// feed, map, team card, host panel, and notifications all call this.
+// An explicit name always wins; an unnamed team is named by its palette color
+// ("Team Holly"), never by its join code, which is host setup data. Duplicate
+// colors would mean duplicate names, so every path that creates an unnamed
+// team (the checked-in seed, set-team-count) hands out distinct palette
+// colors, and the identity form that can change a color always sets a name.
+export function teamDisplayName(team: TeamDisplaySource | null | undefined): string {
+  const name = typeof team?.name === 'string' ? team.name.trim() : ''
+  if (name) return name
+  const raw = typeof team?.color === 'string' ? team.color.trim() : ''
+  if (!raw) return 'Team'
+  const hex = raw.toLowerCase()
+  if (isTeamColor(hex)) return `Team ${TEAM_COLOR_NAMES[hex]}`
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw)) return `Team ${hex}`
+  return `Team ${raw.charAt(0).toUpperCase()}${raw.slice(1)}`
+}
+
 export function isTeamMascot(value: unknown): value is TeamMascot {
   return typeof value === 'string' && (TEAM_MASCOTS as readonly string[]).includes(value)
 }

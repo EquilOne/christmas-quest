@@ -11,6 +11,7 @@
   } from '../lib/draft.svelte'
   import type { Supabase } from '../lib/supabase'
   import { flagConflicts } from '../lib/teamCapacity'
+  import { teamDisplayName } from '../lib/config'
   import type { OnboardingAttempt, OnboardingOffer } from '../lib/trivia'
   import CaptainOffer from './CaptainOffer.svelte'
 
@@ -117,10 +118,6 @@
   let arrivals = $state<Set<string>>(new Set())
   let seen: { run: string; drawn: number; spoken: number } | null = null
 
-  function teamName(team: DraftTeam): string {
-    return team.name ?? `Team ${team.join_code}`
-  }
-
   const initial = (name: string) => Array.from(name)[0]?.toUpperCase()
 
   function reveal(node: HTMLElement) {
@@ -134,11 +131,12 @@
   ): string | null {
     const team = teams.find(({ id }) => id === entry.team_id)
     if (!team) return null
-    if (entry.action === 'skip') return `The host skipped ${teamName(team)}'s pick.`
+    if (entry.action === 'skip') return `The host skipped ${teamDisplayName(team)}'s pick.`
     const player = entry.person_id ? names.get(entry.person_id) : undefined
     if (!player) return null
-    if (entry.action === 'pick') return `${entry.actor} picked ${player} for ${teamName(team)}.`
-    if (entry.action === 'auto') return `The host picked ${player} for ${teamName(team)}.`
+    if (entry.action === 'pick')
+      return `${entry.actor} picked ${player} for ${teamDisplayName(team)}.`
+    if (entry.action === 'auto') return `The host picked ${player} for ${teamDisplayName(team)}.`
     return null
   }
 
@@ -190,8 +188,8 @@
     pending = {
       turnSeq: turn.turn_seq,
       person,
-      prompt: `Pick ${person.name} for ${teamName(picking)}?`,
-      announce: `${captain.name} picked ${person.name} for ${teamName(picking)}.`,
+      prompt: `Pick ${person.name} for ${teamDisplayName(picking)}?`,
+      announce: `${captain.name} picked ${person.name} for ${teamDisplayName(picking)}.`,
     }
     await tick()
     if (!live) return
@@ -256,13 +254,13 @@
     class="roster"
     class:own
     style:--team-color={team.color}
-    aria-label={own ? 'Your team' : teamName(team)}
+    aria-label={own ? 'Your team' : teamDisplayName(team)}
   >
     {#if own}
       <p class="eyebrow">Your team</p>
-      <h2>{teamName(team)}</h2>
+      <h2>{teamDisplayName(team)}</h2>
     {:else}
-      <h3>{teamName(team)}</h3>
+      <h3>{teamDisplayName(team)}</h3>
     {/if}
     <ul class="chips">
       {#each board?.people.filter(({ team_id }) => team_id === team.id) ?? [] as person (person.id)}
@@ -309,7 +307,7 @@
   {:else if mode === 'live' && board}
     <div class="turn">
       {#if picking}
-        <strong>{teamName(picking)} is picking{captain ? ` — ${captain.name}` : ''}</strong>
+        <strong>{teamDisplayName(picking)} is picking{captain ? ` — ${captain.name}` : ''}</strong>
         <span class="muted">Pick {(turn?.current_pick_index ?? 0) + 1}</span>
       {:else}
         <strong>Draft paused.</strong>

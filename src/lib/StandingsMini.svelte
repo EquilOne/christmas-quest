@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { colorHex, colorName } from './config'
+  import { colorHex, teamDisplayName } from './config'
   import MedalIcon from './medals/MedalIcon.svelte'
   import { serializeRefresh } from './refresh'
   import type { Supabase } from './supabase'
@@ -77,7 +77,7 @@
 
 {#snippet teamName(id: string)}
   {@const team = teams.get(id)}
-  {team ? colorName(team) : 'Unknown team'}
+  {team ? teamDisplayName(team) : 'Unknown team'}
   {#if team && id === teamId}
     <span class="own-team" role="img" aria-label="Your team" style:background-color={colorHex(team)}
     ></span>

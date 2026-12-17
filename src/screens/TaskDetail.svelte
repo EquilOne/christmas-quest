@@ -23,7 +23,7 @@
     type GameLimits,
     type GameState,
   } from '../lib/game'
-  import { colorName, type TaskRow, type TeamInfo, type SubmissionRow } from '../lib/config'
+  import { teamDisplayName, type TaskRow, type TeamInfo, type SubmissionRow } from '../lib/config'
   import { firstMoverPoints } from '../lib/scoring'
   import { completedTaskPoints, taskBadgeState } from '../lib/taskBadge'
   import { pagedAll, tableOrder } from '../lib/paged'
@@ -419,7 +419,7 @@
       Report a bug
     </button>
   </div>
-  <p class="team-line">{colorName(team)}</p>
+  <p class="team-line">{teamDisplayName(team)}</p>
 </header>
 
 <main class="detail">

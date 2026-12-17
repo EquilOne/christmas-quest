@@ -1,6 +1,7 @@
 import gameJson from '../../config/game.json'
-import { TEAM_COLORS, TEAM_COLOR_NAMES } from '../../supabase/functions/_shared/team-identity.ts'
 import type { Database } from './database.types'
+
+export { teamDisplayName } from '../../supabase/functions/_shared/team-identity.ts'
 
 export type TaskRow = Database['public']['Tables']['tasks']['Row']
 export type TeamRow = Database['public']['Tables']['teams']['Row']
@@ -47,10 +48,6 @@ const COLOR_MAP: Record<string, string> = {
   orange: '#ea580c',
 }
 
-const HEX_NAMES: Partial<Record<string, string>> = Object.fromEntries(
-  TEAM_COLORS.map((hex) => [hex, TEAM_COLOR_NAMES[hex]])
-)
-
 function isHexColor(c: string): boolean {
   return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(c)
 }
@@ -74,17 +71,6 @@ export function teamInk(hex: string): string {
 interface TeamLike {
   name?: string | null
   color?: string | null
-}
-
-export function colorName(team: TeamLike): string {
-  if (team.name) return team.name
-  const c = (team.color ?? '').trim()
-  if (!c) return 'Team'
-  if (isHexColor(c)) {
-    const label = HEX_NAMES[c.toLowerCase()]
-    return label ? `Team ${label}` : `Team ${c}`
-  }
-  return `Team ${c.charAt(0).toUpperCase()}${c.slice(1)}`
 }
 
 export function colorHex(team: TeamLike): string {

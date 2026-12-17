@@ -1,7 +1,7 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity'
   import {
-    colorName,
+    teamDisplayName,
     colorHex,
     type SubmissionRow,
     type TaskRow,
@@ -217,7 +217,7 @@
       onclick={() => (pillOpen = !pillOpen)}
     >
       <span class="pill-line">
-        {colorName(team)}: {pillStats.done} of {pillStats.total} tasks done
+        {teamDisplayName(team)}: {pillStats.done} of {pillStats.total} tasks done
       </span>
       <span class="chevron" class:open={pillOpen} aria-hidden="true"></span>
     </button>

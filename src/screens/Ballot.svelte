@@ -3,7 +3,7 @@
   import type { Supabase } from '../lib/supabase'
   import type { MediaRow } from '../lib/feed'
   import type { TeamRow } from '../lib/config'
-  import { colorName } from '../lib/config'
+  import { teamDisplayName } from '../lib/config'
   import { mediaPublicUrl } from '../lib/feed'
   import { submitBallot } from '../lib/host'
   import {
@@ -61,7 +61,7 @@
     onclose: () => void
   } = $props()
 
-  const teamLabelById = $derived(new Map(teams.map((t) => [t.id, colorName(t)])))
+  const teamLabelById = $derived(new Map(teams.map((t) => [t.id, teamDisplayName(t)])))
 
   // Which task the player is filling, by id: the host can close a bonus while
   // the ballot is open, so an index alone would slide onto a different set.

@@ -10,9 +10,10 @@ import {
   TEAM_MASCOTS,
   TEAM_NAME_MAX,
   normalizeTeamName,
+  teamDisplayName,
   validateTeamIdentity,
 } from '../supabase/functions/_shared/team-identity.ts'
-import { colorName, teamInk } from '../src/lib/config'
+import { teamDisplayName as configTeamDisplayName, teamInk } from '../src/lib/config'
 
 const repoRoot = (() => {
   let dir = dirname(fileURLToPath(import.meta.url))
@@ -92,9 +93,37 @@ test('the palette has ten distinct colors and ten distinct names', () => {
 })
 
 test('unnamed teams use the palette name or the original color fallback', () => {
-  assert.equal(colorName({ color: '#E9D8A6' }), 'Team Eggnog')
-  assert.equal(colorName({ color: '#123456' }), 'Team #123456')
-  assert.equal(colorName({ color: '#E9D8A6', name: 'Vixen Squad' }), 'Vixen Squad')
+  assert.equal(teamDisplayName({ color: '#E9D8A6' }), 'Team Eggnog')
+  assert.equal(teamDisplayName({ color: '#123456' }), 'Team #123456')
+  assert.equal(teamDisplayName({ color: '#E9D8A6', name: 'Vixen Squad' }), 'Vixen Squad')
+})
+
+test('a team display name always prefers the configured name and never the join code', () => {
+  const unnamed = { name: null, color: '#a61b1b', join_code: 'DKVJ' }
+  assert.equal(teamDisplayName(unnamed), 'Team Holly')
+  assert.equal(teamDisplayName({ ...unnamed, name: '  Holly Hunters  ' }), 'Holly Hunters')
+  assert.equal(teamDisplayName({ ...unnamed, name: '   ' }), 'Team Holly')
+  assert.equal(teamDisplayName({ name: null, color: null }), 'Team')
+  assert.equal(teamDisplayName({ name: null }), 'Team')
+  assert.equal(teamDisplayName({}), 'Team')
+})
+
+test('P-1596: the draft and the app shell name a team through the same helper', () => {
+  const unnamed = { name: null, color: '#a61b1b', join_code: 'DKVJ' }
+  // The app shell (config re-export) and the shared module are one function.
+  assert.equal(configTeamDisplayName, teamDisplayName)
+  assert.equal(configTeamDisplayName(unnamed), teamDisplayName(unnamed))
+  // No screen keeps a local join-code fallback of its own.
+  for (const rel of [
+    'src/screens/Draft.svelte',
+    'src/screens/host/DraftHostCard.svelte',
+    'src/screens/TaskList.svelte',
+    'src/screens/TeamCard.svelte',
+  ]) {
+    const source = read(rel)
+    assert.match(source, /teamDisplayName/, rel)
+    assert.doesNotMatch(source, /join_code/, rel)
+  }
 })
 
 test('team ink maximizes contrast against both light and dark colors', () => {
