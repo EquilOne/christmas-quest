@@ -524,11 +524,13 @@
           {/if}
           {@render lateReturn(champ.latePenalty)}
         </span>
-        <span class="champ-score">
-          <span class="champ-total">{champScoreLabel(champ.total)}</span>
-          <span class="pts">pts</span>
+        <span class="champ-trailing">
+          <span class="champ-score">
+            <span class="champ-total">{champScoreLabel(champ.total)}</span>
+            <span class="pts">pts</span>
+          </span>
+          <span class="chev" aria-hidden="true">{expanded.has(champ.teamId) ? '▾' : '▸'}</span>
         </span>
-        <span class="chev" aria-hidden="true">{expanded.has(champ.teamId) ? '▾' : '▸'}</span>
       </button>
       {#if expanded.has(champ.teamId)}
         {@render breakdown(champ, champTeam)}
@@ -740,7 +742,9 @@
     gap: 10px 14px;
     width: 100%;
     min-block-size: var(--target-size);
-    padding: 16px;
+    /* Same inline padding as .team-row (P-1614), so both carets share one
+       right edge instead of the champion's sitting 4px further in. */
+    padding: 16px clamp(8px, 3vw, 16px);
     background: none;
     border: none;
     border-radius: var(--radius);
@@ -818,13 +822,27 @@
     /* Anything wider than the line drops to its own full-width row
        (flex-wrap above); min/max bounds keep pathological widths inside the
        card, and the capped digits may wrap rather than overflow. */
-    margin-inline-start: auto;
     flex-shrink: 0;
     min-inline-size: 0;
     max-inline-size: 100%;
     display: flex;
     align-items: baseline;
     gap: 4px;
+  }
+
+  /* P-1614: the score and its caret are one trailing group, so the caret is
+     always the last thing on its line and can never land in the middle of
+     the card (the meta block below carries order 1 and used to come after
+     it). */
+  .champ-trailing {
+    order: 2;
+    margin-inline-start: auto;
+    flex-shrink: 0;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
   }
 
   .champ-total {

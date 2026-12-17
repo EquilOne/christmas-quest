@@ -311,7 +311,15 @@ function hostOp(body, fulfill) {
 
 // --- Harness ---------------------------------------------------------------
 
-async function openFixture(browserType, browser, width, colorScheme, accuracy = 8, fixedTime) {
+async function openFixture(
+  browserType,
+  browser,
+  width,
+  colorScheme,
+  accuracy = 8,
+  fixedTime,
+  rootFont = 32
+) {
   const context = await browser.newContext({
     viewport: { width, height: 900 },
     isMobile: browserType === 'chromium',
@@ -420,7 +428,7 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
   const page = await context.newPage()
   if (fixedTime !== undefined) await page.clock.setFixedTime(fixedTime)
   await page.addInitScript(
-    ({ person, accuracy, gameStart }) => {
+    ({ person, accuracy, gameStart, rootFont }) => {
       localStorage.setItem(
         'csh-session',
         JSON.stringify({
@@ -434,7 +442,7 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
         localStorage.setItem(`cq:tutorial:${person.id}`, `${Date.parse(gameStart)}:completed`)
       }
       document.addEventListener('DOMContentLoaded', () => {
-        document.documentElement.style.fontSize = '32px'
+        document.documentElement.style.fontSize = `${rootFont}px`
       })
       // Mock geolocation for the clock-start scenarios: window.__geoMode is
       // 'ok' (resolve with the fixture position) or 'deny' (permission error).
@@ -463,7 +471,7 @@ async function openFixture(browserType, browser, width, colorScheme, accuracy = 
         get: () => geoMock,
       })
     },
-    { person: PERSON, accuracy, gameStart: gameState.game_start }
+    { person: PERSON, accuracy, gameStart: gameState.game_start, rootFont }
   )
   await page.goto(appUrl)
   return { context, page }
@@ -726,6 +734,84 @@ async function scenarioBadgesAndPenalty(env) {
     check(
       `${tag}: no-return notice and no collapsed penalty`,
       (await page.locator('.late-badge').count()) === 0
+    )
+  } finally {
+    await context.close()
+  }
+}
+
+// P-1614: every team card's expand caret sits on the same right edge, first
+// place included, with a 44px row target and no shift when it expands.
+async function scenarioChampCaret(env) {
+  resetFixture({ start: START, badge: {} })
+  const { context, page } = await openFixture(
+    env.type,
+    env.browser,
+    env.width,
+    env.theme,
+    8,
+    START,
+    env.font
+  )
+  const tag = `${env.type}/${env.width}/${env.theme} caret`
+  const measure = () =>
+    page.evaluate(() => {
+      const caretOf = (row) => {
+        const c = row.querySelector('.chev').getBoundingClientRect()
+        const r = row.getBoundingClientRect()
+        return {
+          label: row.textContent.replace(/\s+/g, ' ').trim().slice(0, 20),
+          left: Math.round(c.left),
+          right: Math.round(c.right),
+          top: Math.round(c.top),
+          rowRight: Math.round(r.right),
+          rowHeight: Math.round(r.height),
+          inside: c.left >= r.left - 1 && c.right <= r.right + 1,
+        }
+      }
+      const champ = document.querySelector('.champ-row')
+      return {
+        champ: champ ? caretOf(champ) : null,
+        teams: [...document.querySelectorAll('.team-row')].map(caretOf),
+      }
+    })
+  try {
+    await page.getByRole('button', { name: 'Scores', exact: true }).click()
+    await page.locator('.champ-row').waitFor()
+    const collapsed = await measure()
+    check(`${tag}: the first-place card has a caret`, collapsed.champ !== null)
+    const carets = [collapsed.champ, ...collapsed.teams]
+    check(
+      `${tag}: every caret shares one right edge (${carets.map((c) => `${c.label}:${c.right}`).join(', ')})`,
+      carets.every((c) => Math.abs(c.right - carets[0].right) <= 1)
+    )
+    check(
+      `${tag}: every caret sits at the row's right edge (${carets.map((c) => `${c.rowRight - c.right}`).join(', ')})`,
+      carets.every((c) => c.rowRight - c.right >= 0 && c.rowRight - c.right <= 24)
+    )
+    check(
+      `${tag}: every caret is inside its row button`,
+      carets.every((c) => c.inside)
+    )
+    check(
+      `${tag}: every row keeps a 44px tap target (${carets.map((c) => c.rowHeight).join(', ')})`,
+      carets.every((c) => c.rowHeight >= 44)
+    )
+
+    await page.locator('.champ-row').click()
+    await page.locator('.champ-profile .breakdown').waitFor()
+    const expanded = await measure()
+    check(
+      `${tag}: expanding first place does not move its caret (${collapsed.champ.left}->${expanded.champ.left}, ${collapsed.champ.right}->${expanded.champ.right})`,
+      collapsed.champ.left === expanded.champ.left && collapsed.champ.right === expanded.champ.right
+    )
+    check(
+      `${tag}: expanding first place does not move the other carets`,
+      JSON.stringify(collapsed.teams.map((c) => [c.left, c.right])) ===
+        JSON.stringify(expanded.teams.map((c) => [c.left, c.right]))
+    )
+    console.log(
+      `  ${tag}: carets at ${carets.map((c) => c.right).join('/')} (row right ${carets[0].rowRight}), rows ${carets.map((c) => c.rowHeight).join('/')}px`
     )
   } finally {
     await context.close()
@@ -1225,6 +1311,9 @@ for (const engine of engines) {
   for (const width of taskFlagsOnly ? [390] : [320, 360]) {
     envs.push({ type: engine, width, theme: width === 320 ? 'light' : 'dark' })
   }
+  // P-1614 acceptance: the caret matrix at 390px in both themes.
+  if (!taskFlagsOnly)
+    for (const theme of ['light', 'dark']) envs.push({ type: engine, width: 390, theme, font: 16 })
 }
 
 for (const env of envs) {
@@ -1234,6 +1323,10 @@ for (const env of envs) {
   try {
     if (taskFlagsOnly) {
       await scenarioTaskFlagEditor(env)
+      continue
+    }
+    if (env.font) {
+      await scenarioChampCaret(env)
       continue
     }
     await scenarioBadgesAndPenalty(env)
