@@ -113,7 +113,7 @@ pnpm exec supabase db push --remote
 
 Verify:
 
-- Dashboard → **Table Editor** (left sidebar): you should see tables including `teams`, `people`, `player_pairs`, `categories`, `tasks`, `submissions`, `media`, `bonus_awards`, `bonus_votes`, `evidence_intents`, `vote_decisions`, `narrator_posts`, `game_state`, `rate_limit`, `host_lockout`, `bug_reports`.
+- Dashboard → **Table Editor** (left sidebar): you should see tables including `teams`, `people`, `categories`, `tasks`, `submissions`, `media`, `bonus_awards`, `bonus_votes`, `vote_ballots`, `vote_decisions`, `evidence_intents`, `narrator_posts`, `game_state`, `rate_limit`, `host_lockout`, `bug_reports`.
 - Optional sanity check (prints a schema dump; confirm it doesn't error):
   ```sh
   pnpm exec supabase db dump --remote --file /tmp/opencode/schema-check.sql
@@ -149,7 +149,7 @@ The seeder is `scripts/seed-game.mjs`. It needs two env vars: `SUPABASE_URL` and
    ```
    Expected output:
    ```
-   Seed complete (reset) — teams: 4, categories: 4, tasks: 10, bonuses: 1, trivia: 12 questions. Source: config/game.json
+   Seed complete (reset) — teams: 4, categories: 4, tasks: 11, bonuses: 1, trivia: 12 questions. Source: config/game.json
    ```
 3. Seeding **resets** setup and scoring data. People are not seeded; they join by name. Export an ended game's results before reseeding.
 4. To reseed only trivia, run `node scripts/seed-trivia.mjs` with the same credentials. If a game reset succeeds but trivia seeding fails, `seed-game.mjs` exits nonzero and reports the partial failure. Fix the error and run the trivia-only command rather than resetting the game again.
@@ -219,6 +219,7 @@ Verify with curl (use your project ref; no auth needed for these two endpoints �
    EOF
    ```
    The publishable key is public-by-design (it ships in the bundle) — `supabase-js` accepts it wherever an anon key is expected. The **secret key** (`sb_secret_...`) NEVER goes here or anywhere client-side.
+   For Web Push builds, add `VITE_VAPID_PUBLIC_KEY` (the public half from `docs/NOTIFICATIONS.md`); without it the app never offers the push opt-in and everything else still works.
 2. Typecheck and build:
    ```sh
    pnpm check
@@ -248,7 +249,7 @@ Site URL: **`https://christmasquest.app`** (canonical production domain — apex
 
 The site is served by GitHub Pages from the `gh-pages` branch; `https://<github-username>.github.io/christmas-quest/` remains the Pages origin. Custom domain setup happens here in **Settings → Pages → Custom domain** (set `christmasquest.app`, then re-enable **Enforce HTTPS** once the certificate provisions); the published `public/CNAME` file keeps the domain attached across deploys. DNS records (CNAME/apex records at the registrar) are managed outside this repo — do not invent them here; the exact records are in §9.1. Until DNS is verified by the domain owner, `christmasquest.app` will not resolve to the Pages site.
 
-✅ Verify: load `https://christmasquest.app` in your phone or browser — the app shell renders and the **join screen shows the seeded roster** (4 names). If it shows a blank page or 404, see troubleshooting below.
+✅ Verify: load `https://christmasquest.app` in your phone or browser — the app shell renders and the join screen asks for a name (no roster to pick from; people are created by joining). If it shows a blank page or 404, see troubleshooting below.
 
 ### 9.1 Custom domain DNS setup (Cloudflare → GitHub Pages)
 
@@ -292,7 +293,7 @@ Expect `"data": "185.199.108.153"` (and siblings) in the answer array.
 
 **Step 4 — Verify the site.**
 
-Open `https://christmasquest.app` — the app shell should render with the roster. Note: `VITE_SUPABASE_*` vars are baked in at build time (step 8), so a working site proves the deploy build included them; DNS only changes *where* the site is served from, not its contents.
+Open `https://christmasquest.app` — the app shell should render. Note: `VITE_SUPABASE_*` vars are baked in at build time (step 8), so a working site proves the deploy build included them; DNS only changes *where* the site is served from, not its contents.
 
 Troubleshooting:
 
@@ -311,21 +312,21 @@ DNS records are managed in Cloudflare, never in this repo — the only repo arti
 
 Do this on your phone (that's the design target) plus the host panel on a laptop. Ordered script:
 
-1. **Join**: open the site, enter a team code and pick a tester name from the roster: `Chase K.`, `Liz K.`, `Naomi A.`, or `Katy O.`.
+1. **Join**: open the site on each phone and enter a tester name — any name creates the person; there is no team code and no roster to pick from. The host seats everyone from the pool.
 2. **Host panel**: on the laptop, open the host panel, paste `HOST_CODE` from Pass. It should authenticate (correct code always wins, even mid-lockout).
 3. **Clock**: click **start clock** — do this before submitting anything; submissions are rejected while the clock hasn't started.
 4. **Pick a task**: open the task list, select an easy task (e.g. "Candy cane hunt").
 5. **Submit**: take/choose a test **photo**, submit → then a short **video** on another task.
 6. **Feed**: the feed card appears (realtime) within a second or two — no refresh needed.
 7. **Scoreboard**: your team shows points (photo easy = 10).
-8. **Map check-in**: check-ins are not a separate action — GPS is captured **on submit** (the task and video screens note "Your location is captured on submit to pin your check-in on the map"). After your submissions, open the **Map** screen: your team's check-in markers appear (GPS is marker-only, never used to validate).
+8. **Map check-in**: check-ins are not a separate action — GPS is captured **on submit** (the task and video screens note "Your location is captured on submit to pin your check-in on the map"). After your submissions, open the **Map** screen: your team's check-in markers appear (GPS is marker-only and never validates a submission, except the return-to-start task's 150 m check).
 9. **Host flows**: **flag/reject** the test submission (feed shows the state change; scoreboard drops the points), and **award a manual bonus** to a team.
 10. **Scoreboard updates** live for each of those.
 11. **Frostbyte narrator**: periodic ticks are due every **configured interval minutes** (`game_state.frostbyte_interval_minutes`, host setting in the Clock section, default **10**), starting at the interval. In timed mode, only ticks strictly below the hard limit are eligible; a hard limit at or below the interval suppresses all periodic ticks. Test mode ignores that limit and schedules ticks through minute 120 inclusive. The `quest-push` cron drives `frostbyte { tick: 'watch' }` every 10s (P-1608), so no panel needs to stay open; the host panel's own 30s watch runs alongside it.
     - **Deterministic reminders (no LLM key needed)**: ten minutes before the soft limit, ten minutes before the hard stop, and the game-end notice. They are keyed by `kind` + `event_key`, so each posts exactly once per game. Check them in dashboard → **Table Editor → narrator_posts** (`kind` column) or in the feed. The halfway beat (halfway to the soft limit) is LLM state-of-game commentary with the same once-per-game key: with `OPENROUTER_API_KEY` set it narrates the standings at that moment, without the key it stays silent (no canned fallback).
     - **Fast check (no waiting)**: after **End game** (host panel → Game clock), the game-end reminder and the wrap-up tick (`tick: 'over'`, tick 0) fire on the next watcher invocation once `ended_at` is set — expect both within ~10s. Verify via dashboard → **Table Editor → narrator_posts** if you miss the feed cards.
     - **Full periodic-tick check (P-1570, after redeploying `frostbyte`)**: start in test mode or use a timed hard limit **greater than 20** (e.g. 90). Allow at least 21 minutes and look for feed posts just after minutes 10 and 20, then end the game and check the wrap-up. **Send test post** bypasses the LLM and doesn't verify scheduled generation.
-12. **Vote round**: as host, close a vote, then reopen it, then close it again — the feed/status should track each transition.
+12. **Vote round** (post-game only): end the game, then open votes — the ballot card appears in the Feed and survives a reload; take a ballot and confirm it is final and cannot be resubmitted; as host, close it and confirm the rounds award at once.
 13. **Video upload interruption**: start a video upload, reload the page mid-upload, then retry — the second upload should succeed cleanly.
 
 ### Wrap-up ordering: expiry → End game → wrap-up → Restart
@@ -387,7 +388,7 @@ Common failures:
 | `db push --remote` password prompt keeps looping | Wrong DB password — use "Reset database password" in dashboard → Settings → Database, update Pass, retry |
 | Pages shows 404 / blank page | Missing/incorrect base path — confirm `vite.config.js` has `base: './'` (relative paths work on any Pages subpath or on the `christmasquest.app` apex domain), re-run `mise run deploy`, hard-refresh (Ctrl+Shift+R) |
 | Function returns 401 | Missing/typo'd secret or header — re-check `secrets list`, and that the wrong-code curl was intentional (401 on bad code is correct) |
-| Join screen roster empty | Seeder didn't run against this project — redo step 5, check the URL you exported |
+| Join fails with a name error | The name is blank or outside the shared name rule — any valid name joins; if the app shows no join form, the seed never ran against this project (redo step 5, check the URL you exported) |
 
 ---
 
@@ -401,7 +402,7 @@ Earlier revisions of this guide included a copy-paste SQL block that deleted per
 
 The snapshot it rebuilds from is written by the seed scripts: `scripts/seed-game.mjs` stores the game payload and `scripts/seed-trivia.mjs` stores the question set (`public.game_setup`, service-role only). A database seeded before this migration, or one where the scripts were never run, has no snapshot: the reset then fails with "No stored setup — run scripts/seed-game.mjs and scripts/seed-trivia.mjs". Run both seeders once after deploying this migration.
 
-**Storage is not wiped.** Uploaded photo/video blobs in Supabase Storage are orphaned by a reset and remain until manually removed. They cost nothing on the free tier for this event's volume and are harmless — if you want them gone anyway, delete them from dashboard → **Storage** in the **disposable staging project only**, with the operator's explicit approval. This guide intentionally does not provide a production cleanup command; there is no supported automated Storage purge.
+**Storage:** uploaded photo/video blobs are not deleted, but they are swept out of the live paths: the same reset (and `clock-reset` with wipe, and a restart) moves everything in the `images`/`media` buckets into `archive/<YYYY-MM-DD>T<HHMM>Z/…`, so old evidence leaves the feed and task URLs and nothing has to be cleaned by hand. Earlier games' folders stay in the buckets and are never listed by a later sweep. If you want the archived blobs gone anyway, delete them from dashboard → **Storage** in the **disposable staging project only**, with the operator's explicit approval.
 
 ### Where destructive drills happen
 
@@ -418,7 +419,7 @@ Open the app and confirm: the reset landed everyone on the join screen, scoreboa
 - [ ] Secrets set and confirmed (`secrets list`: `HOST_CODE`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`)
 - [ ] Functions deployed (`host-op`, `frostbyte`) and step 7 curls pass
 - [ ] Bug report rehearsal passes; GitHub issue links work and `BUG_REPORTS_OPEN` is set as intended
-- [ ] Pages live: `https://christmasquest.app` loads with the roster
+- [ ] Pages live: `https://christmasquest.app` loads and a test name join works
 - [ ] Rehearsal data cleared (step 11: host panel reset) — scoreboard zero, teams back to their seeded names, everyone rejoined at the start
 - [ ] Host phone has Proton Pass with `christmas-quest-host-code`
 - [ ] Real limits confirmed 60/90 in the host panel before the clock starts (time limits are editable **pre-game only** — they lock once the clock starts; mid-cycle changes go through RESTART, which carries new limits; point values are editable **until a task has submissions** — per-task lock)
