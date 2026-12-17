@@ -439,6 +439,23 @@ test('scoreboard: first-mover goes to the first APPROVED submission only', () =>
   assert.equal(b.bonusLines.find((l) => l.source === 'first_mover')!.points, 10)
 })
 
+test('scoreboard: the first-team bonus appears when the submission is approved', () => {
+  const tasks = [task('t1', 50, { first_team: true })]
+  const pending = submission('s1', 't1', 'a', 10, 'flagged')
+  const options = { now: START + 11 * MIN }
+  const scoreForA = (sub: SubmissionRow) =>
+    scoresFor(tasks, [sub], options).find((s) => s.teamId === 'a')!
+  const before = scoreForA(pending)
+  const after = scoreForA({ ...pending, status: 'approved' })
+  assert.equal(before.total, 0)
+  assert.equal(before.bonusLines.length, 0)
+  assert.equal(after.total, 60)
+  assert.deepEqual(
+    after.bonusLines.map((line) => [line.source, line.points]),
+    [['first_mover', 10]]
+  )
+})
+
 test('scoreboard: no return task means no penalty', () => {
   const tasks = [task('t1', 50)]
   const submissions = [submission('s1', 't1', 'a', 70)]

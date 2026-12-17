@@ -1538,9 +1538,10 @@ Deno.serve(async (req) => {
             return fail('lng must be between -180 and 180')
           merged.lng = p.lng ?? null
         }
-        if ('votable' in p) {
-          if (typeof p.votable !== 'boolean') return fail('votable must be a boolean')
-          merged.votable = p.votable
+        for (const key of ['votable', 'is_return', 'first_team']) {
+          if (!(key in p)) continue
+          if (typeof p[key] !== 'boolean') return fail(`${key} must be a boolean`)
+          merged[key] = p[key]
         }
         if (Object.keys(merged).length === 0) return fail('patch has no updatable fields')
         if (merged.category) {
@@ -1565,6 +1566,9 @@ Deno.serve(async (req) => {
           .update(merged)
           .eq('id', taskId!)
           .select('id')
+        if (error?.code === '23514' && error.message.includes('tasks_return_not_first_mover')) {
+          return fail('A task cannot be both the return task and a first-mover task', 409)
+        }
         if (error) return fail(error.message, 400)
         if (!data?.length) return fail('Task not found', 404)
         return json({ ok: true, action: 'update-task', taskId })
@@ -1872,9 +1876,7 @@ Deno.serve(async (req) => {
       // P-1527 scoring mechanic (appended block): the start marker
       // rides the clock start (the host phone's position captured
       // client-side before this call), the pre-game settings triad
-      // (soft/hard/maxPenalty) shares set-limits' lock, and the
-      // is_return/first_team task flags ride their own action —
-      // create-task/update-task predate the flags and stay untouched.
+      // (soft/hard/maxPenalty) shares set-limits' lock.
       // -------------------------------------------------------------
       case 'scoring-start': {
         const force = (body as { force?: unknown }).force === true

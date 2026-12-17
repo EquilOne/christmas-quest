@@ -4,6 +4,7 @@
   import type { Supabase } from '../../lib/supabase'
   import { DIFFICULTY_POINTS, type CategoryRow, type TaskRow } from '../../lib/config'
   import {
+    HostOpError,
     createTask,
     updateTask,
     deleteTask,
@@ -11,7 +12,6 @@
     createCategory,
     updateCategory,
     deleteCategory,
-    setTaskFlags,
   } from '../../lib/host'
   import CloseDarkIcon from '../../lib/icons/CloseDarkIcon.svelte'
   import CloseLightIcon from '../../lib/icons/CloseLightIcon.svelte'
@@ -75,31 +75,35 @@
     points: number
     customPoints: boolean
     votable: boolean
-    dirty: boolean
+    isReturn: boolean
+    firstTeam: boolean
   }
 
-  let taskEdits = $state<Record<string, TaskEdit>>({})
+  let taskEdits = $state<Record<string, Partial<TaskEdit>>>({})
+  let saveFeedback = $state<{ taskId: string; error: boolean; text: string } | null>(null)
 
-  function taskEdit(taskId: string): TaskEdit | null {
+  function taskEdit(taskId: string): (TaskEdit & { dirty: boolean }) | null {
     const t = taskById.get(taskId)
     if (!t) return null
-    return (
-      taskEdits[taskId] ?? {
-        title: t.title,
-        category: t.category,
-        difficulty: t.difficulty,
-        points: t.points,
-        customPoints: t.points !== DIFFICULTY_POINTS[t.difficulty as TaskEdit['difficulty']],
-        votable: t.votable,
-        dirty: false,
-      }
-    )
+    const draft = taskEdits[taskId]
+    const difficulty = t.difficulty as TaskEdit['difficulty']
+    return {
+      title: t.title,
+      category: t.category,
+      difficulty,
+      points: t.points,
+      customPoints: t.points !== DIFFICULTY_POINTS[difficulty],
+      votable: t.votable,
+      isReturn: t.is_return,
+      firstTeam: t.first_team,
+      ...draft,
+      dirty: !!draft && Object.keys(draft).length > 0,
+    }
   }
 
   function setTaskEdit(taskId: string, patch: Partial<TaskEdit>): void {
-    const cur = taskEdit(taskId)
-    if (!cur) return
-    taskEdits = { ...taskEdits, [taskId]: { ...cur, ...patch, dirty: true } }
+    if (saveFeedback?.taskId === taskId) saveFeedback = null
+    taskEdits[taskId] = { ...taskEdits[taskId], ...patch }
   }
 
   function setTaskDifficulty(taskId: string, difficulty: 'easy' | 'medium' | 'hard'): void {
@@ -128,26 +132,46 @@
     wrap(async () => {
       const edit = taskEdit(taskId)
       if (!edit) return
+      saveFeedback = null
       const title = edit.title.trim()
       if (!title) {
-        fail('Task title cannot be empty.')
+        saveFeedback = { taskId, error: true, text: 'Task title cannot be empty.' }
         return
       }
       const points = Number(edit.points)
       if (!Number.isInteger(points) || points < 0 || points > 1000) {
-        fail('Points must be a whole number between 0 and 1000.')
+        saveFeedback = {
+          taskId,
+          error: true,
+          text: 'Points must be a whole number between 0 and 1000.',
+        }
         return
       }
-      await updateTask(supabase, taskId, {
-        title,
-        category: edit.category,
-        difficulty: edit.difficulty,
-        points,
-        votable: edit.votable,
-      })
+      try {
+        await updateTask(supabase, taskId, {
+          title,
+          category: edit.category,
+          difficulty: edit.difficulty,
+          points,
+          votable: edit.votable,
+          is_return: edit.isReturn,
+          first_team: edit.firstTeam,
+        })
+      } catch (error) {
+        delete taskEdits[taskId]?.isReturn
+        delete taskEdits[taskId]?.firstTeam
+        if (error instanceof HostOpError && error.status === 401) throw error
+        saveFeedback = {
+          taskId,
+          error: true,
+          text: error instanceof Error ? error.message : 'Could not save the task.',
+        }
+        await onChanged()
+        return
+      }
       await onChanged()
       delete taskEdits[taskId]
-      done(`Task “${title}” updated.`)
+      saveFeedback = { taskId, error: false, text: 'Task saved.' }
     })
 
   // --- New task ---
@@ -172,17 +196,6 @@
     if (on) taskIsReturn = false
   }
   let tasksJson = $state('')
-
-  // P-1527 per-task flags: is_return marks THE return-to-start task (150 m
-  // GPS + team selfie; the only geo-validated task), first_team enables the
-  // 20% first-approved-submission award. Both are refused once the task has
-  // submissions (frozen), same as any other edit.
-  const doToggleTaskFlag = (taskId: string, flags: { isReturn?: boolean; firstTeam?: boolean }) =>
-    wrap(async () => {
-      await setTaskFlags(supabase, taskId, flags)
-      onChanged()
-      done('Task flags updated.')
-    })
 
   // #24: difficulty drives the CONFIGURED points unless custom points is on —
   // a "hard" task can never silently submit with easy points.
@@ -493,7 +506,9 @@
           >
             <span>{t.title}</span>
             <span class="muted tiny">
-              {t.difficulty} · {t.points} pts{t.votable ? ' · Votable' : ''}
+              {t.difficulty} · {t.points} pts{t.votable ? ' · Votable' : ''}{t.first_team
+                ? ' · First team +20%'
+                : ''}{t.is_return ? ' · Return to start' : ''}
               {edit.dirty ? '·' : ''}
             </span>
           </button>
@@ -501,6 +516,7 @@
             <input
               type="text"
               value={edit.title}
+              disabled={ctx.busy}
               oninput={(e) => setTaskEdit(t.id, { title: (e.target as HTMLInputElement).value })}
             />
             <div class="two-col">
@@ -508,6 +524,7 @@
                 <span>Category for {t.title}</span>
                 <select
                   value={edit.category}
+                  disabled={ctx.busy}
                   onchange={(e) =>
                     setTaskEdit(t.id, { category: (e.target as HTMLSelectElement).value })}
                 >
@@ -520,6 +537,7 @@
                 <span>Difficulty for {t.title}</span>
                 <select
                   value={edit.difficulty}
+                  disabled={ctx.busy}
                   onchange={(e) =>
                     setTaskDifficulty(
                       t.id,
@@ -538,7 +556,7 @@
                 min="0"
                 max="1000"
                 value={edit.points}
-                disabled={!edit.customPoints}
+                disabled={ctx.busy || !edit.customPoints}
                 oninput={(e) =>
                   setTaskEdit(t.id, { points: Number((e.target as HTMLInputElement).value) })}
               />
@@ -546,6 +564,7 @@
                 <input
                   type="checkbox"
                   checked={edit.customPoints}
+                  disabled={ctx.busy}
                   onchange={(e) =>
                     setTaskCustomPoints(t.id, (e.target as HTMLInputElement).checked)}
                 />
@@ -556,11 +575,38 @@
               <input
                 type="checkbox"
                 checked={edit.votable}
+                disabled={ctx.busy}
                 onchange={(e) =>
                   setTaskEdit(t.id, { votable: (e.target as HTMLInputElement).checked })}
               />
               <span class="muted tiny">Votable</span>
             </label>
+            <div class="setup-row">
+              <label class="custom-points">
+                <input
+                  type="checkbox"
+                  checked={edit.isReturn}
+                  disabled={ctx.busy}
+                  onchange={(e) => {
+                    const on = (e.target as HTMLInputElement).checked
+                    setTaskEdit(t.id, { isReturn: on, ...(on ? { firstTeam: false } : {}) })
+                  }}
+                />
+                <span class="muted tiny">Return-to-start (150 m GPS)</span>
+              </label>
+              <label class="custom-points">
+                <input
+                  type="checkbox"
+                  checked={edit.firstTeam}
+                  disabled={ctx.busy}
+                  onchange={(e) => {
+                    const on = (e.target as HTMLInputElement).checked
+                    setTaskEdit(t.id, { firstTeam: on, ...(on ? { isReturn: false } : {}) })
+                  }}
+                />
+                <span class="muted tiny">First team +20%</span>
+              </label>
+            </div>
             <button
               class="btn btn-sm btn-primary"
               type="button"
@@ -569,30 +615,13 @@
             >
               Save task
             </button>
-            <div class="setup-row">
-              <label class="custom-points">
-                <input
-                  type="checkbox"
-                  checked={t.is_return}
-                  onchange={(e) => {
-                    const on = (e.target as HTMLInputElement).checked
-                    doToggleTaskFlag(t.id, { isReturn: on, ...(on ? { firstTeam: false } : {}) })
-                  }}
-                />
-                <span class="muted tiny">Return-to-start (150 m GPS)</span>
-              </label>
-              {#if !t.is_return}
-                <label class="custom-points">
-                  <input
-                    type="checkbox"
-                    checked={t.first_team}
-                    onchange={(e) =>
-                      doToggleTaskFlag(t.id, { firstTeam: (e.target as HTMLInputElement).checked })}
-                  />
-                  <span class="muted tiny">First team +20%</span>
-                </label>
+            {#if saveFeedback?.taskId === t.id}
+              {#if saveFeedback.error}
+                <p class="error-box" role="alert">{saveFeedback.text}</p>
+              {:else}
+                <p class="notice" role="status">{saveFeedback.text}</p>
               {/if}
-            </div>
+            {/if}
           {/if}
         </div>
       {/if}

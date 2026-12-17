@@ -75,6 +75,9 @@ const RETURN_TASK_ID = '44444444-4444-4444-4444-444444444444'
 const RETURN_SUB_ID = '55555555-5555-5555-5555-555555555555'
 const OTHER_SUB_ID = '66666666-6666-6666-6666-666666666666'
 let shrinkArtifact: 'submissions' | 'bonus_awards' | null = null
+let taskFlagRow: { id: string; title: string; is_return: boolean; first_team: boolean } | null =
+  null
+let taskHasSubmissions = false
 
 // P-1514 feed engagement state: one like per (submission, person), plus a
 // switchable failure for comment deletion and a switchable rate-limit denial.
@@ -602,8 +605,35 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   }
   if (url.pathname === '/rest/v1/tasks' && req.method === 'GET' && url.searchParams.has('id')) {
     const id = url.searchParams.get('id')?.replace(/^eq\./, '') ?? UUID
-    const row = { id, is_return: id === RETURN_TASK_ID, first_team: false }
+    const row =
+      taskFlagRow?.id === id
+        ? taskFlagRow
+        : { id, is_return: id === RETURN_TASK_ID, first_team: false }
     return (req.headers.get('accept') ?? '').includes('vnd.pgrst.object') ? json(row) : json([row])
+  }
+  if (
+    taskFlagRow &&
+    url.pathname === '/rest/v1/tasks' &&
+    req.method === 'PATCH' &&
+    url.searchParams.get('id') === `eq.${taskFlagRow.id}`
+  ) {
+    const next = { ...taskFlagRow, ...(await req.json()) }
+    if (next.first_team && next.is_return) {
+      return json(
+        { code: '23514', message: 'violates check constraint tasks_return_not_first_mover' },
+        400
+      )
+    }
+    taskFlagRow = next
+    return json([next])
+  }
+  if (
+    taskHasSubmissions &&
+    url.pathname === '/rest/v1/submissions' &&
+    req.method === 'GET' &&
+    url.searchParams.get('task_id') === `eq.${taskFlagRow?.id}`
+  ) {
+    return json([{ id: OTHER_SUB_ID }])
   }
   if (
     url.pathname === '/rest/v1/submissions' &&
@@ -2678,6 +2708,61 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     eq(status, 409)
     ok(String(body.error).includes('cannot be both'))
   })
+
+  for (const action of ['set-task-flags', 'update-task']) {
+    await t.step(
+      `${action} requires the host code, saves roles, and refuses frozen tasks`,
+      async () => {
+        taskFlagRow = { id: UUID, title: 'Lights', is_return: false, first_team: false }
+        const first =
+          action === 'set-task-flags'
+            ? { firstTeam: true }
+            : { patch: { first_team: true, title: 'Christmas lights' } }
+        const swap =
+          action === 'set-task-flags'
+            ? { isReturn: true, firstTeam: false }
+            : { patch: { is_return: true, first_team: false } }
+        const submit = (fields: object, headers?: Record<string, string>) =>
+          post(JSON.stringify({ action, taskId: UUID, ...fields }), headers)
+        const read = async () => {
+          const res = await fetch(`http://127.0.0.1:${MOCK_PORT}/rest/v1/tasks?id=eq.${UUID}`)
+          return (await res.json())[0]
+        }
+        try {
+          eq((await submit(first)).status, 401)
+          eq((await read()).first_team, false)
+          const saved = await submit(first, host)
+          eq(saved.status, 200)
+          eq(saved.body.ok, true)
+          eq((await read()).first_team, true)
+          if (action === 'update-task') {
+            eq((await read()).title, 'Christmas lights')
+            eq((await submit({ patch: { first_team: 'true' } }, host)).status, 400)
+            const conflict = await submit({ patch: { is_return: true } }, host)
+            eq(conflict.status, 409)
+            ok(String(conflict.body.error).includes('cannot be both'))
+            eq((await read()).is_return, false)
+          }
+
+          taskHasSubmissions = true
+          const refused = await submit(swap, host)
+          eq(refused.status, 409)
+          ok(String(refused.body.error).includes('Task has submissions'))
+          eq((await read()).first_team, true)
+          eq((await read()).is_return, false)
+
+          taskHasSubmissions = false
+          eq((await submit(swap, host)).status, 200)
+          const reloaded = await read()
+          eq(reloaded.first_team, false)
+          eq(reloaded.is_return, true)
+        } finally {
+          taskFlagRow = null
+          taskHasSubmissions = false
+        }
+      }
+    )
+  }
 
   await t.step('flag: an ordinary submission is player-flaggable', async () => {
     const { status, body } = await post(

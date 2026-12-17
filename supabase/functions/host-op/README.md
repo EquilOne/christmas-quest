@@ -402,8 +402,10 @@ created }` — `teamId` is the person's current team (null for a fresh
 - `update-task { taskId, patch }` (C15/C9): patch keys are validated
   (`title`, `category` must exist, `difficulty`, `points` int 1–1000 — sent
   explicitly only when the host overrides the difficulty-snapped value — and
-  optional `lat`/`lng` and boolean `votable`). A task with submissions is frozen: the clean 409
-  comes from this function; the DB trigger is the backstop.
+  optional `lat`/`lng` and boolean `votable`, `is_return`, and `first_team`).
+  The role flags save with the other fields and are mutually exclusive. A task
+  with submissions is frozen: the clean 409 comes from this function; the DB
+  trigger is the backstop.
 - `rename-person { personId, name }` (P-1517, owner amendment #1): allowed
   only BEFORE the game starts — `rename_person` updates `name` and
   `name_key` atomically from one shared normalization; a taken key is a 409,

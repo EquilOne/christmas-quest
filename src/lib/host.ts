@@ -592,9 +592,7 @@ export async function replaceTasks(
 // -------------------------------------------------------------------------
 // P-1527 scoring mechanic. One appended block: the start marker is
 // captured at clock start (the host phone's position), scoring settings
-// carry maxPenalty alongside the pre-game locked limits, and the
-// is_return / first_team task flags ride their own action (create-task
-// accepts them in its task shape; update-task keeps its separate patch).
+// carry maxPenalty alongside the pre-game locked limits.
 // -------------------------------------------------------------------------
 
 export interface StartMarkerInput {
@@ -660,18 +658,6 @@ export async function setScoringSettings(
       ? { frostbyteIntervalMinutes: settings.frostbyteIntervalMinutes }
       : {}),
   })
-}
-
-// Per-task flags (P-1527): is_return marks the return-to-start task
-// (150 m GPS validation, flagged on mismatch) and first_team enables the
-// 20% first-approved-submission award. Refused once the task has
-// submissions (frozen, same rule as update-task).
-export async function setTaskFlags(
-  supabase: Supabase,
-  taskId: string,
-  flags: { isReturn?: boolean; firstTeam?: boolean }
-): Promise<void> {
-  await invoke(supabase, 'set-task-flags', { taskId, ...flags })
 }
 
 // Frostbyte test post (P-1550, GH #41): one narrator post with known-good

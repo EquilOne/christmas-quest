@@ -31,6 +31,7 @@ const repoRoot = (() => {
 
 const args = process.argv.slice(2)
 const phase1Only = args.includes('--phase1')
+const taskFlagsOnly = args.includes('--task-flags')
 const browserFilter = args.includes('--browser') ? args[args.indexOf('--browser') + 1] : null
 if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) {
   console.error('--browser requires chromium or firefox')
@@ -193,13 +194,14 @@ function fixtureTasks() {
       is_return: true,
     })
   }
-  return tasks
+  return tasks.map((task) => ({ ...task, ...taskPatches.get(task.id) }))
 }
 
 let gameState
 let capturedOps
 let hasReturnTask
 let badgeFixture
+const taskPatches = new Map()
 function resetFixture({
   started = true,
   start = Date.now() - 75 * MINUTE,
@@ -207,6 +209,7 @@ function resetFixture({
   badge = null,
 } = {}) {
   capturedOps = []
+  taskPatches.clear()
   hasReturnTask = hasReturn
   badgeFixture = badge
   gameState = {
@@ -275,6 +278,15 @@ function hostOp(body, fulfill) {
   switch (body.action) {
     case 'ping':
       return fulfill({ ok: true, action: body.action })
+    case 'update-task':
+      if (fixtureSubmissions().some((s) => s.task_id === body.taskId)) {
+        return fulfill(
+          { ok: false, error: 'Task has submissions — it is frozen and cannot be modified' },
+          409
+        )
+      }
+      taskPatches.set(body.taskId, { ...taskPatches.get(body.taskId), ...body.patch })
+      return fulfill({ ok: true, action: body.action, taskId: body.taskId })
     case 'scoring-start':
       gameState.test_mode = body.testMode ?? gameState.test_mode
       gameState.game_start = new Date(
@@ -788,6 +800,94 @@ async function scenarioTaskBadgeStates(env) {
   }
 }
 
+async function scenarioTaskFlagEditor(env) {
+  resetFixture({ started: false, hasReturn: false })
+  const { context, page } = await openFixture(env.type, env.browser, 390, env.theme)
+  const tag = `${env.type}/390/${env.theme}`
+  const panel = page.getByRole('region', { name: 'Host panel' })
+  const taskName = /^Find Christmas lights\b/
+  const task = panel.getByRole('button', { name: taskName })
+  const editor = panel
+    .locator('.task-edit')
+    .filter({ has: page.getByRole('button', { name: taskName }) })
+  const firstTeam = editor.getByRole('checkbox', { name: 'First team +20%', exact: true })
+  const isReturn = editor.getByRole('checkbox', { name: /Return-to-start/ })
+  const votable = editor.getByRole('checkbox', { name: 'Votable' })
+  const save = editor.getByRole('button', { name: 'Save task' })
+  const updates = () =>
+    capturedOps.filter((op) => ['update-task', 'set-task-flags'].includes(op.action))
+
+  async function openEditor() {
+    const gameMenu = page.getByRole('button', { name: 'Game menu' })
+    await gameMenu.or(panel).first().waitFor()
+    if (!(await panel.isVisible())) {
+      await gameMenu.click()
+      await page.getByRole('button', { name: 'Host setup' }).first().click()
+    }
+    const code = panel.getByLabel('Host code', { exact: true })
+    const taskMenu = panel.getByRole('button', { name: /^Tasks\b/ })
+    await code.or(taskMenu).waitFor()
+    if (await code.isVisible()) {
+      await code.fill(HOST_CODE)
+      await panel.getByRole('button', { name: 'Unlock' }).click()
+    }
+    await taskMenu.click()
+    await task.click()
+  }
+
+  try {
+    await openEditor()
+    await firstTeam.check()
+    const canSave = await save.isEnabled()
+    check(
+      `${tag}: first-team alone enables Save task without sending an immediate update`,
+      canSave && updates().length === 0,
+      `Save enabled=${canSave}; task requests=${updates().length}`
+    )
+    if (!canSave) return
+    await votable.check()
+    await save.click()
+    await editor.getByRole('status').filter({ hasText: 'Task saved.' }).waitFor()
+    check(
+      `${tag}: first-team and Votable are saved together and shown on the task row`,
+      updates().length === 1 &&
+        updates()[0].body.patch.first_team === true &&
+        updates()[0].body.patch.votable === true &&
+        (await task.getByText(/Votable.*First team \+20%/).isVisible()) &&
+        (await noHorizontalOverflow(page))
+    )
+
+    await page.reload()
+    await openEditor()
+    check(`${tag}: first-team stays checked after reload`, await firstTeam.isChecked())
+    await isReturn.check()
+    await save.click()
+    await editor.getByRole('status').filter({ hasText: 'Task saved.' }).waitFor()
+    await page.reload()
+    await openEditor()
+    check(
+      `${tag}: return-to-start stays checked after reload and replaces first-team`,
+      (await isReturn.isChecked()) &&
+        updates()[1].body.patch.is_return === true &&
+        updates()[1].body.patch.first_team === false &&
+        (await task.getByText(/Return to start/).isVisible()) &&
+        !(await task.getByText(/First team/).isVisible())
+    )
+
+    gameState.game_start = new Date(Date.now() - 5 * MINUTE).toISOString()
+    await firstTeam.check()
+    await save.click()
+    const refusal = editor.getByRole('alert').filter({ hasText: /Task has submissions/ })
+    await refusal.waitFor()
+    check(
+      `${tag}: a frozen task reverts the checkbox and explains the refusal beside Save`,
+      (await isReturn.isChecked()) && !(await firstTeam.isChecked()) && (await save.isDisabled())
+    )
+  } finally {
+    await context.close()
+  }
+}
+
 async function scenarioResetControl(env) {
   resetFixture({ started: true })
   gameState.ended_at = new Date().toISOString()
@@ -1052,7 +1152,7 @@ const browsers = { chromium, firefox }
 const engines = browserFilter ? [browserFilter] : ['chromium']
 const envs = []
 for (const engine of engines) {
-  for (const width of [320, 360]) {
+  for (const width of taskFlagsOnly ? [390] : [320, 360]) {
     envs.push({ type: engine, width, theme: width === 320 ? 'light' : 'dark' })
   }
 }
@@ -1062,9 +1162,14 @@ for (const env of envs) {
     executablePath: env.type === 'chromium' ? process.env.CHROME_BIN : undefined,
   })
   try {
+    if (taskFlagsOnly) {
+      await scenarioTaskFlagEditor(env)
+      continue
+    }
     await scenarioBadgesAndPenalty(env)
     await scenarioTaskBadgeStates(env)
     if (!phase1Only) {
+      if (env.width === 360) await scenarioTaskFlagEditor(env)
       await scenarioClockStart(env, 120000)
       await scenarioClockStart(env, 151)
       await scenarioClockStart(env, null)
@@ -1081,4 +1186,6 @@ if (failures > 0) {
   console.error(`\n${failures} check(s) failed`)
   process.exit(1)
 }
-console.log(`\nscoring browser suite${phase1Only ? ' (Phase 1)' : ''}: passed`)
+console.log(
+  `\nscoring browser suite${taskFlagsOnly ? ' (task flags)' : phase1Only ? ' (Phase 1)' : ''}: passed`
+)
