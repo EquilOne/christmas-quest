@@ -129,7 +129,6 @@ export interface TeamPath {
   points: [number, number][]
   // Newest check-in point: the tiles-failed fallback lists it with a link.
   last: [number, number] | null
-  lastSubmission: SubmissionRow | null
 }
 
 export function buildTeamPaths(snap: MapSnapshot): TeamPath[] {
@@ -147,14 +146,12 @@ export function buildTeamPaths(snap: MapSnapshot): TeamPath[] {
       a.created_at.localeCompare(b.created_at)
     )
     const points: [number, number][] = subs.map((s) => [asCoord(s.lat)!, asCoord(s.lng)!])
-    const lastSub = subs[subs.length - 1] ?? null
     paths.push({
       team,
       label: teamDisplayName(team),
       hex: colorHex(team),
       points,
       last: points.length ? points[points.length - 1] : null,
-      lastSubmission: lastSub,
     })
   }
   return paths
