@@ -422,7 +422,12 @@
     flex: 1;
     padding: 16px;
     /* Clear the floating countdown pill when the list is scrolled to the end. */
-    padding-bottom: calc(24px + var(--countdown-pill-height, 0px) + 12px);
+    /* P-1623: while the notification opt-in card is up, the list ends above
+       it (the card publishes the room it needs) so the last task stays
+       tappable, the way P-1621 lifts the footer row. */
+    padding-bottom: calc(
+      24px + var(--countdown-pill-height, 0px) + 12px + var(--push-prompt-space, 0px)
+    );
     display: flex;
     flex-direction: column;
     gap: 12px;

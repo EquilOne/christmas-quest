@@ -443,6 +443,11 @@ async function openFixture(
       if (gameStart !== null) {
         localStorage.setItem(`cq:tutorial:${person.id}`, `${Date.parse(gameStart)}:completed`)
       }
+      // P-1623: decline the notification opt-in up front. The card is fixed
+      // over the bottom of the screen and would intercept taps on the last
+      // task card; seeding the stored answer is deterministic, unlike waiting
+      // for the card and dismissing it.
+      localStorage.setItem(`cq:push-prompt:${person.id}`, 'pre:declined')
       document.addEventListener('DOMContentLoaded', () => {
         document.documentElement.style.fontSize = `${rootFont}px`
       })

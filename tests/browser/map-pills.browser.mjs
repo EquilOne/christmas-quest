@@ -636,6 +636,10 @@ async function openMap(
           personName: 'Fixture Player',
         })
       )
+      // P-1623: decline the notification opt-in up front. The card is fixed
+      // over the bottom of the screen and would intercept the Map nav button
+      // (and the last task card); seeding the stored answer is deterministic.
+      localStorage.setItem(`cq:push-prompt:${personId}`, 'pre:declined')
       document.addEventListener('DOMContentLoaded', () => {
         document.documentElement.style.fontSize = `${rootFont}px`
       })
