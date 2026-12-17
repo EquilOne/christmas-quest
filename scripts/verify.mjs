@@ -46,6 +46,9 @@ const build = lane('build', ['pnpm', 'build', '--outDir', dist], {
     QUEST_BUNDLE_REPORT: '1',
     VITE_SUPABASE_URL: 'http://127.0.0.1:46150',
     VITE_SUPABASE_PUBLISHABLE_KEY: 'verify-fixture',
+    // The shared dist doubles as the push-prompt suite's keyless mount
+    // (QUEST_TEST_DIST), so a VAPID key in .env must not leak into it.
+    VITE_VAPID_PUBLIC_KEY: '',
   },
 })
 const edge = [
