@@ -404,10 +404,9 @@ created }` — `teamId` is the person's current team (null for a fresh
 - `update-task { taskId, patch }` (C15/C9): patch keys are validated
   (`title`, `category` must exist, `difficulty`, `points` int 1–1000 — sent
   explicitly only when the host overrides the difficulty-snapped value — and
-  optional `lat`/`lng` and boolean `votable`, `is_return`, and `first_team`).
-  The role flags save with the other fields and are mutually exclusive. A task
-  with submissions is frozen: the clean 409 comes from this function; the DB
-  trigger is the backstop.
+  optional `lat`/`lng` and boolean `votable` and `first_team`). A task with
+  submissions is frozen: the clean 409 comes from this function; the DB
+  trigger is the backstop. The seeded return task's role is not editable.
 - `rename-person { personId, name }` (P-1517, owner amendment #1): allowed
   only BEFORE the game starts — `rename_person` updates `name` and
   `name_key` atomically from one shared normalization; a taken key is a 409,
@@ -417,7 +416,8 @@ created }` — `teamId` is the person's current team (null for a fresh
 - `replace-tasks` (M25): validated, then executed by the `replace_tasks(jsonb)`
   SQL function — **one transaction**; any failure rolls back the whole call.
   Frozen tasks (with submissions) must be included verbatim; changing or
-  omitting one is a clean 409.
+  omitting one is a clean 409. Include the seeded return task by its current
+  title; `is_return` can be omitted or echoed unchanged.
 
 ### Scoring mechanic (P-1527)
 
@@ -445,13 +445,12 @@ hardLimitMinutes?, maxPenalty?, startLat, startLng, startAccuracy? }` — the
   the same validation, allowed only while `game_start` is null (409 once the
   game starts; the same `lock_time_limits_once_started` trigger covers
   `max_penalty`).
-- `set-task-flags { taskId, isReturn?, firstTeam? }` — flips `tasks.is_return`
-  (the return-to-start task) and/or `tasks.first_team` (20% first-approved
-  award). The two roles are mutually exclusive (409, plus a DB CHECK). Refused
-  with 409 once the task has submissions, like any other edit.
-  `create-task` accepts both flags in its task shape; `replace-tasks` carries
-  them too — an explicit value wins and an omitted flag keeps the row's
-  current value, so a legacy bulk payload never clears the roles. `is_return` makes `link_uploaded_evidence` validate the submission
+- `set-task-flags { taskId, firstTeam }` sets `tasks.first_team` (20% first-approved
+  award). It cannot be enabled for the return task and is frozen after a task
+  has submissions (409).
+- `reset_game` requires exactly one `is_return: true` task in the seed.
+  The seeded return task cannot be deleted or reassigned. `is_return` makes
+  `link_uploaded_evidence` validate the submission
   GPS against the start marker (150 m, `haversine_m`); a mismatch, missing
   GPS, or missing marker lands the submission as `flagged` — never rejected
   silently, so the host's flag review is the escape hatch. `first_team` is

@@ -836,7 +836,7 @@ select p1517_assert((select count(*) from public.trivia_attempts) = 0
 -- Seed = reset: reset_game wipes the trivia/draft surfaces too (a fresh
 -- database is the only supported state).
 -- ---------------------------------------------------------------------------
-select public.reset_game('{"teams":[{"join_code":"TRVA","color":"#ff0000"},{"join_code":"TRVB","color":"#00ff00"},{"join_code":"TRVC","color":"#0000ff"}]}');
+select public.reset_game(test_game_setup('{"teams":[{"join_code":"TRVA","color":"#ff0000"},{"join_code":"TRVB","color":"#00ff00"},{"join_code":"TRVC","color":"#0000ff"}]}'));
 select p1517_assert((select count(*) from public.trivia_questions) = 0
   and (select count(*) from public.trivia_answer_key) = 0
   and (select count(*) from public.trivia_attempts) = 0
@@ -981,9 +981,9 @@ $$;
 create function pg_temp.offer_loop_fixture(p_teams int, p_candidates int)
 returns void language plpgsql as $$
 begin
-  perform public.reset_game(jsonb_build_object('teams', (
+  perform public.reset_game(test_game_setup(jsonb_build_object('teams', (
     select jsonb_agg(jsonb_build_object('join_code', 'LP' || lpad(i::text, 2, '0')))
-    from generate_series(1, p_teams) i)));
+    from generate_series(1, p_teams) i))));
   perform public.reset_trivia(jsonb_build_object('questions', (
     select jsonb_agg(jsonb_build_object('ordinal', i, 'prompt', 'L' || i,
       'options', jsonb_build_array('A', 'B'), 'answer', 'A') order by i)

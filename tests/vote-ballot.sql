@@ -22,7 +22,7 @@
 
 \set ON_ERROR_STOP on
 
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 
 -- Setup runs with the clock stopped; the clock starts before the submissions.
 insert into public.teams (id, join_code, color) values
@@ -510,7 +510,7 @@ select p1517_assert(
 select public.open_votes();
 insert into public.vote_ballots (person_id, picks) values
   ('a2000000-0000-0000-0000-000000000002', 4);
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 select p1517_assert(
   (select votes_open_at is null from public.game_state where id = 1)
     and not exists (select 1 from public.vote_ballots),

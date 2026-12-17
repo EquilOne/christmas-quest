@@ -107,6 +107,7 @@ function isInt(v: unknown, min = 0): v is number {
 
 const DIFFICULTIES = ['easy', 'medium', 'hard'] as const
 const TIEBREAKS = ['earliest', 'latest'] as const
+const RETURN_TASK_ROLE_ERROR = 'The return task role is set by the game seed'
 
 function isNum(v: unknown, min: number, max: number): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max
@@ -1477,6 +1478,7 @@ Deno.serve(async (req) => {
       case 'create-task': {
         const check = validateTaskDef(body)
         if (!check.def) return fail(check.error ?? 'Invalid task')
+        if (check.def.is_return) return fail(RETURN_TASK_ROLE_ERROR, 409)
         const { data: cat } = await admin
           .from('categories')
           .select('name')
@@ -1487,7 +1489,7 @@ Deno.serve(async (req) => {
           .from('tasks')
           .insert({
             ...check.def,
-            is_return: check.def.is_return ?? false,
+            is_return: false,
             first_team: check.def.first_team ?? false,
             votable: check.def.votable ?? false,
           })
@@ -1538,7 +1540,8 @@ Deno.serve(async (req) => {
             return fail('lng must be between -180 and 180')
           merged.lng = p.lng ?? null
         }
-        for (const key of ['votable', 'is_return', 'first_team']) {
+        if ('is_return' in p) return fail(RETURN_TASK_ROLE_ERROR, 409)
+        for (const key of ['votable', 'first_team']) {
           if (!(key in p)) continue
           if (typeof p[key] !== 'boolean') return fail(`${key} must be a boolean`)
           merged[key] = p[key]
@@ -1585,7 +1588,7 @@ Deno.serve(async (req) => {
         if (subs?.length)
           return fail('Task has submissions — it must be preserved for scoring', 409)
         const { data, error } = await admin.from('tasks').delete().eq('id', taskId!).select('id')
-        if (error) return fail(error.message, 400)
+        if (error) return fail(error.message, error.code === 'P17RT' ? 409 : 400)
         if (!data?.length) return fail('Task not found', 404)
         return json({ ok: true, action: 'delete-task', taskId })
       }
@@ -1616,15 +1619,14 @@ Deno.serve(async (req) => {
           .select(
             'id, title, description, category, difficulty, points, lat, lng, is_return, first_team, votable, submissions (id)'
           )
-        // Friendly pre-check for the exclusive roles, including the effective
-        // values when a payload sets only one flag (the SQL CHECK is the
-        // backstop, but its message is not host-readable).
         const existingByTitle = new Map((existing ?? []).map((t) => [t.title, t]))
         for (const def of defs) {
           const row = existingByTitle.get(def.title)
-          const effReturn = def.is_return ?? row?.is_return === true
-          const effFirst = def.first_team ?? row?.first_team === true
-          if (effReturn && effFirst) {
+          const isReturn = row?.is_return === true
+          if (def.is_return !== null && def.is_return !== isReturn) {
+            return fail(RETURN_TASK_ROLE_ERROR, 409)
+          }
+          if (isReturn && (def.first_team ?? row?.first_team === true)) {
             return fail(
               `Task “${def.title}” cannot be both the return task and a first-mover task`,
               409
@@ -1632,13 +1634,13 @@ Deno.serve(async (req) => {
           }
         }
         for (const t of existing ?? []) {
+          const def = payloadByTitle.get(t.title)
+          if (t.is_return && !def) {
+            return fail(`Include the seeded return task “${t.title}” in the task list`, 409)
+          }
           const subCount = (t as { submissions?: { id: string }[] }).submissions?.length ?? 0
           if (subCount === 0) continue
-          const def = payloadByTitle.get(t.title)
           if (!def) return fail(`Task “${t.title}” has submissions and cannot be deleted`, 409)
-          // P-1527 C1: an omitted flag means "keep the row's value", so a
-          // legacy payload does not look like a change (the SQL function uses
-          // the same coalesce).
           if (
             def.description !== t.description ||
             def.category !== t.category ||
@@ -1646,7 +1648,6 @@ Deno.serve(async (req) => {
             def.points !== t.points ||
             def.lat !== (t.lat === null ? null : Number(t.lat)) ||
             def.lng !== (t.lng === null ? null : Number(t.lng)) ||
-            (def.is_return ?? t.is_return === true) !== (t.is_return === true) ||
             (def.first_team ?? t.first_team === true) !== (t.first_team === true) ||
             (def.votable ?? t.votable) !== t.votable
           ) {
@@ -1657,7 +1658,7 @@ Deno.serve(async (req) => {
         const { data, error } = await admin.rpc('replace_tasks', {
           p_tasks: defs,
         })
-        if (error) return fail(error.message, 400)
+        if (error) return fail(error.message, error.code === 'P17RT' ? 409 : 400)
         const counts = data as { inserted: number; updated: number; removed: number }
         return json({ ok: true, action: 'replace-tasks', ...counts })
       }
@@ -2063,27 +2064,18 @@ Deno.serve(async (req) => {
           firstTeam?: unknown
         }
         if (!isUuid(taskId)) return fail('taskId must be a uuid')
-        if (isReturn == null && firstTeamFlag == null) {
-          return fail('At least one flag is required: isReturn and/or firstTeam')
-        }
-        if (isReturn != null && typeof isReturn !== 'boolean')
-          return fail('isReturn must be a boolean')
+        if (isReturn !== undefined) return fail(RETURN_TASK_ROLE_ERROR, 409)
         if (firstTeamFlag != null && typeof firstTeamFlag !== 'boolean') {
           return fail('firstTeam must be a boolean')
         }
-        const update: Record<string, unknown> = {}
-        if (isReturn != null) update.is_return = isReturn
-        if (firstTeamFlag != null) update.first_team = firstTeamFlag
+        if (firstTeamFlag == null) return fail('firstTeam is required')
         const { data: task } = await admin
           .from('tasks')
-          .select('id, is_return, first_team')
+          .select('id, is_return')
           .eq('id', taskId!)
           .maybeSingle()
         if (!task) return fail('Task not found', 404)
-        // L8: the roles are mutually exclusive (DB constraint backstops this).
-        const nextReturn = isReturn != null ? isReturn === true : task.is_return === true
-        const nextFirst = firstTeamFlag != null ? firstTeamFlag === true : task.first_team === true
-        if (nextReturn && nextFirst) {
+        if (task.is_return && firstTeamFlag) {
           return fail('A task cannot be both the return task and a first-mover task', 409)
         }
         const { data: frozen } = await admin
@@ -2094,7 +2086,11 @@ Deno.serve(async (req) => {
         if (frozen?.length) {
           return fail('Task has submissions — it is frozen and cannot be modified', 409)
         }
-        const { error } = await admin.from('tasks').update(update).eq('id', taskId!).select('id')
+        const { error } = await admin
+          .from('tasks')
+          .update({ first_team: firstTeamFlag })
+          .eq('id', taskId!)
+          .select('id')
         if (error) return fail(error.message, 400)
         return json({ ok: true, action: 'set-task-flags', taskId })
       }

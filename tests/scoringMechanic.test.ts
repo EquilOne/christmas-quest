@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import gameConfig from '../config/game.json'
 import { decayedPoints, teamLatePenalty, limitsFromRow, DEFAULT_LIMITS } from '../src/lib/game'
 import { computeScoreboard, firstMoverPoints } from '../src/lib/scoring'
 import { completedTaskPoints, taskBadgeState } from '../src/lib/taskBadge'
@@ -384,16 +385,23 @@ test('scoreboard: a team that has not returned accrues the penalty live', () => 
   }
 })
 
-test('scoreboard: an approved return stops the penalty clock', () => {
-  const tasks = [task('t1', 50), task('ret', 10, { is_return: true })]
+test('scoreboard: an approved seeded return stops only that team’s penalty clock', () => {
+  const seededReturn = gameConfig.tasks.find((task) => task.is_return === true)!
+  const tasks = [task('t1', 50), task('ret', seededReturn.points, seededReturn)]
   const submissions = [
     submission('s1', 't1', 'a', 70),
     submission('s2', 'ret', 'a', 72), // returned at minute 72
+    submission('s3', 't1', 'b', 65),
   ]
   for (const minutes of [75, 90]) {
-    const [a, b] = scoresFor(tasks, submissions, { now: START + minutes * MIN })
+    const scores = scoresFor(tasks, submissions, { now: START + minutes * MIN })
+    const a = scores.find((score) => score.teamId === 'a')!
+    const b = scores.find((score) => score.teamId === 'b')!
     assert.equal(a.latePenalty, 8)
-    assert.equal(a.total, 31)
+    assert.equal(
+      a.total,
+      decayedPoints(50, 70, LIMITS) + decayedPoints(seededReturn.points, 72, LIMITS) - 8
+    )
     assert.equal(b.latePenalty, minutes === 75 ? 13 : 50)
   }
 })

@@ -78,7 +78,6 @@
     points: number
     customPoints: boolean
     votable: boolean
-    isReturn: boolean
     firstTeam: boolean
   }
 
@@ -100,7 +99,6 @@
       points: t.points,
       customPoints: t.points !== DIFFICULTY_POINTS[difficulty],
       votable: t.votable,
-      isReturn: t.is_return,
       firstTeam: t.first_team,
       ...draft,
       dirty: !!draft && Object.keys(draft).length > 0,
@@ -185,11 +183,9 @@
           difficulty: edit.difficulty,
           points,
           votable: edit.votable,
-          is_return: edit.isReturn,
           first_team: edit.firstTeam,
         })
       } catch (error) {
-        delete taskEdits[taskId]?.isReturn
         delete taskEdits[taskId]?.firstTeam
         if (error instanceof HostOpError && error.status === 401) throw error
         saveFeedback = {
@@ -214,18 +210,8 @@
   let taskCustomPoints = $state(false)
   let taskLat = $state('')
   let taskLng = $state('')
-  let taskIsReturn = $state(false)
   let taskFirstTeam = $state(false)
   let taskVotable = $state(false)
-  // L8: the roles are mutually exclusive — setting one clears the other.
-  function setNewTaskIsReturn(on: boolean): void {
-    taskIsReturn = on
-    if (on) taskFirstTeam = false
-  }
-  function setNewTaskFirstTeam(on: boolean): void {
-    taskFirstTeam = on
-    if (on) taskIsReturn = false
-  }
   let tasksJson = $state('')
 
   // #24: difficulty drives the CONFIGURED points unless custom points is on —
@@ -267,7 +253,6 @@
       difficulty: taskDifficulty,
       points,
       ...coordinates,
-      is_return: taskIsReturn,
       first_team: taskFirstTeam,
       votable: taskVotable,
     })
@@ -275,7 +260,6 @@
     taskDesc = ''
     taskLat = ''
     taskLng = ''
-    taskIsReturn = false
     taskFirstTeam = false
     taskVotable = false
     taskDifficulty = 'easy'
@@ -310,7 +294,7 @@
     }
     if (
       !confirm(
-        `Replace the task list with ${parsed.length} tasks? Existing tasks not in the list are removed unless they already have submissions.`
+        `Replace the task list with ${parsed.length} tasks? Keep the seeded return task and any tasks with submissions in the list. Other omitted tasks will be removed.`
       )
     ) {
       return
@@ -501,19 +485,7 @@
     </div>
     <div class="setup-row">
       <label class="custom-points">
-        <input
-          type="checkbox"
-          checked={taskIsReturn}
-          onchange={(e) => setNewTaskIsReturn((e.target as HTMLInputElement).checked)}
-        />
-        <span class="muted tiny">Return-to-start task (150 m GPS + team selfie)</span>
-      </label>
-      <label class="custom-points">
-        <input
-          type="checkbox"
-          checked={taskFirstTeam}
-          onchange={(e) => setNewTaskFirstTeam((e.target as HTMLInputElement).checked)}
-        />
+        <input type="checkbox" bind:checked={taskFirstTeam} />
         <span class="muted tiny">First team bonus (+20% of points)</span>
       </label>
       <label class="custom-points">
@@ -643,30 +615,21 @@
               <span class="muted tiny">Votable</span>
             </label>
             <div class="setup-row">
-              <label class="custom-points">
-                <input
-                  type="checkbox"
-                  checked={edit.isReturn}
-                  disabled={ctx.busy}
-                  onchange={(e) => {
-                    const on = (e.target as HTMLInputElement).checked
-                    setTaskEdit(t.id, { isReturn: on, ...(on ? { firstTeam: false } : {}) })
-                  }}
-                />
-                <span class="muted tiny">Return-to-start (150 m GPS)</span>
-              </label>
-              <label class="custom-points">
-                <input
-                  type="checkbox"
-                  checked={edit.firstTeam}
-                  disabled={ctx.busy}
-                  onchange={(e) => {
-                    const on = (e.target as HTMLInputElement).checked
-                    setTaskEdit(t.id, { firstTeam: on, ...(on ? { isReturn: false } : {}) })
-                  }}
-                />
-                <span class="muted tiny">First team +20%</span>
-              </label>
+              {#if t.is_return}
+                <span class="muted tiny">
+                  Seeded return task: team selfie within 150 m of the start.
+                </span>
+              {:else}
+                <label class="custom-points">
+                  <input
+                    type="checkbox"
+                    checked={edit.firstTeam}
+                    disabled={ctx.busy}
+                    onchange={(e) => setTaskEdit(t.id, { firstTeam: e.currentTarget.checked })}
+                  />
+                  <span class="muted tiny">First team +20%</span>
+                </label>
+              {/if}
             </div>
             <button
               class="btn btn-sm btn-primary"
@@ -693,7 +656,8 @@
 
     <h3 class="sub">Replace tasks from JSON</h3>
     <p class="muted tiny">
-      Match the task array in <code>config/game.json</code>.
+      Match the task array in <code>config/game.json</code>. Include the seeded return task by its
+      current title. Its return role cannot change.
     </p>
     <div class="setup-row">
       <textarea

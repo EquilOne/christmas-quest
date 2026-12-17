@@ -14,7 +14,29 @@
 -- ---------------------------------------------------------------------------
 -- Settings: seeded defaults, persistence before start, lock after start.
 -- ---------------------------------------------------------------------------
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(:'game_config'::jsonb, true);
+select id as seeded_return_id from public.tasks where is_return \gset
+select p1517_assert(
+  (select count(*) from public.tasks where is_return) = 1
+  and (select title = 'Return to start'
+    and description like '%team selfie at the start location%'
+    and not first_team from public.tasks where id = :'seeded_return_id'),
+  'the checked-in seed creates exactly one return task with the team-selfie criteria');
+select p1517_fails('P17RT', 'exactly one task with is_return: true',
+  $f$select public.reset_game('{}'::jsonb, true)$f$);
+select p1517_fails('P17RT', 'exactly one task with is_return: true',
+  $f$select public.reset_game(test_game_setup(test_game_setup()), true)$f$);
+select p1517_assert((select id from public.tasks where is_return) = :'seeded_return_id',
+  'invalid seeds do not replace the existing return task');
+select p1517_fails('23505', 'tasks_single_return',
+  $f$insert into public.tasks (title, category, difficulty, points, is_return)
+     select 'Another return', category, difficulty, points, true from public.tasks where is_return$f$);
+select p1517_fails('P17RT', 'cannot be deleted',
+  $f$delete from public.tasks where is_return$f$);
+select p1517_fails('P17RT', 'role is set by the game seed',
+  $f$update public.tasks set is_return = false where is_return$f$);
+select p1517_fails('P17RT', 'role is set by the game seed',
+  $f$update public.tasks set is_return = true where title = 'Hello tree'$f$);
 select p1517_assert(
   (select soft_limit_minutes = 60 and hard_limit_minutes = 90 and max_penalty = 50
      and frostbyte_interval_minutes = 10
@@ -64,7 +86,10 @@ select p1517_fails('23514', '',
   $f$update public.game_state set start_lat = 91 where id = 1$f$);
 
 -- reset = seed: marker cleared, settings back to the seeded defaults.
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(:'game_config'::jsonb, true);
+select p1517_assert(
+  (select count(*) from public.tasks where is_return and id <> :'seeded_return_id') = 1,
+  'a second reset recreates the return task');
 select p1517_assert(
   (select start_lat is null and start_lng is null and start_accuracy is null
      and soft_limit_minutes = 60 and hard_limit_minutes = 90 and max_penalty = 50
@@ -90,17 +115,15 @@ select p1517_assert(public.haversine_m(null, -96.8, 32.78, -96.8) is null,
 -- ---------------------------------------------------------------------------
 -- Flags seed through reset_game; the return task validates GPS within 150 m.
 -- ---------------------------------------------------------------------------
-select public.reset_game($json$
+select public.reset_game(test_game_setup($json$
   {"teams":[{"join_code":"RET1","color":"#111111"}],
    "categories":["challenges"],
    "tasks":[
-     {"title":"Back to base","category":"challenges","difficulty":"easy","points":10,
-      "is_return":true,"first_team":false},
      {"title":"Any photo","category":"challenges","difficulty":"easy","points":10,
       "is_return":false,"first_team":true}]}
-$json$::jsonb, true);
+$json$), true);
 select p1517_assert(
-  (select is_return and not first_team from public.tasks where title = 'Back to base'),
+  (select is_return and not first_team from public.tasks where title = 'Return to start'),
   'reset_game seeds is_return from the payload');
 select p1517_assert(
   (select first_team and not is_return from public.tasks where title = 'Any photo'),
@@ -133,19 +156,19 @@ end $$;
 
 -- Inside the radius: approved (the return task's normal path).
 select p1517_assert(
-  p1527_upload_status('eee10000-0000-0000-0000-000000000001', 'Back to base', 32.7805, -96.8000)
+  p1527_upload_status('eee10000-0000-0000-0000-000000000001', 'Return to start', 32.78134, -96.8000)
     = 'approved',
   'a return-task submission inside 150 m is approved');
 
 -- Outside the radius: allowed but flagged for host review (never rejected).
 select p1517_assert(
-  p1527_upload_status('eee10000-0000-0000-0000-000000000002', 'Back to base', 32.7850, -96.8000)
+  p1527_upload_status('eee10000-0000-0000-0000-000000000002', 'Return to start', 32.78136, -96.8000)
     = 'flagged',
   'a return-task submission outside 150 m is flagged, not rejected');
 
 -- No GPS at all: flagged (the host decides).
 select p1517_assert(
-  p1527_upload_status('eee10000-0000-0000-0000-000000000003', 'Back to base', null, null)
+  p1527_upload_status('eee10000-0000-0000-0000-000000000003', 'Return to start', null, null)
     = 'flagged',
   'a return-task submission with no GPS is flagged');
 
@@ -159,34 +182,28 @@ select p1517_assert(
 -- so it is flagged rather than silently approved.
 update public.game_state set start_lat = null, start_lng = null where id = 1;
 select p1517_assert(
-  p1527_upload_status('eee10000-0000-0000-0000-000000000005', 'Back to base', 32.7800, -96.8000)
+  p1527_upload_status('eee10000-0000-0000-0000-000000000005', 'Return to start', 32.7800, -96.8000)
     = 'flagged',
   'a return submission with no start marker is flagged');
 
 -- ---------------------------------------------------------------------------
--- Frozen flags: a task with submissions cannot flip is_return/first_team.
+-- Frozen flags: a task with submissions cannot flip first_team.
 -- ---------------------------------------------------------------------------
 select p1517_fails('P0001', 'cannot be modified',
-  $f$select public.replace_tasks($json$[
-    {"title":"Back to base","category":"challenges","difficulty":"easy","points":10,
-     "is_return":false,"first_team":false},
+  $f$select public.replace_tasks(test_game_setup('{"tasks":[
     {"title":"Any photo","category":"challenges","difficulty":"easy","points":10,
-     "is_return":false,"first_team":true}
-  ]$json$::jsonb)$f$);
+     "is_return":false,"first_team":false}
+  ]}')->'tasks')$f$);
 -- Unchanged flags on the same task pass (verbatim inclusion is allowed).
-select public.replace_tasks($json$[
-  {"title":"Back to base","category":"challenges","difficulty":"easy","points":10,
-   "is_return":true,"first_team":false},
+select public.replace_tasks(test_game_setup('{"tasks":[
   {"title":"Any photo","category":"challenges","difficulty":"easy","points":10,
    "is_return":false,"first_team":true}
-]$json$::jsonb);
+]}')->'tasks');
 
 drop function p1527_upload_status(uuid, text, numeric, numeric);
 
 -- ---------------------------------------------------------------------------
--- C1: a bulk replace carries the flags. An explicit value is authoritative;
--- an omitted flag keeps the row's value (legacy payloads must not silently
--- clear the return/first-mover roles on unsubmitted tasks).
+-- Bulk replacement can edit first_team but must keep the seeded return task.
 -- ---------------------------------------------------------------------------
 select public.reset_game($json$
   {"teams":[{"join_code":"BLK1","color":"#111111"}],
@@ -208,18 +225,27 @@ select p1517_assert(
   (select first_team and not is_return from public.tasks where title = 'Keep first'),
   'bulk replace without flags keeps first_team');
 
--- Explicit false clears it (the payload is authoritative when present).
+select p1517_fails('P17RT', 'role is set by the game seed',
+  $f$select public.replace_tasks($json$[
+    {"title":"Keep return","category":"challenges","difficulty":"easy","points":10,"is_return":false},
+    {"title":"Keep first","category":"challenges","difficulty":"easy","points":10}
+  ]$json$::jsonb)$f$);
+select p1517_fails('P17RT', 'cannot be deleted',
+  $f$select public.replace_tasks($json$[
+    {"title":"Keep first","category":"challenges","difficulty":"easy","points":10}
+  ]$json$::jsonb)$f$);
 select public.replace_tasks($json$[
-  {"title":"Keep return","category":"challenges","difficulty":"easy","points":10,"is_return":false},
+  {"title":"Keep return","category":"challenges","difficulty":"easy","points":15,"is_return":true},
   {"title":"Keep first","category":"challenges","difficulty":"easy","points":10,"first_team":false}
 ]$json$::jsonb);
 select p1517_assert(
-  not exists (select 1 from public.tasks where is_return or first_team),
-  'an explicit false in the payload clears the flag');
+  (select is_return and points = 15 from public.tasks where title = 'Keep return')
+    and not exists (select 1 from public.tasks where first_team),
+  'bulk replace can update return points and clear first_team but not change the return role');
 
 -- L8: the roles are mutually exclusive at the database level.
-select p1517_fails('23514', '',
-  $f$update public.tasks set is_return = true, first_team = true where title = 'Keep first'$f$);
+select p1517_fails('23514', 'tasks_return_not_first_mover',
+  $f$update public.tasks set first_team = true where is_return$f$);
 select p1517_fails('P0001', 'cannot be both the return task and a first-mover task',
   $f$select public.replace_tasks($json$[
     {"title":"Keep return","category":"challenges","difficulty":"easy","points":10,
@@ -318,7 +344,7 @@ select p1517_assert(
    from public.game_state where id = 1),
   'an exported game restarts without force and keeps the current settings');
 
-select public.reset_game('{}'::jsonb, true);
+select public.reset_game(test_game_setup(), true);
 
 -- ---------------------------------------------------------------------------
 -- First-team retirement (P-1528): the per-task toggle is the only
