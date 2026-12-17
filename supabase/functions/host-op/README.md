@@ -432,7 +432,7 @@ created }` — `teamId` is the person's current team (null for a fresh
   must exist in `tasks`, `config.judged` must be a boolean, `config.tiebreak`
   must be `earliest` or `latest`.
 - `update-task { taskId, patch }` (C15/C9): patch keys are validated
-  (`title`, `category` must exist, `difficulty`, `points` int 1–1000 — sent
+  (`title`, `category` must exist, `difficulty`, `points` int 0–1000 — sent
   explicitly only when the host overrides the difficulty-snapped value — and
   optional `lat`/`lng` and boolean `votable` and `first_team`). A task with
   submissions is frozen: the clean 409 comes from this function; the DB
