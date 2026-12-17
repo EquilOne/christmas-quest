@@ -545,6 +545,11 @@
   .draft > :global(.text-link-button) {
     justify-self: start;
   }
+  /* P-1621: while the notification opt-in card is up, the footer row steps
+     above it (the card publishes the room it needs). */
+  .draft > .footer-links {
+    margin-block-end: var(--push-prompt-space, 0px);
+  }
   .chips {
     margin-block-start: 8px;
   }

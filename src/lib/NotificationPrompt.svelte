@@ -36,6 +36,30 @@
   const visible = $derived(answered !== game && pushPromptWanted(personId, gameStart))
   let busy = $state(false)
   let error = $state('')
+  let card = $state<HTMLElement>()
+
+  // P-1621: the card is fixed over the bottom of the page, where the footer
+  // action row sits, and it covered the Notifications and Host setup links.
+  // While it is up it publishes the room it needs on the root, and the footer
+  // row spends it as margin-block-end so it steps above the card instead of
+  // under it.
+  $effect(() => {
+    const el = card
+    if (!el || !visible) return
+    const publish = () => {
+      const lift = Math.max(0, Math.round(window.innerHeight - el.getBoundingClientRect().top + 8))
+      document.documentElement.style.setProperty('--push-prompt-space', `${lift}px`)
+    }
+    publish()
+    const observer = new ResizeObserver(publish)
+    observer.observe(el)
+    window.addEventListener('resize', publish)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', publish)
+      document.documentElement.style.removeProperty('--push-prompt-space')
+    }
+  })
 
   $effect(() => {
     // A pre-game answer is carried into the clock start so starting the game
@@ -75,7 +99,7 @@
 </script>
 
 {#if visible && availability === 'install'}
-  <section class="push-prompt" aria-labelledby="push-prompt-heading">
+  <section class="push-prompt" aria-labelledby="push-prompt-heading" bind:this={card}>
     <h2 id="push-prompt-heading">Get alerts on game day</h2>
     <p>
       To get alerts while your iPhone or iPad is locked, add Christmas Quest to your Home Screen:
@@ -91,7 +115,7 @@
     </div>
   </section>
 {:else if visible && availability === 'available'}
-  <section class="push-prompt" aria-labelledby="push-prompt-heading">
+  <section class="push-prompt" aria-labelledby="push-prompt-heading" bind:this={card}>
     <h2 id="push-prompt-heading">Get alerts when the app is closed</h2>
     {#if permissionDenied}
       <p>

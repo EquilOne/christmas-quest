@@ -1823,6 +1823,9 @@
      (app.css) plus this shell's centring and safe-area padding. */
   .report-footer {
     justify-content: center;
+    /* P-1621: while the notification opt-in card is up, the row steps above
+       it (the card publishes the room it needs) instead of being covered. */
+    margin-block-end: var(--push-prompt-space, 0px);
     padding: 8px env(safe-area-inset-right, 0px) calc(8px + env(safe-area-inset-bottom, 0px))
       env(safe-area-inset-left, 0px);
   }

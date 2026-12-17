@@ -155,14 +155,19 @@ function resetMockState() {
   pushSaves = []
   notificationEvents = []
   joinedName = 'Chase K.'
+  joinTeamId = TEAM.id
 }
+
+// A scenario can join without a seat (joinTeamId = null) to land on the pool
+// screen, which is where the footer action row lives.
+let joinTeamId = TEAM.id
 
 function makePerson(id, name) {
   return {
     id,
     name,
     name_key: name.toLowerCase(),
-    team_id: TEAM.id,
+    team_id: joinTeamId,
     small_team: false,
     created_at: '2026-12-09T00:00:00Z',
   }
@@ -413,12 +418,72 @@ async function joinGame(page) {
   await page.locator('header.top-bar').waitFor()
 }
 
+// An unseated player lands on the pool screen, which renders no shell bars.
+async function joinPool(page) {
+  await page.locator('#person-name').waitFor()
+  await page.fill('#person-name', joinedName)
+  await page.click('main form button[type="submit"]')
+  await page.locator('main h1').filter({ hasText: 'in the pool' }).waitFor()
+}
+
 async function openNotifications(page) {
   await page.getByRole('button', { name: 'Game menu' }).click()
   await page.getByRole('button', { name: 'Notifications', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Notifications' })
   await dialog.waitFor()
   return dialog
+}
+
+// P-1621: the card is fixed over the bottom of the page. While it is up the
+// footer action row must step above it, so Notifications and Host setup stay
+// fully tappable instead of being covered.
+async function footerChecks(page, tag) {
+  const layout = await page.evaluate(() => {
+    const card = document.querySelector('section.push-prompt')?.getBoundingClientRect()
+    const row = document.querySelector('.report-footer')
+    const links = [...(row?.querySelectorAll('button') ?? [])]
+    const boxes = links.map((el) => {
+      const r = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return {
+        label: el.textContent.trim(),
+        top: Math.round(r.top),
+        bottom: Math.round(r.bottom),
+        height: Math.round(r.height),
+        inViewport: r.top >= 0 && r.bottom <= innerHeight,
+        hit: !!hit && (hit === el || el.contains(hit)),
+        intercepted: hit
+          ? hit.closest('section.push-prompt')
+            ? 'the prompt card'
+            : hit.tagName
+          : 'nothing',
+      }
+    })
+    return {
+      labels: boxes.map((b) => b.label),
+      boxes,
+      cardTop: card ? Math.round(card.top) : null,
+      rowBottom: boxes.length ? Math.max(...boxes.map((b) => b.bottom)) : null,
+    }
+  })
+  check(
+    `${tag}: the footer row carries Notifications and Host setup (${layout.labels.join(', ')})`,
+    ['Notifications', 'Host setup'].every((label) => layout.labels.includes(label))
+  )
+  for (const box of layout.boxes) {
+    check(
+      `${tag}: ${box.label} is fully tappable while the prompt is up (${box.hit ? 'hit' : `intercepted by ${box.intercepted}`})`,
+      box.hit && box.inViewport
+    )
+    check(`${tag}: ${box.label} keeps a 44px target (${box.height})`, box.height >= 44)
+  }
+  check(
+    `${tag}: the footer row clears the prompt (${layout.rowBottom} <= ${layout.cardTop})`,
+    layout.rowBottom !== null && layout.cardTop !== null && layout.rowBottom <= layout.cardTop
+  )
+  console.log(
+    `  ${tag}: footer row ends at ${layout.rowBottom}px, prompt starts at ${layout.cardTop}px`
+  )
 }
 
 async function promptChecks(page, tag) {
@@ -644,6 +709,27 @@ try {
             check(
               `${tag}: no Enable button in a Safari tab`,
               (await prompt.getByRole('button', { name: 'Enable alerts' }).count()) === 0
+            )
+          },
+        },
+        {
+          name: `${type} pool footer`,
+          run: async (tag, page) => {
+            joinTeamId = null
+            await joinPool(page)
+            await page.locator('section.push-prompt').waitFor()
+            await footerChecks(page, `${tag} light`)
+            await page.emulateMedia({ colorScheme: 'dark' })
+            await page.waitForTimeout(100)
+            await footerChecks(page, `${tag} dark`)
+            await page.getByRole('button', { name: 'Not now' }).click()
+            await page.locator('section.push-prompt').waitFor({ state: 'detached' })
+            check(
+              `${tag}: the row returns to the bottom once the prompt is dismissed`,
+              await page.evaluate(() => {
+                const row = document.querySelector('.report-footer')?.getBoundingClientRect()
+                return row ? row.bottom > innerHeight - 120 : false
+              })
             )
           },
         },
