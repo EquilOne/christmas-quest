@@ -9,6 +9,7 @@
 // function (`deno run supabase/functions/host-op/index.ts`, default port 8000)
 // against it.
 import { isTeamMascot, TEAM_MASCOT_LABELS } from '../_shared/team-identity.ts'
+import { unzipSync } from 'npm:fflate@0.8.2'
 
 // Tiny assertion helpers (avoid node:assert so no @types/node is needed).
 function ok(cond: unknown, msg?: string): asserts cond {
@@ -117,11 +118,19 @@ const UNKNOWN = '00000000-0000-0000-0000-000000000000'
 // bucket-relative and the sweep drives the real storage-js client, so these
 // routes see its exact list/move requests. Kept OUT of `captured` so the
 // existing action assertions stay exact.
-const storageObjects = new Map<string, Map<string, { size: number; mimetype: string }>>()
+const storageObjects = new Map<
+  string,
+  Map<string, { size: number; mimetype: string; body?: string }>
+>()
 const storageMoves: { bucketId: string; sourceKey: string; destinationKey: string }[] = []
 let storageFailMoves = new Set<string>()
+// P-1611: objects that list fine but refuse to be read, so the zip's
+// per-object failure path runs against a real storage response.
+let storageFailReads = new Set<string>()
 
-function storageBucket(bucket: string): Map<string, { size: number; mimetype: string }> {
+function storageBucket(
+  bucket: string
+): Map<string, { size: number; mimetype: string; body?: string }> {
   let objects = storageObjects.get(bucket)
   if (!objects) {
     objects = new Map()
@@ -134,6 +143,7 @@ function resetStorage(): void {
   storageObjects.clear()
   storageMoves.length = 0
   storageFailMoves = new Set()
+  storageFailReads = new Set()
 }
 
 // Storage list semantics: names relative to the prefix, a folder entry for a
@@ -193,6 +203,25 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     objects.set(payload.destinationKey, object)
     storageMoves.push(payload)
     return json({ message: 'Successfully moved' })
+  }
+  // P-1611: the zip's object reads. The edge asks storage for the bytes with
+  // the service-role key, exactly like the client library's download.
+  if (req.method === 'GET' && url.pathname.startsWith('/storage/v1/object/')) {
+    const rest = url.pathname.slice('/storage/v1/object/'.length)
+    const slash = rest.indexOf('/')
+    const bucket = decodeURIComponent(rest.slice(0, slash))
+    const path = rest
+      .slice(slash + 1)
+      .split('/')
+      .map(decodeURIComponent)
+      .join('/')
+    const object = storageBucket(bucket).get(path)
+    if (!object || storageFailReads.has(`${bucket}:${path}`)) {
+      return json({ statusCode: '404', error: 'not_found', message: 'Object not found' }, 404)
+    }
+    return new Response(object.body ?? `bytes:${path}`, {
+      headers: { 'content-type': object.mimetype },
+    })
   }
   if (url.pathname === '/rest/v1/rpc/consume_rate_limit') {
     const key = req.body ? (await req.json())?.p_key : null
@@ -917,9 +946,15 @@ Deno.test(
       eq(res.status, 200)
     })
 
-    await t.step('GET → 405', async () => {
-      const res = await fetch(`http://localhost:${EDGE_PORT}/`)
+    await t.step('PUT → 405', async () => {
+      const res = await fetch(`http://localhost:${EDGE_PORT}/`, { method: 'PUT' })
       eq(res.status, 405)
+    })
+
+    await t.step('GET without the archive action → 404, never a body read', async () => {
+      const res = await fetch(`http://localhost:${EDGE_PORT}/`)
+      eq(res.status, 404)
+      eq((await res.json()).error, 'Unknown archive folder')
     })
 
     await t.step('body without action → 400 Missing action', async () => {
@@ -3689,6 +3724,113 @@ Deno.test('host-op edge routing: P-1566/P-1567 media archive sweep', async (t) =
     eq(noWipe.status, 200)
     eq(noWipe.body.media, null)
     eq(storageMoves.length, 1)
+  })
+
+  // P-1611: the phone gets ONE file. The zip is streamed by the edge from
+  // the archived folder, so the download is a single navigation.
+  async function archivedFolder(): Promise<string> {
+    resetStorage()
+    storageBucket('images').set('evidence/aaa/photo.jpg', {
+      size: 10,
+      mimetype: 'image/jpeg',
+      body: 'jpeg-bytes',
+    })
+    storageBucket('media').set('evidence/bbb/video', {
+      size: 12,
+      mimetype: 'video/webm',
+      body: 'webm-bytes',
+    })
+    const { status, body } = await post(JSON.stringify({ action: 'archive-media' }), host)
+    eq(status, 200)
+    return String(body.folder)
+  }
+
+  function zipUrl(folder: string): string {
+    return `http://localhost:${EDGE_PORT}/?action=media-zip&folder=${encodeURIComponent(folder)}`
+  }
+
+  await t.step('the whole folder leaves as one zip', async () => {
+    const folder = await archivedFolder()
+    const res = await fetch(zipUrl(folder))
+    eq(res.status, 200)
+    eq(res.headers.get('content-type'), 'application/zip')
+    eq(
+      res.headers.get('content-disposition'),
+      `attachment; filename="christmas-quest-media-${folder.replace('archive/', '')}.zip"`
+    )
+    eq(res.headers.get('access-control-allow-origin'), '*', 'the panel can read the header')
+    const entries = unzipSync(new Uint8Array(await res.arrayBuffer()))
+    deq(Object.keys(entries).sort(), ['evidence/aaa/photo.jpg', 'evidence/bbb/video.webm'])
+    eq(new TextDecoder().decode(entries['evidence/aaa/photo.jpg']), 'jpeg-bytes')
+    eq(new TextDecoder().decode(entries['evidence/bbb/video.webm']), 'webm-bytes')
+  })
+
+  await t.step('the plan names the one download and proves the folder', async () => {
+    const folder = await archivedFolder()
+    const { status, body } = await post(JSON.stringify({ action: 'media-zip', folder }), host)
+    eq(status, 200)
+    eq(body.action, 'media-zip')
+    eq(body.folder, folder)
+    eq(body.filename, `christmas-quest-media-${folder.replace('archive/', '')}.zip`)
+    deq(
+      body.files.map((file: { path: string }) => file.path),
+      [`${folder}/evidence/aaa/photo.jpg`, `${folder}/evidence/bbb/video`]
+    )
+    eq(body.failed.length, 0)
+  })
+
+  await t.step('the plan refuses an unknown or empty folder', async () => {
+    const folder = await archivedFolder()
+    const bad = await post(JSON.stringify({ action: 'media-zip', folder: 'archive/../etc' }), host)
+    eq(bad.status, 404)
+    eq(bad.body.error, 'Unknown archive folder')
+    const empty = await post(
+      JSON.stringify({ action: 'media-zip', folder: 'archive/2026-11-01T1200Z' }),
+      host
+    )
+    eq(empty.status, 404)
+    eq(empty.body.error, 'No archived media in that folder')
+    ok(folder, 'the swept folder still plans')
+  })
+
+  await t.step('media-zip is host-only', async () => {
+    const folder = await archivedFolder()
+    const denied = await post(JSON.stringify({ action: 'media-zip', folder }))
+    eq(denied.status, 401)
+  })
+
+  await t.step('the whole folder leaves as one zip', async () => {
+    const folder = await archivedFolder()
+    const res = await fetch(zipUrl(folder))
+    eq(res.status, 200)
+    eq(res.headers.get('content-type'), 'application/zip')
+    eq(
+      res.headers.get('content-disposition'),
+      `attachment; filename="christmas-quest-media-${folder.replace('archive/', '')}.zip"`
+    )
+    eq(res.headers.get('access-control-allow-origin'), '*', 'the panel can read the header')
+    const entries = unzipSync(new Uint8Array(await res.arrayBuffer()))
+    deq(Object.keys(entries).sort(), ['evidence/aaa/photo.jpg', 'evidence/bbb/video.webm'])
+    eq(new TextDecoder().decode(entries['evidence/aaa/photo.jpg']), 'jpeg-bytes')
+    eq(new TextDecoder().decode(entries['evidence/bbb/video.webm']), 'webm-bytes')
+  })
+
+  await t.step('the zip route refuses a folder that is not an archive stamp', async () => {
+    const folder = await archivedFolder()
+    eq((await fetch(zipUrl('archive/../etc'))).status, 404)
+    eq((await fetch(zipUrl('evidence'))).status, 404)
+    eq((await fetch(zipUrl('archive/2026-11-01T1200Z'))).status, 404, 'nothing in that folder')
+    eq((await fetch(zipUrl(folder))).status, 200, 'the swept folder still downloads')
+  })
+
+  await t.step('an unreadable object is reported inside the zip, never fatal', async () => {
+    const folder = await archivedFolder()
+    storageFailReads.add(`media:${folder}/evidence/bbb/video`)
+    const entries = unzipSync(new Uint8Array(await (await fetch(zipUrl(folder))).arrayBuffer()))
+    deq(Object.keys(entries).sort(), ['evidence/aaa/photo.jpg', 'failed-files.txt'])
+    const report = new TextDecoder().decode(entries['failed-files.txt'])
+    ok(report.includes(`${folder}/evidence/bbb/video`), report)
+    ok(report.includes('HTTP 404'), report)
   })
 })
 

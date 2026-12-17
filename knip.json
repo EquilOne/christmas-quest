@@ -8,7 +8,7 @@
     "tests/browser/*.mjs",
     "supabase/functions/{host-op,frostbyte,push-notify}/{index.ts,*.test.ts}"
   ],
-  "ignoreDependencies": ["npm", "supabase", "tslib"],
+  "ignoreDependencies": ["fflate", "npm", "supabase", "tslib"],
   "ignoreIssues": {
     "**/database.types.ts": ["exports", "types"]
   }

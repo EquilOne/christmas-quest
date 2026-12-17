@@ -39,14 +39,14 @@ export interface StoragePort {
   move(bucket: MediaBucket, from: string, to: string): Promise<void>
 }
 
-interface ArchivedFile {
+export interface ArchivedFile {
   bucket: MediaBucket
   path: string
   size: number | null
   contentType: string | null
 }
 
-interface MediaArchiveFailure {
+export interface MediaArchiveFailure {
   bucket: MediaBucket | null
   path: string
   error: string
@@ -195,6 +195,25 @@ function pickArchiveFolder(perBucket: Map<MediaBucket, string[]>): string | null
   return newest[newest.length - 1]
 }
 
+// This game's archived objects, sorted by path. Shared by the sweep's own
+// report and the P-1611 zip, so the download list and the archive contents
+// can never disagree about what the folder holds.
+export async function listArchiveFiles(
+  port: StoragePort,
+  folder: string
+): Promise<{ files: ArchivedFile[]; failed: MediaArchiveFailure[] }> {
+  const failed: MediaArchiveFailure[] = []
+  const files: ArchivedFile[] = []
+  for (const bucket of MEDIA_BUCKETS) {
+    const listed = await listFiles(port, bucket, folder, failed)
+    for (const file of listed) {
+      files.push({ bucket, path: file.path, size: file.size, contentType: file.contentType })
+    }
+  }
+  files.sort((a, b) => a.path.localeCompare(b.path))
+  return { files, failed }
+}
+
 export async function archiveMedia(
   port: StoragePort,
   at: Date = new Date()
@@ -233,15 +252,7 @@ export async function archiveMedia(
   }
 
   const files: ArchivedFile[] = []
-  if (folder) {
-    for (const bucket of MEDIA_BUCKETS) {
-      const listed = await listFiles(port, bucket, folder, failed)
-      for (const file of listed) {
-        files.push({ bucket, path: file.path, size: file.size, contentType: file.contentType })
-      }
-    }
-  }
-  files.sort((a, b) => a.path.localeCompare(b.path))
+  if (folder) files.push(...(await listArchiveFiles(port, folder)).files)
 
   return { folder, moved, failed, files }
 }

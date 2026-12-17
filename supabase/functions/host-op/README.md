@@ -82,7 +82,7 @@ never collides with old claims), `clock-stop`, `clock-reset` (`wipe=true` also
 deletes per-game scoring data and narrator posts; `force=true` overrides the
 P-1526 export guard; see below), `export-results` and
 `acknowledge-results-export` (P-1526; see below), `archive-media` (P-1566;
-see below),
+see below), `media-zip` and its GET download route (P-1611; see below),
 `set-limits`, `insert-bonus`, `update-bonus`,
 `award-bonus`, `award-computed`, `open-votes`, `close-votes`, `create-team`,
 `update-team`, `delete-team` (blocked with members, submissions, or bonus
@@ -365,6 +365,32 @@ created }` — `teamId` is the person's current team (null for a fresh
   (P17IX, 409) sweeps nothing, so live posts keep their evidence. Media is not
   part of the results archive and is not covered by the P-1526 guard: the
   guard protects the JSON record of the game.
+- `media-zip { folder }` (P-1611): the plan behind the ONE media download. It
+  re-lists the archived folder, refuses a folder that is not an
+  `archive/<YYYY-MM-DD>T<HHMM>Z` stamp (**404** `Unknown archive folder`) or
+  one with no objects (**404** `No archived media in that folder`), and
+  returns `{ ok, action, folder, filename, files, failed }`. `filename` is
+  `christmas-quest-media-<stamp>.zip`; `failed` are the folders the listing
+  could not read. Host-only, like every non-player action. The panel calls it
+  before the download so a broken archive is reported in the panel instead of
+  replacing it with an error page.
+- `GET /host-op?action=media-zip&folder=…` (P-1611): the download itself, one
+  response for the whole folder. It streams a ZIP built on the fly from the
+  archived objects — `evidence/<submissionId>/photo.jpg` keeps its path,
+  extensionless videos get a type extension (`video.webm`, `.mp4`, `.mov`) —
+  with `Content-Disposition: attachment; filename="christmas-quest-media-<stamp>.zip"`.
+  **No host code**: a download started from an anchor is a plain navigation,
+  so it cannot carry a header, and the archived media is already public (the
+  panel's per-file fallback links point straight at the public bucket URLs).
+  Same trust model as the buckets themselves. Entries are STORE (no deflate:
+  photos and videos are already compressed) with data descriptors, one object
+  in memory at a time, so a few hundred MB of evidence costs one object of
+  server memory and nothing on the phone — and no ZIP object is ever written
+  back to a bucket, which is what keeps it working past the 50 MiB per-object
+  storage cap. **A failed object never aborts the archive**: it is skipped,
+  logged, and listed in a `failed-files.txt` entry inside the zip, so the host
+  still gets every file that could be read. No Zip64: archives stay under
+  4 GiB. The results JSON export is untouched and stays a separate file.
 - `set-limits { softLimitMinutes, hardLimitMinutes }` (P-1503): allowed only
   while `game_state.game_start` is null — the update is filtered on
   `game_start IS NULL`, so a started clock returns **409** ("Time limits are

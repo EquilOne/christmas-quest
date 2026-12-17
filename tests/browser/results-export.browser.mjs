@@ -107,14 +107,18 @@ let ackFailures = 0
 let ackChanged = false
 let scoreboardMissing = false
 let mediaFiles = []
+// P-1611: the archive leaves as ONE zip. `zipFailure` makes the probe answer
+// with an error, `mediaSweepFailed` makes the sweep report unarchived files.
+let zipFailure = null
+let mediaSweepFailed = 0
+let mediaZipRequests = []
 let capturedOps = []
 
 const ARCHIVE_FOLDER = 'archive/2026-12-23T0130Z'
 const MEDIA_SUBMISSION = '11111111-1111-4111-8111-111111111111'
 const VIDEO_SUBMISSION = '22222222-2222-4222-8222-222222222222'
-const BROKEN_SUBMISSION = '33333333-3333-4333-8333-333333333333'
-// One photo, one extensionless video (real storage drops the extension), and
-// one object the fixture serves as a 404 to exercise the per-file failure.
+const ZIP_FILENAME = 'christmas-quest-media-2026-12-23T0130Z.zip'
+// One photo and one extensionless video (real storage drops the extension).
 const ARCHIVED = [
   {
     bucket: 'images',
@@ -128,12 +132,6 @@ const ARCHIVED = [
     size: 4096,
     contentType: 'video/webm',
   },
-  {
-    bucket: 'images',
-    path: `${ARCHIVE_FOLDER}/evidence/${BROKEN_SUBMISSION}/photo.jpg`,
-    size: 512,
-    contentType: 'image/jpeg',
-  },
 ]
 
 function resetMockState() {
@@ -145,6 +143,9 @@ function resetMockState() {
   ackChanged = false
   scoreboardMissing = false
   mediaFiles = []
+  zipFailure = null
+  mediaSweepFailed = 0
+  mediaZipRequests = []
   capturedOps = []
 }
 
@@ -206,8 +207,23 @@ async function hostOp(body, fulfill) {
         action: body.action,
         folder: mediaFiles.length ? ARCHIVE_FOLDER : null,
         moved: mediaFiles.length,
-        failed: [],
+        failed: mediaFiles.slice(0, mediaSweepFailed).map((file) => ({
+          bucket: file.bucket,
+          path: file.path.replace(`${ARCHIVE_FOLDER}/`, ''),
+          error: 'Object not found',
+        })),
         files: mediaFiles,
+      })
+    case 'media-zip':
+      // P-1611: the plan behind the one download.
+      if (zipFailure) return fulfill({ ok: false, error: zipFailure }, 404)
+      return fulfill({
+        ok: true,
+        action: body.action,
+        folder: body.folder,
+        filename: ZIP_FILENAME,
+        files: mediaFiles,
+        failed: [],
       })
     case 'acknowledge-results-export': {
       if (ackFailures > 0) {
@@ -287,20 +303,21 @@ async function openFixture(browser, width) {
         contentType: 'application/json',
         body: JSON.stringify(body),
       })
-    if (u.pathname === '/functions/v1/host-op') return hostOp(req.postDataJSON() ?? {}, fulfill)
-    // P-1567: the archived media the phone saves. The broken object answers
-    // 404 so the per-file failure path runs for real.
-    if (u.pathname.startsWith('/storage/v1/object/public/')) {
-      if (u.pathname.includes(BROKEN_SUBMISSION)) {
-        return route.fulfill({ status: 404, headers: h, body: 'not found' })
+    if (u.pathname === '/functions/v1/host-op') {
+      // P-1611: one GET navigation to the streaming zip, planned first by the
+      // `media-zip` action. Every request is recorded so the test can prove
+      // there is exactly one plan and one download, never one per file.
+      if (req.method() === 'GET' && u.searchParams.get('action') === 'media-zip') {
+        mediaZipRequests.push({ method: req.method(), folder: u.searchParams.get('folder') })
+        if (zipFailure) return fulfill({ ok: false, error: zipFailure }, 404)
+        const zipHeaders = {
+          ...h,
+          'content-type': 'application/zip',
+          'content-disposition': `attachment; filename="${ZIP_FILENAME}"`,
+        }
+        return route.fulfill({ status: 200, headers: zipHeaders, body: 'PK\u0003\u0004zip-bytes' })
       }
-      const file = ARCHIVED.find((f) => u.pathname.endsWith(`/${f.bucket}/${f.path}`))
-      return route.fulfill({
-        status: file ? 200 : 404,
-        headers: h,
-        contentType: file?.contentType ?? 'application/octet-stream',
-        body: file ? `bytes:${file.size}` : 'not found',
-      })
+      return hostOp(req.postDataJSON() ?? {}, fulfill)
     }
     if (u.pathname === '/rest/v1/rpc/get_onboarding_state') {
       return fulfill({
@@ -348,16 +365,6 @@ async function openFixture(browser, width) {
     if (!sessionStorage.getItem('csh-results-boot')) {
       sessionStorage.setItem('csh-results-boot', '1')
       localStorage.removeItem('csh-session')
-    }
-    // P-1567: record the media saves instead of letting the browser fire N
-    // downloads (their names are what iOS saves). Off unless a scenario opts in.
-    const realClick = HTMLAnchorElement.prototype.click
-    HTMLAnchorElement.prototype.click = function () {
-      if (Array.isArray(window.__mediaSaves) && this.hasAttribute('download')) {
-        window.__mediaSaves.push({ name: this.download, href: this.href })
-        return
-      }
-      return realClick.call(this)
     }
   })
   await page.goto(appUrl)
@@ -660,9 +667,9 @@ async function scenarioForceRequiresConfirm(browser, tag) {
   }
 }
 
-// P-1567: the media tap sweeps, then saves each archived file from the
-// fixture's public URLs — one object 404s, so the per-file failure path and
-// the fallback list run too.
+// P-1611: the media tap sweeps, then hands the phone ONE download. The zip
+// is streamed by the edge function, so the panel probes it once and navigates
+// once — never one save, prompt, or wait per file.
 async function scenarioMediaDownload(browser, tag) {
   game = {
     id: 1,
@@ -675,6 +682,8 @@ async function scenarioMediaDownload(browser, tag) {
   mediaFiles = ARCHIVED
   guardOn = true
   const { context, page } = await openFixture(browser, 393)
+  const downloads = []
+  page.on('download', (download) => downloads.push(download))
   try {
     await joinAndOpenClock(page)
     check(
@@ -682,48 +691,53 @@ async function scenarioMediaDownload(browser, tag) {
       await page.getByRole('checkbox', { name: 'Media' }).isEnabled()
     )
     await page.getByRole('checkbox', { name: 'JSON' }).uncheck()
-    await page.evaluate(() => {
-      window.__mediaSaves = []
-    })
     await page.getByRole('button', { name: 'Download', exact: true }).click()
 
-    await page.getByText('3 file(s) archived to ' + ARCHIVE_FOLDER).waitFor()
-    await page.getByText('2 of 3 media file(s) saved.').waitFor()
-    const problems = page.getByText('1 media file(s) could not be saved to this phone')
-    await problems.waitFor()
+    await page.getByText(`2 file(s) archived to ${ARCHIVE_FOLDER}`).waitFor()
+    await page
+      .getByText(`One download for the whole archive: ${ZIP_FILENAME} (2 file(s), 6 kB).`)
+      .waitFor()
 
-    const saves = await page.evaluate(() => window.__mediaSaves)
+    // Wait for the save to land, then give a stray second download time to
+    // show up: one navigation, not one per archived file.
+    for (let attempt = 0; attempt < 100 && downloads.length === 0; attempt++) await sleep(50)
+    await sleep(400)
     check(
-      `${tag}: each saved file is one anchor with a blob url`,
-      saves.length === 2 && saves.every((save) => save.href.startsWith('blob:')),
-      JSON.stringify(saves)
+      `${tag}: the export triggers exactly ONE download`,
+      downloads.length === 1,
+      `${downloads.length} download(s)`
     )
     check(
-      `${tag}: the photo keeps its name`,
-      saves.some((save) => save.name === `2026-12-23T0130Z-11111111-photo.jpg`),
-      JSON.stringify(saves)
+      `${tag}: the single download is the archive zip`,
+      downloads[0].suggestedFilename() === ZIP_FILENAME,
+      downloads[0].suggestedFilename()
     )
     check(
-      `${tag}: the extensionless video is saved with a type extension`,
-      saves.some((save) => save.name === '2026-12-23T0130Z-22222222-video.webm'),
-      JSON.stringify(saves)
+      `${tag}: one plan call, then one download, both for the swept folder`,
+      mediaZipRequests.length === 1 &&
+        mediaZipRequests[0].method === 'GET' &&
+        mediaZipRequests[0].folder === ARCHIVE_FOLDER,
+      JSON.stringify(mediaZipRequests)
     )
     check(
-      `${tag}: the failing object is not saved`,
-      !saves.some((save) => save.name.includes('33333333')),
-      JSON.stringify(saves)
+      `${tag}: the plan asked for the archive once`,
+      capturedOps.filter((op) => op.kind === 'media-zip').length === 1 &&
+        capturedOps.find((op) => op.kind === 'media-zip').body.folder === ARCHIVE_FOLDER,
+      JSON.stringify(capturedOps.filter((op) => op.kind === 'media-zip'))
+    )
+    check(
+      `${tag}: the per-file save guidance is gone`,
+      (await page.getByText('press and hold').count()) === 0
     )
 
-    await page.getByText('On a phone: tap a file below').waitFor()
-    const links = page.locator('.media-list a')
-    const listed = await links.evaluateAll((nodes) =>
+    const listed = await page.locator('.media-list a').evaluateAll((nodes) =>
       nodes.map((node) => ({
         name: node.getAttribute('download'),
         href: node.getAttribute('href'),
         text: (node.textContent ?? '').trim(),
       }))
     )
-    check(`${tag}: every archived object has a fallback link`, listed.length === 3)
+    check(`${tag}: every archived object still has a manual fallback link`, listed.length === 2)
     check(
       `${tag}: the links point at that game's archived objects`,
       listed.every(
@@ -747,12 +761,62 @@ async function scenarioMediaDownload(browser, tag) {
   }
 }
 
+// P-1611: a media hiccup is reported in place. It must never block the
+// results export, and a refused zip must not navigate the panel away.
+async function scenarioMediaZipFailure(browser, tag) {
+  game = {
+    id: 1,
+    game_start: minutesAgo(120),
+    ended_at: minutesAgo(30),
+    soft_limit_minutes: 60,
+    hard_limit_minutes: 90,
+    results_exported_at: null,
+  }
+  mediaFiles = ARCHIVED
+  mediaSweepFailed = 1
+  zipFailure = 'No archived media in that folder'
+  guardOn = true
+  const { context, page } = await openFixture(browser, 393)
+  const downloads = []
+  page.on('download', (download) => downloads.push(download))
+  try {
+    await joinAndOpenClock(page)
+    const results = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Download', exact: true }).click()
+
+    // The results still land, and still get acknowledged.
+    await saveDownload(await results)
+    await page.getByText('Results saved to christmas-quest-').waitFor()
+    await page.getByText('Media: No archived media in that folder').waitFor()
+    await page.getByText('1 media file(s) could not be archived and stay in place.').waitFor()
+
+    await sleep(400)
+    check(
+      `${tag}: the failed media step adds no download`,
+      downloads.length === 1,
+      `${downloads.length} download(s)`
+    )
+    check(
+      `${tag}: the refused zip is never fetched`,
+      mediaZipRequests.length === 0,
+      JSON.stringify(mediaZipRequests)
+    )
+    check(
+      `${tag}: the media hiccup did not block the acknowledgement`,
+      acked && capturedOps.filter((op) => op.kind === 'acknowledge-results-export').length === 1
+    )
+  } finally {
+    await context.close()
+  }
+}
+
 const SCENARIOS = [
   ['export-from-card', scenarioExportFromCard],
   ['guard-export', scenarioGuardExport],
   ['force-confirm', scenarioForceRequiresConfirm],
   ['standings-warning', scenarioStandingsWarning],
   ['media-download', scenarioMediaDownload],
+  ['media-zip-failure', scenarioMediaZipFailure],
 ]
 
 let failed = 0
