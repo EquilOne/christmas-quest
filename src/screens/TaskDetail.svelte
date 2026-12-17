@@ -12,14 +12,8 @@
     MAX_VIDEO_BYTES,
     MAX_VIDEO_SECONDS,
   } from '../lib/media'
-  import {
-    captureSupported,
-    needsInAppPhotoCamera,
-    stillCaptureSupported,
-    MAX_CAPTURE_SECONDS,
-  } from '../lib/capture'
-  import StillCapture from './StillCapture.svelte'
-  import VideoCapture from './VideoCapture.svelte'
+  import { MIN_TRIM_SECONDS } from '../lib/capture'
+  import VideoTrim from './VideoTrim.svelte'
   import {
     getGameState,
     subscribeGameState,
@@ -69,8 +63,7 @@
     personId: string
     onclose: () => void
     onreport: (trigger: HTMLElement) => void
-    // P-1509: App warns before navigating away mid-upload/capture.
-    onbusy?: (active: boolean, capturing: boolean) => void
+    onbusy?: (active: boolean, trimming: boolean) => void
   } = $props()
 
   const darkScheme = new MediaQuery('prefers-color-scheme: dark')
@@ -102,20 +95,22 @@
   let error = $state<string | null>(null)
   let done = $state(false)
   let restoredVideo = $state(false)
+  let videoDuration = $state(0)
+  let videoToTrim = $state<{ blob: Blob; duration: number } | null>(null)
+  let cameraNotice = $state('')
 
   let photoInput = $state<HTMLInputElement | null>(null)
-  let cameraInput = $state<HTMLInputElement | null>(null)
   let videoInput = $state<HTMLInputElement | null>(null)
-  let capturing = $state(false)
-  let capturingPhoto = $state(false)
-  let takePhotoButton = $state<HTMLButtonElement | null>(null)
 
   $effect(() => {
-    onbusy?.(busy || capturing || capturingPhoto, capturing || capturingPhoto)
+    onbusy?.(busy || videoToTrim !== null, videoToTrim !== null)
   })
 
-  const canCapture = captureSupported()
-  const useInAppPhotoCamera = stillCaptureSupported() && needsInAppPhotoCamera(navigator.userAgent)
+  const mobile =
+    /Android|iPad|iPhone|iPod|Mobile/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  const androidFirefox =
+    /Android/i.test(navigator.userAgent) && /Firefox\//i.test(navigator.userAgent)
 
   // The badge tells the player whether their team already cleared this task.
   // Approved rows only; submitting is still allowed (a resubmission is a
@@ -195,7 +190,7 @@
   $effect(() => {
     let current = true
     void restorePendingVideo(supabase, personId, task.id).then((restored) => {
-      if (!current || !restored || file || busy || capturing || capturingPhoto) return
+      if (!current || !restored || file || busy || videoToTrim) return
       if (restored.committed) {
         done = true
       } else {
@@ -239,10 +234,10 @@
     const f = input.files?.[0]
     input.value = ''
     if (f) void preparePhoto(f)
+    else onPickerCancel()
   }
 
   async function preparePhoto(photo: Blob) {
-    capturingPhoto = false
     reset()
     busy = true
     stage = 'Compressing photo…'
@@ -253,47 +248,45 @@
       previewUrl = URL.createObjectURL(compressed)
       kind = 'image'
     } catch {
-      if (alive) error = "Couldn't read that photo. Try a different one."
+      if (alive)
+        error = mobile
+          ? "Couldn't read that photo. Retake it and try again."
+          : "Couldn't read that photo. Try a different one."
     }
     if (!alive) return
     busy = false
     stage = ''
   }
 
-  function openPhotoCamera() {
+  function openPicker(input: HTMLInputElement | null) {
     error = null
-    if (useInAppPhotoCamera) capturingPhoto = true
-    else cameraInput?.click()
-  }
-
-  async function closePhotoCamera() {
-    capturingPhoto = false
-    await tick()
-    takePhotoButton?.focus()
-  }
-
-  function usePhotoPicker(input: HTMLInputElement | null) {
-    void closePhotoCamera()
+    cameraNotice = ''
     input?.click()
+  }
+
+  function onPickerCancel() {
+    if (mobile) cameraNotice = 'No evidence captured. Try opening the camera again.'
   }
 
   async function onVideoPick(e: Event) {
     const input = e.target as HTMLInputElement
-    reset()
     const f = input.files?.[0]
     input.value = ''
-    if (!f) return
+    if (!f) return onPickerCancel()
+    reset()
     busy = true
     stage = 'Checking video…'
     try {
       const duration = await videoDurationSeconds(f)
       if (!alive) return
-      // Picked files use the browser's best-effort duration estimate.
       if (duration > MAX_VIDEO_SECONDS) {
         error = `That video is ${fmtSeconds(duration)} — please trim it to ${MAX_VIDEO_SECONDS}s or less and retry.`
+        videoToTrim = { blob: f, duration }
       } else if (f.size > MAX_VIDEO_BYTES) {
         error = 'That video is over 50 MB. Trim it down and retry.'
+        if (duration > MIN_TRIM_SECONDS) videoToTrim = { blob: f, duration }
       } else {
+        videoDuration = duration
         file = f
         previewUrl = URL.createObjectURL(f)
         kind = 'video'
@@ -302,8 +295,12 @@
       if (alive) {
         error =
           e instanceof VideoDurationUnverifiedError
-            ? e.message
-            : "Couldn't read that video. Try a different one."
+            ? mobile
+              ? "Video duration can't be verified — please record a new clip."
+              : e.message
+            : mobile
+              ? "Couldn't read that video. Record it again and retry."
+              : "Couldn't read that video. Try a different one."
       }
     }
     if (!alive) return
@@ -311,19 +308,17 @@
     stage = ''
   }
 
-  // P-1504: in-app takes with elapsed or reported duration over 30s, or with
-  // unverified metadata, are re-encoded before delivery. Camera-app picks
-  // rely on the browser estimate; the size gate applies to both.
-  function onCaptureDone(blob: Blob) {
-    capturing = false
+  function useTrimmedVideo(blob: Blob) {
     reset()
-    if (blob.size > MAX_VIDEO_BYTES) {
-      error = 'That video is over 50 MB — record a shorter clip.'
-      return
-    }
     file = blob
     previewUrl = URL.createObjectURL(blob)
     kind = 'video'
+  }
+
+  async function closeTrim() {
+    videoToTrim = null
+    await tick()
+    document.getElementById(file ? 'trim-evidence-video' : 'take-evidence-video')?.focus()
   }
 
   function reset() {
@@ -332,6 +327,9 @@
     previewUrl = null
     kind = null
     error = null
+    cameraNotice = ''
+    videoDuration = 0
+    videoToTrim = null
     done = false
     restoredVideo = false
     stage = ''
@@ -480,67 +478,68 @@
     </div>
   {:else if !submitBlocked}
     <div class="card">
-      {#if !file}
-        {#if capturing}
-          <VideoCapture ondone={onCaptureDone} onclose={() => (capturing = false)} />
-        {:else if capturingPhoto}
-          <StillCapture
-            selfie={task.is_return}
-            ondone={preparePhoto}
-            onclose={closePhotoCamera}
-            onchoose={() => usePhotoPicker(photoInput)}
-            ondevice={() => usePhotoPicker(cameraInput)}
-          />
-        {:else}
-          <button
-            bind:this={takePhotoButton}
-            class="btn btn-secondary"
-            type="button"
-            disabled={busy}
-            onclick={openPhotoCamera}
-          >
-            <SightingsIcon />
-            {task.is_return ? 'Take a selfie' : 'Take a photo'}
-          </button>
-          <button
-            class="btn btn-secondary"
-            type="button"
-            disabled={busy}
-            onclick={() => photoInput!.click()}
-          >
-            <SightingsIcon /> Choose a photo
-          </button>
-          {#if canCapture}
-            <button
-              class="btn btn-secondary"
-              type="button"
-              disabled={busy}
-              onclick={() => (capturing = true)}
-            >
-              <RecordIcon /> Record video (up to {MAX_CAPTURE_SECONDS}s)
-            </button>
-            <p class="muted tiny">Trim clips over {MAX_VIDEO_SECONDS}s.</p>
+      {#if videoToTrim}
+        {#if error}<p class="error-box" role="status">{error}</p>{/if}
+        <VideoTrim
+          blob={videoToTrim.blob}
+          duration={videoToTrim.duration}
+          ondone={useTrimmedVideo}
+          onclose={closeTrim}
+        />
+      {:else if !file && androidFirefox}
+        <p class="error-box" role="status">
+          Firefox on Android opens a library picker alongside the camera. To take evidence, open
+          Christmas Quest in Chrome and rejoin with the same name.
+        </p>
+      {:else if !file}
+        <button
+          class="btn btn-secondary"
+          type="button"
+          disabled={busy}
+          onclick={() => openPicker(photoInput)}
+        >
+          <SightingsIcon />
+          {mobile ? (task.is_return ? 'Take a selfie' : 'Take a photo') : 'Upload photo'}
+        </button>
+        <button
+          id="take-evidence-video"
+          class="btn btn-secondary"
+          type="button"
+          disabled={busy}
+          onclick={() => openPicker(videoInput)}
+        >
+          {#if mobile}<RecordIcon /> Record video{:else}<MovieCameraIcon /> Upload video{/if}
+        </button>
+        <p class="muted tiny">
+          {#if mobile}
+            Take your evidence now. If the camera won't open, check your camera permissions or open
+            Christmas Quest in Chrome or Safari and rejoin with the same name.
+          {:else}
+            Desktop uses a file picker. Only submit evidence taken for this task.
           {/if}
-          <button
-            class="btn btn-secondary"
-            type="button"
-            disabled={busy}
-            onclick={() => videoInput!.click()}
-          >
-            <MovieCameraIcon /> Pick a video (≤{MAX_VIDEO_SECONDS}s)
-          </button>
-        {/if}
-        <!-- GH #54: Android Firefox treats capture as a facing hint and can still show its chooser. -->
+        </p>
+        <p class="muted tiny">
+          Video limit: {MAX_VIDEO_SECONDS}s and 50 MB. Longer clips need trimming.
+        </p>
+        {#if cameraNotice}<p class="muted" role="status">{cameraNotice}</p>{/if}
         <input
-          bind:this={cameraInput}
+          bind:this={photoInput}
           type="file"
           accept="image/*"
-          capture={task.is_return ? 'user' : 'environment'}
+          capture={mobile ? (task.is_return ? 'user' : 'environment') : undefined}
           hidden
           onchange={onPhotoPick}
+          oncancel={onPickerCancel}
         />
-        <input bind:this={photoInput} type="file" accept="image/*" hidden onchange={onPhotoPick} />
-        <input bind:this={videoInput} type="file" accept="video/*" hidden onchange={onVideoPick} />
+        <input
+          bind:this={videoInput}
+          type="file"
+          accept="video/*"
+          capture={mobile ? 'environment' : undefined}
+          hidden
+          onchange={onVideoPick}
+          oncancel={onPickerCancel}
+        />
       {:else}
         <div class="preview">
           {#if kind === 'image'}
@@ -550,6 +549,17 @@
             <video src={previewUrl} controls playsinline></video>
           {/if}
         </div>
+        {#if kind === 'video' && videoDuration > MIN_TRIM_SECONDS}
+          <button
+            id="trim-evidence-video"
+            class="btn btn-secondary"
+            type="button"
+            disabled={busy}
+            onclick={() => (videoToTrim = { blob: file!, duration: videoDuration })}
+          >
+            Trim video
+          </button>
+        {/if}
         <button class="btn btn-primary" type="button" disabled={busy} onclick={submit}>
           {#if restoredVideo}
             Resume video upload
@@ -579,14 +589,18 @@
           {:else if busy}
             {kind === 'video' ? 'Pause upload' : 'Cancel submission'}
           {:else}
-            Choose different file
+            {mobile
+              ? kind === 'image'
+                ? 'Retake photo'
+                : 'Record again'
+              : 'Choose different file'}
           {/if}
         </button>
       {/if}
       {#if busy && !file}
         <p class="muted" style="text-align:center">{stage}</p>
       {/if}
-      {#if error}<p class="error-box">{error}</p>{/if}
+      {#if error && !videoToTrim}<p class="error-box" role="status">{error}</p>{/if}
       <p class="muted tiny">
         <LocationPinIcon /> Your location is captured on submit to pin your check-in on the map.
       </p>

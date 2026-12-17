@@ -109,7 +109,7 @@ should be locked later.
 ### 1.7 Submissions
 
 - [ ] Photo submit from each team; GPS captured on submit, never blocks.
-- [ ] Video submit: in-app take up to 60 s, trimmed to ≤30 s, ≤50 MB, posts and
+- [ ] Video submit: device-camera recording, trimmed to ≤30 s, ≤50 MB, posts and
       plays in feed and host review.
 - [ ] Duplicate submission on an already-completed task posts without changing
       the score.
@@ -197,29 +197,37 @@ Any red leg is a fix issue with the failing step number — not a "retry later".
 
 ## 2. Device / hardware matrix
 
-The party is phones in the field. Galaxy S24 Ultra on Firefox is the primary
-target; everything else is secondary coverage.
+The party is phones in the field. Use Chrome for evidence capture on the
+Galaxy S24 Ultra and Safari on iPhone.
 
 | Device | Browser | Proves |
 | --- | --- | --- |
-| Galaxy S24 Ultra | Firefox (primary) | whole loop, 320–393 px, camera intent, GPS, touch map |
-| Galaxy S24 Ultra | Chrome | Android Chrome push (one-tap Enable), picker fallback |
-| Any Android | Firefox | camera/media picker shows both choices (GH #54), `getUserMedia` Take path |
+| Galaxy S24 Ultra | Chrome (primary) | whole loop, 320–393 px, native capture, GPS, touch map, push |
+| Any Android | Firefox | capture prompts players to switch to Chrome and rejoin by name; no picker (GH #54) |
 | iPhone (iOS 16.4+) | Safari tab | layout, camera, video record/trim, GPS, in-app-only alerts |
 | iPhone | Home Screen PWA | Web Push after Add to Home Screen, tap deep link |
 | Any Android | in-app browser (Instagram/Messenger) | best-effort fallback, not a gate |
 
 Per-device checks:
 
-- [ ] **Camera**: Take opens in-app capture; Pick opens the system picker; both
-      reach the trim/review step. Denial at the OS prompt shows a recoverable
-      message (not a dead screen) and retry after granting succeeds.
-- [ ] **Microphone**: video record prompts once, records audio, and a denied mic
-      either records silent with a clear note or blocks with a retry — no hang.
-- [ ] **Camera app hand-off**: recording/selecting from the native camera still
-      lands in the trimmer and posts.
+- [ ] **Camera**: Take a photo and Record video open the device camera without
+      a library action in Task Detail. Verify front/rear switching, zoom, and
+      flash where the camera app supports them. Cancel or deny access, then
+      check the guidance and confirm retry works.
+- [ ] **Camera app hand-off**: a photo or short video returns to the submission
+      preview; a video over 30 s cannot submit until trimmed. Check that video
+      records and plays back with sound.
+- [ ] **Desktop exception**: Upload photo and Upload video intentionally use
+      normal file pickers without `capture`.
 - [ ] **Video trim**: drag both handles, preview the kept region, save ≤30 s;
       the end handle is reachable at both ends.
+
+HTML `capture` requests the device camera but cannot control or hide the
+browser's own chooser. Task Detail does not open the known Android Firefox
+chooser; use Chrome and rejoin by name instead. If another mobile browser
+shows the library, record the browser and version and try Safari or Chrome.
+Headless tests cannot verify the native UI.
+
 - [ ] **Real GPS**: marker accuracy in the venue's building/outdoors; the return
       task boundary behaves at ~100 m and ~200 m. Samsung power saving must not
       freeze the fix.

@@ -25,7 +25,7 @@ const deferred = [
     'Draft',
     'CaptainOffer',
     'TaskDetail',
-    'VideoCapture',
+    'VideoTrim',
     // P-1571: the submitted review list is only reachable after a submission,
     // and the entry chunk has no room for it (P-1511 budget). The affordance
     // and the panel keep the same state and fetch out of the entry graph.
@@ -61,7 +61,7 @@ for (const pattern of deferred) {
 const mediabunny = /\/node_modules\/mediabunny\//
 for (const [file, chunk] of Object.entries(chunks)) {
   if (!chunk.modules.some((id) => mediabunny.test(id))) continue
-  const mediaScreens = chunk.modules.filter((id) => /^src\/screens\/VideoCapture\.svelte/.test(id))
+  const mediaScreens = chunk.modules.filter((id) => /^src\/screens\/VideoTrim\.svelte/.test(id))
   if (mediaScreens.length) {
     errors.push(`${file}: Mediabunny is bundled with ${mediaScreens.join(', ')}`)
   }

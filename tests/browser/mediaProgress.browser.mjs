@@ -70,8 +70,7 @@ let scenario = null
 // Named fixture files use the real duration reader so trim fixtures get
 // their true media duration; the legacy test files keep their fixed answers.
 export const videoDurationSeconds = async (file, ...args) =>
-  file.name === 'trim-fixture.webm' ? real.videoDurationSeconds(file, ...args)
-  : file.name === 'long.mp4' ? 31 : 10
+  file.name === 'trim-fixture.webm' ? real.videoDurationSeconds(file, ...args) : 10
 export function setScenario(next) {
   scenario = next
 }
@@ -84,26 +83,11 @@ export async function submitEvidence(sb, evidence, options = {}) {
             capture: `
 import * as real from ${real}
 export * from ${real}
-export const captureSupported = () => globalThis.__media.recording !== 'unsupported'
 export function trimVideo(blob, start, end, options) {
   const run = globalThis.__trimCase?.encode
   return run ? run(blob, start, end, options) : real.trimVideo(blob, start, end, options)
 }
-export const openCameraPreview = async () => {
-  if (globalThis.__media.recording === 'error') throw new Error('no camera')
-  const stream = await navigator.mediaDevices.getUserMedia({ video: true })
-  return { stream, close: () => stream.getTracks().forEach((track) => track.stop()) }
-}
-export const startCameraRecorder = (preview) => {
-  const { promise, resolve } = Promise.withResolvers()
-  const stop = (blob) => { preview.close(); resolve(blob) }
-  return {
-    elapsedSeconds: 10,
-    done: promise,
-    cancel: () => stop(null),
-    stop: () => stop(new Blob(['fake recording'], { type: 'video/webm' })),
-  }
-}`,
+`,
             game: `
 export const DEFAULT_LIMITS = { soft: 60, hard: 90, maxPenalty: 50 }
 export const elapsedMinutes = (start, now = Date.now()) =>
@@ -176,7 +160,10 @@ try {
   active = 'launching the browser'
   browser = await launcher.launch({ headless: true, timeout: 60_000 })
   const page = await bounded(
-    browser.newPage({ viewport: { width: 320, height: 720 } }),
+    browser.newPage({
+      viewport: { width: 320, height: 720 },
+      userAgent: 'Mozilla/5.0 (Linux; Android 15) Mobile',
+    }),
     'new page',
     30_000
   )
@@ -193,35 +180,14 @@ try {
   const pageErrors = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await page.addInitScript(() => {
-    const fakeCamera = {
-      getUserMedia: async (constraints) => {
-        window.__media.requests.push(structuredClone(constraints))
-        if (window.__media.reject) throw new DOMException('denied', 'NotAllowedError')
-        const canvas = document.createElement('canvas')
-        canvas.width = 96
-        canvas.height = 54
-        const context = canvas.getContext('2d')
-        const draw = () => {
-          context.fillStyle = '#14532d'
-          context.fillRect(0, 0, 96, 54)
-          context.fillStyle = '#af254a'
-          context.fillRect(0, 0, 16, 16)
-        }
-        draw()
-        const stream = canvas.captureStream(15)
-        const [track] = stream.getVideoTracks()
-        const timer = setInterval(() => {
-          if (track.readyState === 'ended') clearInterval(timer)
-          else draw()
-        }, 67)
-        window.__media.tracks.push(track)
-        return stream
-      },
-    }
-    window.__media = { requests: [], tracks: [], reject: false, recording: 'unsupported' }
+    window.inAppCameraRequests = 0
     Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      get: () => (window.__media.noCamera ? undefined : fakeCamera),
+      value: {
+        getUserMedia: async () => {
+          window.inAppCameraRequests++
+          throw new DOMException('No camera', 'NotFoundError')
+        },
+      },
     })
   })
   await page.goto(`${origin}/`)
@@ -262,9 +228,10 @@ try {
     video.busyLog.at(-1).active === false,
     video.busyLog.at(-1)
   )
-  check('submit completes', video.done === true)
+  check('captured video submits unchanged', video.done === true)
 
   const photo = await probe('probePhotoIndeterminate')
+  check('captured photo submits as compressed JPEG', photo.submittedJpeg === true)
   check('photo bar is indeterminate during the PUT', photo.during.indeterminate === true)
   check('photo bar visible', photo.during.barVisible === true)
   check(
@@ -312,80 +279,56 @@ try {
     !cancel.failed.barVisible && cancel.failedError,
     cancel.failed
   )
-  check('choose different file clears the preview and progress', cancel.reset)
+  check('record again clears the preview and progress', cancel.reset)
 
   const unmount = await probe('probeUnmount')
   check('unmount aborts tus even at 100% before server acknowledgment', unmount.aborted === true)
 
-  const still = await probe('probeStillCamera')
-  check(
-    'still camera requests video only with the environment facing hint',
-    still.request.audio === false &&
-      JSON.stringify(still.request.video.facingMode) === JSON.stringify({ ideal: 'environment' }),
-    still.request
-  )
-  check('still camera delivers a jpeg-ready photo', still.type === 'image/png' && still.size > 0, {
-    type: still.type,
-    size: still.size,
-  })
-  check(
-    'preview uses the whole frame and snapshot has no crop or mirror',
-    still.fit === 'contain' &&
-      still.width === 96 &&
-      still.height === 54 &&
-      still.left[0] > still.right[0],
-    still
-  )
-  check(
-    'still camera stops its stream after capture and cancel',
-    still.afterCapture === true && still.tracksEnded === true,
-    { afterCapture: still.afterCapture, tracksEnded: still.tracksEnded }
-  )
-  check('still camera cancel closes the panel', still.closed === 1, still.closed)
-
-  const selfie = await probe('probeStillSelfieAndFallback')
-  check('return tasks label the selfie flow', selfie.label === 'Capture selfie', selfie.label)
-  check(
-    'return tasks request the user facing hint',
-    JSON.stringify(selfie.facing) === JSON.stringify({ ideal: 'user' }),
-    selfie.facing
-  )
-  check('camera failure offers the device picker', selfie.events.includes('device'), selfie.events)
-  check('camera failure offers the library', selfie.events.includes('chosen'), selfie.events)
-  check(
-    'camera failure copy names the fallbacks',
-    selfie.status.includes('Camera unavailable') && selfie.status.includes('device camera'),
-    selfie.status
-  )
-
   const pickers = await probe('probeDetailPickers')
+  const [android, iphone, desktop] = pickers.results
   check(
-    'Firefox Take routes both photos through still capture and JPEG compression',
-    pickers.back.startsWith('blob:') &&
-      pickers.selfie.startsWith('blob:') &&
-      pickers.facing.join(',') === 'environment,user' &&
-      pickers.types.every((type) => type === 'image/jpeg'),
-    pickers
+    'mobile actions open only the native photo and video inputs, with no library affordance',
+    [android, iphone].every((row) => row.inputs === 2 && row.clicks.join() === 'image/*,video/*') &&
+      android.actions.join() === 'Take a photo,Record video' &&
+      iphone.actions.join() === 'Take a selfie,Record video' &&
+      android.captures.join() === 'environment,environment' &&
+      iphone.captures.join() === 'user,environment' &&
+      pickers.inAppRequests === 0,
+    [android, iphone]
   )
   check(
-    'Chrome, Edge and Firefox without getUserMedia keep native capture inputs',
-    pickers.native.join(',') === 'environment,user,environment',
-    pickers.native
+    'desktop has normal file pickers and explains the exception',
+    desktop.desktopHint &&
+      desktop.inputs === 2 &&
+      desktop.clicks.join() === 'image/*,video/*' &&
+      desktop.captures.every((hint) => hint === null),
+    desktop
   )
   check(
-    'plain library and video inputs still work and video limits still apply',
-    pickers.library && pickers.longRejected && pickers.largeRejected && pickers.clip,
-    pickers
+    'canceling mobile capture leaves both actions usable',
+    android.recovered && iphone.recovered
   )
-
-  const spacing = await probe('probeVideoSpacing')
   check(
-    'capture button gap at 320px and 200% text (review, trimmed, fallback, error)',
-    spacing.width === 320 &&
-      spacing.font === '32px' &&
-      spacing.pairs.every(({ gap, within }) => samePosition(gap, 12) && within) &&
-      spacing.clip,
-    spacing
+    'Android Firefox never opens its library chooser and gives recovery steps',
+    pickers.firefoxRecovery
+  )
+  const limits = await probe('probeVideoLimits')
+  check(
+    '35s capture cannot submit raw, keeps rejection copy, and submits after trimming',
+    limits.rawBlocked &&
+      limits.firstError === 'That video is 0:35 — please trim it to 30s or less and retry.' &&
+      limits.trimmedDuration > 0 &&
+      limits.trimmedDuration <= 30,
+    limits
+  )
+  check(
+    'over-50MB capture cannot submit and can be discarded',
+    limits.sizeBlocked && limits.recovered
+  )
+  check(
+    'trim actions fit with a 12px gap at 320px and 200% text',
+    limits.inViewport && samePosition(limits.gap, 12),
+    limits.gap
   )
 
   await trimChecks(page, engine, async (name, run) => {

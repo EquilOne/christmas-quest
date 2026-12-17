@@ -12,13 +12,8 @@
     "src/lib/capture.ts": {
       "exports": {
         "CAPTURE_MIME_CANDIDATES": {},
-        "CAPTURE_VIDEO_BITS_PER_SECOND": {},
-        "CaptureUnsupportedError": {},
         "REENCODE_MAX_EDGE": {},
         "REENCODE_VIDEO_BITS_PER_SECOND": {}
-      },
-      "types": {
-        "StopReason": {}
       }
     },
     "src/lib/config.ts": {

@@ -31,7 +31,6 @@ export async function trimChecks(page, engine, check) {
   const editor = async (options, run) => {
     try {
       await call('openTrimEditor', options)
-      if (!options.long) await button('Trim video').click()
       await start.waitFor()
       await page.waitForFunction(() => {
         const video = document.querySelector('video[data-preview="source"]')

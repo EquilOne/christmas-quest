@@ -1,12 +1,6 @@
 import { MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS, videoDurationSeconds } from './media'
 
-// Capture cap: recording hard-stops here. 60s is 2x the output window — room
-// to overshoot a moment and trim back — while a full 60s take at 2 Mbps stays
-// ≈15 MB, well under the 50 MB upload gate, and the trim re-encode on a 60s
-// source stays quick on mid-range phones (90s was rejected for both).
-export const MAX_CAPTURE_SECONDS = 60
 export const MAX_TRIM_SECONDS = MAX_VIDEO_SECONDS
-export const CAPTURE_VIDEO_BITS_PER_SECOND = 2_000_000
 export const REENCODE_VIDEO_BITS_PER_SECOND = 2_500_000
 export const REENCODE_MAX_EDGE = 720
 export const MIN_TRIM_SECONDS = 0.5
@@ -40,9 +34,7 @@ export interface TrimRange {
   end: number
 }
 
-// Clamp a head/tail crop to the captured clip: bounds [0, duration], minimum
-// window, and a window no longer than the 30s output cap (in-app takes up to
-// 60s and fallback camera-app files of any length must be cropped to fit).
+// Clamp a head/tail crop to the captured clip and the upload duration limit.
 export function clampTrim(
   start: number,
   end: number,
@@ -59,208 +51,8 @@ export function clampTrim(
   return { start: s, end: e }
 }
 
-// Mandatory-trim gate: a take may post untrimmed only when its whole
-// duration fits the 30s output cap. Non-finite durations read as "no trim
-// needed" — those takes never reach the review controls (they are routed to
-// the fallback picker instead).
 export function needsTrim(duration: number): boolean {
   return Number.isFinite(duration) && duration > MAX_TRIM_SECONDS
-}
-
-export function captureReviewBounds(elapsed: number, metadata: number | null) {
-  return {
-    duration: Math.min(MAX_CAPTURE_SECONDS, Math.max(elapsed, metadata ?? 0)),
-    mustTrim: metadata === null || needsTrim(elapsed) || needsTrim(metadata),
-  }
-}
-
-export type StopReason = 'manual' | 'limit' | 'background' | 'cancel'
-
-export class CaptureUnsupportedError extends Error {
-  constructor(message = 'In-app recording is not available in this browser.') {
-    super(message)
-    this.name = 'CaptureUnsupportedError'
-  }
-}
-
-export function captureSupported(): boolean {
-  if (typeof MediaRecorder === 'undefined') return false
-  if (!navigator.mediaDevices?.getUserMedia) return false
-  return pickRecorderMime((t) => MediaRecorder.isTypeSupported(t)) !== null
-}
-
-export function stillCaptureSupported(): boolean {
-  return (
-    typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function'
-  )
-}
-
-export function needsInAppPhotoCamera(userAgent: string): boolean {
-  return /\bAndroid\b/.test(userAgent) && /\bFirefox\//.test(userAgent)
-}
-
-export async function captureStill(facingMode: 'user' | 'environment', signal: AbortSignal) {
-  signal.throwIfAborted()
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: false,
-    video: { facingMode: { ideal: facingMode }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-  })
-  function close() {
-    signal.removeEventListener('abort', close)
-    for (const track of stream.getTracks()) track.stop()
-  }
-  if (signal.aborted) {
-    close()
-    signal.throwIfAborted()
-  }
-  signal.addEventListener('abort', close, { once: true })
-
-  async function snapshot(video: HTMLVideoElement): Promise<Blob> {
-    signal.throwIfAborted()
-    const canvas = document.createElement('canvas')
-    try {
-      canvas.width = video.videoWidth
-      canvas.height = video.videoHeight
-      const context = canvas.getContext('2d')
-      if (!context || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-        throw new Error('Camera frame unavailable.')
-      }
-      context.drawImage(video, 0, 0)
-    } finally {
-      close()
-    }
-    const photo = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve))
-    signal.throwIfAborted()
-    if (!photo) throw new Error('Could not capture a photo.')
-    return photo
-  }
-
-  return { stream, snapshot }
-}
-
-export interface CameraPreview {
-  stream: MediaStream
-  mime: string
-  close: () => void
-}
-
-export interface CameraRecorder {
-  stop: (reason: StopReason) => void
-  cancel: () => void
-  readonly stoppedFor: StopReason | null
-  readonly elapsedSeconds: number
-  done: Promise<Blob | null>
-}
-
-export async function openCameraPreview(): Promise<CameraPreview> {
-  if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-    throw new CaptureUnsupportedError()
-  }
-  const mime = pickRecorderMime((t) => MediaRecorder.isTypeSupported(t))
-  if (!mime) throw new CaptureUnsupportedError()
-
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: true,
-    video: {
-      facingMode: { ideal: 'environment' },
-      width: { ideal: 1080 },
-      height: { ideal: 1080 },
-    },
-  })
-
-  return { stream, mime, close: () => stream.getTracks().forEach((track) => track.stop()) }
-}
-
-export function startCameraRecorder(camera: CameraPreview): CameraRecorder {
-  const { stream, mime } = camera
-  // Monotonic clock only: Date.now() steps backward on NTP corrections, which
-  // under-counted elapsed time (a 31.54s take displayed as 27s and passed the
-  // trim gates). performance.now() is immune.
-  const startedAt = performance.now()
-  let recorder: MediaRecorder
-  try {
-    recorder = new MediaRecorder(stream, {
-      mimeType: mime,
-      videoBitsPerSecond: CAPTURE_VIDEO_BITS_PER_SECOND,
-    })
-    recorder.start(1000)
-  } catch {
-    camera.close()
-    throw new Error("Couldn't start recording — try again.")
-  }
-
-  const chunks: BlobPart[] = []
-  let stoppedFor: StopReason | null = null
-  let stoppedAt: number | null = null
-  let finished = false
-
-  const hardStop = setTimeout(
-    () => stop('limit'),
-    Math.max(0, MAX_CAPTURE_SECONDS * 1000 - (performance.now() - startedAt))
-  )
-  const onBackground = () => {
-    if (document.visibilityState === 'hidden') stop('background')
-  }
-  const onPageHide = () => stop('background')
-
-  function clearStopTriggers() {
-    clearTimeout(hardStop)
-    document.removeEventListener('visibilitychange', onBackground)
-    window.removeEventListener('pagehide', onPageHide)
-  }
-
-  let settle!: (result: Blob | Error | null) => void
-  const done = new Promise<Blob | null>((resolve, reject) => {
-    settle = (result) => {
-      finished = true
-      stoppedAt ??= performance.now()
-      clearStopTriggers()
-      recorder.ondataavailable = null
-      recorder.onstop = null
-      recorder.onerror = null
-      camera.close()
-      if (result instanceof Error) reject(result)
-      else resolve(result)
-    }
-    recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) chunks.push(e.data)
-    }
-    recorder.onstop = () => settle(new Blob(chunks, { type: mime.split(';')[0] }))
-    recorder.onerror = () => settle(new Error('Recording failed — try again.'))
-  })
-  document.addEventListener('visibilitychange', onBackground)
-  window.addEventListener('pagehide', onPageHide)
-
-  function stop(reason: StopReason) {
-    if (finished) return
-    if (!stoppedFor) {
-      stoppedFor = reason
-      stoppedAt = performance.now()
-      clearStopTriggers()
-      try {
-        if (recorder.state !== 'inactive') recorder.stop()
-      } catch {
-        settle(reason === 'cancel' ? null : new Error("Couldn't stop recording — try again."))
-        return
-      }
-    }
-    if (reason === 'cancel') settle(null)
-  }
-
-  return {
-    stop,
-    cancel: () => stop('cancel'),
-    get stoppedFor() {
-      return stoppedFor
-    },
-    get elapsedSeconds() {
-      return Math.min(
-        MAX_CAPTURE_SECONDS,
-        Math.max(0, ((stoppedAt ?? performance.now()) - startedAt) / 1000)
-      )
-    },
-    done,
-  }
 }
 
 export interface TrimResult {
