@@ -1255,7 +1255,7 @@ async function scenarioShortHeight(env) {
       await waitQuestion(page, 1)
       const top = await page.evaluate(() => {
         const button = document.querySelector('.option')
-        const bar = document.querySelector('.onboarding-actions')
+        const bar = document.querySelector('.setup-bar.footer-links')
         return {
           optionTop: button?.getBoundingClientRect().top ?? -1,
           barTop: bar?.getBoundingClientRect().top ?? -1,
@@ -1493,6 +1493,47 @@ async function scenarioCaptainWait(env) {
       `${tag}: the offer says it does not expire`,
       (await page.getByText("this offer doesn't expire").count()) === 1
     )
+    // P-1616: Accept/Pass use the app's minimal link treatment, not heavy
+    // bordered buttons, in the same row as the footer actions (P-1595).
+    const offerButtons = await page.evaluate(() => {
+      const boxes = ['Accept', 'Pass'].map((label) => {
+        const b = [...document.querySelectorAll('button')].find(
+          (el) => el.textContent?.trim() === label
+        )
+        const r = b.getBoundingClientRect()
+        const s = getComputedStyle(b)
+        return {
+          label,
+          top: Math.round(r.top),
+          left: r.left,
+          right: r.right,
+          width: r.width,
+          height: r.height,
+          underline: s.textDecorationLine,
+          border: s.borderTopWidth,
+          background: s.backgroundColor,
+          minHeight: s.minHeight,
+        }
+      })
+      return { boxes }
+    })
+    check(
+      `${tag}: Accept and Pass are quiet links (${offerButtons.boxes.map((b) => `${b.label} ${Math.round(b.width)}x${Math.round(b.height)} ${b.underline}/${b.border}`).join(', ')})`,
+      offerButtons.boxes.every(
+        (b) =>
+          b.underline === 'underline' &&
+          b.border === '0px' &&
+          b.background === 'rgba(0, 0, 0, 0)' &&
+          b.minHeight === '48px' &&
+          b.height >= 44
+      )
+    )
+    check(
+      `${tag}: Accept and Pass share one row with an even 12px gap (tops ${offerButtons.boxes.map((b) => b.top).join('/')}, gap ${Math.round(offerButtons.boxes[1].left - offerButtons.boxes[0].right)})`,
+      offerButtons.boxes[0].top === offerButtons.boxes[1].top &&
+        Math.round(offerButtons.boxes[1].left - offerButtons.boxes[0].right) === 12
+    )
+
     const beforeReview = await page.evaluate(() => {
       const buttons = [...document.querySelectorAll('button')]
       const accept = buttons.find((b) => b.textContent?.trim() === 'Accept')

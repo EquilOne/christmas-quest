@@ -142,11 +142,11 @@
         <p class="error-box" role="alert">{actionError}</p>
         <button class="btn btn-primary" type="button" onclick={retry}>Try again</button>
       {:else}
-        <div class="offer-actions">
-          <button class="btn btn-primary accept" type="button" onclick={() => respond(true)}>
+        <div class="footer-links">
+          <button class="text-link-button accept" type="button" onclick={() => respond(true)}>
             Accept
           </button>
-          <button class="btn btn-secondary" type="button" onclick={() => respond(false)}>
+          <button class="text-link-button" type="button" onclick={() => respond(false)}>
             Pass
           </button>
         </div>
@@ -164,11 +164,5 @@
 
   .tiny {
     font-size: 0.8rem;
-  }
-
-  .offer-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
   }
 </style>
