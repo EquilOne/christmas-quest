@@ -640,10 +640,8 @@ async function openDetail(page, title) {
 
 // Put TaskDetail into its busy (uploading) state via a slow prepare_evidence.
 async function startPhotoUpload(page) {
-  // TaskDetail renders two image inputs: the camera one (with capture) and the
-  // gallery one. "Choose a photo" opens the gallery input.
   await page
-    .locator('input[type="file"][accept="image/*"]:not([capture])')
+    .locator('input[type="file"][accept="image/*"]')
     .setInputFiles({ name: 'x.png', mimeType: 'image/png', buffer: PNG })
   await page.getByRole('button', { name: /^Submit/ }).click()
   // The busy stage renders in TaskDetail's status slot: "Preparing submission…

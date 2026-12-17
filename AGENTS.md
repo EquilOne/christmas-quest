@@ -16,7 +16,7 @@ Static web app (GitHub Pages + Supabase) for Christmas Quest on **Dec 23, 2026**
 
 ## Initial payload (P-1511)
 
-- The entry chunk is the only JS fetched on first paint. Static: Join, TaskList, Trivia, and the always-mounted report dialog. Deferred via `{#await import(...)}`: TaskDetail (with VideoCapture), Feed, Scoreboard (with HostPanel), Map, TeamCard, Draft, and the captain offer. Keep a screen static only if a joining player can land on it as their first view.
+- The entry chunk is the only JS fetched on first paint. Static: Join, TaskList, Trivia, and the always-mounted report dialog. Deferred via `{#await import(...)}`: TaskDetail (with VideoTrim), Feed, Scoreboard (with HostPanel), Map, TeamCard, Draft, and the captain offer. Keep a screen static only if a joining player can land on it as their first view.
 - Icon artwork is `src/lib/icons/art/*.webp`, referenced by URL from the icon components. Never re-inline base64 payloads into the bundle: the browser then fetches only the icons a screen actually renders.
 
 ## Commands

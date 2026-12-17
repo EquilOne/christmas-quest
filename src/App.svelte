@@ -76,7 +76,7 @@
   let detailNotice = $state<string | null>(null)
   let detailError = $state<string | null>(null)
   let detailActive = $state(false)
-  let detailCapturing = $state(false)
+  let detailTrimming = $state(false)
   let detailSeq = 0
   let prevReady = false
   // True when the current detail entry was pushed from the task list by an
@@ -221,7 +221,7 @@
     if (!tutorialRequired) return
     settingsOpen = false
     detailActive = false
-    detailCapturing = false
+    detailTrimming = false
     detailSeq++
   })
 
@@ -513,7 +513,7 @@
     detailError = null
     clearDetailNotice()
     detailActive = false
-    detailCapturing = false
+    detailTrimming = false
     replaceRoute({ name: 'tasks' })
     // The panel closes with the session, but the host code survives (#16):
     // host identity is independent of the player session.
@@ -804,7 +804,7 @@
     detailError = null
     clearDetailNotice()
     detailActive = false
-    detailCapturing = false
+    detailTrimming = false
     replaceRoute({ name: 'tasks' })
   }
 
@@ -878,14 +878,11 @@
   }
 
   // In-flight capture/upload policy: TaskDetail's busy (compress/check/
-  // upload) and capturing (in-app recording) signals arrive via onbusy. A
-  // video upload persists a draft in IndexedDB and resumes when you return;
-  // a photo upload does not, and a mid-recording take cannot survive unmount
-  // (VideoCapture cancels on destroy). The copy states all three precisely.
+  // upload) and trimming signals arrive via onbusy.
   function guardLeaveDetail(): boolean {
     if (screen !== 'detail' || !detailActive) return true
-    const message = detailCapturing
-      ? 'Your camera is still open. Leaving now discards the capture. Leave this task?'
+    const message = detailTrimming
+      ? 'Leaving now discards your video trim. Leave this task?'
       : 'A submission is still being prepared or uploaded. A video upload can resume when you return; a photo upload cannot. Leave this task?'
     return confirm(message)
   }
@@ -1497,9 +1494,9 @@
       personId={session.personId!}
       onclose={closeTask}
       onreport={(trigger) => reportBug('task_detail', trigger)}
-      onbusy={(active, capturing) => {
+      onbusy={(active, trimming) => {
         detailActive = active
-        detailCapturing = capturing
+        detailTrimming = trimming
       }}
     />
   {:catch}
