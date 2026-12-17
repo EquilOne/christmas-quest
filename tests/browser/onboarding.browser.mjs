@@ -904,6 +904,48 @@ async function scenarioTriviaRetry(env) {
   }
 }
 
+async function scenarioTriviaShuffle(env) {
+  const { tag } = env
+  const { context, page } = await open(env)
+  try {
+    ob = { ...ob, phase: 'idle' }
+    await joinChase(page, tag)
+    const firstPicks = []
+    for (let n = 1; n <= QUESTIONS.length; n++) {
+      await waitQuestion(page, n)
+      const rendered = (await page.locator('.option').allTextContents()).map((s) => s.trim())
+      check(
+        `${tag}: question ${n} renders every stored option`,
+        sameIds(rendered, QUESTIONS[n - 1].options)
+      )
+      firstPicks.push(rendered[0])
+      await page.locator('.option').first().click()
+    }
+    check(
+      `${tag}: rendered order is not the stored order for every question`,
+      firstPicks.some((pick, i) => pick !== QUESTIONS[i].options[0])
+    )
+    // The fixture key is Red for every question. A blind first-option tap is
+    // only perfect if the shuffle put Red first everywhere.
+    const expectedScore = firstPicks.filter((pick) => pick === CORRECT_OPTION).length
+    check(`${tag}: a blind first tap is not a full score`, expectedScore < QUESTIONS.length)
+    await page.getByRole('heading', { name: 'Ready to send?' }).waitFor()
+    await page.getByRole('button', { name: 'Send my answers' }).click()
+    await page.getByRole('heading', { name: 'Answers in!' }).waitFor()
+    await page
+      .getByRole('status')
+      .filter({ hasText: new RegExp(`^Score: ${expectedScore}\\/12$`) })
+      .waitFor()
+    const answers = captured('submit-trivia')[0].body.answers
+    check(
+      `${tag}: the submitted values are the clicked options, not their indices`,
+      QUESTIONS.every((q, i) => answers[q.id] === firstPicks[i])
+    )
+  } finally {
+    await context.close()
+  }
+}
+
 async function scenarioTriviaConflicts(env) {
   const { tag } = env
   const cases = [
@@ -1914,6 +1956,7 @@ async function scenarioHost(env) {
 
 const SCENARIOS = [
   ['trivia', scenarioTrivia],
+  ['trivia-shuffle', scenarioTriviaShuffle],
   ['trivia-retry', scenarioTriviaRetry],
   ['trivia-conflicts', scenarioTriviaConflicts],
   ['trivia-poll-failure', scenarioPollFailure],

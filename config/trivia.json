@@ -3,7 +3,7 @@
     {
       "ordinal": 1,
       "prompt": "In \"Frosty the Snowman\", what magical item brings Frosty to life?",
-      "options": ["A silk hat", "A scarf", "A carrot", "A broom"],
+      "options": ["A carrot", "A scarf", "A silk hat", "A broom"],
       "answer": "A silk hat"
     },
     {
@@ -15,7 +15,7 @@
     {
       "ordinal": 3,
       "prompt": "In \"A Christmas Story\", what famous lamp does the dad win?",
-      "options": ["A leg lamp", "A hand lamp", "A star lamp", "A sleigh lamp"],
+      "options": ["A hand lamp", "A star lamp", "A sleigh lamp", "A leg lamp"],
       "answer": "A leg lamp"
     },
     {
@@ -32,30 +32,30 @@
     {
       "ordinal": 5,
       "prompt": "In \"We Wish You a Merry Christmas\", what dessert do the carolers ask for?",
-      "options": ["Figgy pudding", "Fruitcake", "Gingerbread", "Plum cake"],
+      "options": ["Fruitcake", "Gingerbread", "Figgy pudding", "Plum cake"],
       "answer": "figgy pudding"
     },
     {
       "ordinal": 6,
       "prompt": "Which classic Christmas song was originally written for Thanksgiving?",
-      "options": ["Jingle Bells", "Winter Wonderland", "Deck the Halls", "Sleigh Ride"],
+      "options": ["Winter Wonderland", "Jingle Bells", "Deck the Halls", "Sleigh Ride"],
       "answer": "Jingle Bells"
     },
     {
       "ordinal": 7,
       "prompt": "In \"The Twelve Days of Christmas\", what is given on the 7th day?",
       "options": [
-        "Seven swans a-swimming",
         "Seven geese a-laying",
         "Seven maids a-milking",
-        "Seven lords a-leaping"
+        "Seven lords a-leaping",
+        "Seven swans a-swimming"
       ],
       "answer": "Seven swans a-swimming"
     },
     {
       "ordinal": 8,
       "prompt": "Which country is credited with starting the modern tradition of bringing an evergreen Christmas tree indoors in the 16th century?",
-      "options": ["Germany", "Norway", "England", "Switzerland"],
+      "options": ["Norway", "Germany", "England", "Switzerland"],
       "answer": "Germany"
     },
     {
@@ -67,15 +67,15 @@
     {
       "ordinal": 10,
       "prompt": "What fruit was traditionally placed in the toe of a Christmas stocking in the 19th and early 20th centuries?",
-      "options": ["An orange", "An apple", "A pear", "A pomegranate"],
+      "options": ["An apple", "A pear", "A pomegranate", "An orange"],
       "answer": "An orange"
     },
     {
       "ordinal": 11,
       "prompt": "In the German-American \"Christmas pickle\" tradition, what does the person who spots the hidden pickle ornament on the tree usually get?",
       "options": [
-        "An extra gift or good luck",
         "The first slice of pie",
+        "An extra gift or good luck",
         "A gold coin",
         "To skip cleanup"
       ],
@@ -84,7 +84,7 @@
     {
       "ordinal": 12,
       "prompt": "Which beverage company's 1930s ads helped cement the modern image of Santa in a red-and-white suit?",
-      "options": ["Coca-Cola", "Pepsi", "Hershey's", "Nestlé"],
+      "options": ["Pepsi", "Hershey's", "Coca-Cola", "Nestlé"],
       "answer": "Coca-Cola"
     }
   ]

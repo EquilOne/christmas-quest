@@ -11,6 +11,7 @@
   import ElfDarkIcon from '../lib/icons/ElfDarkIcon.svelte'
   import ElfLightIcon from '../lib/icons/ElfLightIcon.svelte'
   import ApprovedIcon from '../lib/icons/ApprovedIcon.svelte'
+  import { shuffleTriviaOptions } from '../lib/triviaShuffle'
   import { MediaQuery } from 'svelte/reactivity'
 
   let {
@@ -51,6 +52,9 @@
 
   const draftKey = $derived(`cq:trivia-draft:${personId}`)
   const question = $derived(questions[step] ?? null)
+  const orderedOptions = $derived(
+    question ? shuffleTriviaOptions(question.options, personId, question.id) : []
+  )
   const total = $derived(questions.length)
   const answerCount = $derived(Object.keys(answers).length)
   const submitted = $derived(attempt?.submittedAt != null)
@@ -258,7 +262,7 @@
       </div>
       <h1 tabindex="-1" bind:this={heading}>{question.prompt}</h1>
       <div class="options">
-        {#each question.options as opt (String(opt))}
+        {#each orderedOptions as opt (String(opt))}
           <button
             class="option"
             type="button"
