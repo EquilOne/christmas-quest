@@ -96,6 +96,7 @@ const emojiReactions = new Map<string, string>()
 let commentDeleteError: { message: string; code: string } | null = null
 // Switchable ballot failure (P-1529 P17VO/P17VB -> code passthrough).
 let ballotError: { message: string; code: string } | null = null
+let ballotGameEnded = false
 let deniedLimitKey: string | null = null
 let personArtifact: 'reactions' | 'comments' | null = null
 // P-1550: frostbyte-test fixture state — the clock (null = not started) and
@@ -289,8 +290,17 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     if (ballotError) return json(ballotError, 400)
     return json({ picks: 2, tasks: 2 })
   }
+  if (url.pathname === '/rest/v1/rpc/host_clock_stop') {
+    record('host_clock_stop', req.body ? await req.json() : null)
+    if (ballotGameEnded) return json(null)
+    ballotGameEnded = true
+    return json('2026-12-23T20:50:00.000000+00:00')
+  }
   if (url.pathname === '/rest/v1/rpc/open_votes') {
     record('open_votes', req.body ? await req.json() : null)
+    if (!ballotGameEnded) {
+      return json({ message: 'Open votes is available after the game ends', code: 'P17VO' }, 400)
+    }
     return json({ opened: 2, votesOpenAt: '2026-12-23T21:00:00.000000+00:00' })
   }
   if (url.pathname === '/rest/v1/rpc/close_votes') {
@@ -1118,28 +1128,42 @@ Deno.test(
       }
     })
 
-    await t.step('open-votes / close-votes: host-gated ballot switch', async () => {
+    await t.step('open-votes / close-votes: host-gated post-game ballot switch', async () => {
       const denied = await post(JSON.stringify({ action: 'open-votes' }))
       eq(denied.status, 401)
 
       captured.length = 0
-      const opened = await post(JSON.stringify({ action: 'open-votes' }), {
+      const headers = {
         'x-host-code': HOST_CODE,
         'x-host-instance': 'inst-ballot',
-      })
-      eq(opened.status, 200)
-      eq(opened.body.opened, 2)
+      }
+      const early = await post(JSON.stringify({ action: 'open-votes' }), headers)
+      eq(early.status, 409)
+      eq(early.body.error, 'Open votes is available after the game ends')
       eq(captured[0].kind, 'open_votes')
 
-      const closed = await post(JSON.stringify({ action: 'close-votes' }), {
-        'x-host-code': HOST_CODE,
-        'x-host-instance': 'inst-ballot',
-      })
-      eq(closed.status, 200)
-      eq(closed.body.closed, 2)
-      eq(closed.body.ballots, 3)
-      eq(closed.body.results[0].awarded, true)
-      eq(captured[1].kind, 'close_votes')
+      try {
+        const stopped = await post(JSON.stringify({ action: 'clock-stop' }), headers)
+        eq(stopped.status, 200)
+        eq(stopped.body.ended_at, '2026-12-23T20:50:00.000000+00:00')
+        eq(captured[1].kind, 'host_clock_stop')
+        const stoppedAgain = await post(JSON.stringify({ action: 'clock-stop' }), headers)
+        eq(stoppedAgain.status, 409)
+
+        const opened = await post(JSON.stringify({ action: 'open-votes' }), headers)
+        eq(opened.status, 200)
+        eq(opened.body.opened, 2)
+        eq(captured[3].kind, 'open_votes')
+
+        const closed = await post(JSON.stringify({ action: 'close-votes' }), headers)
+        eq(closed.status, 200)
+        eq(closed.body.closed, 2)
+        eq(closed.body.ballots, 3)
+        eq(closed.body.results[0].awarded, true)
+        eq(captured[4].kind, 'close_votes')
+      } finally {
+        ballotGameEnded = false
+      }
     })
 
     await t.step('rename-person: host-gated, pre-game only, name+key in one call', async () => {

@@ -473,6 +473,7 @@ insert into public.submissions (id, task_id, team_id, person_id, person_name) va
   ('e2100000-0000-0000-0000-000000000001', 'c2100000-0000-0000-0000-000000000001',
    'b2100000-0000-0000-0000-000000000002', 'a2100000-0000-0000-0000-000000000002',
    'Ballot Rival');
+update public.game_state set ended_at = clock_timestamp() where id = 1;
 select public.open_votes();
 SQL
 race_ballot() {

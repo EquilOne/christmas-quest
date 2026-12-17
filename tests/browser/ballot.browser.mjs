@@ -1,5 +1,4 @@
-// Browser regression for the P-1529 quiz ballot, driven as a PLAYER (the host
-// side lives in tests/browser/host-code.browser.mjs). Fixture build + mocked
+// Browser regression for the P-1529 quiz ballot. Fixture build + mocked
 // Supabase REST/functions/realtime; what the unit and SQL suites cannot cover:
 //   - the feed entry point appears only while the host's ballot is open;
 //   - the ballot is a modal dialog (Escape works, the page behind is inert);
@@ -233,9 +232,7 @@ const PIXEL = Buffer.from(
   'base64'
 )
 
-// The ballot is open and the game ran earlier that day; both rival entries sit
-// inside the tally's window (12:00 start, 90-minute hard limit, 13:00 end).
-function tableRows(path, emptyBallot) {
+function tableRows(path, emptyBallot, hostClock) {
   switch (path) {
     case '/rest/v1/teams':
       return TEAMS
@@ -290,6 +287,7 @@ function tableRows(path, emptyBallot) {
           test_mode: false,
           votes_open_at: VOTES_OPEN_AT,
           results_exported_at: null,
+          ...hostClock,
         },
       ]
     default:
@@ -299,9 +297,9 @@ function tableRows(path, emptyBallot) {
 
 // PostgREST `eq.` filters matter here: the app re-reads its own person row
 // with maybeSingle(), which errors if the fixture answers with every row.
-function restBody(path, u, emptyBallot) {
+function restBody(path, u, emptyBallot, hostClock) {
   if (u.searchParams.has('or') && path !== '/rest/v1/notification_events') return []
-  return tableRows(path, emptyBallot).filter((row) =>
+  return tableRows(path, emptyBallot, hostClock).filter((row) =>
     [...u.searchParams].every(([key, value]) => {
       if (!value.startsWith('eq.')) return true
       return String(row[key]) === value.slice(3).replace(/^"|"$/g, '')
@@ -309,7 +307,13 @@ function restBody(path, u, emptyBallot) {
   )
 }
 
-async function openFixture(browserType, browser, width, colorScheme, emptyBallot = false) {
+async function openFixture(
+  browserType,
+  browser,
+  width,
+  colorScheme,
+  { emptyBallot = false, hostClock } = {}
+) {
   const captured = []
   const context = await browser.newContext({
     viewport: { width, height: 844 },
@@ -366,9 +370,20 @@ async function openFixture(browserType, browser, width, colorScheme, emptyBallot
           tasks: 2,
         })
       }
+      if (body.action === 'clock-stop' && hostClock) {
+        hostClock.ended_at = '2026-12-23T13:00:00Z'
+        return fulfill({ ok: true, action: body.action, ended_at: hostClock.ended_at })
+      }
+      if (body.action === 'open-votes' && hostClock) {
+        return fulfill({ ok: true, action: body.action, opened: 2, votesOpenAt: VOTES_OPEN_AT })
+      }
+      if (body.action === 'close-votes' && hostClock) {
+        return fulfill({ ok: true, action: body.action, closed: 2, ballots: 0, results: [] })
+      }
       return fulfill({ ok: true, action: body.action })
     }
-    if (u.pathname.startsWith('/rest/v1/')) return fulfill(restBody(u.pathname, u, emptyBallot))
+    if (u.pathname.startsWith('/rest/v1/'))
+      return fulfill(restBody(u.pathname, u, emptyBallot, hostClock))
     return fulfill([])
   })
   await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
@@ -403,7 +418,7 @@ async function openFixture(browserType, browser, width, colorScheme, emptyBallot
       }
     })
   })
-  if (!emptyBallot) {
+  if (!emptyBallot && !hostClock) {
     await context.addInitScript(
       ({ teamId, personId, personName }) => {
         localStorage.setItem(
@@ -431,7 +446,7 @@ async function openFixture(browserType, browser, width, colorScheme, emptyBallot
     await page.getByRole('button', { name: 'Join', exact: true }).click()
     await page.getByRole('button', { name: /That's me.*sign in/ }).click()
   }
-  await page.getByRole('button', { name: 'Skip tutorial', exact: true }).click()
+  if (!hostClock) await page.getByRole('button', { name: 'Skip tutorial', exact: true }).click()
   return { context, page, captured, pageErrors }
 }
 
@@ -579,7 +594,9 @@ async function scenarioBallot(env) {
 }
 
 async function scenarioEmptyBallot(env) {
-  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme, true)
+  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme, {
+    emptyBallot: true,
+  })
   try {
     const alert = page.getByRole('button', { name: 'Open Voting is open' })
     const explanation = page
@@ -617,6 +634,77 @@ async function scenarioEmptyBallot(env) {
   }
 }
 
+async function scenarioHostGate(env) {
+  const hostClock = { ended_at: null, votes_open_at: null }
+  const { context, page, captured } = await openFixture(
+    env.type,
+    env.browser,
+    env.width,
+    env.theme,
+    {
+      hostClock,
+    }
+  )
+  try {
+    const setup = page.getByRole('button', { name: 'Host setup', exact: true })
+    const bonuses = page.getByRole('button', { name: /Bonuses & awards/ })
+    const open = page.getByRole('button', { name: 'Open votes', exact: true })
+    const close = page.getByRole('button', { name: 'Close votes & award', exact: true })
+    const hint = page.getByText('Available after the game ends', { exact: true })
+    const openStatus = page.getByText('Ballots are open now.', { exact: true })
+    const closedStatus = page.getByText('Voting is closed.', { exact: true })
+    await setup.click()
+    await page.getByLabel('Host code', { exact: true }).fill('fixture-host-code')
+    await page.getByRole('button', { name: 'Unlock', exact: true }).click()
+    await bonuses.click()
+    await hint.waitFor()
+    check(`${env.tag}: Open votes is disabled before game end`, await open.isDisabled())
+
+    await page.getByRole('button', { name: /Host menu/ }).click()
+    await page.getByRole('button', { name: /Gameplay/ }).click()
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.getByRole('button', { name: 'End game', exact: true }).click()
+    await page.getByText('Game ended.', { exact: true }).waitFor()
+    await page.getByRole('button', { name: /Host menu/ }).click()
+    await bonuses.click()
+    await closedStatus.waitFor()
+    check(`${env.tag}: Open votes is enabled after game end`, await open.isEnabled())
+    check(
+      `${env.tag}: ending did not open voting`,
+      !captured.some((r) => r.action === 'open-votes')
+    )
+
+    page.once('dialog', (dialog) => dialog.accept())
+    await open.click()
+    await openStatus.waitFor()
+    check(
+      `${env.tag}: Close votes appears before the clock read catches up`,
+      await close.isEnabled()
+    )
+    check(`${env.tag}: no closed status after a successful open`, !(await closedStatus.isVisible()))
+
+    hostClock.votes_open_at = VOTES_OPEN_AT
+    await page.reload()
+    await setup.click()
+    await bonuses.click()
+    await openStatus.waitFor()
+    page.once('dialog', (dialog) => dialog.accept())
+    await close.click()
+    await closedStatus.waitFor()
+    check(`${env.tag}: Open votes returns before the clock read catches up`, await open.isEnabled())
+    check(`${env.tag}: no open status after a successful close`, !(await openStatus.isVisible()))
+
+    hostClock.votes_open_at = null
+    await page.reload()
+    await setup.click()
+    await bonuses.click()
+    await closedStatus.waitFor()
+    check(`${env.tag}: reload keeps voting closed`, await open.isEnabled())
+  } finally {
+    await context.close()
+  }
+}
+
 let failed = 0
 for (const browserName of browserFilter ? [browserFilter] : ['chromium', 'firefox']) {
   const browserType = browserName === 'chromium' ? chromium : firefox
@@ -638,6 +726,8 @@ for (const browserName of browserFilter ? [browserFilter] : ['chromium', 'firefo
           console.log(`✔ ${env.tag}: quiz ballot`)
           await scenarioEmptyBallot(env)
           console.log(`✔ ${env.tag}: fresh sign-in, sticky alert, and empty ballot after reload`)
+          await scenarioHostGate(env)
+          console.log(`✔ ${env.tag}: post-game host gate and immediate open/close status`)
         } catch (e) {
           failed += 1
           // Page errors explain an assertion far better than the assertion.
