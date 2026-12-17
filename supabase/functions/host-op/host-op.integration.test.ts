@@ -8,7 +8,7 @@
 // Boots a mock Supabase REST/RPC server in-process and spawns the real edge
 // function (`deno run supabase/functions/host-op/index.ts`, default port 8000)
 // against it.
-import { isTeamMascot, TEAM_MASCOT_LABELS } from '../_shared/team-identity.ts'
+import { isTeamMascot, TEAM_MASCOT_LABELS, TEAM_MASCOTS } from '../_shared/team-identity.ts'
 import { unzipSync } from 'npm:fflate@0.8.2'
 
 // Tiny assertion helpers (avoid node:assert so no @types/node is needed).
@@ -35,8 +35,15 @@ const REPORT_OVER = 32 * 1024 + 1
 
 // RPC calls the edge made during identity tests (join_person, etc.).
 const captured: { kind: string; body: unknown }[] = []
-let resizeTeams: { id: string; name: string | null; join_code: string; color: string }[] | null =
-  null
+let resizeTeams:
+  | {
+      id: string
+      name: string | null
+      join_code: string
+      color: string
+      mascot_key?: string | null
+    }[]
+  | null = null
 
 // When set, the mock's host_clock_reset RPC fails with this Postgres error
 // body (used to pin the P17IX → 409 mapping).
@@ -611,7 +618,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
       const row = { id: UUID, join_code: 'NEWA' }
       return accept.includes('vnd.pgrst.object') ? json(row) : json([row])
     }
-    if (resizeTeams && url.searchParams.get('select') === 'id,name,join_code,color')
+    if (resizeTeams && url.searchParams.get('select') === 'id,name,join_code,color,mascot_key')
       return json(resizeTeams)
     return json(
       shrinkArtifact
@@ -2314,7 +2321,7 @@ Deno.test(
     )
 
     await t.step(
-      'set-team-count: added teams use distinct palette colors and valid mascots',
+      'set-team-count: added teams use distinct palette colors and distinct mascots',
       async () => {
         resizeTeams = [{ id: UUID, name: null, join_code: 'XMAS', color: '#A61B1B' }]
         captured.length = 0
@@ -2327,12 +2334,37 @@ Deno.test(
             .map((call) => call.body as { color: string; mascot_key?: string })
           const colors = inserts.map((team) => team.color)
           deq(colors, ['#7e1f2e', '#1e4e36', '#2f6b4f', '#5e7f2e', '#a67c00', '#e9d8a6', '#9cc5dc'])
-          ok(inserts.every((team) => isTeamMascot(team.mascot_key)))
+          const mascots = inserts.map((team) => team.mascot_key)
+          ok(mascots.every((mascot) => isTeamMascot(mascot)))
+          eq(new Set(mascots).size, inserts.length)
+          // The added teams walk the catalog in order: the existing team holds no
+          // mascot here, so the first added team is Santa.
+          deq(mascots, [...TEAM_MASCOTS].slice(0, 7))
         } finally {
           resizeTeams = null
         }
       }
     )
+
+    await t.step('set-team-count: a mascot already held by a live team is skipped', async () => {
+      resizeTeams = [
+        { id: UUID, name: 'Snow Patrol', join_code: 'SNOW', color: '#1E4E36', mascot_key: 'Santa' },
+      ]
+      captured.length = 0
+      try {
+        const resized = await post(JSON.stringify({ action: 'set-team-count', count: 2 }), host)
+        eq(resized.status, 200)
+        const inserts = captured
+          .filter((call) => call.kind === 'teams.insert')
+          .map((call) => call.body as { mascot_key?: string })
+        deq(
+          inserts.map((team) => team.mascot_key),
+          ['Reindeer']
+        )
+      } finally {
+        resizeTeams = null
+      }
+    })
   }
 )
 

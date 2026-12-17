@@ -89,6 +89,15 @@ export function randomTeamMascot(): TeamMascot {
   return TEAM_MASCOTS[Math.floor(Math.random() * TEAM_MASCOTS.length)]
 }
 
+// The mascot catalog is assigned in order, skipping any key already in use, so
+// the Nth team of a batch (the seed, set-team-count) gets mascot N and a
+// reseed is reproducible. Falls back to the first mascot only when every key
+// is taken (more teams than mascots).
+export function nextTeamMascot(used: Iterable<string>): TeamMascot {
+  const taken = new Set(used)
+  return TEAM_MASCOTS.find((mascot) => !taken.has(mascot)) ?? TEAM_MASCOTS[0]
+}
+
 export function isTeamColor(value: unknown): value is TeamColor {
   return typeof value === 'string' && (TEAM_COLORS as readonly string[]).includes(value)
 }

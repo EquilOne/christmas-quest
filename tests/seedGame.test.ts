@@ -18,7 +18,6 @@ import {
   isTeamColor,
   isTeamMascot,
   TEAM_MASCOT_LABELS,
-  TEAM_MASCOTS,
 } from '../supabase/functions/_shared/team-identity.ts'
 
 const returnTask = gameJson.tasks.find((task) => task.is_return === true)!
@@ -59,6 +58,13 @@ test('configured teams have four distinct, valid palette colors', () => {
   assert.equal(colors.length, 4)
   assert.equal(new Set(colors).size, 4)
   assert.ok(colors.every(isTeamColor))
+})
+
+test('configured teams have four distinct, valid mascots', () => {
+  const mascots = gameJson.teams.map((team) => team.mascot_key)
+  assert.equal(mascots.length, 4)
+  assert.equal(new Set(mascots).size, 4, 'no two seeded teams share a mascot')
+  assert.ok(mascots.every(isTeamMascot))
 })
 
 test('the game seed includes exactly one return task with the team-selfie criteria', () => {
@@ -113,41 +119,45 @@ test('seed posts the whole definition and supplies team mascots (taskTitle is re
   assert.deepEqual(calls[1].payload, { p_game: calls[0].payload.p_setup })
 })
 
-test('each seed draws fresh mascot defaults with replacement and preserves a configured mascot', async (t) => {
-  const draws = [0, 0, 0.999, 0.999]
-  const random = t.mock.method(Math, 'random', () => draws.shift())
+test('unconfigured teams get distinct mascots in catalog order, and a reseed is identical', async () => {
   const seeded = {
     ...definition,
-    teams: [...definition.teams, { join_code: 'CCCC', color: '#a67c00', mascot: 'Snowman' }],
+    teams: [
+      { join_code: 'AAAA', color: '#a61b1b', name: 'Red' },
+      { join_code: 'BBBB', color: '#1e4e36', name: null },
+      { join_code: 'CCCC', color: '#a67c00', mascot: 'Snowman' },
+      { join_code: 'DDDD', color: '#1d3a63' },
+    ],
   }
   calls.length = 0
   for (let i = 0; i < 2; i++) {
     const result = await seedGame(seeded, { transport: transportOf(200, {}) })
     assert.equal(result.ok, true)
   }
-  assert.equal(random.mock.callCount(), 4)
-  const first = TEAM_MASCOTS[0]
-  const last = TEAM_MASCOTS.at(-1)
+  assert.equal(seeded.teams.length, 4)
+  assert.ok(seeded.teams.every((team) => !('mascot_key' in team)))
+  // Deterministic and distinct: the explicit 'Snowman' keeps its key, and the
+  // unconfigured teams take the catalog in order, skipping what is taken.
+  // Index 3 therefore skips Snowman and lands on Elf.
+  const resetPayloads = calls
+    .filter(({ path }) => path === '/rest/v1/rpc/reset_game')
+    .map(({ payload }) => payload.p_setup.teams)
   assert.deepEqual(
-    calls
-      .filter(({ path }) => path === '/rest/v1/rpc/reset_game')
-      .map(({ payload }) => payload.p_setup.teams.map((team) => team.mascot_key)),
+    resetPayloads.map((teams) => teams.map((team) => team.mascot_key)),
     [
-      [first, first, 'Snowman'],
-      [last, last, 'Snowman'],
+      ['Santa', 'Reindeer', 'Snowman', 'Elf'],
+      ['Santa', 'Reindeer', 'Snowman', 'Elf'],
     ]
   )
-  assert.ok(seeded.teams.every((team) => !('mascot_key' in team)))
-  // The name follows the resolved mascot: 'Santa'/'Nutcracker' for the two
-  // random draws, the mascot's own label for the third team (no config name),
-  // and the explicit "Red" untouched.
+  assert.deepEqual(resetPayloads[0], resetPayloads[1], 'a reseed reproduces the same teams')
+  // The name follows the resolved mascot; an explicit name still wins.
   assert.deepEqual(
-    calls
-      .filter(({ path }) => path === '/rest/v1/rpc/reset_game')
-      .map(({ payload }) => payload.p_setup.teams.map((team) => team.name)),
+    resetPayloads[0].map(({ mascot_key, ...team }) => team),
     [
-      ['Red', TEAM_MASCOT_LABELS[first!], TEAM_MASCOT_LABELS.Snowman],
-      ['Red', TEAM_MASCOT_LABELS[last!], TEAM_MASCOT_LABELS.Snowman],
+      { join_code: 'AAAA', color: '#a61b1b', name: 'Red' },
+      { join_code: 'BBBB', color: '#1e4e36', name: TEAM_MASCOT_LABELS.Reindeer },
+      { join_code: 'CCCC', color: '#a67c00', name: TEAM_MASCOT_LABELS.Snowman },
+      { join_code: 'DDDD', color: '#1d3a63', name: TEAM_MASCOT_LABELS.Elf },
     ]
   )
 })
@@ -237,11 +247,18 @@ test('game seed CLI posts checked-in trivia after reset_game and reports the que
     Object.fromEntries(Object.entries(gameJson).filter(([key]) => key !== 'teams'))
   )
   assert.ok(seededTeams.every((team) => isTeamMascot(team.mascot_key)))
+  // The checked-in seed carries explicit mascot keys: they arrive verbatim and
+  // are distinct, so no two teams look alike.
+  assert.deepEqual(
+    seededTeams.map((team) => team.mascot_key),
+    gameJson.teams.map((team) => team.mascot_key)
+  )
+  assert.equal(new Set(seededTeams.map((team) => team.mascot_key)).size, seededTeams.length)
   assert.deepEqual(
     seededTeams.map(({ mascot_key, ...team }) => team),
-    gameJson.teams.map((team, i) => ({
+    gameJson.teams.map(({ mascot_key, ...team }) => ({
       ...team,
-      name: team.name ?? TEAM_MASCOT_LABELS[seededTeams[i].mascot_key],
+      name: team.name ?? TEAM_MASCOT_LABELS[mascot_key as keyof typeof TEAM_MASCOT_LABELS],
     }))
   )
   // config/game.json leaves names null; the seeded names are mascot labels.

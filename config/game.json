@@ -3,22 +3,26 @@
     {
       "join_code": "XMAS",
       "color": "#a61b1b",
-      "name": null
+      "name": null,
+      "mascot_key": "Santa"
     },
     {
       "join_code": "SNOW",
       "color": "#1e4e36",
-      "name": null
+      "name": null,
+      "mascot_key": "Reindeer"
     },
     {
       "join_code": "ELFS",
       "color": "#1d3a63",
-      "name": null
+      "name": null,
+      "mascot_key": "Elf"
     },
     {
       "join_code": "BELL",
       "color": "#a67c00",
-      "name": null
+      "name": null,
+      "mascot_key": "Gingerbread"
     }
   ],
   "categories": ["fetch", "sightings", "challenges", "test"],

@@ -4,6 +4,7 @@ import { normalizePersonName, personNameKey } from '../_shared/person-name.ts'
 import {
   isTeamColor,
   isTeamMascot,
+  nextTeamMascot,
   normalizeTeamName,
   randomTeamMascot,
   TEAM_COLORS,
@@ -206,7 +207,8 @@ async function generateJoinCode(admin: SupabaseClient): Promise<string> {
 const MAX_TEAMS = 8
 
 // Colors for teams added by set-team-count: picked in order, skipping any
-// already in use.
+// already in use. Mascots follow the same rule (nextTeamMascot), so a resize
+// never duplicates a mascot and the Nth added team is predictable.
 function nextTeamColor(usedColors: Set<string>): string {
   return TEAM_COLORS.find((color) => !usedColors.has(color)) ?? TEAM_COLORS[0]
 }
@@ -1292,7 +1294,7 @@ Deno.serve(async (req) => {
         // created_at; the join_code tie-break keeps the order deterministic.
         const { data: rows, error: fetchError } = await admin
           .from('teams')
-          .select('id, name, join_code, color')
+          .select('id, name, join_code, color, mascot_key')
           .order('created_at', { ascending: false })
           .order('join_code', { ascending: false })
         if (fetchError) return fail(fetchError.message, 400)
@@ -1320,14 +1322,19 @@ Deno.serve(async (req) => {
         if (guard) return guard
         if (teams.length < target) {
           const usedColors = new Set(teams.map((t) => t.color.toLowerCase()))
+          const usedMascots = new Set(
+            teams.map((t) => t.mascot_key).filter((key): key is string => typeof key === 'string')
+          )
           const joinCodes: string[] = []
           for (let i = teams.length; i < target; i++) {
             const joinCode = await generateJoinCode(admin)
             const color = nextTeamColor(usedColors)
             usedColors.add(color)
+            const mascotKey = nextTeamMascot(usedMascots)
+            usedMascots.add(mascotKey)
             const { data, error: insertError } = await admin
               .from('teams')
-              .insert({ join_code: joinCode, color, name: null, mascot_key: randomTeamMascot() })
+              .insert({ join_code: joinCode, color, name: null, mascot_key: mascotKey })
               .select('join_code')
               .single()
             if (insertError?.code === 'P17TC') return teamCountLocked(insertError.message)

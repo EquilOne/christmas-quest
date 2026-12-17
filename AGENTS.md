@@ -77,6 +77,13 @@ The complete verify lane list and setup contract are maintained in `scripts/veri
   at the start location. Reset rejects missing or duplicate return tasks.
   The host can edit its points like other tasks but cannot delete it or
   change its role; bulk replacement must include it by its current title.
+- Every seeded team carries its own `mascot_key`, written through to the
+  `teams` row and the stored setup snapshot. `config/game.json` names them
+  explicitly (XMAS Santa, SNOW Reindeer, ELFS Elf, BELL Gingerbread); a team
+  without one takes the next unused catalog mascot in `TEAM_MASCOTS` order, so
+  a reseed is reproducible and no two seeded teams share a mascot. `reset_game`
+  stores the key as sent and permits duplicates — distinctness is the seed's
+  job, not the DB's.
 - Set `"votable": true` on a task to allow a player vote round. An explicitly
   configured player vote bonus supplies the award; otherwise the task gets a
   10-point vote bonus. Omit `votable` or set it to `false` to leave voting off.

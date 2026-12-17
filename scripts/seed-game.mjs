@@ -28,7 +28,8 @@
 
 import { readFileSync } from 'node:fs'
 import {
-  randomTeamMascot,
+  isTeamMascot,
+  nextTeamMascot,
   TEAM_MASCOT_LABELS,
 } from '../supabase/functions/_shared/team-identity.ts'
 import { seedTrivia } from './seed-trivia.mjs'
@@ -100,11 +101,25 @@ export async function seedGame(definition, { baseUrl, apiKey, force = false, tra
   // A team with no configured name is labelled by its mascot, so the teams
   // table and the stored snapshot never hold a null name. An explicit name
   // always wins; the mascot resolves once and drives both fields.
+  //
+  // Mascots are assigned in catalog order, skipping any key another team
+  // already claims: the Nth team without a configured mascot gets mascot N,
+  // so a reseed is reproducible and no two seeded teams share a mascot. A
+  // configured value (mascot_key, or the legacy mascot alias) is used as-is —
+  // an explicit choice always wins, and an invalid one is left for the
+  // teams.mascot_key CHECK to reject.
+  const usedMascots = new Set(
+    definition.teams
+      .map((team) => team?.mascot_key ?? team?.mascot)
+      .filter((key) => typeof key === 'string')
+  )
   const definitionPayload = {
     ...definition,
     teams: definition.teams.map((team) => {
-      const { mascot, ...rest } = team
-      const mascotKey = mascot ?? randomTeamMascot()
+      const { mascot, mascot_key, ...rest } = team
+      const configured = mascot_key ?? mascot
+      const mascotKey = configured ?? nextTeamMascot(usedMascots)
+      if (isTeamMascot(mascotKey)) usedMascots.add(mascotKey)
       return {
         ...rest,
         name: team.name ?? TEAM_MASCOT_LABELS[mascotKey],
