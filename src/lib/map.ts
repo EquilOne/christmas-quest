@@ -127,7 +127,7 @@ export interface TeamPath {
   hex: string
   // All GPS check-in points, ordered by submission created_at.
   points: [number, number][]
-  // Last check-in (drives the team marker).
+  // Newest check-in point: the tiles-failed fallback lists it with a link.
   last: [number, number] | null
   lastSubmission: SubmissionRow | null
 }
