@@ -88,6 +88,11 @@ try {
       env: { QUEST_TEST_DIST: dist },
       full: true,
     }),
+    lane('browser-scoring', ['node', 'tests/browser/scoring.browser.mjs'], {
+      after: build,
+      env: { QUEST_TEST_DIST: dist },
+      full: true,
+    }),
     lane('browser-push-prompt', ['node', 'tests/browser/push-prompt.browser.mjs'], {
       after: build,
       env: { QUEST_TEST_DIST: dist },

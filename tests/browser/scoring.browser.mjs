@@ -11,6 +11,8 @@
 //   VITE_SUPABASE_URL=http://127.0.0.1:46150 \
 //   VITE_SUPABASE_PUBLISHABLE_KEY=fixture-anon-key \
 //   pnpm build
+// QUEST_TEST_DIST, when set, points at an existing fixture build (the verify
+// build); otherwise this suite serves ./dist.
 // Run:
 //   node tests/browser/scoring.browser.mjs
 //   node tests/browser/scoring.browser.mjs --phase1 --browser chromium|firefox
@@ -41,7 +43,7 @@ if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) 
   process.exit(1)
 }
 
-const distDir = join(repoRoot, 'dist')
+const distDir = process.env.QUEST_TEST_DIST ?? join(repoRoot, 'dist')
 if (!existsSync(join(distDir, 'index.html'))) {
   console.error('dist/index.html missing: run the fixture-env pnpm build first (see file header)')
   process.exit(1)
@@ -1083,9 +1085,12 @@ async function scenarioResetControl(env) {
     await page.getByRole('button', { name: /Reset game/ }).click()
     const dialog = page.getByRole('dialog', { name: 'Reset for a new game?' })
     await dialog.waitFor()
+    // P-1567/P-1611: the export control is one Download button with JSON and
+    // Media selectors, not the old "Export results" button.
     check(
       `${tag}: the dialog offers export before any reset attempt`,
-      await dialog.getByRole('button', { name: 'Export results', exact: true }).isVisible()
+      (await dialog.getByRole('button', { name: 'Download', exact: true }).isVisible()) &&
+        (await dialog.getByRole('checkbox', { name: 'JSON', exact: true }).isChecked())
     )
     check(
       `${tag}: the dialog names the export first`,
@@ -1097,9 +1102,12 @@ async function scenarioResetControl(env) {
         .getByText('rebuilt from the saved config — team names, mascots, and colors go back')
         .isVisible()
     )
+    // The wipe checkbox is gone; the only checkboxes left are the export
+    // selectors (P-1567), so assert the wipe control specifically.
     check(
       `${tag}: there is no wipe checkbox any more`,
-      (await dialog.locator('input[type="checkbox"]').count()) === 0
+      (await dialog.getByRole('checkbox', { name: /wipe/i }).count()) === 0 &&
+        (await dialog.getByRole('checkbox').count()) === 2
     )
     check(
       `${tag}: the two-option wipe wording is gone`,
