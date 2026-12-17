@@ -1,3 +1,6 @@
+-- Intentionally inert: `captain_offers` has no `expires_at` column (offers have
+-- no deadline, P-1594), so the guard never fires and this migration is a no-op.
+-- Kept as-is because it is already applied; do not add the column to "fix" it.
 do $$
 begin
   if exists (
