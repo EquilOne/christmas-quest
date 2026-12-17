@@ -196,6 +196,27 @@ node tests/browser/scrollbars.browser.mjs
 node tests/browser/scrollbars.browser.mjs --browser chromium
 ```
 
+# Notification opt-in prompt (P-1613)
+
+`push-prompt.browser.mjs` drives the post-join prompt at 390px with mocked
+push APIs (a fake `serviceWorker` registration, `PushManager`, and
+`Notification`, so no real push service is involved). It proves: the prompt
+appears after joining (not on first paint), at a 44px touch size and clear of
+the bottom nav; **Enable alerts** requests permission from the click,
+subscribes, saves the subscription with the level, and the Notifications panel
+shows the subscription afterwards; **Not now** is remembered across a reload
+while the panel stays usable; a build without `VITE_VAPID_PUBLIC_KEY` renders
+no prompt, registers no worker, and explains the build in the panel; and with
+permission blocked the prompt explains it instead of offering a dead button
+while in-app toasts and unread dots keep working. The suite builds its own
+push-configured fixture; `QUEST_TEST_DIST` (when set) is used as the
+key-less build, so point it at a build made without `VITE_VAPID_PUBLIC_KEY`.
+
+```sh
+node tests/browser/push-prompt.browser.mjs
+node tests/browser/push-prompt.browser.mjs --browser chromium
+```
+
 ## Requirements
 
 - The fixture build and a Playwright module resolvable by the harness.

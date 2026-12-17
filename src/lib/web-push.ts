@@ -33,6 +33,21 @@ export function subscribeForPush(registration: ServiceWorkerRegistration) {
   })
 }
 
+// P-1613: the prompt's Enable action. Browsers only honour a permission
+// request made from a user gesture, so this is called from the click and never
+// on first paint. Returns the subscription that is now active on this device.
+export async function requestAndSubscribe(): Promise<PushSubscription> {
+  if (!publicKey) throw new Error('Background alerts aren’t configured for this build.')
+  if (typeof Notification === 'undefined')
+    throw new Error('This browser can’t ask for notification permission.')
+  const permission =
+    Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission()
+  if (permission !== 'granted')
+    throw new Error('Alerts stay off until you allow notifications in your browser settings.')
+  const registration = await registerPushWorker()
+  return (await registration.pushManager.getSubscription()) ?? subscribeForPush(registration)
+}
+
 export async function savePush(
   supabase: Supabase,
   personId: string,
