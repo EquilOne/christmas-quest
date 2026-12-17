@@ -31,3 +31,5 @@ Thumbs.db
 # Misc local state
 *.local
 coverage/
+# Browser test artifacts (Playwright MCP)
+.playwright-mcp/
