@@ -214,6 +214,10 @@ auto-pick to handle stalls. Revisit a timeout after the event.
   turn — auto-skipping teams with no legal pick (actor `system` in
   `draft_log`). Other rule codes: `not_turn`, `full`, `flagged_spread`,
   `would_strand`, `not_in_pool`, `already_drafted`, `wrong_phase`.
+  The flag is host logistics only (P-1618): no player-facing surface labels
+  it, and the pick list drops flagged candidates from a captain whose team
+  already holds one. That filtering is convenience; this check is the
+  authority.
 - `start-draft` (host): returns the shuffled `draftOrder` and first legal
   turn; repeat calls while active do not resnapshot or reshuffle. If the pool
   cannot be seated, `would_strand` rolls back the start.

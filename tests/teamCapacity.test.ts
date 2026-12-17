@@ -10,6 +10,7 @@ import {
   SMALL_TEAM_SIZE,
   STANDARD_TEAM_SIZE,
   derivedTeamCount,
+  flagConflicts,
   hasSeatFor,
   minimumTeams,
 } from '../src/lib/teamCapacity'
@@ -70,4 +71,14 @@ test('a single flagged player lowers a live team’s cap to four', () => {
   assert.equal(hasSeatFor([flagged, plain, plain], false), true)
   assert.equal(hasSeatFor([flagged, plain, plain, plain], false), false)
   assert.equal(hasSeatFor([plain, plain, plain, plain], false), true)
+})
+
+// P-1618: the flag is host logistics, so the only client use is dropping the
+// second flagged candidate from a flagged captain's pick list. The server still
+// refuses the pick with `flagged_spread`; this keeps the option from appearing.
+test('flagConflicts: only a flagged team refuses a flagged candidate', () => {
+  assert.equal(flagConflicts(false, false), false)
+  assert.equal(flagConflicts(false, true), false)
+  assert.equal(flagConflicts(true, false), false)
+  assert.equal(flagConflicts(true, true), true)
 })

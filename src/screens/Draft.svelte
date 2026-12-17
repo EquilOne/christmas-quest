@@ -10,6 +10,7 @@
     type DraftTeam,
   } from '../lib/draft.svelte'
   import type { Supabase } from '../lib/supabase'
+  import { flagConflicts } from '../lib/teamCapacity'
   import type { OnboardingAttempt, OnboardingOffer } from '../lib/trivia'
   import CaptainOffer from './CaptainOffer.svelte'
 
@@ -64,8 +65,20 @@
   const poolFlags = $derived(
     new Map(board?.pool.map(({ person_id, small_team }) => [person_id, small_team]))
   )
+  const myTeamFlagged = $derived(
+    Boolean(
+      myTeam && board?.people.some(({ team_id, small_team }) => team_id === myTeam.id && small_team)
+    )
+  )
+  // A captain whose team already holds the flag never sees another flagged
+  // player offered; the server still refuses the pick if one slips through.
   const available = $derived(
-    board?.people.filter((person) => !person.team_id && poolFlags.has(person.id)) ?? []
+    board?.people.filter(
+      (person) =>
+        !person.team_id &&
+        poolFlags.has(person.id) &&
+        !flagConflicts(myTeamFlagged, poolFlags.get(person.id) === true)
+    ) ?? []
   )
   const turnOpen = $derived(
     Boolean(!complete && turn?.started_at && picking && turn.turn_seq !== blockedTurn)
@@ -234,7 +247,7 @@
   {@const label = `${person.name}${person.id === team.captain_person_id ? ' (captain)' : ''}`}
   <li class="chip" class:arrival={arrivals.has(person.id)}>
     <span class="initial" aria-hidden="true">{initial(person.name)}</span>
-    <span class="name">{label}{person.small_team ? ' (Small-team)' : ''}</span>
+    <span class="name">{label}</span>
   </li>
 {/snippet}
 
@@ -340,10 +353,7 @@
               onclick={(event) => ask(person, event.currentTarget)}
             >
               <span class="initial" aria-hidden="true">{initial(person.name)}</span>
-              <span>
-                {person.name}{#if poolFlags.get(person.id)}
-                  <small>Small-team</small>{/if}
-              </span>
+              <span>{person.name}</span>
             </button>
           </li>
         {:else}
@@ -536,11 +546,6 @@
     border-color: var(--border);
     color: var(--muted);
     cursor: default;
-  }
-  .player small {
-    display: block;
-    font-size: 0.75em;
-    color: var(--muted);
   }
   button {
     max-inline-size: 100%;

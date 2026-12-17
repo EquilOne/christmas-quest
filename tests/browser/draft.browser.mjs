@@ -755,20 +755,46 @@ async function captainErrorsAt320(browser) {
   }
 }
 
-async function smallTeamLabelFollowsPick(browser) {
+async function smallTeamFlagInvisible(browser) {
   const w = newWorld()
-  w.people.find(({ id }) => id === JULES).small_team = true
   const pat = await open(browser, w, { who: PAT, width: 320 })
   const page = pat.page
   try {
     await liveHeading(page).waitFor()
-    await confirm(page, 'Avery Small-team', 'Pick Avery for Team Blue?')
+    await page.getByRole('region', { name: 'Available players (3)' }).waitFor()
+    assert.equal(await button(page, 'Avery').count(), 1)
+    assert.equal(await page.getByText(/Small-team/i).count(), 0)
+    await confirm(page, 'Avery', 'Pick Avery for Team Blue?')
     const roster = ownTeam(page)
-    await roster.getByText('Avery (Small-team)', { exact: true }).waitFor()
-    assert.equal(await roster.getByText(/Small-team/).count(), 1)
-    assert.equal(await button(page, 'Avery Small-team').count(), 0)
+    await roster.getByText('Avery', { exact: true }).waitFor()
+    assert.equal(await page.getByText(/Small-team/i).count(), 0)
     await openHostSetup(page)
-    await wait(page, 'Team Red · Jules with a long surname · Pick 2 · 1/4 seats')
+    await page.getByRole('button', { name: /Host menu/ }).click()
+    await page.getByRole('button', { name: /^Teams & Rosters\b/ }).click()
+    await page.getByText('Team Blue · Small-team', { exact: true }).waitFor()
+  } finally {
+    await pat.dispose()
+  }
+}
+
+async function flaggedCaptainMissesFlaggedPicks(browser) {
+  const w = newWorld()
+  w.people.find(({ id }) => id === PAT).small_team = true
+  const pat = await open(browser, w, { who: PAT, width: 393 })
+  const page = pat.page
+  try {
+    await liveHeading(page).waitFor()
+    await page.getByRole('region', { name: 'Available players (2)' }).waitFor()
+    assert.equal(await button(page, 'Avery').count(), 0)
+    assert.equal(await page.getByText('Avery', { exact: true }).count(), 0)
+    assert.equal(await page.getByText(/Small-team/i).count(), 0)
+    await confirm(page, 'Sam', 'Pick Sam for Team Blue?')
+    await ownTeam(page).getByRole('listitem').filter({ hasText: 'Sam' }).waitFor()
+    assert.equal(await page.getByText(/Small-team/i).count(), 0)
+    await openHostSetup(page)
+    await page.getByRole('button', { name: /Host menu/ }).click()
+    await page.getByRole('button', { name: /^Teams & Rosters\b/ }).click()
+    await page.getByText('Team Blue · Small-team', { exact: true }).waitFor()
   } finally {
     await pat.dispose()
   }
@@ -1052,7 +1078,8 @@ async function restartIssuesOffer(browser) {
 }
 
 const scenarios = [
-  ['Small-team label follows the flagged player', smallTeamLabelFollowsPick],
+  ['the Small-team flag never labels a player', smallTeamFlagInvisible],
+  ['a flagged captain is never offered another flagged player', flaggedCaptainMissesFlaggedPicks],
   [
     'dialog dismissal focuses the page heading after its opener is removed',
     openerRemovedWhilePicking,
