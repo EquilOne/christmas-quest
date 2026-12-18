@@ -366,19 +366,21 @@
       · round {onboarding.cycle}{/if}
     · {liveTeams} team{liveTeams === 1 ? '' : 's'}
     · {captainless} without a captain
-    {#if onboarding?.phase === 'offers' && onboarding.offerLoop != null}
-      · offer loop {onboarding.offerLoop} of 3{/if}
   </p>
   {#if onboarding?.autoCaptains && onboarding.autoCaptains.length > 0}
     <p class="muted tiny" role="status">
-      Auto-assigned captains (third offer loop):
+      Auto-assigned captains:
       {onboarding.autoCaptains.map((c) => nameOf(c.personId) ?? 'Player').join(', ')}.
     </p>
   {/if}
-  {#if onboarding?.candidatesExhausted}
+  {#if onboarding?.candidatesExhausted && pendingOffers.length === 0}
     <p class="warn-box" role="status">
       No eligible ranked candidates remain. Restart captain selection (everyone replays trivia) or
       resize teams with force.
+    </p>
+  {:else if captainless > 0 && (onboarding?.phase === 'draft' || onboarding?.phase === 'complete')}
+    <p class="warn-box" role="status">
+      There weren't enough ranked players for every team. Teams without a captain sit out the draft.
     </p>
   {/if}
   {#if onboarding?.clockRunning}
@@ -441,6 +443,10 @@
 
   {#if onboarding?.phase === 'offers' && pendingOffers.length > 0}
     <h4 class="sub">Stage 1: Pending captain offers</h4>
+    <p class="muted tiny">
+      Skip offers that aren't getting a response. Each player gets one offer. Once the round ends,
+      any remaining captains are assigned by trivia rank, even if they passed or were skipped.
+    </p>
     {#each pendingOffers as offer (offer.id)}
       {@const name = nameOf(offer.person_id) ?? 'Player'}
       <div class="setup-row">

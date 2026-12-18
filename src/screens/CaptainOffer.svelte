@@ -58,7 +58,7 @@
       case 'passed':
         return {
           title: 'You passed on being a captain',
-          body: 'The next ranked candidate is being offered the spot. You stay in the draft pool.',
+          body: 'If teams still need captains after this round, you may be assigned by trivia rank.',
         }
       case 'full':
         return { title: 'All teams are set', body: "You're in the pool." }
@@ -72,8 +72,6 @@
   $effect(() => {
     if (offer?.status !== 'pending') return
     sawOffer = true
-    // A new offeredAt is a new offer: the next loop re-opens the choice
-    // after a pass, instead of leaving a stale terminal screen up.
     if (offeredAt === offer.offeredAt) return
     offeredAt = offer.offeredAt
     view = 'offer'
@@ -132,7 +130,8 @@
     {:else}
       <p class="muted" role="alert">
         Accept and you'll captain the next team that needs one. The team is assigned when you
-        accept, so you can't choose it, and this offer doesn't expire.
+        accept, so you can't choose it, and this offer doesn't expire. If teams still need captains
+        after this round, captains are assigned by trivia rank.
       </p>
     {/if}
     {#if !copy}

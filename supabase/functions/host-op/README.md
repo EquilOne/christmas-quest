@@ -112,11 +112,11 @@ the lowest free tick so repeated tests never collide).
 Captain offers have no deadline. `advance_offers()` fills openings with the
 next ranked candidates after the round closes or a player passes or is skipped.
 The onboarding read can also top up offers if an offered player is deleted.
-A full offer loop (every ranked candidate offered once, every offer resolved)
-that leaves captain slots unfilled loops back through the same order; the
-third loop seats the highest-ranked players still in the pool instead of
-offering again, so an all-refuse round always converges with no host action.
-`get_onboarding_state` exposes `offerLoop` and `autoCaptains`
+Players get one choice. When there are no pending offers and nobody left to
+offer, the highest-ranked unseated players become captains, even if they passed
+or the host skipped their offers. A pending offer blocks auto-assignment
+until the player responds or the host skips it.
+`get_onboarding_state` exposes `autoCaptains`
 (`{personId, teamId}[]`, from the `auto`/`system` log rows) for the host panel.
 Global lock order (all writers): game_state → draft_state → trivia_attempts →
 captain_offers → teams → people — resets and polls block, never deadlock.
@@ -142,8 +142,10 @@ captain_offers → teams → people — resets and polls block, never deadlock.
 - `close-trivia` → deterministic ranking (score desc, elapsed asc,
   submitted asc, person_id) persists into `trivia_attempts.rank`; unsubmitted
   players are never ranked or offered; the offer batch rolls BEFORE the call
-  returns. When the last team gets a captain the phase advances to `draft`
-  and `draft_order` is materialized. The host can then start stage 2 and lock the pool.
+  returns. When captain selection ends, `draft_order` includes only teams
+  with captains, and the phase advances to `draft` if at least one can pick.
+  Teams without captains stay configured but sit out the draft. The host
+  can then start stage 2 and lock the pool.
 - `get-trivia-scores` → host-only `scores` array of `{personId, name, rank, score, total}`,
   ordered by persisted rank. Empty before close or when nobody submitted.
 - `trivia-progress` (P-1569/P-1574) → host-only `progress` array of
@@ -161,9 +163,8 @@ captain_offers → teams → people — resets and polls block, never deadlock.
   never before the attempt is final. The person id is client-asserted like
   every other player action, so one player can read another submitted player's
   review; that is the accepted trust model (AGENTS.md), not a scoping bug.
-- `restart-captains` → explicit recovery for `candidatesExhausted` (fewer
-  ranked players than captainless teams — surfaced in
-  `get_onboarding_state`) or a botched draft: seats, offers, and attempts
+- `restart-captains` → explicit recovery if no captain can be seated or
+  the remaining picking teams cannot seat the whole pool: seats, offers, and attempts
   are cleared (questions kept) and trivia reopens in `idle` — everyone
   replays the round.
 - Team create/delete/count changes are refused by an SQL guard while the

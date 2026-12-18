@@ -87,8 +87,11 @@ should be locked later.
 - [ ] Offers roll in rank order after close; accept seats the captain on a
       captainless team; pass rolls the next candidate in immediately.
 - [ ] No offer deadline exists (by design) — confirm the host `skip-current-offer`
-      control is the escape hatch.
-- [ ] Last accept flips phase to `draft` and materializes the draft order.
+      control unblocks a silent offer without taking that player out of the
+      auto-assignment pool.
+- [ ] If everyone passes once, the top-ranked players become captains without
+      another offer. The host panel names the auto-assigned captains and the
+      draft opens.
 
 ### 1.5 Snake draft
 

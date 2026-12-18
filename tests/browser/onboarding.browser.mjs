@@ -1441,6 +1441,8 @@ async function scenarioAccept(env, viaRealtime) {
     await page.getByRole('button', { name: 'Accept', exact: true }).click()
     await page.getByRole('heading', { name: /You.re the captain of Fixture Team/ }).waitFor()
     await page.getByRole('status').filter({ hasText: 'Waiting for the other captains.' }).waitFor()
+    await page.getByRole('heading', { name: 'My team: Fixture Team' }).waitFor()
+    await page.getByLabel('Team name', { exact: true }).waitFor()
     const resps = captured('respond-captain-offer')
     check(
       `${tag}: the day-old offer accepts in one request`,
@@ -1591,7 +1593,7 @@ async function scenarioCaptainWait(env) {
     faults.respondResult = { status: 'passed' }
     await page.getByRole('button', { name: 'Pass', exact: true }).click()
     await page.getByRole('heading', { name: 'You passed on being a captain' }).waitFor()
-    await page.getByText('The next ranked candidate is being offered the spot.').waitFor()
+    await page.getByText('you may be assigned by trivia rank.').waitFor()
     await page.reload()
     await page.getByRole('heading', { name: 'You passed on being a captain' }).waitFor()
     check(
@@ -1599,29 +1601,24 @@ async function scenarioCaptainWait(env) {
       (await page.locator('.bottom-nav').count()) === 0
     )
 
-    // The next loop re-offers the same player; accepting names the team and
-    // opens the My team editor right on the waiting screen.
-    faults.respondResult = null
+    teamCaptain = CHASE_ID
+    peopleRows.set(CHASE_ID, { ...mkPerson(CHASE_ID, 'Chase K.'), team_id: TEAM.id })
     ob = {
       ...ob,
-      offer: { status: 'pending', teamId: null, offeredAt: new Date().toISOString() },
+      phase: 'draft',
+      offer: { ...ob.offer, status: 'accepted', teamId: TEAM.id },
+      offerLoop: 2,
+      autoCaptains: [{ personId: CHASE_ID, teamId: TEAM.id }],
     }
-    await page.getByRole('button', { name: 'Accept', exact: true }).click()
-    await page.getByRole('heading', { name: /You.re the captain of Fixture Team/ }).waitFor()
+    await page.getByRole('heading', { name: 'Stage 2: Pick teammates' }).waitFor({ timeout: 8000 })
     await page.getByRole('heading', { name: 'My team: Fixture Team' }).waitFor()
     await page.getByLabel('Team name', { exact: true }).waitFor()
-    check(`${tag}: the waiting screen carries the My team editor`, true)
-    await fits(page, `${tag}: captain waiting`)
-    await page.reload()
-    await page.getByRole('heading', { name: /You.re the captain of Fixture Team/ }).waitFor()
     check(
-      `${tag}: reload after accept stays on the captain screen`,
-      (await page.locator('.bottom-nav').count()) === 0
+      `${tag}: auto-assignment opens the draft and the team editor without another offer response`,
+      captured('respond-captain-offer').length === 1 &&
+        (await page.getByRole('button', { name: 'Accept', exact: true }).count()) === 0
     )
-
-    // Stage 2 waiting, then a reload: the draft screen, never the app shell.
-    ob = { ...ob, phase: 'draft' }
-    await page.getByRole('heading', { name: 'Stage 2: Pick teammates' }).waitFor({ timeout: 8000 })
+    await fits(page, `${tag}: captain waiting`)
     await page.getByText('then each captain picks teammates in turn.').waitFor()
     await page.reload()
     await page.getByRole('heading', { name: 'Draft', level: 1 }).waitFor()
@@ -1668,33 +1665,6 @@ async function scenarioFull(env) {
     await page.getByRole('button', { name: 'Accept', exact: true }).click()
     await page.getByRole('heading', { name: 'All teams are set' }).waitFor()
     check(`${tag}: full copy replaces the offer`, true)
-  } finally {
-    await context.close()
-  }
-}
-
-async function scenarioReoffer(env) {
-  const { tag } = env
-  const { context, page } = await open(env)
-  try {
-    setOfferPending()
-    faults.respondResult = { status: 'passed' }
-    await joinChase(page, tag)
-    await page.getByRole('button', { name: 'Pass', exact: true }).click()
-    await page.getByRole('heading', { name: 'You passed on being a captain' }).waitFor()
-    // Loop 2 re-offers the same player: a new offeredAt is a new offer and
-    // must reopen the choice instead of leaving the pass screen up.
-    const now = Date.now()
-    ob = {
-      ...ob,
-      offer: { status: 'pending', teamId: null, offeredAt: new Date(now).toISOString() },
-    }
-    await page.getByRole('button', { name: 'Accept', exact: true }).waitFor({ timeout: 8000 })
-    check(`${tag}: a re-offer after a pass reopens Accept`, true)
-    check(
-      `${tag}: the reopened offer is not a stale decision`,
-      (await page.getByRole('button', { name: 'Pass', exact: true }).count()) === 1
-    )
   } finally {
     await context.close()
   }
@@ -1897,6 +1867,7 @@ async function scenarioHost(env) {
     )
     setOfferPending()
     await page.locator('.setup-row', { hasText: 'Chase K., rank 2 · In the pool' }).waitFor()
+    await page.getByText("Skip offers that aren't getting a response.").waitFor()
     const skip = page.getByRole('button', { name: 'Skip the offer to Chase K.' })
     await skip.waitFor()
     faults.skip = true
@@ -1917,23 +1888,18 @@ async function scenarioHost(env) {
       .waitFor()
     check(`${tag}: captains come from team rows, not offers`, true)
 
-    // P-1575: the host sees the offer loop and who the loop auto-assigned.
-    ob = {
-      ...ob,
-      offerLoop: 3,
-      autoCaptains: [{ personId: PAT_ID, teamId: TEAM.id }],
-    }
-    await page.getByText('· offer loop 3 of 3').waitFor()
-    check(`${tag}: the host sees the offer loop`, true)
-    await page.getByText('Auto-assigned captains (third offer loop): Pat M.').waitFor()
-    check(`${tag}: the auto-assigned captain is named`, true)
-    ob = { ...ob, offerLoop: 1, autoCaptains: [] }
-
     ob = { ...ob, candidatesExhausted: true }
     await page.getByText('No eligible ranked candidates remain').waitFor()
-    ob = { ...ob, candidatesExhausted: false }
 
-    ob = { ...ob, phase: 'draft' }
+    ob = {
+      ...ob,
+      phase: 'draft',
+      candidatesExhausted: false,
+      offerLoop: 2,
+      autoCaptains: [{ personId: PAT_ID, teamId: TEAM.id }],
+    }
+    await page.getByText('Auto-assigned captains: Pat M.').waitFor()
+    check(`${tag}: the auto-assigned captain is named`, true)
     await checkLockedRows('Draft stage 2: Pick teammates')
     ob = { ...ob, phase: 'complete' }
     await checkLockedRows('Selection done')
@@ -1987,7 +1953,6 @@ const SCENARIOS = [
   ['offer-captain-wait', scenarioCaptainWait],
   ['offer-host-skip', scenarioHostSkip],
   ['offer-full', scenarioFull],
-  ['offer-loop-reoffer', scenarioReoffer],
   ['routing-chrome', scenarioRoutingChrome],
   ['host-controls', scenarioHost],
 ]
