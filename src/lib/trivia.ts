@@ -222,6 +222,14 @@ export async function skipCurrentOffer(supabase: Supabase, personId: string): Pr
   await invoke(supabase, 'skip-current-offer', { personId })
 }
 
+export function finalizeCaptains(supabase: Supabase) {
+  return invoke<{ ok: true; autoAssigned: number; captainlessTeams: string[] }>(
+    supabase,
+    'finalize-captains',
+    {}
+  )
+}
+
 export async function setSmallTeam(
   supabase: Supabase,
   personId: string,

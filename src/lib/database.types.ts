@@ -828,6 +828,7 @@ export type Database = {
       };
       draft_state: {
         Row: {
+          captain_offers_finalized: boolean;
           created_at: string;
           current_pick_index: number;
           current_team_id: string | null;
@@ -841,6 +842,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          captain_offers_finalized?: boolean;
           created_at?: string;
           current_pick_index?: number;
           current_team_id?: string | null;
@@ -853,6 +855,7 @@ export type Database = {
           version?: number;
         };
         Update: {
+          captain_offers_finalized?: boolean;
           created_at?: string;
           current_pick_index?: number;
           current_team_id?: string | null;
@@ -1200,6 +1203,10 @@ export type Database = {
       };
       clear_onboarding_for_team_change: {
         Args: { p_stop_clock?: boolean };
+        Returns: Json;
+      };
+      finalize_captains: {
+        Args: Record<string, never>;
         Returns: Json;
       };
       get_onboarding_state: {

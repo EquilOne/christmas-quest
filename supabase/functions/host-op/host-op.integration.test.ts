@@ -493,6 +493,17 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     if (triviaError) return json(triviaError, 400)
     return json({ cycle: 1, ranked: 12, phase: 'offers' })
   }
+  if (url.pathname === '/rest/v1/rpc/finalize_captains') {
+    record('finalize_captains', null)
+    if (triviaError) return json(triviaError, 400)
+    return json({
+      phase: 'draft',
+      passed: 2,
+      autoAssigned: 2,
+      captainless: 1,
+      captainlessTeams: [UUID],
+    })
+  }
   if (url.pathname === '/rest/v1/rpc/update_team_identity') {
     record('update_team_identity', req.body ? await req.json() : null)
     if (teamError) return json(teamError, 400)
@@ -1490,6 +1501,35 @@ Deno.test(
       })
       eq(closed.status, 200)
       eq(closed.body.ranked, 12)
+    })
+
+    await t.step('finalize-captains: host-gated RPC, counts and phase conflict', async () => {
+      captured.length = 0
+      const request = JSON.stringify({ action: 'finalize-captains' })
+      const headers = { 'x-host-code': HOST_CODE, 'x-host-instance': 'inst-t' }
+      eq((await post(request)).status, 401)
+      eq(captured.length, 0)
+      const { status, body } = await post(request, headers)
+      eq(status, 200)
+      deq(body, {
+        ok: true,
+        action: 'finalize-captains',
+        phase: 'draft',
+        passed: 2,
+        autoAssigned: 2,
+        captainless: 1,
+        captainlessTeams: [UUID],
+      })
+      deq(captured, [{ kind: 'finalize_captains', body: null }])
+
+      triviaError = { code: 'P17TC', message: 'Captain offers are not open' }
+      try {
+        const conflict = await post(request, headers)
+        eq(conflict.status, 409)
+        eq(conflict.body.error, 'Captain offers are not open')
+      } finally {
+        triviaError = null
+      }
     })
 
     await t.step(

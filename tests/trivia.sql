@@ -1021,6 +1021,51 @@ select p1517_assert((select array_agg(a.rank order by t.created_at, t.id)
     join public.trivia_attempts a on a.person_id = t.captain_person_id and a.cycle = 1)
   = array[2, 1, 3], 'the manual accept keeps its team, and auto-assignment fills the rest');
 
+select p1517_assert(has_function_privilege('service_role', 'public.finalize_captains()', 'execute')
+  and not has_function_privilege('anon', 'public.finalize_captains()', 'execute')
+  and not has_function_privilege('authenticated', 'public.finalize_captains()', 'execute'),
+  'only the service role can finalize captain offers');
+select p1517_fails('P17TC', 'Captain offers are not open', 'select public.finalize_captains()');
+
+select pg_temp.captain_fixture(4, 6);
+select public.respond_captain_offer(
+  (select person_id from public.captain_offers where cycle = 1 and rank = 1), false);
+select public.respond_captain_offer(
+  (select person_id from public.captain_offers where cycle = 1 and rank = 2), true);
+select p1517_assert((select array_agg(rank order by rank) from public.captain_offers
+  where cycle = 1 and status = 'pending') = array[3, 4, 5], 'three unanswered offers remain');
+select p1517_assert(public.finalize_captains() =
+  '{"phase":"draft","passed":3,"autoAssigned":3,"captainless":0,"captainlessTeams":[]}'::jsonb,
+  'one finalize passes all unanswered offers and opens the draft');
+select p1517_assert((select array_agg(a.rank order by l.seq) from public.draft_log l
+  join public.trivia_attempts a using (cycle, person_id)
+  where l.cycle = 1 and l.action = 'skip' and l.actor = 'host') = array[3, 4, 5],
+  'each unanswered offer is logged as a host skip');
+select p1517_assert((select status from public.captain_offers where cycle = 1 and rank = 5) = 'passed'
+  and not exists (select 1 from public.captain_offers where cycle = 1 and (status = 'pending' or rank = 6)),
+  'unassigned silent players stay passed and no further choice is offered');
+select p1517_assert((select array_agg(a.rank order by t.created_at, t.id)
+    from public.teams t
+    join public.trivia_attempts a on a.person_id = t.captain_person_id and a.cycle = 1)
+  = array[2, 1, 3, 4], 'finalize preserves the manual choice and assigns the rest in rank order');
+select p1517_assert((select array_agg(a.rank order by d.ordinal)
+    from public.draft_order d
+    join public.teams t on t.id = d.team_id
+    join public.trivia_attempts a on a.person_id = t.captain_person_id and a.cycle = d.cycle)
+  = array[1, 2, 3, 4], 'finalize materializes the normal draft order');
+select p1517_assert(public.finalize_captains() =
+  '{"phase":"draft","passed":0,"autoAssigned":0,"captainless":0,"captainlessTeams":[]}'::jsonb,
+  'a repeated finalize reports no work');
+select p1517_assert((select count(*) from public.draft_log where cycle = 1) = 8,
+  'replaying finalize creates no extra log rows');
+
+select pg_temp.captain_fixture(3, 2);
+create temp table _finalized as select public.finalize_captains() as outcome;
+select p1517_assert((select outcome from _finalized) = jsonb_build_object(
+    'phase', 'draft', 'passed', 2, 'autoAssigned', 2, 'captainless', 1,
+    'captainlessTeams', (select jsonb_agg(id) from public.teams where captain_person_id is null)),
+  'finalize reports the team that could not be assigned a captain');
+
 select pg_temp.captain_fixture(3, 2);
 select public.respond_captain_offer(
   (select person_id from public.captain_offers where cycle = 1 and rank = 1), false);
@@ -1048,6 +1093,7 @@ select p1517_assert((public.reset_trivia(:'trivia_seed') ->> 'questions') = '12'
   'standard round re-seeded');
 select p1517_assert(public.get_onboarding_state('aaaaaaaa-0000-0000-0000-000000000001') ->> 'phase' = 'idle',
   'reset_game followed by reset_trivia opens trivia for a new player');
+select p1517_fails('P17TC', 'Captain offers are not open', 'select public.finalize_captains()');
 select public.start_trivia_attempt('aaaaaaaa-0000-0000-0000-000000000001'::uuid);
 create temp table _f as select id, ordinal, correct_option, options from public.trivia_questions q
   join public.trivia_answer_key k on k.question_id = q.id where q.cycle = 1;

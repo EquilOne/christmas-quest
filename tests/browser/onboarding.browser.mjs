@@ -372,6 +372,24 @@ async function hostOp(body, fulfill) {
         candidatesExhausted: false,
       })
     }
+    case 'finalize-captains':
+      ob = {
+        ...ob,
+        phase: 'draft',
+        offer: null,
+        candidatesExhausted: false,
+        offerLoop: 2,
+        autoCaptains: [{ personId: PAT_ID, teamId: TEAM.id }],
+      }
+      return fulfill({
+        ok: true,
+        action: body.action,
+        phase: ob.phase,
+        passed: 1,
+        autoAssigned: 1,
+        captainless: 0,
+        captainlessTeams: [],
+      })
     case 'start-trivia':
       ob = { ...ob, phase: 'idle', attempt: null, offer: null }
       return fulfill({
@@ -1858,6 +1876,8 @@ async function scenarioHost(env) {
     teamCaptain = PAT_ID
     await page.getByRole('button', { name: 'Close trivia & choose captains' }).click()
     await checkLockedRows('Draft stage 1: Choose captains')
+    const finalize = card.getByRole('button', { name: 'Assign remaining captains' })
+    check(`${tag}: no finalize button without a pending offer`, (await finalize.count()) === 0)
     const scores = page.getByRole('list', { name: 'Top trivia scores' }).getByRole('listitem')
     await scores.last().waitFor()
     check(
@@ -1867,7 +1887,7 @@ async function scenarioHost(env) {
     )
     setOfferPending()
     await page.locator('.setup-row', { hasText: 'Chase K., rank 2 · In the pool' }).waitFor()
-    await page.getByText("Skip offers that aren't getting a response.").waitFor()
+    await page.getByText('Skip an individual offer', { exact: false }).waitFor()
     const skip = page.getByRole('button', { name: 'Skip the offer to Chase K.' })
     await skip.waitFor()
     faults.skip = true
@@ -1891,13 +1911,20 @@ async function scenarioHost(env) {
     ob = { ...ob, candidatesExhausted: true }
     await page.getByText('No eligible ranked candidates remain').waitFor()
 
-    ob = {
-      ...ob,
-      phase: 'draft',
-      candidatesExhausted: false,
-      offerLoop: 2,
-      autoCaptains: [{ personId: PAT_ID, teamId: TEAM.id }],
-    }
+    setOfferPending()
+    await finalize.waitFor()
+    check(`${tag}: pending offers can be finalized`, await finalize.isEnabled())
+    let confirmation
+    page.once('dialog', (dialog) => (confirmation = dialog.message()))
+    await finalize.click()
+    check(
+      `${tag}: finalize confirmation explains loss of choice and rank assignment`,
+      confirmation ===
+        'Assign remaining captains? Players who haven’t answered lose their choice. Captains for the remaining teams will be assigned by trivia rank.'
+    )
+    await page.getByText('1 captain auto-assigned. All teams have captains.').waitFor()
+    check(`${tag}: finalize sent once`, captured('finalize-captains').length === 1)
+    await finalize.waitFor({ state: 'detached' })
     await page.getByText('Auto-assigned captains: Pat M.').waitFor()
     check(`${tag}: the auto-assigned captain is named`, true)
     await checkLockedRows('Draft stage 2: Pick teammates')

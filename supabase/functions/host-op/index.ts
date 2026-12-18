@@ -1834,6 +1834,12 @@ Deno.serve(async (req) => {
         return json({ ok: true, action: body.action, ...data })
       }
 
+      case 'finalize-captains': {
+        const { data, error } = await admin.rpc('finalize_captains')
+        if (error) return rpcFail(error)
+        return json({ ok: true, action: body.action, ...data })
+      }
+
       case 'get-trivia-scores': {
         const { data, error } = await admin.rpc('get_trivia_scores')
         if (error) return fail(error.message, 400)

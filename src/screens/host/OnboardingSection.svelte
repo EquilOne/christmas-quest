@@ -12,6 +12,7 @@
     closeTrivia,
     restartCaptains,
     skipCurrentOffer,
+    finalizeCaptains,
     setSmallTeam,
     type OnboardingState,
   } from '../../lib/trivia'
@@ -239,6 +240,30 @@
       }
     })
 
+  const doFinalize = wrapOp(async () => {
+    if (
+      !confirm(
+        'Assign remaining captains? Players who haven’t answered lose their choice. Captains for the remaining teams will be assigned by trivia rank.'
+      )
+    ) {
+      return
+    }
+    try {
+      const { autoAssigned, captainlessTeams } = await finalizeCaptains(supabase)
+      const vacancies = captainlessTeams.map((id) => ctx.teamLabel(id))
+      done(
+        `${autoAssigned} ${autoAssigned === 1 ? 'captain' : 'captains'} auto-assigned. ${
+          vacancies.length > 0
+            ? `Still without a captain: ${vacancies.join(', ')}.`
+            : 'All teams have captains.'
+        }`
+      )
+    } finally {
+      await refresh()
+      onChanged()
+    }
+  })
+
   const doSetTeamCount = wrapOp(async () => {
     const target = Number(teamCountInput)
     if (!Number.isInteger(target) || target < MIN_TEAMS || target > MAX_TEAMS) {
@@ -444,9 +469,20 @@
   {#if onboarding?.phase === 'offers' && pendingOffers.length > 0}
     <h4 class="sub">Stage 1: Pending captain offers</h4>
     <p class="muted tiny">
-      Skip offers that aren't getting a response. Each player gets one offer. Once the round ends,
-      any remaining captains are assigned by trivia rank, even if they passed or were skipped.
+      Skip an individual offer or assign the remaining captains to stop waiting for all replies.
+      After the offer round, captains are assigned by trivia rank, even if they passed or were
+      skipped.
     </p>
+    <div class="round-actions">
+      <button
+        class="btn btn-sm btn-secondary"
+        type="button"
+        disabled={ctx.busy}
+        onclick={doFinalize}
+      >
+        Assign remaining captains
+      </button>
+    </div>
     {#each pendingOffers as offer (offer.id)}
       {@const name = nameOf(offer.person_id) ?? 'Player'}
       <div class="setup-row">
