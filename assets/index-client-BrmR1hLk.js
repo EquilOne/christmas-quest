@@ -1,0 +1,1 @@
+import{aD as e,r as f,v as t}from"./index-gBVsKrqq.js";function c(n){throw new Error("https://svelte.dev/e/lifecycle_outside_component")}function r(n){e===null&&c(),f(()=>{const o=t(n);if(typeof o=="function")return o})}function i(n){e===null&&c(),r(()=>()=>t(n))}export{r as a,i as o};
