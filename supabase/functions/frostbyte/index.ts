@@ -452,7 +452,7 @@ function eventBody(kind: EventKind, ctx: EventContext, elapsedMin: number): stri
     case 'hard-warning':
       return `${timeUntil(ctx.hard, elapsedMin)} until the hard stop at minute ${ctx.hard}. At ${ctx.hard} the hunt closes: submissions after that are rejected, so anything still unsent will not count.${penaltyClause(ctx, false)}`
     case 'game-end':
-      return `The clock stopped at minute ${elapsedMin} and the results are in. Check the final standings. Frostbyte is signing off until next Christmas.`
+      return `The clock stopped at minute ${elapsedMin}. No further submissions count.`
   }
 }
 
@@ -464,7 +464,7 @@ function dueEvents(
   limits: { soft: number; hard: number },
   elapsedMin: number
 ): EventKind[] {
-  if (gs.results_finalised_at) return ['game-end']
+  if (gs.ended_at) return ['game-end']
   const due: EventKind[] = []
   if (
     limits.soft > DEADLINE_WARNING_MIN &&
@@ -678,8 +678,9 @@ Deno.serve(async (req) => {
       if (minute > tick) return skipped(tick, 'clock minute passed')
     }
 
-    if (endedAtMs != null && !gs.results_finalised_at) return skipped(tick, 'voting in progress')
+    const finalised = gs.results_finalised_at != null && endedAtMs != null
     await postDueEvents(admin, gs, limits, minute)
+    if (endedAtMs != null && !finalised) return skipped(tick, 'voting in progress')
     if (!OPENROUTER_API_KEY) {
       return json({ ok: false, error: 'not configured' })
     }
@@ -691,7 +692,7 @@ Deno.serve(async (req) => {
       .eq('clock_minute', minute)
       .maybeSingle()
     if (error) return fail('Could not read narrator status', 500)
-    const requestedTick = endedAtMs != null ? OVER_TICK : tick
+    const requestedTick = finalised ? OVER_TICK : tick
     if (covered) {
       return skipped(
         requestedTick,
@@ -699,7 +700,7 @@ Deno.serve(async (req) => {
       )
     }
 
-    if (endedAtMs != null) {
+    if (finalised) {
       const totalMin = Math.round((endedAtMs - startMs) / 60_000)
       return await runTick(admin, tickKey(OVER_TICK), gs, minute, (standings) =>
         overPrompt(totalMin, standings)

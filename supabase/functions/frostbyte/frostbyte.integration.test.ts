@@ -43,6 +43,9 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
   }
   const posts: NarratorPost[] = []
   const prompts: string[] = []
+  const voteTeam = { id: 'team-reindeer', name: 'Reindeer', join_code: 'DEER' }
+  const voteBonus = { id: 'vote-bonus', name: 'Best entry', rule_type: 'vote', points: 15 }
+  let voteAwardedAt: string | null = null
   const completePost = 'The hunt is underway. The race is still wide open!'
   const completeChoice = { finish_reason: 'stop', message: { content: completePost } }
   const completeResponse = { choices: [completeChoice] }
@@ -127,6 +130,21 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
         return Response.json(true)
       }
       if (table === 'game_state') return Response.json(single ? game : [game])
+      if (voteAwardedAt && !url.searchParams.has('or')) {
+        if (table === 'teams') return Response.json([voteTeam])
+        if (table === 'bonuses') return Response.json([voteBonus])
+        if (table === 'bonus_awards') {
+          return Response.json([
+            {
+              id: 'vote-award',
+              team_id: voteTeam.id,
+              bonus_id: voteBonus.id,
+              is_vote: true,
+              awarded_at: voteAwardedAt,
+            },
+          ])
+        }
+      }
       if (['teams', 'tasks', 'submissions', 'bonuses', 'bonus_awards'].includes(table)) {
         return Response.json([])
       }
@@ -240,27 +258,31 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       }
     )
 
-    await t.step(
-      'test mode tops out at tick 120 without catch-up and can still wrap up',
-      async () => {
-        atMinute(120)
-        await expectPosted(120)
-        atMinute(24 * 60)
-        equal((await post()).body.reason, 'no due tick')
-        game.ended_at = iso()
-        equal((await post()).body.reason, 'voting in progress')
-        equal((await post('over')).status, 409)
-        game.results_finalised_at = iso()
-        equal((await post()).body.reason, 'clock minute covered')
-        atMinute(1441)
-        await expectPosted(0)
-        match(prompts.at(-1)!, /ran 1440 minutes total/)
-        equal((await post()).body.reason, 'already posted')
-        equal((await post('over')).body.reason, 'already posted')
-        equal((await post(130)).status, 409)
-        equal(prompts.length, 6)
-      }
-    )
+    await t.step('test mode tops out at tick 120; the wrap-up waits for vote awards', async () => {
+      atMinute(120)
+      await expectPosted(120)
+      atMinute(24 * 60)
+      equal((await post()).body.reason, 'no due tick')
+      game.ended_at = iso()
+      equal((await post()).body.reason, 'voting in progress')
+      const notices = posts.filter((p) => p.kind === 'game-end')
+      equal(notices.length, 1)
+      match(notices[0].body, /No further submissions count/)
+      equal((await post('over')).status, 409)
+      atMinute(1480)
+      equal((await post()).body.reason, 'voting in progress')
+      equal(prompts.length, 5)
+      voteAwardedAt = game.results_finalised_at = iso()
+      await expectPosted(0)
+      voteAwardedAt = null
+      match(prompts.at(-1)!, /ran 1440 minutes total/)
+      match(prompts.at(-1)!, /Reindeer: 15 pts/)
+      equal(posts.filter((p) => p.kind === 'game-end').length, 1)
+      equal((await post()).body.reason, 'already posted')
+      equal((await post('over')).body.reason, 'already posted')
+      equal((await post(130)).status, 409)
+      equal(prompts.length, 6)
+    })
 
     await t.step(
       'timed games exclude the hard-limit tick and do not catch up earlier ticks',

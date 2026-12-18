@@ -4,7 +4,7 @@ Narrator bot (Linear P-1451, hardened per P-1453, split per P-1608). Two kinds
 of post, both rendered as Frostbyte cards in the feed:
 
 - **Deterministic** (no LLM, no API key): ten minutes before the soft limit,
-  ten minutes before the hard stop, and the game-end notice. The copy comes
+  ten minutes before the hard stop, and the submissions-closed notice. The copy comes
   from the clock and `game_state`.
 - **LLM**: standings every configured number of game-clock minutes
   (`game_state.frostbyte_interval_minutes`, host setting, default 10, 1-60;
@@ -39,7 +39,7 @@ call it, and either one alone is enough:
 - **`push-notify` cron** (primary): the `quest-push` pg_cron job already runs
   every 10 seconds and already refreshes the clock, so it also POSTs
   `{ tick: 'watch' }` here with the service-role key while the game clock is
-  live (and for 30 minutes after the end, so the closing posts can retry).
+  live and for 30 minutes after each of the clock stop and results finalisation.
   No host panel, no browser, no LLM key needed. See `docs/NOTIFICATIONS.md`.
 - **Host panel** (secondary): an unlocked panel invokes the watcher every 30s.
 
@@ -61,11 +61,11 @@ the hard limit but still stops periodic ticks after minute 120.
 
 ## Deterministic schedule (P-1608)
 
-| Post         | Fires when                                     | Key            | Tick |
-| ------------ | ---------------------------------------------- | -------------- | ---- |
-| soft warning | soft − 10 ≤ elapsed < soft (only if soft > 10) | `soft-warning` | -102 |
-| hard warning | hard − 10 ≤ elapsed < hard (only if hard > 10) | `hard-warning` | -103 |
-| game end     | `results_finalised_at` is set                  | `game-end`     | -104 |
+| Post               | Fires when                                     | Key            | Tick |
+| ------------------ | ---------------------------------------------- | -------------- | ---- |
+| soft warning       | soft − 10 ≤ elapsed < soft (only if soft > 10) | `soft-warning` | -102 |
+| hard warning       | hard − 10 ≤ elapsed < hard (only if hard > 10) | `hard-warning` | -103 |
+| submissions closed | `ended_at` is set                              | `game-end`     | -104 |
 
 A warning fires only while its window is still open: a watcher that was down
 for the whole window skips it rather than announcing a deadline that has

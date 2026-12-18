@@ -3,9 +3,8 @@ import type { NotificationEvent } from '../_shared/notifications.ts'
 import { deliver, type Device } from './delivery.ts'
 
 // P-1608: the Frostbyte watcher runs on this job's schedule. Keep driving it
-// for a while after the end so the game-end reminder and the wrap-up can
-// retry, then stop calling into narration until the next game.
-const NARRATOR_AFTER_END_MS = 30 * 60_000
+// around the clock stop and finalisation so both closing posts can retry.
+const NARRATOR_RETRY_MS = 30 * 60_000
 const NARRATOR_TIMEOUT_MS = 5_000
 
 async function driveNarrator(admin: SupabaseClient, url: string, key: string): Promise<void> {
@@ -16,12 +15,8 @@ async function driveNarrator(admin: SupabaseClient, url: string, key: string): P
       .eq('id', 1)
       .maybeSingle()
     if (!clock?.game_start) return
-    if (clock.ended_at && !clock.results_finalised_at) return
-    if (
-      clock.results_finalised_at &&
-      Date.now() - Date.parse(clock.results_finalised_at) > NARRATOR_AFTER_END_MS
-    )
-      return
+    const lastTransition = clock.results_finalised_at ?? clock.ended_at
+    if (lastTransition && Date.now() - Date.parse(lastTransition) > NARRATOR_RETRY_MS) return
     const res = await fetch(`${url}/functions/v1/frostbyte`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },

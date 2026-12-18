@@ -24,7 +24,8 @@ interface NarratorPost {
 
 interface Harness {
   atMinute: (minute: number) => void
-  end: (minute: number) => void
+  end: (minute: number, voting?: boolean) => void
+  finalise: () => void
   post: (tick?: unknown) => Promise<{ status: number; body: Record<string, unknown> }>
   posts: NarratorPost[]
   prompts: string[]
@@ -249,10 +250,13 @@ function harness(options: { apiKey: boolean }): Harness {
 
   return {
     atMinute,
-    end: (minute: number) => {
+    end: (minute: number, voting = false) => {
       atMinute(minute)
       game.ended_at = iso()
-      game.results_finalised_at = game.ended_at
+      if (!voting) game.results_finalised_at = game.ended_at
+    },
+    finalise: () => {
+      game.results_finalised_at = iso()
     },
     post: async (tick: unknown = 'watch') => {
       const response = await handler(
@@ -344,18 +348,21 @@ Deno.test('Frostbyte deterministic reminders need no LLM and post once each', as
       equal(h.posts.length, 2)
     })
 
-    await t.step('the game-end notice posts once and stays put', async () => {
-      h.end(95)
-      deepEqual(await h.post(), notConfigured)
+    await t.step('the submissions-closed notice posts once before voting ends', async () => {
+      h.end(95, true)
+      equal((await h.post()).body.reason, 'voting in progress')
       equal(h.posts.length, 3)
       const closing = h.posts[2]
       equal(closing.kind, 'game-end')
       equal(closing.tick, -104)
       match(closing.body, /stopped at minute 95/)
-      match(closing.body, /Check the final standings/)
+      match(closing.body, /No further submissions count/)
+      equal((await h.post()).body.reason, 'voting in progress')
+      equal((await h.post('over')).status, 409)
+      h.atMinute(100)
+      h.finalise()
       deepEqual(await h.post(), notConfigured)
-      equal(h.posts.length, 3)
-      equal((await h.post('over')).status, 200)
+      deepEqual(await h.post('over'), notConfigured)
       equal(h.posts.length, 3)
     })
 
