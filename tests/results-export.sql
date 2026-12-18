@@ -168,7 +168,12 @@ insert into public.captain_offers (cycle, person_id, rank, status, team_id) valu
   (1, (select id from public.people where name_key = 'ada'), 1, 'accepted',
    (select id from public.teams where join_code = 'RED1'));
 
-update public.game_state set ended_at = game_start + interval '100 minutes' where id = 1;
+set role service_role;
+select public.refresh_game_notifications();
+reset role;
+select p1517_assert(
+  (select ended_at = game_start + interval '90 minutes' from public.game_state where id = 1),
+  'the archive and scoring fixture ends automatically at the hard limit');
 
 -- Ended and unacknowledged: both reset paths refuse.
 select p1517_fails('P17IX', 'export first, or call reset with force',

@@ -132,7 +132,14 @@
 
   const doStopClock = wrapOp(async () => {
     if (clockError) return
-    if (!confirm('End the game? This stops the clock for everyone.')) return
+    if (
+      !confirm(
+        activeLimits.testMode
+          ? 'End the test game? This stops the clock for everyone.'
+          : `End the game now? Otherwise, it ends automatically at minute ${activeLimits.hard}.`
+      )
+    )
+      return
     await stopGameClock(supabase)
     await onChanged()
     done('Game ended.')
@@ -342,7 +349,7 @@
       </button>
     {/if}
   {:else if !activeLimits.testMode && minutes >= activeLimits.hard}
-    <p class="muted"><ClockIcon /> Submissions closed.</p>
+    <p class="muted"><ClockIcon /> Submissions closed. The game will end automatically.</p>
     <button
       class="btn btn-sm btn-secondary"
       type="button"
@@ -390,7 +397,7 @@
       />
     </label>
     <label class="limit-field">
-      <span class="muted tiny">Hard (submissions close)</span>
+      <span class="muted tiny">Hard (game ends)</span>
       <input
         type="number"
         min="2"
@@ -427,7 +434,7 @@
   </div>
   <p class="muted tiny">
     Frostbyte narrator posts at this interval from the clock start, and the game-over wrap-up fires
-    when you end the game.
+    when the game ends.
   </p>
   <button
     class="btn btn-sm btn-secondary form-action"

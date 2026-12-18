@@ -256,46 +256,81 @@ select p1517_assert(not exists (select 1 from public.notification_events
 
 -- The last ten minutes.
 update public.game_state set game_start = clock_timestamp() - interval '85 minutes' where id = 1;
+set local role service_role;
 select public.refresh_game_notifications();
 select public.refresh_game_notifications();
+reset role;
+select p1517_assert((select ended_at is null from public.game_state where id = 1),
+  'refresh before the hard limit keeps the game running');
 select p1517_assert(
   (select count(*) = 1 from public.notification_events
     where kind = 'hard-warning' and audience = 'seated' and important
       and title = 'Last 10 minutes'),
   'the hard warning fires once in the last ten minutes');
 
--- Past the hard stop: submissions closed once, with the frozen return penalty,
--- and the ended_at trigger does not queue it a second time.
+select p1517_fails('P17VO', 'after the game ends', $f$select public.open_votes()$f$);
+
 update public.game_state set game_start = clock_timestamp() - interval '95 minutes' where id = 1;
+set local role anon;
 select public.refresh_game_notifications();
+reset role;
+select p1517_assert((select ended_at is null from public.game_state where id = 1)
+  and not exists (select 1 from public.notification_events where event_key like 'game-end:%'),
+  'the browser refresh neither ends the game nor announces an end');
+
+set local role service_role;
 select public.refresh_game_notifications();
+reset role;
+select p1517_assert(
+  (select ended_at = game_start + make_interval(mins => hard_limit_minutes)
+    from public.game_state where id = 1),
+  'the first service refresh ends the game at the exact hard limit');
+select ctid as ended_row from public.game_state where id = 1 \gset
+
+set local role service_role;
+select public.refresh_game_notifications();
+reset role;
+select p1517_assert((select ctid = :'ended_row'::tid from public.game_state where id = 1),
+  'a second service refresh does not rewrite the end');
 select p1517_assert(
   (select count(*) = 1 from public.notification_events
     where kind = 'game-clock' and route = 'scoreboard' and title = 'Submissions closed'
-      and body like '%return-to-start late penalty is now frozen%'
+      and body like 'The clock stopped at minute 90.%return-to-start late penalty is now frozen%'
       and event_key = 'game-end:' || (select game_start from public.game_state)),
-  'the hard stop closes submissions once and names the frozen return penalty');
-update public.game_state set ended_at = clock_timestamp() where id = 1;
-select p1517_assert(
-  (select count(*) = 1 from public.notification_events where kind = 'game-clock'
-    and event_key = 'game-end:' || (select game_start from public.game_state)),
-  'ending the game does not queue the closed notice twice');
+  'auto-end queues one closed notice with the hard limit and frozen return penalty');
+
+set local role service_role;
+select public.open_votes();
+reset role;
+select p1517_assert((select votes_open_at is not null from public.game_state where id = 1)
+  and exists (select 1 from public.notification_events where kind = 'vote-open'),
+  'voting can open after the clock auto-ends');
+select public.close_votes();
+
+update public.game_state
+  set game_start = clock_timestamp() - interval '95 minutes', ended_at = null
+where id = 1;
+update public.game_state set ended_at = game_start + interval '80 minutes' where id = 1;
+set local role service_role;
 select public.refresh_game_notifications();
+reset role;
 select p1517_assert(
-  (select count(*) = 1 from public.notification_events
-    where kind = 'game-clock' and event_key like 'game-end:%'),
-  'a refresher run after the end stays quiet');
+  (select ended_at = game_start + interval '80 minutes' from public.game_state where id = 1),
+  'service refresh preserves an early host end even after the hard limit');
 
 -- A test game has no limits: no deadline, decay, or closed notice is invented.
 update public.game_state
   set game_start = clock_timestamp() - interval '200 minutes',
     ended_at = null, test_mode = true
 where id = 1;
+set local role service_role;
 select public.refresh_game_notifications();
-select p1517_assert(not exists (select 1 from public.notification_events
+reset role;
+select p1517_assert((select ended_at is null from public.game_state where id = 1)
+  and not exists (select 1 from public.notification_events
   where kind in ('deadline-warning', 'decay-start', 'hard-warning')
     or (kind = 'game-clock' and title = 'Submissions closed')),
-  'a test game gets no deadline or closed push');
+  'test mode remains untimed and gets no deadline or closed push');
 
 select public.reset_game(test_game_setup(), true);
 select p1517_assert(not exists (select 1 from public.push_subscriptions)
