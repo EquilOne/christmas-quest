@@ -9,8 +9,7 @@ import { preciseTimestamp } from './game'
 // drift here can only hide a set, never write an ineligible pick.
 //
 // Rules it mirrors:
-//   * votes are open only after the host taps Open votes (game_state.
-//     votes_open_at); nothing opens on its own at game end.
+//   * votes open when the clock stops and at least one task has a contest.
 //   * a set exists for a votable task with a non-judged vote bonus and at
 //     least one approved entry from another team (single entry included).
 //   * one pick per task, no pick for your own team, and no skipping: every
@@ -174,7 +173,7 @@ export interface BallotProgress {
 export function ballotProgress(sets: readonly BallotSet[], picks: BallotPicks): BallotProgress {
   const missing = sets.filter((s) => !isSetPicked(s, picks)).map((s) => s.taskTitle)
   const picked = sets.length - missing.length
-  return { picked, total: sets.length, complete: sets.length > 0 && missing.length === 0, missing }
+  return { picked, total: sets.length, complete: missing.length === 0, missing }
 }
 
 /** The exact request body for a complete ballot. Throws if a set is unpicked. */
@@ -191,7 +190,7 @@ export function ballotRequestPicks(sets: readonly BallotSet[], picks: BallotPick
 }
 
 export type BallotState =
-  | { kind: 'closed' } // host has not opened votes (or has closed them again)
+  | { kind: 'closed' } // voting has not started or has closed
   | { kind: 'unseated' } // player has no team yet: nothing is pickable
   | { kind: 'submitted' } // this player's ballot is already final
   | { kind: 'empty' } // open, seated, nothing to pick

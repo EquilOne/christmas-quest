@@ -217,20 +217,6 @@ export async function submitBallot(
   await callFn(supabase, { action: 'submit-ballot', ...ballot })
 }
 
-export interface OpenVotesResult {
-  opened: number
-  votesOpenAt: string | null
-}
-
-/** Host action (P-1529): open the ballot across every votable task. */
-export async function openVotes(supabase: Supabase): Promise<OpenVotesResult> {
-  const res = await invoke(supabase, 'open-votes', {})
-  return {
-    opened: typeof res.opened === 'number' ? res.opened : 0,
-    votesOpenAt: typeof res.votesOpenAt === 'string' ? res.votesOpenAt : null,
-  }
-}
-
 interface VoteRoundResult {
   bonusId: string
   taskId: string

@@ -149,6 +149,7 @@ export type Database = {
           id: number;
           max_penalty: number;
           results_exported_at: string | null;
+          results_finalised_at: string | null;
           results_fingerprint: string | null;
           soft_limit_minutes: number;
           start_accuracy: number | null;
@@ -166,6 +167,7 @@ export type Database = {
           id?: number;
           max_penalty?: number;
           results_exported_at?: string | null;
+          results_finalised_at?: string | null;
           results_fingerprint?: string | null;
           soft_limit_minutes?: number;
           start_accuracy?: number | null;
@@ -182,6 +184,7 @@ export type Database = {
           id?: number;
           max_penalty?: number;
           results_exported_at?: string | null;
+          results_finalised_at?: string | null;
           results_fingerprint?: string | null;
           soft_limit_minutes?: number;
           start_accuracy?: number | null;

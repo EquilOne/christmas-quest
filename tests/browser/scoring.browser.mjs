@@ -321,6 +321,7 @@ function hostOp(body, fulfill) {
       return fulfill({ ok: true, action: body.action })
     case 'clock-stop':
       gameState.ended_at = new Date().toISOString()
+      gameState.results_finalised_at = gameState.ended_at
       return fulfill({ ok: true, action: body.action })
     default:
       return fulfill({ ok: true, action: body.action })
@@ -600,7 +601,7 @@ async function scenarioBadgesAndPenalty(env) {
     )
   }
 
-  const { context, page } = await openFixture(
+  const { context, page, insertRealtime } = await openFixture(
     env.type,
     env.browser,
     env.width,
@@ -713,11 +714,22 @@ async function scenarioBadgesAndPenalty(env) {
         await noHorizontalOverflow(page)
       )
     }
+    gameState.ended_at = new Date(times[1]).toISOString()
+    gameState.votes_open_at = gameState.ended_at
+    insertRealtime('game_state', gameState)
+    await page.getByRole('timer').filter({ hasText: 'Voting is open' }).waitFor()
+    await page.clock.setFixedTime(START + 100 * MINUTE)
+    await page
+      .getByRole('button', { name: /Fixture Team/ })
+      .getByText('−22 late return', { exact: true })
+      .waitFor()
     await page.getByRole('button', { name: /Fixture Team/ }).click()
     await page.getByText('Late return penalty').waitFor()
     check(
       `${tag}: breakdown explains the penalty`,
-      (await page.getByText('Stops when return is approved.', { exact: true }).count()) === 1
+      (await page
+        .getByText('Stops at an approved return or when the clock stops.', { exact: true })
+        .count()) === 1
     )
     check(`${tag}: scoreboard does not overflow horizontally`, await noHorizontalOverflow(page))
 
@@ -900,6 +912,14 @@ async function scenarioWinnerBanner(env) {
     await menu.focus()
 
     gameState.ended_at = new Date(end).toISOString()
+    gameState.votes_open_at = gameState.ended_at
+    insertRealtime('game_state', gameState)
+    await page.getByRole('timer').filter({ hasText: 'Voting is open' }).waitFor()
+    check(`${tag}: hidden while voting is open`, (await banner.count()) === 0)
+
+    gameState.votes_open_at = null
+    gameState.results_finalised_at = new Date(end + MINUTE).toISOString()
+    insertRealtime('game_state', gameState)
     const winner = page.getByRole('button', {
       name: 'Winner · Fixture Team — 62 pts. View scoreboard',
     })
@@ -998,6 +1018,7 @@ async function scenarioWinnerBanner(env) {
       ],
     })
     gameState.ended_at = new Date(end).toISOString()
+    gameState.results_finalised_at = new Date(end + MINUTE).toISOString()
     await page.reload()
     const longWinner = page.getByRole('button', {
       name: `Winner · ${longName} — 62 pts. View scoreboard`,
@@ -1121,7 +1142,7 @@ async function scenarioTaskBadgeStates(env) {
         await checkBadge(detail, cases[1], 'detail live')
       }
       if (state.minute === 90) await page.getByText("Time's up — submissions closed.").waitFor()
-      if (state.ended) await page.getByText('Game over.', { exact: true }).waitFor()
+      if (state.ended) await page.getByText('Submissions closed.', { exact: true }).waitFor()
       if (state.testMode) {
         await page.getByRole('button', { name: 'Take a selfie', exact: true }).waitFor()
         check(
@@ -1243,6 +1264,7 @@ async function scenarioTaskFlagEditor(env) {
 async function scenarioResetControl(env) {
   resetFixture({ started: true })
   gameState.ended_at = new Date().toISOString()
+  gameState.results_finalised_at = gameState.ended_at
   const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme)
   const tag = `${env.type}/${env.width}/${env.theme}`
   page.on('dialog', (d) => void d.accept())
@@ -1288,7 +1310,7 @@ async function scenarioResetControl(env) {
     )
     check(
       `${tag}: the dialog names the export first`,
-      await dialog.getByText('Export the results before resetting an ended game').isVisible()
+      await dialog.getByText('Export final results before resetting.').isVisible()
     )
     check(
       `${tag}: the dialog explains the full reset from the saved config`,
@@ -1563,7 +1585,7 @@ async function scenarioTestMode(env) {
     await page.getByRole('button', { name: /Back to tasks/ }).click()
     await openClock()
     await page.getByRole('button', { name: /End game/ }).click()
-    await page.getByText('Ended.', { exact: true }).waitFor()
+    await page.getByText('Results finalised.', { exact: true }).waitFor()
     await page.getByRole('button', { name: /Back to game/ }).click()
     await page.getByRole('timer').filter({ hasText: 'Game over' }).waitFor()
     check(

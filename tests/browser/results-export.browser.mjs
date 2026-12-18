@@ -95,7 +95,7 @@ const HOST_CODE = 'fixture-host-code-123'
 const PERSON_ID = '99999999-4321-4321-4321-432143214321'
 const FP = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
 const GUARD_MESSAGE =
-  'Results were not exported after the game ended — export first, or call reset with force'
+  'Results were not exported after finalisation — export first, or call reset with force'
 const minutesAgo = (m) => new Date(Date.now() - m * 60_000).toISOString()
 
 // Mutable mock state, reset before every scenario.
@@ -157,6 +157,7 @@ function archive() {
     game: {
       game_start: game?.game_start ?? null,
       ended_at: game?.ended_at ?? null,
+      results_finalised_at: game?.results_finalised_at ?? null,
       soft_limit_minutes: 60,
       hard_limit_minutes: 90,
     },
@@ -254,13 +255,24 @@ async function hostOp(body, fulfill) {
         fingerprint: FP,
       })
     }
+    case 'close-votes': {
+      game.votes_open_at = null
+      game.results_finalised_at = minutesAgo(0)
+      return fulfill({ ok: true, action: body.action, closed: 1, ballots: 0, results: [] })
+    }
     case 'reset-game': {
       // Full reset from the stored setup: same P-1526 guard, then every
       // per-game row (people included) is gone.
-      if (guardOn && game?.ended_at && !acked && body.force !== true) {
+      if (guardOn && game?.results_finalised_at && !acked && body.force !== true) {
         return fulfill({ ok: false, error: GUARD_MESSAGE, code: 'results_not_exported' }, 409)
       }
-      game = { ...game, game_start: null, ended_at: null, results_exported_at: null }
+      game = {
+        ...game,
+        game_start: null,
+        ended_at: null,
+        results_finalised_at: null,
+        results_exported_at: null,
+      }
       acked = false
       return fulfill({
         ok: true,
@@ -401,7 +413,7 @@ async function openGuardDialog(page) {
   const dialog = page.getByRole('dialog', { name: 'Reset for a new game?' })
   await dialog.waitFor()
   await dialog.getByRole('button', { name: 'Reset game', exact: true }).click()
-  await dialog.getByText('Results were not exported after the game ended').waitFor()
+  await dialog.getByText('Results were not exported after finalisation').waitFor()
   return dialog
 }
 
@@ -420,7 +432,8 @@ async function scenarioExportFromCard(browser, tag) {
   game = {
     id: 1,
     game_start: minutesAgo(30),
-    ended_at: null,
+    ended_at: minutesAgo(1),
+    votes_open_at: minutesAgo(1),
     soft_limit_minutes: 60,
     hard_limit_minutes: 90,
     results_exported_at: null,
@@ -429,20 +442,29 @@ async function scenarioExportFromCard(browser, tag) {
   try {
     await joinAndOpenClock(page)
     check(
-      `${tag}: media is gated while the clock runs`,
-      await page.getByRole('checkbox', { name: 'Media' }).isDisabled()
+      `${tag}: both archives are gated while voting`,
+      (await page.getByRole('checkbox', { name: 'Media' }).isDisabled()) &&
+        (await page.getByRole('checkbox', { name: 'JSON' }).isDisabled()) &&
+        (await page.getByRole('button', { name: 'Download', exact: true }).isDisabled())
     )
     check(
       `${tag}: the gate says when it opens`,
-      await page.getByText('Media: available after the game ends').first().isVisible()
+      await page.getByText('Downloads available after results are finalised.').first().isVisible()
     )
+    await page.getByRole('button', { name: 'Manage voting' }).click()
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.getByRole('button', { name: 'Close votes & finalise' }).click()
+    await page.getByText('Voting is closed. Results are finalised.').waitFor()
+    await page.getByRole('button', { name: /Host menu/ }).click()
+    await page.getByRole('button', { name: /^Gameplay\b/ }).click()
+    await page.getByRole('checkbox', { name: 'Media' }).uncheck()
     const downloaded = page.waitForEvent('download')
     await page.getByRole('button', { name: 'Download', exact: true }).click()
     const doc = await saveDownload(await downloaded)
     check(`${tag}: the archive carries the clock`, doc.game.game_start === game.game_start)
     await page.getByText('Results saved to christmas-quest-').waitFor()
     check(
-      `${tag}: a running game never sweeps the media`,
+      `${tag}: a JSON-only download never sweeps the media`,
       !capturedOps.some((op) => op.kind === 'archive-media')
     )
     const acks = capturedOps.filter((op) => op.kind === 'acknowledge-results-export')
@@ -461,6 +483,7 @@ async function scenarioGuardExport(browser, tag) {
     id: 1,
     game_start: minutesAgo(120),
     ended_at: minutesAgo(30),
+    results_finalised_at: minutesAgo(20),
     soft_limit_minutes: 60,
     hard_limit_minutes: 90,
     results_exported_at: null,
@@ -557,6 +580,7 @@ async function scenarioStandingsWarning(browser, tag) {
     id: 1,
     game_start: minutesAgo(120),
     ended_at: minutesAgo(30),
+    results_finalised_at: minutesAgo(20),
     soft_limit_minutes: 60,
     hard_limit_minutes: 90,
     results_exported_at: null,
@@ -588,6 +612,7 @@ async function scenarioForceRequiresConfirm(browser, tag) {
     id: 1,
     game_start: minutesAgo(120),
     ended_at: minutesAgo(30),
+    results_finalised_at: minutesAgo(20),
     soft_limit_minutes: 60,
     hard_limit_minutes: 90,
     results_exported_at: null,
@@ -605,7 +630,7 @@ async function scenarioForceRequiresConfirm(browser, tag) {
     )
     check(
       `${tag}: the dialog names the export first`,
-      await dialog.getByText('Export the results before resetting an ended game').isVisible()
+      await dialog.getByText('Export final results before resetting.').isVisible()
     )
     check(
       `${tag}: the dialog explains the full reset from the saved config`,
@@ -633,7 +658,7 @@ async function scenarioForceRequiresConfirm(browser, tag) {
     )
 
     await dialog.getByRole('button', { name: 'Reset game', exact: true }).click()
-    await dialog.getByText('Results were not exported after the game ended').waitFor()
+    await dialog.getByText('Results were not exported after finalisation').waitFor()
     await guardStands(dialog, `${tag} (guarded)`)
 
     let confirmMessage = null
@@ -675,6 +700,7 @@ async function scenarioMediaDownload(browser, tag) {
     id: 1,
     game_start: minutesAgo(120),
     ended_at: minutesAgo(30),
+    results_finalised_at: minutesAgo(20),
     soft_limit_minutes: 60,
     hard_limit_minutes: 90,
     results_exported_at: null,
@@ -768,6 +794,7 @@ async function scenarioMediaZipFailure(browser, tag) {
     id: 1,
     game_start: minutesAgo(120),
     ended_at: minutesAgo(30),
+    results_finalised_at: minutesAgo(20),
     soft_limit_minutes: 60,
     hard_limit_minutes: 90,
     results_exported_at: null,

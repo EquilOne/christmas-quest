@@ -132,6 +132,7 @@ interface Standing {
 interface GameStateLite {
   game_start: string
   ended_at: string | null
+  results_finalised_at: string | null
   soft_limit_minutes: number | null
   hard_limit_minutes: number | null
   max_penalty?: number | null
@@ -451,7 +452,7 @@ function eventBody(kind: EventKind, ctx: EventContext, elapsedMin: number): stri
     case 'hard-warning':
       return `${timeUntil(ctx.hard, elapsedMin)} until the hard stop at minute ${ctx.hard}. At ${ctx.hard} the hunt closes: submissions after that are rejected, so anything still unsent will not count.${penaltyClause(ctx, false)}`
     case 'game-end':
-      return `The clock has stopped at minute ${elapsedMin} and the hunt is over. No further submissions count, and the board is final once the host clears any last flagged photos. Frostbyte is signing off until next Christmas.`
+      return `The clock stopped at minute ${elapsedMin} and the results are in. Check the final standings. Frostbyte is signing off until next Christmas.`
   }
 }
 
@@ -463,7 +464,7 @@ function dueEvents(
   limits: { soft: number; hard: number },
   elapsedMin: number
 ): EventKind[] {
-  if (gs.ended_at) return ['game-end']
+  if (gs.results_finalised_at) return ['game-end']
   const due: EventKind[] = []
   if (
     limits.soft > DEADLINE_WARNING_MIN &&
@@ -628,7 +629,7 @@ Deno.serve(async (req) => {
     const { data: gs, error: gsErr } = await admin
       .from('game_state')
       .select(
-        'game_start, ended_at, soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode, frostbyte_interval_minutes'
+        'game_start, ended_at, results_finalised_at, soft_limit_minutes, hard_limit_minutes, max_penalty, test_mode, frostbyte_interval_minutes'
       )
       .eq('id', 1)
       .maybeSingle()
@@ -668,15 +669,16 @@ Deno.serve(async (req) => {
     const limits = limitsFromRow(gs)
 
     if (tick === OVER_TICK) {
-      if (endedAtMs == null)
-        return fail("Game has not ended — 'over' only fires after ended_at is set", 409)
+      if (!gs.results_finalised_at)
+        return fail("Results are not finalised — 'over' fires after voting", 409)
     } else if (tick !== 'watch') {
-      if (endedAtMs != null) return fail('Game has ended — only the wrap-up tick is allowed', 409)
+      if (endedAtMs != null) return fail('The clock has stopped', 409)
       if (minute < tick)
         return fail(`Tick ${tick} has not been reached yet (${minute} min elapsed)`, 409)
       if (minute > tick) return skipped(tick, 'clock minute passed')
     }
 
+    if (endedAtMs != null && !gs.results_finalised_at) return skipped(tick, 'voting in progress')
     await postDueEvents(admin, gs, limits, minute)
     if (!OPENROUTER_API_KEY) {
       return json({ ok: false, error: 'not configured' })

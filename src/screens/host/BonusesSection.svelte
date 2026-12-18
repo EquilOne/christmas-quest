@@ -3,7 +3,7 @@
   import type { Supabase } from '../../lib/supabase'
   import { teamDisplayName, type TeamRow, type TaskRow } from '../../lib/config'
   import type { BonusRow, SubmissionRow } from '../../lib/scoring'
-  import { awardBonus, closeVotes, insertBonus, openVotes } from '../../lib/host'
+  import { awardBonus, closeVotes, insertBonus } from '../../lib/host'
   import StarDarkIcon from '../../lib/icons/StarDarkIcon.svelte'
   import StarLightIcon from '../../lib/icons/StarLightIcon.svelte'
   import WarningDarkIcon from '../../lib/icons/WarningDarkIcon.svelte'
@@ -17,7 +17,7 @@
     submissions,
     tasks,
     bonuses,
-    ended,
+    finalised,
     votesOpenAt,
     onChanged,
     ctx,
@@ -32,8 +32,7 @@
     submissions: SubmissionRow[]
     tasks: TaskRow[]
     bonuses: BonusRow[]
-    ended: boolean
-    /** game_state.votes_open_at (ms epoch) — the host's quiz-ballot switch. */
+    finalised: boolean
     votesOpenAt: number | null
     onChanged: () => void | Promise<void>
     ctx: HostCtx
@@ -129,36 +128,17 @@
     )
   )
 
-  // P-1529: one ballot across every votable task. The host opens it once and
-  // closes it once; closing awards every round in a single transaction.
   const votableVoteBonuses = $derived(voteBonuses.filter((b) => !isJudged(b) && votingEnabled(b)))
-  let votesOpen = $derived(votesOpenAt !== null)
-
-  const doOpenVotes = wrapOp(async () => {
-    if (
-      !confirm(
-        `Open voting on ${votableVoteBonuses.length} vote task(s)? Players fill one ballot, one set per task.`
-      )
-    )
-      return
-    const result = await openVotes(supabase)
-    votesOpen = result.votesOpenAt !== null
-    onChanged()
-    done(
-      result.opened > 0
-        ? `Voting open on ${result.opened} task${result.opened === 1 ? '' : 's'}.`
-        : 'Voting was already open.'
-    )
-  })
+  const votesOpen = $derived(votesOpenAt !== null)
 
   const doCloseVotes = wrapOp(async () => {
-    if (!confirm('Close voting and award every vote task? Ballots close for everyone.')) return
+    if (!confirm('Close voting now and finalise the results? No more ballots will be accepted.'))
+      return
     const result = await closeVotes(supabase)
-    votesOpen = false
-    onChanged()
+    await onChanged()
     const winners = result.results.filter((r) => r.awarded).length
     done(
-      `Voting closed — ${result.ballots} ballot${result.ballots === 1 ? '' : 's'}, ${winners} of ${result.closed} task${result.closed === 1 ? '' : 's'} awarded.`
+      `Results finalised: ${result.ballots} ballot${result.ballots === 1 ? '' : 's'}, ${winners} of ${result.closed} task${result.closed === 1 ? '' : 's'} awarded.`
     )
   })
 
@@ -267,6 +247,25 @@
 
   <div class="card form-stack">
     <h3 class="sub">Player voting</h3>
+    {#if votesOpen}
+      <p class="muted tiny">Ballots are open. Results finalise when all seated players vote.</p>
+      <button
+        class="btn btn-sm btn-primary"
+        type="button"
+        disabled={ctx.busy}
+        onclick={doCloseVotes}
+      >
+        Close votes &amp; finalise
+      </button>
+    {:else if finalised}
+      <p class="muted tiny">Voting is closed. Results are finalised.</p>
+    {:else}
+      <p class="muted tiny">
+        Voting opens automatically at the hard limit or when you end the clock early if a task has
+        at least two eligible entries. Otherwise, single entries are awarded and results finalise
+        without a vote.
+      </p>
+    {/if}
     {#if votableVoteBonuses.length === 0}
       <p class="muted">No votable tasks yet — turn Votable on for a task first.</p>
     {:else}
@@ -279,34 +278,6 @@
           <li>{voteBonusTaskTitle(b)}</li>
         {/each}
       </ul>
-    {/if}
-    {#if votesOpen || votableVoteBonuses.length > 0}
-      {#if votesOpen}
-        <button
-          class="btn btn-sm btn-primary"
-          type="button"
-          disabled={ctx.busy}
-          onclick={doCloseVotes}
-        >
-          Close votes &amp; award
-        </button>
-      {:else}
-        <button
-          class="btn btn-sm btn-secondary"
-          type="button"
-          disabled={ctx.busy || !ended}
-          onclick={doOpenVotes}
-        >
-          Open votes
-        </button>
-      {/if}
-      <p class="muted tiny">
-        {votesOpen
-          ? 'Ballots are open now.'
-          : ended
-            ? 'Voting is closed.'
-            : 'Available after the game ends'}
-      </p>
     {/if}
   </div>
 

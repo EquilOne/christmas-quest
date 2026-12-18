@@ -795,9 +795,6 @@
     | { kind: 'bonus'; at: number; ev: FeedBonusEvent }
     | { kind: 'narrator'; at: number; post: NarratorPostRow }
 
-  // P-1529: the quiz ballot is offered only after the host opens votes, and
-  // only to a seated player who has not submitted yet. The set count drives
-  // the entry point; the ballot screen itself re-derives from the same rows.
   const ballotSets = $derived(
     buildBallotSets({
       tasks: (snap?.tasks ?? []).map((task) => ({
@@ -919,12 +916,12 @@
             ? ''
             : 's'}. One ballot, final when you submit.
         </p>
-        <button class="btn btn-primary" type="button" onclick={() => (showBallot = true)}>
-          Take the ballot
-        </button>
       {:else}
-        <p class="muted tiny">There are no entries you can vote on yet.</p>
+        <p class="muted tiny">No entries to pick. Submit an empty ballot to mark yourself done.</p>
       {/if}
+      <button class="btn btn-primary" type="button" onclick={() => (showBallot = true)}>
+        Take the ballot
+      </button>
     </div>
   {:else if votesOpenAt !== null && hasBallot && session.teamId !== null}
     <p class="muted tiny ballot-done">Your ballot is in — thanks for voting.</p>

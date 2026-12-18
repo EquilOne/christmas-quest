@@ -36,6 +36,9 @@
     gameStart,
     clockError,
     ended,
+    finalised,
+    votesOpenAt,
+    onvoting,
     limits,
     frostbyteInterval,
     onChanged,
@@ -49,6 +52,9 @@
     gameStart: number | null
     clockError: boolean
     ended: boolean
+    finalised: boolean
+    votesOpenAt: number | null
+    onvoting: () => void
     limits: GameLimits | null
     frostbyteInterval: number | null
     onChanged: () => void | Promise<void>
@@ -74,8 +80,6 @@
   }
 
   const minutes = $derived(ctx.minutes)
-  // P-1566: the sweep may only run once the clock has stopped.
-  const clockRunning = $derived(gameStart != null && !ended)
   const activeLimits = $derived(limits ?? DEFAULT_LIMITS)
   let coarseStartLocation = $state(false)
   let locating = $state(false)
@@ -134,15 +138,13 @@
     if (clockError) return
     if (
       !confirm(
-        activeLimits.testMode
-          ? 'End the test game? This stops the clock for everyone.'
-          : `End the game now? Otherwise, it ends automatically at minute ${activeLimits.hard}.`
+        'Stop the clock and close submissions now? Voting opens if any votable task has at least two eligible entries. Otherwise, results are finalised immediately.'
       )
     )
       return
     await stopGameClock(supabase)
     await onChanged()
-    done('Game ended.')
+    done(votesOpenAt !== null ? 'Clock stopped. Voting is open.' : 'Clock stopped.')
   })
 
   // Time limits + max penalty + Frostbyte cadence — inputs seeded from the
@@ -278,9 +280,12 @@
       try {
         media = await resetStoredGame(supabase, force)
       } catch (e) {
-        // P-1526 guard: results_not_exported keeps the dialog open for export or force.
-        if (e instanceof HostOpError && e.status === 409 && e.code === 'results_not_exported') {
-          resetGuarded = true
+        if (
+          e instanceof HostOpError &&
+          e.status === 409 &&
+          (e.code === 'results_not_exported' || e.code === 'results_not_finalised')
+        ) {
+          resetGuarded = e.code === 'results_not_exported'
           resetGuardMessage = e.message
           return
         }
@@ -319,14 +324,22 @@
   <h3 class="sub">Game clock</h3>
   {#if clockError}
     <p class="error-box">Clock unavailable — clock controls and evidence uploads are paused.</p>
-  {:else if ended}
-    <p class="muted"><FinishFlagIcon /> Ended.</p>
+  {:else if finalised}
+    <p class="muted"><FinishFlagIcon /> Results finalised.</p>
     <!-- P-1527 H1 (owner decision): a restart is a NEW game and wipes the
            previous one; the export archive is the only record. -->
     <p class="error-box">
       A restart is a new game: submissions, votes, bonuses, and penalties from the previous game are
       WIPED. Reset only after exporting the results.
     </p>
+  {:else if ended}
+    <p class="muted"><FinishFlagIcon /> Submissions closed.</p>
+    {#if votesOpenAt !== null}
+      <p>Voting is open. The game ends when everyone votes or you close voting.</p>
+      <button class="btn btn-sm btn-secondary" type="button" onclick={onvoting}>
+        Manage voting
+      </button>
+    {/if}
   {:else if gameStart == null}
     <p class="muted">Game hasn't started.</p>
     <p class="muted tiny">Starting captures this phone's location as the start marker.</p>
@@ -349,7 +362,7 @@
       </button>
     {/if}
   {:else if !activeLimits.testMode && minutes >= activeLimits.hard}
-    <p class="muted"><ClockIcon /> Submissions closed. The game will end automatically.</p>
+    <p class="muted"><ClockIcon /> Time’s up. Voting will open if there are competing entries.</p>
     <button
       class="btn btn-sm btn-secondary"
       type="button"
@@ -397,7 +410,7 @@
       />
     </label>
     <label class="limit-field">
-      <span class="muted tiny">Hard (game ends)</span>
+      <span class="muted tiny">Hard (submissions close)</span>
       <input
         type="number"
         min="2"
@@ -433,8 +446,7 @@
     </label>
   </div>
   <p class="muted tiny">
-    Frostbyte narrator posts at this interval from the clock start, and the game-over wrap-up fires
-    when the game ends.
+    Frostbyte posts at this interval from the clock start. The wrap-up follows final results.
   </p>
   <button
     class="btn btn-sm btn-secondary form-action"
@@ -449,8 +461,8 @@
 {#if !clockError && gameStart != null}
   <div class="card">
     <h3 class="sub">Results</h3>
-    <p class="muted tiny">Export JSON before resetting an ended game.</p>
-    <ExportControls {supabase} {ctx} {wrap} {clockRunning} onexported={onResultsExported} />
+    {#if finalised}<p class="muted tiny">Export JSON before resetting.</p>{/if}
+    <ExportControls {supabase} {ctx} {wrap} {finalised} onexported={onResultsExported} />
   </div>
   <div class="card reset-card">
     <h3 class="sub">New game</h3>
@@ -472,15 +484,13 @@
     and pick is cleared.
   </p>
   <p class="muted tiny">
-    Everyone rejoins by name at the start. Export the results before resetting an ended game — this
-    cannot be undone.
+    Everyone rejoins by name at the start. Export final results before resetting. This cannot be
+    undone.
   </p>
-  {#if resetGuarded}
-    <p class="error-box">
-      {resetGuardMessage ?? 'Results were not exported after the game ended.'}
-    </p>
+  {#if resetGuardMessage}
+    <p class="error-box" role="alert">{resetGuardMessage}</p>
   {/if}
-  <ExportControls {supabase} {ctx} {wrap} {clockRunning} onexported={onResultsExported} />
+  <ExportControls {supabase} {ctx} {wrap} {finalised} onexported={onResultsExported} />
   <div class="dialog-actions">
     <!-- svelte-ignore a11y_autofocus -->
     <button

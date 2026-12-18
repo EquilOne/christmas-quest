@@ -248,7 +248,7 @@ fi
 psqlq -f tests/draft.sql
 
 draft_race() {
-  local winner=$1 loser=$2 expected=$3 holder raced=0
+  local winner=$1 loser=$2 expected=$3 expected_rc=${4:-1} holder raced=0 contender_rc=0
   rm -f "$root/draft-ready"
   (
     psqlq <<SQL
@@ -280,8 +280,10 @@ SQL
     fi
     sleep 0.01
   done
-  if [[ "$raced" != 1 ]] ||
-    PGAPPNAME=draft-contender psqlq -c "$loser" >"$root/draft-loser" 2>&1 ||
+  if [[ "$raced" == 1 ]]; then
+    PGAPPNAME=draft-contender psqlq -c "$loser" >"$root/draft-loser" 2>&1 || contender_rc=1
+  fi
+  if [[ "$raced" != 1 || "$contender_rc" != "$expected_rc" ]] ||
     ! wait "$holder" ||
     ! grep -q "$expected" "$root/draft-loser"; then
     echo "draft race failed (expected $expected):" >&2
@@ -473,9 +475,11 @@ update public.game_state
 insert into public.submissions (id, task_id, team_id, person_id, person_name) values
   ('e2100000-0000-0000-0000-000000000001', 'c2100000-0000-0000-0000-000000000001',
    'b2100000-0000-0000-0000-000000000002', 'a2100000-0000-0000-0000-000000000002',
-   'Ballot Rival');
-update public.game_state set ended_at = clock_timestamp() where id = 1;
-select public.open_votes();
+   'Ballot Rival'),
+  ('e2100000-0000-0000-0000-000000000002', 'c2100000-0000-0000-0000-000000000001',
+   'b2100000-0000-0000-0000-000000000001', 'a2100000-0000-0000-0000-000000000001',
+   'Ballot Racer');
+select public.host_clock_stop();
 SQL
 race_ballot() {
   psqlq -c "do \$\$
@@ -515,10 +519,62 @@ if [[ $(psqlq -c "select count(*) from public.vote_ballots") != 1 ]]; then
   exit 1
 fi
 echo "duplicate ballot race: the loser got P17VB"
-psqlq -c "select public.reset_game(test_game_setup(), true)" >/dev/null
+
+psqlq -f tests/endgame.sql
+
+draft_race \
+  "set local role service_role; select public.refresh_game_notifications(); reset role" \
+  "set role service_role; select public.refresh_game_notifications(); reset role;
+   select p1517_assert(
+    (select ended_at = game_start + make_interval(mins => hard_limit_minutes)
+      and votes_open_at >= ended_at and results_finalised_at is null
+      from public.game_state where id = 1)
+    and (select count(*) from public.notification_events where event_key like 'game-end:%') = 1
+    and (select count(*) from public.notification_events where kind = 'vote-open'
+      and sticky and expires_at = 'infinity') = 2
+    and (select bool_and(vote_round = 2) from public.bonuses where rule_type = 'vote'),
+    'overlapping service ticks open only one ballot and stamp the hard limit');
+   select 'endgame cron race: ok'" 'endgame cron race: ok' 0
+
+psqlq <<'SQL'
+select p1517_fails('P17XF', 'not finalised', $q$select public.export_game_results()$q$);
+select p1517_fails('P17XF', 'not finalised',
+  $q$select public.acknowledge_game_results_export(md5(public.results_archive()::text))$q$);
+select p1517_fails('P17XF', 'Close voting', $q$select public.reset_game(test_game_setup())$q$);
+select p1517_fails('P17XF', 'Close voting', $q$select public.host_clock_reset(true, false)$q$);
+select p1517_fails('P17XF', 'Close voting', $q$select public.host_game_restart(false, null, null, null)$q$);
+select p1517_fails('P17VB', 'still missing',
+  $q$select public.submit_ballot((select id from public.people where name_key = 'endgame two'), '[]')$q$);
+SQL
+
+draft_race \
+  "select endgame_ballot('endgame two')" \
+  "select endgame_ballot('endgame one');
+   select p1517_assert(
+    (select ended_at = game_start + make_interval(mins => hard_limit_minutes)
+       and votes_open_at is null and results_finalised_at > ended_at
+       from public.game_state where id = 1)
+    and (select count(*) from public.vote_ballots) = 2
+    and (select picks from public.vote_ballots where person_id =
+      (select id from public.people where name_key = 'endgame one')) = 0
+    and (select count(*) from public.vote_decisions) = 2
+    and (select count(*) from public.bonus_awards) = 2
+    and not exists (select from public.notification_events where kind = 'vote-open'
+      and expires_at > clock_timestamp()),
+    'racing last ballots, including an empty ballot, tally and finalise once');
+   select 'endgame ballot race: ok'" 'endgame ballot race: ok' 0
+
+psqlq <<'SQL'
+select public.acknowledge_game_results_export(public.export_game_results()->>'fingerprint');
+select public.reset_game(test_game_setup());
+select p1517_assert(
+  (select ended_at is null and votes_open_at is null and results_finalised_at is null
+    and results_exported_at is null from public.game_state where id = 1),
+  'a finalised and acknowledged game can reset');
+SQL
 
 psqlq -f tests/notifications.sql
 
 psqlq -f tests/test-mode.sql
 
-echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + scoring mechanic + reset wipe + stored-setup reset + feed engagement + quiz ballot + duplicate ballot race + notifications + test mode)"
+echo "identity SQL suite: passed (migrations + identity.sql + trivia.sql + draft.sql + concurrent join race + reset/prepare race + trivia races + draft pick races + team identity and free agents + map publication + results export and reset guard + scoring mechanic + reset wipe + stored-setup reset + feed engagement + quiz ballot + ballot and endgame races + notifications + test mode)"

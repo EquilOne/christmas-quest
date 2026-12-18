@@ -199,7 +199,7 @@
     </div>
   {:else if phase.kind === 'closed'}
     <div class="card center">
-      <p class="muted">Voting is closed. The host opens the ballot after the game.</p>
+      <p class="muted">Voting is closed.</p>
       <button class="btn btn-secondary" type="button" onclick={dismiss}>Back</button>
     </div>
   {:else if phase.kind === 'unseated'}
@@ -209,8 +209,11 @@
     </div>
   {:else if phase.kind === 'empty'}
     <div class="card center">
-      <p class="muted">Nothing to vote on yet — no other team has entered a votable task.</p>
-      <button class="btn btn-secondary" type="button" onclick={dismiss}>Back</button>
+      <p class="muted">There are no other teams’ entries you can vote for.</p>
+      {#if error}<p class="error-box" role="alert">{error}</p>{/if}
+      <button class="btn btn-primary" type="button" disabled={submitting} onclick={submit}>
+        Submit empty ballot
+      </button>
     </div>
   {:else if current}
     <p class="muted tiny" role="status">

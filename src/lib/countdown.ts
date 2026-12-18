@@ -10,6 +10,8 @@ export interface CountdownState {
   /** A game_state read has failed: never invent a countdown (C21). */
   clockError: boolean
   endedAt: number | null
+  resultsFinalisedAt: number | null
+  votesOpenAt: number | null
   gameStart: number | null
   minutes: number
   limits: GameLimits
@@ -17,9 +19,12 @@ export interface CountdownState {
 }
 
 export function countdownLabel(state: CountdownState): string {
-  const { clockError, endedAt, gameStart, minutes, limits, now } = state
+  const { clockError, endedAt, resultsFinalisedAt, votesOpenAt, gameStart, minutes, limits, now } =
+    state
   if (clockError) return 'Clock unavailable'
-  if (endedAt !== null) return 'Game over'
+  if (resultsFinalisedAt !== null) return 'Game over'
+  if (votesOpenAt !== null) return 'Voting is open'
+  if (endedAt !== null) return 'Submissions closed'
   if (gameStart === null) return "Game hasn't started"
   if (now < gameStart) return 'Starting soon'
   if (limits.testMode) return `Test mode · ${Math.floor(minutes)} min`
@@ -30,8 +35,7 @@ export function countdownLabel(state: CountdownState): string {
 
 /** What the pill remembers between mounts (a task detail unmounts the shell):
  * returning shows the last known label instead of an empty pill. */
-export interface GameClockSnapshot {
-  gameStart: number | null
-  endedAt: number | null
-  limits: GameLimits
-}
+export type GameClockSnapshot = Pick<
+  CountdownState,
+  'gameStart' | 'endedAt' | 'resultsFinalisedAt' | 'votesOpenAt' | 'limits'
+>

@@ -61,6 +61,7 @@ begin
   perform p1517_fails('P0001', 'The game has ended', submit);
   perform p1517_assert(public.close_vote(ballot, 1) ->> 'submissionId' = late_entry::text,
     'test mode counts a vote for an entry past hard but at or before game end');
+  update public.game_state set results_finalised_at = clock_timestamp() where id = 1;
   perform p1517_assert(public.export_game_results() -> 'game' -> 'test_mode' = 'true'::jsonb,
     'the archive includes test_mode');
 

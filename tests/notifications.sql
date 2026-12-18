@@ -86,10 +86,7 @@ select public.refresh_game_notifications();
 select p1517_assert((select count(*) = 1 from public.notification_events
   where kind = 'clock-warning' and expires_at > clock_timestamp()),
   'an approved return retires the returning team’s warning');
-update public.game_state set ended_at = clock_timestamp() where id = 1;
-select p1517_assert(not exists (select 1 from public.notification_events
-  where kind = 'vote-open'), 'ending the game does not announce voting before the host opens it');
-select public.open_votes();
+select public.host_clock_stop();
 select p1517_assert((select count(*) = 1 from public.notification_events
   where kind = 'vote-open' and audience = 'seated' and route = 'feed'
     and sticky and expires_at = 'infinity'), 'opening the ballot records one sticky Feed alert');
@@ -106,10 +103,7 @@ select public.close_votes();
 select public.refresh_game_notifications();
 select p1517_assert((select count(*) = 1 and bool_and(expires_at <= clock_timestamp())
   from public.notification_events where kind = 'vote-open'), 'closing votes retires the existing alert');
-select public.open_votes();
-select p1517_assert((select count(*) = 2 and count(*) filter (where expires_at = 'infinity') = 1
-  from public.notification_events where kind = 'vote-open'), 'reopening alerts only for the new round');
-select public.close_votes();
+select p1517_fails('P17VO', 'already finalised', $f$select public.open_votes()$f$);
 select p1517_assert((select count(*) = 1 from public.notification_events
   where kind like 'comment-%' and team_id = 'b1531000-0000-0000-0000-000000000001'
     and exclude_person_id = 'a1531000-0000-0000-0000-000000000002'), 'comment alerts target the team');
@@ -244,7 +238,7 @@ delete from public.notification_events
 where kind in ('deadline-warning', 'decay-start', 'hard-warning', 'game-clock', 'clock-warning');
 
 -- A game that never started queues nothing.
-update public.game_state set game_start = null, ended_at = null where id = 1;
+update public.game_state set game_start = null, ended_at = null, results_finalised_at = null where id = 1;
 select public.refresh_game_notifications();
 select p1517_assert(not exists (select 1 from public.notification_events
   where kind in ('deadline-warning', 'decay-start', 'hard-warning')
@@ -303,7 +297,7 @@ select p1517_assert(
       and title = 'Last 10 minutes'),
   'the hard warning fires once in the last ten minutes');
 
-select p1517_fails('P17VO', 'after the game ends', $f$select public.open_votes()$f$);
+select p1517_fails('P17VO', 'after the clock stops', $f$select public.open_votes()$f$);
 
 update public.game_state set game_start = clock_timestamp() - interval '95 minutes' where id = 1;
 set local role anon;
@@ -334,16 +328,13 @@ select p1517_assert(
       and event_key = 'game-end:' || (select game_start from public.game_state)),
   'auto-end queues one closed notice with the hard limit and frozen return penalty');
 
-set local role service_role;
-select public.open_votes();
-reset role;
-select p1517_assert((select votes_open_at is not null from public.game_state where id = 1)
-  and exists (select 1 from public.notification_events where kind = 'vote-open'),
-  'voting can open after the clock auto-ends');
-select public.close_votes();
+select p1517_assert((select votes_open_at is null and results_finalised_at >= ended_at
+    from public.game_state where id = 1)
+  and not exists (select 1 from public.notification_events where kind = 'vote-open'),
+  'an uncontested game finalises at the hard limit without a voting alert');
 
 update public.game_state
-  set game_start = clock_timestamp() - interval '95 minutes', ended_at = null
+  set game_start = clock_timestamp() - interval '95 minutes', ended_at = null, results_finalised_at = null
 where id = 1;
 update public.game_state set ended_at = game_start + interval '80 minutes' where id = 1;
 set local role service_role;

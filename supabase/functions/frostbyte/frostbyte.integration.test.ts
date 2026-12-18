@@ -28,6 +28,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
   const game = {
     game_start: iso(),
     ended_at: null as string | null,
+    results_finalised_at: null as string | null,
     // A realistic 60/90 game. The halfway beat at minute 30 is an LLM post and
     // is asserted explicitly below; the deterministic reminders (soft warning
     // from 50, hard warning from 80) stay out of the interval-cadence steps.
@@ -247,6 +248,9 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
         atMinute(24 * 60)
         equal((await post()).body.reason, 'no due tick')
         game.ended_at = iso()
+        equal((await post()).body.reason, 'voting in progress')
+        equal((await post('over')).status, 409)
+        game.results_finalised_at = iso()
         equal((await post()).body.reason, 'clock minute covered')
         atMinute(1441)
         await expectPosted(0)
@@ -263,6 +267,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       async () => {
         game.game_start = iso()
         game.ended_at = null
+        game.results_finalised_at = null
         game.soft_limit_minutes = 6
         game.hard_limit_minutes = 10
         game.test_mode = false
@@ -281,6 +286,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
     await t.step('a configured 5-minute cadence drives ticking and its wrap-up', async () => {
       game.game_start = iso()
       game.ended_at = null
+      game.results_finalised_at = null
       game.soft_limit_minutes = 60
       game.hard_limit_minutes = 90
       game.test_mode = false
@@ -303,6 +309,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       atMinute(15)
       await expectPosted(15)
       game.ended_at = iso()
+      game.results_finalised_at = iso()
       equal((await post()).body.reason, 'clock minute covered')
       atMinute(16)
       await expectPosted(0)
@@ -314,6 +321,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       async () => {
         game.game_start = iso()
         game.ended_at = null
+        game.results_finalised_at = null
         game.soft_limit_minutes = 38
         game.hard_limit_minutes = 40
         game.test_mode = false
@@ -343,6 +351,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
         equal((await post()).body.reason, 'no due tick')
 
         game.ended_at = iso()
+        game.results_finalised_at = iso()
         equal((await post()).body.reason, 'clock minute covered')
         atMinute(136)
         await expectPosted(0)
@@ -355,6 +364,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
         game.frostbyte_interval_minutes = value
         game.game_start = iso()
         game.ended_at = null
+        game.results_finalised_at = null
         game.test_mode = true
         atMinute(15)
         const bad = await post(15)

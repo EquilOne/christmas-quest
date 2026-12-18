@@ -61,6 +61,7 @@
   let people = $state<RosterPerson[]>([])
   let gameStart = $state<number | null>(null)
   let endedAt = $state<number | null>(null)
+  let resultsFinalisedAt = $state<number | null>(null)
   let votesOpenAt = $state<number | null>(null)
   let limits = $state<GameLimits | null>(null)
   let frostbyteInterval = $state<number | null>(null)
@@ -77,6 +78,7 @@
   let now = $state(Date.now())
 
   const ended = $derived(endedAt !== null)
+  const finalised = $derived(resultsFinalisedAt !== null)
   const lastBoard = $derived(boardInputs ? computeScoreboard({ ...boardInputs, now }) : null)
   const ranked = $derived(lastBoard ? rankScores(lastBoard.scores) : [])
 
@@ -91,7 +93,7 @@
   // the numbers always agree with the cards below; the champion profile
   // carries the winner, so the summary does not repeat it.
   const finalStats = $derived.by(() => {
-    if (!ended) return null
+    if (!finalised) return null
     return {
       teams: ranked.length,
       tasks: ranked.reduce((n, s) => n + s.taskLines.length, 0),
@@ -214,6 +216,7 @@
       clockError = false
       gameStart = gs.gameStart
       endedAt = gs.endedAt
+      resultsFinalisedAt = gs.resultsFinalisedAt
       votesOpenAt = gs.votesOpenAt
       limits = gs.limits
       frostbyteInterval = gs.frostbyteInterval
@@ -380,6 +383,7 @@
       {gameStart}
       {clockError}
       {ended}
+      {finalised}
       {limits}
       {frostbyteInterval}
       {votesOpenAt}
@@ -403,7 +407,7 @@
     {#if score.latePenalty > 0}
       <div class="line late-line">
         <span class="line-name">Late return penalty</span>
-        <span class="line-detail muted">Stops when return is approved.</span>
+        <span class="line-detail muted">Stops at an approved return or when the clock stops.</span>
         <span class="line-pts late">−{score.latePenalty}</span>
       </div>
     {/if}
@@ -486,7 +490,7 @@
   {:else if ranked.length === 0}
     <p class="muted center-note">No teams yet.</p>
   {:else}
-    {#if ended}
+    {#if finalised}
       {@render gameSummary()}
     {/if}
     {@const champ = ranked[0]}

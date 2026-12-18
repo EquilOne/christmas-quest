@@ -5,42 +5,11 @@
 delete from public.rate_limit;
 select public.reset_game(test_game_setup(), true);
 
--- Empty game.
-select public.export_game_results() as doc \gset
-select p1517_assert((select count(*) from jsonb_object_keys(:'doc'::jsonb)) = 21,
-  'empty game: the document has exactly the 21 sections');
-select p1517_assert(:'doc'::jsonb ?& array['schema_version', 'exported_at', 'fingerprint', 'game', 'teams', 'people',
-  'categories', 'tasks', 'bonuses', 'submissions', 'bonus_awards', 'bonus_votes', 'vote_decisions',
-  'narrator_posts', 'draft_state', 'draft_order', 'draft_log', 'draft_pool', 'captain_offers',
-  'trivia_questions', 'trivia_attempts'], 'empty game: every section is present');
-select p1517_assert(:'doc'::jsonb ->> 'schema_version' = '1', 'empty game: schema_version is 1');
-select p1517_assert((:'doc'::jsonb ->> 'fingerprint') ~ '^[0-9a-f]{32}$', 'empty game: fingerprint is an md5');
-select p1517_assert((select count(*) from jsonb_each(:'doc'::jsonb) e where jsonb_typeof(e.value) = 'array') = 17
-  and not exists (select 1 from jsonb_each(:'doc'::jsonb) e
-    where e.key not in ('teams', 'categories', 'tasks')
-      and case when jsonb_typeof(e.value) = 'array' then jsonb_array_length(e.value) end > 0)
-  and jsonb_array_length(:'doc'::jsonb -> 'teams') = 2
-  and jsonb_array_length(:'doc'::jsonb -> 'categories') = 1
-  and jsonb_array_length(:'doc'::jsonb -> 'tasks') = 1
-  and (:'doc'::jsonb -> 'tasks' -> 0 -> 'is_return') = 'true'::jsonb,
-  'unplayed game: lists are empty except for the seeded teams, return task, and its category');
-select p1517_assert((:'doc'::jsonb -> 'game' ->> 'game_start') is null
-  and (:'doc'::jsonb -> 'game' ->> 'ended_at') is null
-  and (:'doc'::jsonb -> 'game' ->> 'soft_limit_minutes') = '60'
-  and (:'doc'::jsonb -> 'game' ->> 'hard_limit_minutes') = '90',
-  'empty game: clock is null with default limits');
-select p1517_assert((:'doc'::jsonb ->> 'exported_at')::timestamptz <= clock_timestamp(),
-  'empty game: exported_at is the export time');
-select p1517_assert((select results_exported_at is null and results_fingerprint is null from public.game_state where id = 1),
-  'export does not stamp the game');
-select p1517_fails('P17XC', 'export again',
-  $f$select public.acknowledge_game_results_export(repeat('0', 32))$f$);
+select p1517_fails('P17XF', 'not finalised', $f$select public.export_game_results()$f$);
+select p1517_fails('P17XF', 'not finalised',
+  $f$select public.acknowledge_game_results_export(md5(public.results_archive()::text))$f$);
 select p1517_assert((select results_exported_at is null and results_fingerprint is null from public.game_state where id = 1),
   'a refused acknowledgement stamps nothing');
-select (:'doc'::jsonb ->> 'fingerprint') as fp \gset
-select public.acknowledge_game_results_export(:'fp');
-select p1517_assert((select results_exported_at is not null and results_fingerprint = :'fp' from public.game_state where id = 1),
-  'an acknowledged export stamps the game with its fingerprint');
 
 -- Played game: teams, people, categories, tasks, bonuses.
 select public.reset_game(test_game_setup('{
@@ -168,12 +137,8 @@ insert into public.captain_offers (cycle, person_id, rank, status, team_id) valu
   (1, (select id from public.people where name_key = 'ada'), 1, 'accepted',
    (select id from public.teams where join_code = 'RED1'));
 
-set role service_role;
-select public.refresh_game_notifications();
-reset role;
-select p1517_assert(
-  (select ended_at = game_start + interval '90 minutes' from public.game_state where id = 1),
-  'the archive and scoring fixture ends automatically at the hard limit');
+update public.game_state set ended_at = game_start + interval '90 minutes',
+  results_finalised_at = clock_timestamp() where id = 1;
 
 -- Ended and unacknowledged: both reset paths refuse.
 select p1517_fails('P17IX', 'export first, or call reset with force',
@@ -197,6 +162,8 @@ select p1517_assert((select results_exported_at is null from public.game_state w
   'played game: the export does not stamp');
 select p1517_assert((:'doc'::jsonb -> 'game' ->> 'game_start')::timestamptz = (select game_start from public.game_state where id = 1)
   and (:'doc'::jsonb -> 'game' ->> 'ended_at')::timestamptz = (select ended_at from public.game_state where id = 1)
+  and (:'doc'::jsonb -> 'game' ->> 'results_finalised_at')::timestamptz =
+    (select results_finalised_at from public.game_state where id = 1)
   and (:'doc'::jsonb -> 'game' ->> 'hard_limit_minutes') = '90',
   'played game: clock and limits are exported verbatim');
 select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'teams') = 2

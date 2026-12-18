@@ -298,7 +298,7 @@ insert into public.evidence_intents (id, task_id, person_id, lat, lng)
          'fff00000-0000-0000-0000-000000000001', 32.78, -96.8
   from public.tasks where title = 'Return';
 
-update public.game_state set ended_at = now() where id = 1;
+update public.game_state set ended_at = now(), results_finalised_at = now() where id = 1;
 
 -- Ended + unexported: the guard refuses a plain restart (P17IX).
 select p1517_fails('P17IX', 'not exported',
@@ -339,7 +339,7 @@ select p1517_fails('P17XR', 'nothing to restart',
 
 -- Guarded restart succeeds after export + acknowledgement (fingerprint
 -- matches), with the same wipe.
-update public.game_state set ended_at = now() where id = 1;
+update public.game_state set ended_at = now(), results_finalised_at = now() where id = 1;
 select public.acknowledge_game_results_export((public.export_game_results() ->> 'fingerprint'));
 select public.host_game_restart(false, 32.7801, -96.8001, 9, null, null, null);
 select p1517_assert(

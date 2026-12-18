@@ -160,8 +160,8 @@ test('ballotProgress: picks are per task, nothing else counts', () => {
   assert.equal(bogus.complete, false)
   const done = ballotProgress(sets, { [TASK_A]: 'a2', [TASK_B]: 'b1' })
   assert.deepEqual(done, { picked: 2, total: 2, complete: true, missing: [] })
-  // An empty ballot (no sets) is not "complete" — nothing to submit.
-  assert.equal(ballotProgress([], {}).complete, false)
+  assert.equal(ballotProgress([], {}).complete, true)
+  assert.deepEqual(ballotRequestPicks([], {}), [])
 })
 
 test('isSetPicked: only a candidate of that set counts', () => {

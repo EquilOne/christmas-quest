@@ -30,15 +30,14 @@
     ctx,
     wrap,
     onexported,
-    clockRunning = false,
+    finalised,
   }: {
     supabase: Supabase
     ctx: HostCtx
     wrap: HostOps['wrap']
     /** Fires after an acknowledged results download (the reset guard is met). */
     onexported?: (() => void) | null
-    /** The game clock is running: media must not be moved mid-game (P-1566). */
-    clockRunning?: boolean
+    finalised: boolean
   } = $props()
 
   let includeResults = $state(true)
@@ -48,12 +47,7 @@
   let problems = $state<string[]>([])
   let media = $state<MediaArchiveResult | null>(null)
 
-  // Sweeping moves every evidence blob out of the live paths, which breaks
-  // every feed and task URL for the rest of the game — so the option is off
-  // until the clock stops (the server refuses it too).
-  const mediaAvailable = $derived(!clockRunning)
-  const wantsMedia = $derived(includeMedia && mediaAvailable)
-  const nothingSelected = $derived(!includeResults && !wantsMedia)
+  const canDownload = $derived(finalised && (includeResults || includeMedia))
 
   function message(error: unknown): string {
     return error instanceof Error ? error.message : String(error)
@@ -118,7 +112,7 @@
   }
 
   function download(): void {
-    if (nothingSelected) return
+    if (!canDownload) return
     void wrap(async () => {
       notes = []
       problems = []
@@ -131,7 +125,7 @@
           problems.push(`Results: ${message(e)}`)
         }
       }
-      if (wantsMedia) {
+      if (includeMedia) {
         try {
           await downloadMediaStep()
         } catch (e) {
@@ -148,31 +142,28 @@
 
 <div class="export-options">
   <label class="export-option">
-    <input type="checkbox" bind:checked={includeMedia} disabled={ctx.busy || !mediaAvailable} />
+    <input type="checkbox" bind:checked={includeMedia} disabled={ctx.busy || !finalised} />
     Media
   </label>
   <label class="export-option">
-    <input type="checkbox" bind:checked={includeResults} disabled={ctx.busy} />
+    <input type="checkbox" bind:checked={includeResults} disabled={ctx.busy || !finalised} />
     JSON
   </label>
 </div>
 <button
   class="btn btn-sm btn-secondary"
   type="button"
-  disabled={ctx.busy || nothingSelected}
+  disabled={ctx.busy || !canDownload}
   onclick={download}
 >
   Download
 </button>
-{#if mediaAvailable}
+{#if finalised}
   <p class="muted tiny">
     Media sweeps every photo and video into one dated folder, then saves it here as a single zip.
   </p>
 {:else}
-  <p class="muted tiny">
-    Media: available after the game ends — archiving moves the game's photos and videos out of the
-    live feed.
-  </p>
+  <p class="muted tiny">Downloads available after results are finalised.</p>
 {/if}
 
 {#if progress}<p class="muted tiny" role="status">{progress}</p>{/if}

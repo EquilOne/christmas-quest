@@ -202,7 +202,7 @@ insert into public.submissions (id, task_id, team_id, person_id, person_name, st
   select 'ddd00000-0000-0000-0000-000000000001', t.id, tm.id, p.id, p.name, 'approved'
   from public.tasks t, public.teams tm, public.people p
   where t.title = 'Snow angel' and tm.join_code = 'AAA1' and p.name_key = 'setter';
-update public.game_state set ended_at = now() where id = 1;
+update public.game_state set ended_at = now(), results_finalised_at = now() where id = 1;
 
 -- Ended + unexported: the P-1526 guard refuses the stored reset too (P17IX),
 -- and nothing is wiped.
@@ -235,7 +235,7 @@ select p1517_assert(
 -- Force still bypasses an unexported ended game (the host panel's explicit
 -- "Reset anyway").
 update public.game_state set game_start = now() - interval '5 minutes' where id = 1;
-update public.game_state set ended_at = now() where id = 1;
+update public.game_state set ended_at = now(), results_finalised_at = now() where id = 1;
 select public.reset_stored_game(true);
 select p1517_assert(
   (select ended_at is null and game_start is null from public.game_state where id = 1)

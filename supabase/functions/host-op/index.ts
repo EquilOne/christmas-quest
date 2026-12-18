@@ -78,6 +78,10 @@ function fail(error: string, status = 400): Response {
   return json({ ok: false, error }, status)
 }
 
+function resultsNotFinalised(error: string): Response {
+  return json({ ok: false, error, code: 'results_not_finalised' }, 409)
+}
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -691,9 +695,7 @@ Deno.serve(async (req) => {
       case 'submit-ballot': {
         const { personId, picks } = body as { personId?: unknown; picks?: unknown }
         if (!isUuid(personId)) return fail('personId must be a uuid')
-        if (!Array.isArray(picks) || picks.length === 0) {
-          return fail('picks must be a non-empty list', 400)
-        }
+        if (!Array.isArray(picks)) return fail('picks must be a list', 400)
         if (picks.length > 64) return fail('Too many picks on one ballot', 400)
         for (const pick of picks) {
           const p = (pick ?? {}) as { bonusId?: unknown; submissionId?: unknown }
@@ -745,17 +747,6 @@ Deno.serve(async (req) => {
           teamId: person.team_id,
           created: person.created,
         })
-      }
-
-      // -------------------------------------------------------------
-      // P-1529: the host's ballot switch. open-votes opens every votable
-      // task's round in one transaction (idempotent); close-votes awards
-      // every open round and closes the ballot.
-      // -------------------------------------------------------------
-      case 'open-votes': {
-        const { data, error } = await admin.rpc('open_votes')
-        if (error) return fail(error.message, 409)
-        return json({ ok: true, action: 'open-votes', ...data })
       }
 
       case 'close-votes': {
@@ -901,6 +892,7 @@ Deno.serve(async (req) => {
         const force = (body as { force?: unknown }).force === true
         const { data, error } = await admin.rpc('reset_stored_game', { p_force: force })
         if (error) {
+          if (error.code === 'P17XF') return resultsNotFinalised(error.message)
           if (error.code === 'P17IX') {
             return json({ ok: false, error: error.message, code: 'results_not_exported' }, 409)
           }
@@ -919,15 +911,9 @@ Deno.serve(async (req) => {
         // P-1567: the Download media button. Also reachable on its own, so a
         // host can sweep/download without resetting anything.
         //
-        // P-1566: never while the game runs. Moving evidence mid-game breaks
-        // every feed and task URL for the rest of the game, and the results
-        // card is on screen from the moment the clock starts, so a stray tap
-        // is one press away. The clock row is authoritative (not the UI), and
-        // the reset/restart sweeps call sweepMedia directly — they run after
-        // the wipe commits, when the clock is already cleared.
         const { data: gs, error: clockError } = await admin
           .from('game_state')
-          .select('game_start, ended_at')
+          .select('game_start, ended_at, results_finalised_at')
           .eq('id', 1)
           .maybeSingle()
         if (clockError) return fail('Could not read the game clock', 400)
@@ -935,11 +921,14 @@ Deno.serve(async (req) => {
           return json(
             {
               ok: false,
-              error: 'Media can only be archived after the game ends — stop the clock first.',
+              error: 'Media can only be archived after results are finalised.',
               code: 'game_running',
             },
             409
           )
+        }
+        if (gs?.game_start && !gs.results_finalised_at) {
+          return resultsNotFinalised('Close voting before archiving media.')
         }
         const media = await archiveMedia(storagePort(admin))
         return json({ ok: true, action: 'archive-media', ...media })
@@ -975,6 +964,7 @@ Deno.serve(async (req) => {
         const force = (body as { force?: unknown }).force === true
         const { error } = await admin.rpc('host_clock_reset', { p_wipe: wipe, p_force: force })
         if (error) {
+          if (error.code === 'P17XF') return resultsNotFinalised(error.message)
           if (error.code === 'P17IX') {
             return json({ ok: false, error: error.message, code: 'results_not_exported' }, 409)
           }
@@ -989,6 +979,7 @@ Deno.serve(async (req) => {
 
       case 'export-results': {
         const { data, error } = await admin.rpc('export_game_results')
+        if (error?.code === 'P17XF') return resultsNotFinalised(error.message)
         if (error) return fail(error.message, 400)
         return json({
           ok: true,
@@ -1006,6 +997,7 @@ Deno.serve(async (req) => {
           p_fingerprint: fingerprint,
         })
         if (error) {
+          if (error.code === 'P17XF') return resultsNotFinalised(error.message)
           if (error.code === 'P17XC') {
             return json({ ok: false, error: error.message, code: 'results_changed' }, 409)
           }
@@ -2038,6 +2030,7 @@ Deno.serve(async (req) => {
             p_test_mode: testMode ?? false,
           })
           if (error) {
+            if (error.code === 'P17XF') return resultsNotFinalised(error.message)
             if (error.code === 'P17IX') {
               return json({ ok: false, error: error.message, code: 'results_not_exported' }, 409)
             }

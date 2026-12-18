@@ -84,7 +84,7 @@ P-1526 export guard; see below), `export-results` and
 `acknowledge-results-export` (P-1526; see below), `archive-media` (P-1566;
 see below), `media-zip` and its GET download route (P-1611; see below),
 `set-limits`, `insert-bonus`, `update-bonus`,
-`award-bonus`, `award-computed`, `open-votes`, `close-votes`, `create-team`,
+`award-bonus`, `award-computed`, `close-votes`, `create-team`,
 `update-team`, `delete-team` (blocked at two teams or with members, submissions,
 or bonus awards; `force=true` clears the onboarding chain first — see P-1519 below),
 `set-team-count` (resize the team roster to 2–8: growing adds teams with fresh
@@ -304,25 +304,35 @@ created }` — `teamId` is the person's current team (null for a fresh
   null, or is being cleared. Omitted limits keep the previous values. The
   host panel's restart control exposes these fields prefilled with the
   current values and omits them unless the host changes both.
+- `clock-stop`: `host_clock_stop()` records `ended_at` once and advances the
+  endgame in the same transaction. The service-role `refresh_game_notifications()`
+  uses the same transition on reaching the hard limit and records the actual
+  deadline, not the time the cron is observed. `ended_at` closes submissions
+  and freezes decay and the late-return penalty. `results_finalised_at` is
+  separate: it records completion of vote awards and unlocks the winner banner
+  and results archive.
 - `clock-reset { wipe?, force? }` (P-1526 guard, P-1517 round 2): clears the
   clock back to "not started" through the se-definer `host_clock_reset` —
   guard, clock clear, and pending-evidence invalidation land in ONE
   transaction. Pending evidence reservations (`evidence_intents`) are
   invalidated on EVERY reset, so a prior-game reservation can never produce a
-  new-game submission. When the game ENDED (`ended_at IS NOT NULL` — ended
-  means ended, M:415) and results were not exported
-  (`results_exported_at` null or older than `ended_at`), or when the archive
+  new-game submission. After the clock stops, resetting or restarting while
+  voting is pending returns **409** `results_not_finalised` unless forced.
+  When results were not exported (`results_exported_at` null or older than
+  `results_finalised_at`), or when the archive
   no longer matches the acknowledged `results_fingerprint`, the reset refuses
   with **409 / P17IX** unless `force: true`. The 409 carries
   `code: "results_not_exported"`. The fingerprint check runs under a share-row
   exclusive lock on the archive tables, so a concurrent write cannot slip in
-  between the check and the wipe. Both paths clear the ballot switch
-  (`game_state.votes_open_at`), `vote_ballots`, `bonus_votes`, `vote_decisions`,
+  between the check and the wipe. Both paths clear the finalisation timestamp
+  and ballot switch (`game_state.votes_open_at`), `vote_ballots`, `bonus_votes`, `vote_decisions`,
   and the awards from those decisions. `wipe=true` also deletes the remaining
   awards, submissions, media rows, and narrator posts in the same transaction.
   Setup data (teams, roster, tasks, bonuses) and `bug_reports` survive.
 - `export-results` (P-1526): calls the service-role `export_game_results()` RPC
-  and returns `{ ok, action, results }`. `results` is the archive document
+  and returns `{ ok, action, results }`. Both export and acknowledgement
+  return **409** `results_not_finalised` before finalisation.
+  `results` is the archive document
   (`schema_version: "1"`, raw rows, `fingerprint`; see AGENTS.md "Results
   archive"). The export stamps nothing. `results.scoreboard` is recomputed from
   the archive by `_shared/results.ts` (`scoreboardFor`). If that recomputation
@@ -340,10 +350,9 @@ created }` — `teamId` is the person's current team (null for a fresh
   `archive/<YYYY-MM-DD>T<HHMM>Z/evidence/<submissionId>/photo.jpg`. The sweep
   is storage-only (no DB rows read or written), so it also backfills orphans
   from earlier games and aborted uploads, and it stays correct after the reset
-  wipe has dropped the media rows. **It refuses while the game is running**
-  (`game_state.game_start` set, `ended_at` null → **409** `code:
-"game_running"`): moving evidence mid-game breaks every feed and task URL,
-  and the Results card is on screen from the moment the clock starts. The
+  wipe has dropped the media rows. **It refuses while the clock runs or ballots
+  are open** (409 `game_running` or `results_not_finalised`): moving evidence
+  breaks the feed and ballot URLs. The
   internal reset/restart sweeps bypass this check because they run after their
   transaction has cleared the clock. Idempotent by construction: each move
   empties its source, so a second call moves nothing and reports the newest
@@ -411,19 +420,24 @@ created }` — `teamId` is the person's current team (null for a fresh
   the lock. Point values are editable until a task has submissions (a
   task with submissions is frozen — 409 from `update-task`); teams,
   categories, and bonuses stay editable anytime.
-- `open-votes`: opens the ballot across every votable task — activates each
-  non-judged vote bonus, starts a new `vote_round`, sets
-  `game_state.votes_open_at`, and queues the P-1531 "Voting is open" alerts.
-  Idempotent: a second call reports what is already open.
+- `open_votes()` is internal to SQL. Both clock stops call it to activate the
+  non-judged rounds. If any task has at least two eligible submissions it sets
+  `votes_open_at` and queues the sticky "Voting is open" alerts. Otherwise it
+  awards single entries and finalises without opening a ballot.
+- `submit_ballot()` takes the clock row's write lock before validating and
+  recording picks. The second of two concurrent ballots sees the first commit
+  and finalises if no seated player lacks a ballot. A player who has no
+  eligible picks submits an empty ballot; it is not a way to skip a pick.
 - `close-votes`: awards every open round in one transaction and clears the
-  switch. Plurality wins; ties use `config.tiebreak` (`earliest` default /
+  switch and stamps `results_finalised_at`. The host can do this at any time
+  during voting; there is no timeout. Plurality wins; ties use `config.tiebreak` (`earliest` default /
   `latest`), then submission ID. A task with exactly one eligible entry is
   auto-awarded (the owner's call for a ballot with no real choice); a task with
   no eligible entries awards nothing. Each round's result comes back in
   `results[]`, and the previous vote award is superseded, never stacked.
 - `close_vote(p_bonus, p_round)` / `reopen_vote(p_bonus, p_round)` remain
-  callable per bonus (service role) for a single round; the panel uses the
-  game-wide pair above. They are the test-fixture path for a second round on
+  callable per bonus (service role) for a single round. They are the
+  test-fixture path for a second round on
   one bonus (`tests/results-export.sql`, `tests/test-mode.sql`) — no client
   caller, and `reopen_vote` survives only because those fixtures need it.
 - `award-bonus` / `award-computed` (C12): validate the submission is

@@ -65,7 +65,7 @@ insert into public.evidence_intents (id, task_id, person_id, lat, lng)
          'aaa00000-0000-0000-0000-000000000001', 32.78, -96.8
   from public.tasks where title = 'Reset photo';
 
-update public.game_state set ended_at = now() where id = 1;
+update public.game_state set ended_at = now(), results_finalised_at = now() where id = 1;
 
 select p1517_assert(
   (select count(*) from public.submissions) = 1
@@ -79,14 +79,15 @@ select p1517_assert(
     and (select count(*) from public.evidence_intents) = 1,
   'fixture: every wipe target holds a row');
 
--- The forced wipe (what the host panel's reset button sends after export).
-select public.host_clock_reset(true, true);
+select public.acknowledge_game_results_export(public.export_game_results()->>'fingerprint');
+select public.host_clock_reset(true, false);
 
 select p1517_assert(
   (select game_start is null and ended_at is null
+     and results_finalised_at is null and results_exported_at is null and results_fingerprint is null
      and start_lat is null and start_lng is null and start_accuracy is null
    from public.game_state where id = 1),
-  'a wiping clock-reset clears the clock and the start marker');
+  'a wiping clock-reset clears the clock, start marker and export acknowledgement');
 
 select p1517_assert(
   (select count(*) from public.submissions) = 0

@@ -55,6 +55,7 @@
     gameStart,
     clockError,
     ended,
+    finalised,
     limits,
     frostbyteInterval,
     votesOpenAt,
@@ -71,6 +72,7 @@
     gameStart: number | null
     clockError: boolean
     ended: boolean
+    finalised: boolean
     limits: GameLimits | null
     frostbyteInterval: number | null
     /** P-1529: game_state.votes_open_at (ms epoch), the quiz-ballot switch. */
@@ -308,7 +310,17 @@
   const StarIcon = $derived(darkScheme.current ? StarDarkIcon : StarLightIcon)
 
   const clockChip = $derived(
-    clockError ? 'Clock error' : ended ? 'Ended' : gameStart == null ? 'Not started' : 'Running'
+    clockError
+      ? 'Clock error'
+      : finalised
+        ? 'Finalised'
+        : votesOpenAt !== null
+          ? 'Voting'
+          : ended
+            ? 'Clock stopped'
+            : gameStart == null
+              ? 'Not started'
+              : 'Running'
   )
 
   const menuEntries = $derived.by(() => {
@@ -464,6 +476,9 @@
         {gameStart}
         {clockError}
         {ended}
+        {finalised}
+        {votesOpenAt}
+        onvoting={() => void openSection('bonuses')}
         {limits}
         {frostbyteInterval}
         {onreset}
@@ -492,7 +507,7 @@
       {submissions}
       {tasks}
       {bonuses}
-      {ended}
+      {finalised}
       {votesOpenAt}
       {...sectionProps}
     />

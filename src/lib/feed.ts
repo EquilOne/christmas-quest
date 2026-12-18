@@ -32,10 +32,6 @@ export interface FeedSnapshot {
   voteWindow?: BallotWindow | null
 }
 
-// The quiz ballot shows up only after the host taps Open votes, so the feed
-// snapshot carries that one flag plus the window its tally counts. A failed
-// read is non-fatal and reads as "closed": it can only hide the ballot entry
-// point, never invent one.
 async function fetchVoteSwitch(
   sb: Supabase
 ): Promise<{ votesOpenAt: number | null; window: BallotWindow | null }> {

@@ -65,7 +65,7 @@ the hard limit but still stops periodic ticks after minute 120.
 | ------------ | ---------------------------------------------- | -------------- | ---- |
 | soft warning | soft − 10 ≤ elapsed < soft (only if soft > 10) | `soft-warning` | -102 |
 | hard warning | hard − 10 ≤ elapsed < hard (only if hard > 10) | `hard-warning` | -103 |
-| game end     | `ended_at` is set                              | `game-end`     | -104 |
+| game end     | `results_finalised_at` is set                  | `game-end`     | -104 |
 
 A warning fires only while its window is still open: a watcher that was down
 for the whole window skips it rather than announcing a deadline that has
@@ -142,7 +142,8 @@ without it nothing is posted and no claim is taken.
   of the configured interval (default 10; a null/out-of-range row value falls
   back to 10). Direct numeric calls require a running game and the exact
   current elapsed minute, and follow the same precedence and scheduling limits
-  as `"watch"`. `"over"` requires `ended_at` and is stored as tick 0.
+  as `"watch"`. `"over"` requires `results_finalised_at` and is stored as tick 0.
+  The wrap-up uses `ended_at` for the duration and waits for the vote awards.
 - **Abuse limit**: in-memory, >1 LLM attempt per post key per 10s → 429
   (bounding retry bursts; the unique indexes are the durable guard).
 

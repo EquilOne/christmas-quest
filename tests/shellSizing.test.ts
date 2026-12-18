@@ -363,10 +363,7 @@ test('floating countdown pill waits for its first clock read', async () => {
   // The realtime channel keeps running while nothing renders.
   assert.match(pill, /subscribeGameState\(supabase, \(\) => void apply\(\)\)/)
   // Seeds from the snapshot and only publishes the last good read.
-  assert.match(
-    pill,
-    /lastGood = \{ gameStart: gs\.gameStart, endedAt: gs\.endedAt, limits: gs\.limits \}/
-  )
+  assert.match(pill, /lastGood = gs/)
   assert.match(pill, /countdownLabel\(\{/)
   assert.ok(
     existsSync(resolve(repoRoot, 'tests/countdown.test.ts')),
@@ -538,7 +535,7 @@ test('scoreboard dedupes first place and summarizes a finished game', () => {
   assert.match(scoreboard, /\{@render breakdown\(champ, champTeam\)\}/)
   assert.match(scoreboard, /\{@render breakdown\(score, team\)\}/)
   // After the host ends the game the summary renders above the standings.
-  assert.match(scoreboard, /\{#if ended\}\s*\{@render gameSummary\(\)\}\s*\{\/if\}/)
+  assert.match(scoreboard, /\{#if finalised\}\s*\{@render gameSummary\(\)\}\s*\{\/if\}/)
   assert.match(scoreboard, /aria-label="Game summary"/)
   assert.match(scoreboard, /const finalStats/)
 })

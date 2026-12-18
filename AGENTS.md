@@ -96,21 +96,21 @@ The complete verify lane list and setup contract are maintained in `scripts/veri
   10-point vote bonus. Omit `votable` or set it to `false` to leave voting off.
   A full host reset restores this flag from the last seed, not from live edits.
   A vote task keeps its normal task points; the round is only the "best entry"
-  award. Voting is one quiz-style ballot across every votable task (P-1529) and
-  it is POST-GAME ONLY: `open_votes` refuses unless `ended_at` is set. The host
-  taps Open votes (`game_state.votes_open_at`), each seated player picks one
-  entry per task they can pick (no own-team entry, no skipping) from a
-  persistent Feed card that survives reload, and submits once, final
-  (`vote_ballots`); the host then closes it and every round is awarded at once
-  (plurality with the configured tiebreak, single-entry tasks auto-award).
+  award. Voting opens automatically after the hard limit or a host clock stop
+  if any votable task has at least two eligible entries (`votes_open_at`).
+  Each seated player picks one entry per task they can pick (no own-team entry,
+  no skipping) from a persistent Feed card and submits one final ballot.
+  Everyone voting or the host closing votes finalises results, with no timeout.
+  With no contest, single entries are awarded and results finalise immediately.
   There is no team-count gate.
 - If trivia seeding fails, the command exits nonzero; the game reset has
   already succeeded. Fix the error and run `scripts/seed-trivia.mjs` for
   a trivia-only reseed.
 - Hosted databases are RECREATED, not upgraded (no backward compatibility).
-- `reset_game` refuses to destroy a game that ENDED without an exported
-  result (`game_state.results_exported_at`, P-1526) unless forced
-  (`--force` / `GAME_RESET_FORCE=1`).
+- `game_state.ended_at` stops submissions, decay and the return penalty.
+  `results_finalised_at` marks completed voting (or no contest) and unlocks the
+  winner banner and archive. Reset requires an acknowledged final archive
+  (P-1526) after the clock stops, unless forced (`--force` / `GAME_RESET_FORCE=1`).
 
 ## Results archive (P-1526)
 
@@ -137,9 +137,8 @@ The complete verify lane list and setup contract are maintained in `scripts/veri
   action sweeps everything outside `archive/` into
   `archive/<YYYY-MM-DD>T<HHMM>Z/<original path>` and returns that folder's
   object list (earlier games' folders are never listed). It refuses while the
-  game clock runs (409 `game_running`): archiving moves the blobs out of the
-  live feed and task URLs, and the Results card is visible from the moment the
-  clock starts. `reset-game`, `clock-reset` with `wipe=true`, and a
+  clock runs or voting is pending: archiving moves the blobs out of the
+  live feed and ballot. `reset-game`, `clock-reset` with `wipe=true`, and a
   `scoring-start` restart run the same sweep after their transaction commits
   (when the clock is already cleared) and return it as `media`.
 - The sweep is storage-only: no DB rows, so it works after the wipe has
@@ -148,8 +147,7 @@ The complete verify lane list and setup contract are maintained in `scripts/veri
 - The host panel's Results card and reset dialog use one Download button with
   Media/JSON checkboxes: JSON runs the P-1526 export → download →
   acknowledge protocol, Media sweeps then saves the whole folder as ONE zip
-  (P-1611). The Media option is disabled (and labelled "available after the
-  game ends") while the clock runs. Media is not in the JSON archive and is
+  (P-1611). Both options are disabled until results are finalised. Media is not in the JSON archive and is
   not covered by the P-1526 guard (the guard protects the results record, not
   the blobs).
 - **One download (P-1611)**: the host-op `media-zip` action plans it (names

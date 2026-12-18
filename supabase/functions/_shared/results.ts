@@ -18,6 +18,7 @@ export interface ResultsDocument {
   game: {
     game_start: string | null
     ended_at: string | null
+    results_finalised_at?: string | null
     soft_limit_minutes: number
     hard_limit_minutes: number
     test_mode?: boolean

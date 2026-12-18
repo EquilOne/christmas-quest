@@ -113,6 +113,7 @@ let frostbyteClock: string | null = null
 // P-1566: the same clock row's end marker; the media sweep refuses to run
 // while game_start is set and ended_at is not.
 let frostbyteEndedAt: string | null = null
+let resultsFinalisedAt: string | null = null
 let narratorTicks: number[] = []
 // P-1586: when set, the game_state PATCH mock behaves like the locked table —
 // `.is('game_start', null)` matches nothing, so the edge must answer 409.
@@ -337,13 +338,6 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     ballotGameEnded = true
     return json('2026-12-23T20:50:00.000000+00:00')
   }
-  if (url.pathname === '/rest/v1/rpc/open_votes') {
-    record('open_votes', req.body ? await req.json() : null)
-    if (!ballotGameEnded) {
-      return json({ message: 'Open votes is available after the game ends', code: 'P17VO' }, 400)
-    }
-    return json({ opened: 2, votesOpenAt: '2026-12-23T21:00:00.000000+00:00' })
-  }
   if (url.pathname === '/rest/v1/rpc/close_votes') {
     record('close_votes', req.body ? await req.json() : null)
     if (ballotError) return json(ballotError, 400)
@@ -381,7 +375,13 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   if (url.pathname === '/rest/v1/game_state' && req.method === 'GET') {
     const object = (req.headers.get('accept') ?? '').includes('vnd.pgrst.object')
     const row =
-      frostbyteClock == null ? null : { game_start: frostbyteClock, ended_at: frostbyteEndedAt }
+      frostbyteClock == null
+        ? null
+        : {
+            game_start: frostbyteClock,
+            ended_at: frostbyteEndedAt,
+            results_finalised_at: resultsFinalisedAt,
+          }
     return object ? json(row) : json(row ? [row] : [])
   }
   if (url.pathname === '/rest/v1/narrator_posts' && req.method === 'GET') {
@@ -1170,13 +1170,22 @@ Deno.test(
 
     await t.step('submit-ballot: malformed picks never reach the RPC', async () => {
       captured.length = 0
-      for (const picks of [[], [{ bonusId: UUID }], [{ bonusId: 'nope', submissionId: UUID }]]) {
+      for (const picks of [null, [{ bonusId: UUID }], [{ bonusId: 'nope', submissionId: UUID }]]) {
         const { status } = await post(
           JSON.stringify({ action: 'submit-ballot', personId: UUID, picks })
         )
         eq(status, 400)
       }
       eq(captured.length, 0)
+    })
+
+    await t.step('submit-ballot: SQL decides whether an empty ballot is valid', async () => {
+      captured.length = 0
+      const { status } = await post(
+        JSON.stringify({ action: 'submit-ballot', personId: UUID, picks: [] })
+      )
+      eq(status, 200)
+      deq(captured[0].body, { p_person: UUID, p_picks: [] })
     })
 
     await t.step('submit-ballot: the P17VO/P17VB ballot errors ride along as code', async () => {
@@ -1211,8 +1220,8 @@ Deno.test(
       }
     })
 
-    await t.step('open-votes / close-votes: host-gated post-game ballot switch', async () => {
-      const denied = await post(JSON.stringify({ action: 'open-votes' }))
+    await t.step('clock-stop / close-votes: host-gated endgame controls', async () => {
+      const denied = await post(JSON.stringify({ action: 'close-votes' }))
       eq(denied.status, 401)
 
       captured.length = 0
@@ -1220,30 +1229,20 @@ Deno.test(
         'x-host-code': HOST_CODE,
         'x-host-instance': 'inst-ballot',
       }
-      const early = await post(JSON.stringify({ action: 'open-votes' }), headers)
-      eq(early.status, 409)
-      eq(early.body.error, 'Open votes is available after the game ends')
-      eq(captured[0].kind, 'open_votes')
-
       try {
         const stopped = await post(JSON.stringify({ action: 'clock-stop' }), headers)
         eq(stopped.status, 200)
         eq(stopped.body.ended_at, '2026-12-23T20:50:00.000000+00:00')
-        eq(captured[1].kind, 'host_clock_stop')
+        eq(captured[0].kind, 'host_clock_stop')
         const stoppedAgain = await post(JSON.stringify({ action: 'clock-stop' }), headers)
         eq(stoppedAgain.status, 409)
-
-        const opened = await post(JSON.stringify({ action: 'open-votes' }), headers)
-        eq(opened.status, 200)
-        eq(opened.body.opened, 2)
-        eq(captured[3].kind, 'open_votes')
 
         const closed = await post(JSON.stringify({ action: 'close-votes' }), headers)
         eq(closed.status, 200)
         eq(closed.body.closed, 2)
         eq(closed.body.ballots, 3)
         eq(closed.body.results[0].awarded, true)
-        eq(captured[4].kind, 'close_votes')
+        eq(captured[2].kind, 'close_votes')
       } finally {
         ballotGameEnded = false
       }
@@ -2623,6 +2622,18 @@ Deno.test(
       }
     )
 
+    await t.step('unfinished results are a 409 with no document', async () => {
+      exportError = { message: 'Results are not finalised yet', code: 'P17XF' }
+      try {
+        const { status, body } = await post(exportBody, host)
+        eq(status, 409)
+        eq(body.code, 'results_not_finalised')
+        eq(body.results, undefined)
+      } finally {
+        exportError = null
+      }
+    })
+
     await t.step('an RPC failure is a 400 with no document', async () => {
       exportError = { message: 'permission denied for function export_game_results', code: '42501' }
       try {
@@ -2700,6 +2711,17 @@ Deno.test(
         deq(ackCalls()[0].body, { p_fingerprint: EXPORT_FINGERPRINT })
       }
     )
+
+    await t.step('unfinished results cannot be acknowledged', async () => {
+      ackError = { message: 'Results are not finalised yet', code: 'P17XF' }
+      try {
+        const { status, body } = await post(ackBody(EXPORT_FINGERPRINT), host)
+        eq(status, 409)
+        eq(body.code, 'results_not_finalised')
+      } finally {
+        ackError = null
+      }
+    })
 
     await t.step('a changed archive is a 409 with a machine code and stamps nothing', async () => {
       ackError = { message: 'Results changed since the export — export again', code: 'P17XC' }
@@ -3690,7 +3712,7 @@ Deno.test('host-op edge routing: P-1566/P-1567 media archive sweep', async (t) =
       eq(status, 409)
       eq(body.code, 'game_running')
       eq(body.ok, false)
-      ok(String(body.error).includes('after the game ends'), String(body.error))
+      ok(String(body.error).includes('after results are finalised'), String(body.error))
       eq(storageMoves.length, 0, 'no blob may move while the game runs')
       ok(
         storageBucket('images').has('evidence/live/photo.jpg'),
@@ -3702,18 +3724,24 @@ Deno.test('host-op edge routing: P-1566/P-1567 media archive sweep', async (t) =
     }
   })
 
-  await t.step('an ended game sweeps normally', async () => {
+  await t.step('a stopped clock preserves evidence for voting until results finalise', async () => {
     resetStorage()
     frostbyteClock = '2026-12-23T18:00:00Z'
     frostbyteEndedAt = '2026-12-23T19:40:00Z'
     storageBucket('images').set('evidence/aaa/photo.jpg', { size: 10, mimetype: 'image/jpeg' })
     try {
+      const pending = await post(JSON.stringify({ action: 'archive-media' }), host)
+      eq(pending.status, 409)
+      eq(pending.body.code, 'results_not_finalised')
+      eq(storageMoves.length, 0)
+      resultsFinalisedAt = '2026-12-23T19:52:00Z'
       const { status, body } = await post(JSON.stringify({ action: 'archive-media' }), host)
       eq(status, 200)
       eq(body.moved, 1)
     } finally {
       frostbyteClock = null
       frostbyteEndedAt = null
+      resultsFinalisedAt = null
     }
   })
 

@@ -1342,8 +1342,8 @@
         </div>
       </div>
     </header>
-    {#if supabase && gameClock?.endedAt != null}
-      {#key gameClock.endedAt}
+    {#if supabase && gameClock?.resultsFinalisedAt != null}
+      {#key gameClock.resultsFinalisedAt}
         {#await import('./lib/WinnerBanner.svelte') then { default: WinnerBanner }}
           <WinnerBanner {supabase} clock={gameClock} onstandings={toScoreboard} />
         {/await}

@@ -372,12 +372,12 @@ async function openFixture(
       }
       if (body.action === 'clock-stop' && hostClock) {
         hostClock.ended_at = '2026-12-23T13:00:00Z'
+        hostClock.votes_open_at = VOTES_OPEN_AT
         return fulfill({ ok: true, action: body.action, ended_at: hostClock.ended_at })
       }
-      if (body.action === 'open-votes' && hostClock) {
-        return fulfill({ ok: true, action: body.action, opened: 2, votesOpenAt: VOTES_OPEN_AT })
-      }
       if (body.action === 'close-votes' && hostClock) {
+        hostClock.votes_open_at = null
+        hostClock.results_finalised_at = '2026-12-23T13:10:00Z'
         return fulfill({ ok: true, action: body.action, closed: 2, ballots: 0, results: [] })
       }
       return fulfill({ ok: true, action: body.action })
@@ -594,14 +594,20 @@ async function scenarioBallot(env) {
 }
 
 async function scenarioEmptyBallot(env) {
-  const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme, {
-    emptyBallot: true,
-  })
+  const { context, page, captured } = await openFixture(
+    env.type,
+    env.browser,
+    env.width,
+    env.theme,
+    {
+      emptyBallot: true,
+    }
+  )
   try {
     const alert = page.getByRole('button', { name: 'Open Voting is open' })
     const explanation = page
       .locator('.ballot-call')
-      .getByText('There are no entries you can vote on yet.')
+      .getByText('No entries to pick. Submit an empty ballot to mark yourself done.')
     await alert.tap()
     await page.waitForURL('**/#/feed')
     await explanation.waitFor()
@@ -612,11 +618,6 @@ async function scenarioEmptyBallot(env) {
         return box.top >= 0 && box.bottom <= window.innerHeight
       })
     )
-    check(
-      `${env.tag}: no ballot button is offered without eligible entries`,
-      (await page.getByRole('button', { name: 'Take the ballot' }).count()) === 0
-    )
-
     await page.reload()
     await explanation.waitFor()
     await alert.tap()
@@ -628,6 +629,14 @@ async function scenarioEmptyBallot(env) {
     check(
       `${env.tag}: the empty voting card needs no alert to be visible`,
       !(await alert.isVisible())
+    )
+    await page.getByRole('button', { name: 'Take the ballot' }).click()
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.getByRole('button', { name: 'Submit empty ballot' }).click()
+    await page.getByText('Your ballot is in. Thanks!').waitFor()
+    check(
+      `${env.tag}: a player with no eligible entries can still submit`,
+      captured.some((r) => r.action === 'submit-ballot' && r.picks.length === 0)
     )
   } finally {
     await context.close()
@@ -649,57 +658,38 @@ async function scenarioHostGate(env) {
     const setup = page.getByRole('button', { name: 'Host setup', exact: true })
     const bonuses = page.getByRole('button', { name: /Bonuses & awards/ })
     const open = page.getByRole('button', { name: 'Open votes', exact: true })
-    const close = page.getByRole('button', { name: 'Close votes & award', exact: true })
-    const hint = page.getByText('Available after the game ends', { exact: true })
-    const openStatus = page.getByText('Ballots are open now.', { exact: true })
-    const closedStatus = page.getByText('Voting is closed.', { exact: true })
+    const close = page.getByRole('button', { name: 'Close votes & finalise', exact: true })
+    const hint = page.getByText(/Voting opens automatically at the hard limit/)
+    const openStatus = page.getByText(/Ballots are open\. Results finalise/)
+    const closedStatus = page.getByText('Voting is closed. Results are finalised.', { exact: true })
     await setup.click()
     await page.getByLabel('Host code', { exact: true }).fill('fixture-host-code')
     await page.getByRole('button', { name: 'Unlock', exact: true }).click()
     await bonuses.click()
     await hint.waitFor()
-    check(`${env.tag}: Open votes is disabled before game end`, await open.isDisabled())
+    check(`${env.tag}: no manual voting switch before the clock stops`, (await open.count()) === 0)
 
     await page.getByRole('button', { name: /Host menu/ }).click()
     await page.getByRole('button', { name: /Gameplay/ }).click()
     page.once('dialog', (dialog) => dialog.accept())
     await page.getByRole('button', { name: 'End game', exact: true }).click()
-    await page.getByText('Game ended.', { exact: true }).waitFor()
-    await page.getByRole('button', { name: /Host menu/ }).click()
-    await bonuses.click()
-    await closedStatus.waitFor()
-    check(`${env.tag}: Open votes is enabled after game end`, await open.isEnabled())
-    check(
-      `${env.tag}: ending did not open voting`,
-      !captured.some((r) => r.action === 'open-votes')
-    )
-
-    page.once('dialog', (dialog) => dialog.accept())
-    await open.click()
+    await page.getByRole('button', { name: 'Manage voting' }).click()
     await openStatus.waitFor()
     check(
-      `${env.tag}: Close votes appears before the clock read catches up`,
-      await close.isEnabled()
+      `${env.tag}: clock-stop opens voting without an extra request`,
+      (await close.isEnabled()) && !captured.some((r) => r.action === 'open-votes')
     )
-    check(`${env.tag}: no closed status after a successful open`, !(await closedStatus.isVisible()))
 
-    hostClock.votes_open_at = VOTES_OPEN_AT
-    await page.reload()
-    await setup.click()
-    await bonuses.click()
-    await openStatus.waitFor()
     page.once('dialog', (dialog) => dialog.accept())
     await close.click()
     await closedStatus.waitFor()
-    check(`${env.tag}: Open votes returns before the clock read catches up`, await open.isEnabled())
-    check(`${env.tag}: no open status after a successful close`, !(await openStatus.isVisible()))
+    check(`${env.tag}: finalised voting cannot reopen`, (await open.count()) === 0)
 
-    hostClock.votes_open_at = null
     await page.reload()
     await setup.click()
     await bonuses.click()
     await closedStatus.waitFor()
-    check(`${env.tag}: reload keeps voting closed`, await open.isEnabled())
+    check(`${env.tag}: reload keeps voting finalised`, (await close.count()) === 0)
   } finally {
     await context.close()
   }

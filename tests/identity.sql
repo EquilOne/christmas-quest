@@ -611,7 +611,8 @@ select p1517_fails('23503', 'unknown taskTitle', $f$select public.reset_game(tes
 }'))$f$);
 
 -- P-1526 export guard: ended + unexported refuses to reset.
-update public.game_state set game_start = now() - interval '2 hours', ended_at = now() - interval '1 hour';
+update public.game_state set game_start = now() - interval '2 hours', ended_at = now() - interval '1 hour',
+  results_finalised_at = now();
 select p1517_fails('P17IX', 'export first, or call reset with force',
   $f$select public.reset_game('{}'::jsonb)$f$);
 -- NULL force is NOT a bypass.
@@ -642,7 +643,8 @@ select p1517_assert(exists (select 1 from public.bug_reports
 select public.reset_game(test_game_setup(), false);
 
 -- force bypasses the guard, deliberately.
-update public.game_state set game_start = now() - interval '2 hours', ended_at = now() - interval '1 hour';
+update public.game_state set game_start = now() - interval '2 hours', ended_at = now() - interval '1 hour',
+  results_finalised_at = now();
 select public.reset_game(test_game_setup(), true);
 select p1517_assert((select ended_at is null from public.game_state where id = 1), 'forced reset succeeds');
 
@@ -681,7 +683,8 @@ insert into public.evidence_intents (id, task_id, person_id) values
   ('66666666-7777-7777-7777-777777777777',
    (select id from public.tasks where title = 'Clock task'),
    (select id from public.people where name_key = 'still here'));
-update public.game_state set game_start = now() - interval '2 hours', ended_at = now() - interval '1 hour';
+update public.game_state set game_start = now() - interval '2 hours', ended_at = now() - interval '1 hour',
+  results_finalised_at = now();
 select p1517_fails('P17IX', 'export first, or reset with force',
   $f$select public.host_clock_reset(false, false)$f$);
 select p1517_fails('P17IX', 'export first, or reset with force',

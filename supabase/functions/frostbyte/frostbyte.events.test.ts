@@ -51,6 +51,7 @@ function harness(options: { apiKey: boolean }): Harness {
   const game = {
     game_start: iso(),
     ended_at: null as string | null,
+    results_finalised_at: null as string | null,
     soft_limit_minutes: 60,
     hard_limit_minutes: 90,
     max_penalty: 50,
@@ -251,6 +252,7 @@ function harness(options: { apiKey: boolean }): Harness {
     end: (minute: number) => {
       atMinute(minute)
       game.ended_at = iso()
+      game.results_finalised_at = game.ended_at
     },
     post: async (tick: unknown = 'watch') => {
       const response = await handler(
@@ -350,7 +352,7 @@ Deno.test('Frostbyte deterministic reminders need no LLM and post once each', as
       equal(closing.kind, 'game-end')
       equal(closing.tick, -104)
       match(closing.body, /stopped at minute 95/)
-      match(closing.body, /No further submissions count/)
+      match(closing.body, /Check the final standings/)
       deepEqual(await h.post(), notConfigured)
       equal(h.posts.length, 3)
       equal((await h.post('over')).status, 200)
@@ -491,9 +493,9 @@ Deno.test(
       await h.post('over')
       const visible = h.posts.filter((p) => p.body)
       equal(visible.length, 3)
-      match(visible[2].body, /The clock has stopped at minute 4/)
+      match(visible[2].body, /The clock stopped at minute 4/)
       match(visible[2].body, /Narration 2/)
-      equal(visible[2].body.match(/The clock has stopped/g)?.length, 1)
+      equal(visible[2].body.match(/The clock stopped/g)?.length, 1)
       h.atMinute(5)
       equal((await h.post()).body.tick, 0)
       equal(h.posts.filter((p) => p.body).length, 4)

@@ -2,12 +2,11 @@
 -- Run by tests/run-sql.sh after the feed-engagement suite. Helpers
 -- p1517_assert / p1517_fails persist from tests/identity.sql.
 --
---   * nothing votes until the game ends and the host opens the ballot;
+--   * nothing votes until the clock stops and a contest opens the ballot;
 --   * one ballot per player, every eligible task picked, no own-team pick,
 --     one pick per task, and the ballot is FINAL;
 --   * closing awards every round at once: plurality with the configured
---     tiebreak, a single-entry task auto-awards, an empty task awards nothing,
---     and a re-close supersedes the previous winner;
+--     tiebreak, a single-entry task auto-awards, and an empty task awards nothing;
 --   * the team-count gate is gone: a seated team with no entry anywhere does
 --     not block opening, balloting, or awarding;
 --   * required coverage honours the tally's game window, and judged mode is
@@ -22,7 +21,7 @@
 
 select public.reset_game(test_game_setup(), true);
 select p1517_assert(public.host_clock_stop() is null, 'a game that has not started cannot stop');
-select p1517_fails('P17VO', 'Open votes is available after the game ends',
+select p1517_fails('P17VO', 'after the clock stops',
   $q$select public.open_votes()$q$);
 
 -- Setup runs with the clock stopped; the clock starts before the submissions.
@@ -109,12 +108,12 @@ select p1517_assert(
   'the team-count gate helpers are gone');
 
 -- ---------------------------------------------------------------------------
--- Nothing opens on its own: no votes before the host taps Open votes.
+-- Voting cannot open while the clock runs.
 -- ---------------------------------------------------------------------------
 select p1517_assert(
   not public.vote_is_open((select id from public.bonuses
     where config->>'task_id' = 'c2000000-0000-0000-0000-000000000001')),
-  'a vote bonus is not open before the host opens the ballot');
+  'a vote bonus is not open while the clock runs');
 
 select p1517_fails('P17VO', 'Voting is not open',
   $q$select public.submit_ballot('a2000000-0000-0000-0000-000000000001',
@@ -122,7 +121,7 @@ select p1517_fails('P17VO', 'Voting is not open',
 select p1517_assert(not exists (select 1 from public.vote_ballots),
   'a refused ballot records nothing');
 
-select p1517_fails('P17VO', 'Open votes is available after the game ends',
+select p1517_fails('P17VO', 'after the clock stops',
   $q$select public.open_votes()$q$);
 begin;
 update public.game_state set votes_open_at = clock_timestamp() where id = 1;
@@ -144,8 +143,9 @@ from (values ('e2000000-0000-0000-0000-000000000010'::uuid),
 
 select p1517_assert(public.host_clock_stop() is not null, 'the running game can end');
 select p1517_assert(public.host_clock_stop() is null, 'the ended game cannot stop again');
-select p1517_assert((select votes_open_at is null from public.game_state where id = 1),
-  'ending the game does not automatically open voting');
+select p1517_assert(
+  (select votes_open_at >= ended_at and results_finalised_at is null from public.game_state where id = 1),
+  'the early host stop opens voting without finalising');
 select p1517_fails('P0001', 'The game has ended',
   $q$insert into public.submissions (task_id, team_id, person_id, person_name)
     values ('c2000000-0000-0000-0000-000000000001', 'b2000000-0000-0000-0000-000000000001',
@@ -158,21 +158,19 @@ select p1517_fails('P0001', 'The game has ended',
     values ('media', 'evidence/e2000000-0000-0000-0000-000000000011/video')$q$);
 
 -- ---------------------------------------------------------------------------
--- Host: Open votes opens every votable round and is idempotent.
+-- The clock stop opened every votable round.
 -- ---------------------------------------------------------------------------
-create temp table opened as select public.open_votes() as r;
 select p1517_assert(
-  (select (r->>'opened')::int = 5 from opened)
-    and (select r->>'votesOpenAt' is not null from opened)
-    and (select votes_open_at is not null from public.game_state where id = 1),
-  'open_votes opens every votable task and flips the switch');
+  (select count(*) = 5 and bool_and(public.vote_is_open(id))
+    from public.bonuses where rule_type = 'vote'),
+  'the early stop opens all five rounds');
 select p1517_assert(
   (public.open_votes())->>'opened' = '0',
   'opening twice is idempotent (rounds do not double-bump)');
 select p1517_assert(
   public.vote_is_open((select id from public.bonuses
     where config->>'task_id' = 'c2000000-0000-0000-0000-000000000001')),
-  'vote_is_open is true once the host opens the ballot after game end');
+  'vote_is_open is true after the clock stop');
 
 -- ---------------------------------------------------------------------------
 -- Ballot validation. Pat (team 1) has four required sets: Best decoration,
@@ -282,8 +280,9 @@ select p1517_assert(
     and (select (r->>'ballots')::int = 2 from closed),
   'close_votes awards all five votable rounds and reports the ballot count');
 select p1517_assert(
-  (select votes_open_at is null from public.game_state where id = 1),
-  'closing clears the host switch');
+  (select votes_open_at is null and results_finalised_at >= ended_at
+    from public.game_state where id = 1),
+  'closing clears the switch and finalises results even with a ballot missing');
 
 -- Plurality, and a tie broken by the configured tiebreak.
 select p1517_assert(
@@ -331,47 +330,7 @@ select p1517_fails('P17VO', 'Voting is not open',
 select p1517_fails('P17VO', 'Voting is not open',
   $q$select public.close_votes()$q$);
 
--- ---------------------------------------------------------------------------
--- A second round: Tess (team 3, no entries anywhere) votes, and the re-close
--- supersedes the first award instead of stacking a second one.
--- ---------------------------------------------------------------------------
-select public.open_votes();
-select p1517_assert(
-  (select vote_round = 3 from public.bonuses
-   where config->>'task_id' = 'c2000000-0000-0000-0000-000000000001'),
-  'reopening starts a new round on every votable task');
-
-select public.submit_ballot('a2000000-0000-0000-0000-000000000003', jsonb_build_array(
-  jsonb_build_object('bonusId', (select id from public.bonuses where config->>'task_id' = 'c2000000-0000-0000-0000-000000000001'),
-    'submissionId', 'e2000000-0000-0000-0000-000000000002'),
-  jsonb_build_object('bonusId', (select id from public.bonuses where config->>'task_id' = 'c2000000-0000-0000-0000-000000000002'),
-    'submissionId', 'e2000000-0000-0000-0000-000000000003'),
-  jsonb_build_object('bonusId', (select id from public.bonuses where config->>'task_id' = 'c2000000-0000-0000-0000-000000000003'),
-    'submissionId', 'e2000000-0000-0000-0000-000000000005'),
-  jsonb_build_object('bonusId', (select id from public.bonuses where config->>'task_id' = 'c2000000-0000-0000-0000-000000000005'),
-    'submissionId', 'e2000000-0000-0000-0000-000000000006')));
-select p1517_assert(
-  (select picks = 4 from public.vote_ballots
-   where person_id = 'a2000000-0000-0000-0000-000000000003'),
-  'a player from a team with no entries still fills and submits a ballot');
-
-select public.close_votes();
-select p1517_assert(
-  (select count(*) from public.bonus_awards
-   where bonus_id = (select id from public.bonuses where config->>'task_id' = 'c2000000-0000-0000-0000-000000000001')
-     and superseded_at is null) = 1
-    and (select count(*) from public.bonus_awards
-         where bonus_id = (select id from public.bonuses where config->>'task_id' = 'c2000000-0000-0000-0000-000000000001')) = 2,
-  'a re-close supersedes the previous award instead of stacking one');
-select p1517_assert(
-  (select submission_id from public.bonus_awards
-   where bonus_id = (select id from public.bonuses where config->>'task_id' = 'c2000000-0000-0000-0000-000000000001')
-     and superseded_at is null) = 'e2000000-0000-0000-0000-000000000002',
-  'the new round''s plurality wins (both rivals picked the same entry)');
-select p1517_assert(
-  (select count(*) from public.vote_decisions
-   where bonus_id = (select id from public.bonuses where config->>'task_id' = 'c2000000-0000-0000-0000-000000000001')) = 2,
-  'each round records its own decision');
+select p1517_fails('P17VO', 'already finalised', $q$select public.open_votes()$q$);
 
 -- ---------------------------------------------------------------------------
 -- Required coverage honours the tally's window (the client filters candidates
@@ -383,7 +342,7 @@ insert into public.tasks (id, title, category, difficulty, points, votable) valu
 insert into public.people (id, name, name_key, team_id) values
   ('a2000000-0000-0000-0000-000000000005', 'Late Lou', 'late lou',
    'b2000000-0000-0000-0000-000000000003');
-update public.game_state set ended_at = null where id = 1;
+update public.game_state set ended_at = null, results_finalised_at = null where id = 1;
 insert into public.submissions (id, task_id, team_id, person_id, person_name) values
   ('e2000000-0000-0000-0000-000000000009', 'c2000000-0000-0000-0000-000000000007',
    'b2000000-0000-0000-0000-000000000001', 'a2000000-0000-0000-0000-000000000001',
@@ -433,7 +392,7 @@ select public.close_votes();
 -- The game runs a little longer so the entry exists at all (the admission
 -- trigger refuses a submission after the end); its created_at is then moved
 -- past ended_at, which is the exclusion the tally must apply.
-update public.game_state set ended_at = null where id = 1;
+update public.game_state set ended_at = null, results_finalised_at = null where id = 1;
 insert into public.submissions (id, task_id, team_id, person_id, person_name) values
   ('e2000000-0000-0000-0000-000000000008', 'c2000000-0000-0000-0000-000000000004',
    'b2000000-0000-0000-0000-000000000001', 'a2000000-0000-0000-0000-000000000001',
@@ -445,7 +404,7 @@ select public.open_votes();
 select p1517_assert(
   public.vote_is_open((select id from public.bonuses
     where config->>'task_id' = 'c2000000-0000-0000-0000-000000000001')),
-  'the host can open the ballot after the game ended');
+  'the ballot opens for the eligible contests');
 select p1517_assert(
   (public.open_votes())->>'opened' = '0',
   'opening after the game end is still idempotent');
@@ -482,6 +441,7 @@ select p1517_assert(
 -- (a) Non-wiping clock reset clears both pending votes and decided rounds.
 update public.people set team_id = 'b2000000-0000-0000-0000-000000000003'
   where id = 'a2000000-0000-0000-0000-000000000004';
+update public.game_state set results_finalised_at = null where id = 1;
 select public.open_votes();
 select public.submit_ballot('a2000000-0000-0000-0000-000000000004', (
   select jsonb_agg(jsonb_build_object('bonusId', b.id, 'submissionId', s.id))
@@ -498,7 +458,7 @@ select p1517_assert(
   'fixture: a fresh ballot and earlier round awards exist');
 select public.host_clock_reset(false, true);
 select p1517_assert(
-  (select votes_open_at is null from public.game_state where id = 1)
+  (select votes_open_at is null and results_finalised_at is null from public.game_state where id = 1)
     and not exists (select 1 from public.vote_ballots)
     and not exists (select 1 from public.bonus_votes)
     and not exists (select 1 from public.vote_decisions),
@@ -524,7 +484,8 @@ select p1517_assert(
   'reopening without new ballots counts no stale picks, even with eligible entries');
 
 -- (b) Wiping clock reset.
-update public.game_state set game_start = now() - interval '5 minutes', ended_at = clock_timestamp()
+update public.game_state set game_start = now() - interval '5 minutes', ended_at = clock_timestamp(),
+  results_finalised_at = null
   where id = 1;
 select public.open_votes();
 insert into public.vote_ballots (person_id, picks) values
@@ -539,7 +500,6 @@ select p1517_assert(
 -- explicitly instead of leaning on the people cascade.
 update public.game_state set game_start = now() - interval '5 minutes', ended_at = now()
   where id = 1;
-select public.open_votes();
 insert into public.vote_ballots (person_id, picks) values
   ('a2000000-0000-0000-0000-000000000002', 4);
 select public.host_game_restart(true, null, null, null);
@@ -551,7 +511,6 @@ select p1517_assert(
 
 -- (d) Full reset (seed = reset) wipes people, so the ballot cascades with it.
 update public.game_state set ended_at = clock_timestamp() where id = 1;
-select public.open_votes();
 insert into public.vote_ballots (person_id, picks) values
   ('a2000000-0000-0000-0000-000000000002', 4);
 select public.reset_game(test_game_setup(), true);

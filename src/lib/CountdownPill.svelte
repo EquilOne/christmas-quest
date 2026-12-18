@@ -22,6 +22,8 @@
 
   let gameStart = $state<number | null>(lastGood?.gameStart ?? null)
   let endedAt = $state<number | null>(lastGood?.endedAt ?? null)
+  let resultsFinalisedAt = $state<number | null>(lastGood?.resultsFinalisedAt ?? null)
+  let votesOpenAt = $state<number | null>(lastGood?.votesOpenAt ?? null)
   let limits = $state<GameLimits>(lastGood?.limits ?? DEFAULT_LIMITS)
   // Nothing renders until a read has resolved, so a remount never shows a
   // placeholder that reads as a real clock state.
@@ -36,6 +38,8 @@
     countdownLabel({
       clockError,
       endedAt,
+      resultsFinalisedAt,
+      votesOpenAt,
       gameStart,
       minutes: effectiveMinutes(gameStart, endedAt, now),
       limits,
@@ -53,8 +57,10 @@
     clockError = false
     gameStart = gs.gameStart
     endedAt = gs.endedAt
+    resultsFinalisedAt = gs.resultsFinalisedAt
+    votesOpenAt = gs.votesOpenAt
     limits = gs.limits
-    lastGood = { gameStart: gs.gameStart, endedAt: gs.endedAt, limits: gs.limits }
+    lastGood = gs
     ready = true
   }
 

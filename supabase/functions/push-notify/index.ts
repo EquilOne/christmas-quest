@@ -12,12 +12,16 @@ async function driveNarrator(admin: SupabaseClient, url: string, key: string): P
   try {
     const { data: clock } = await admin
       .from('game_state')
-      .select('game_start, ended_at')
+      .select('game_start, ended_at, results_finalised_at')
       .eq('id', 1)
       .maybeSingle()
     if (!clock?.game_start) return
-    const endedAt = clock.ended_at ? Date.parse(clock.ended_at) : null
-    if (endedAt != null && Date.now() - endedAt > NARRATOR_AFTER_END_MS) return
+    if (clock.ended_at && !clock.results_finalised_at) return
+    if (
+      clock.results_finalised_at &&
+      Date.now() - Date.parse(clock.results_finalised_at) > NARRATOR_AFTER_END_MS
+    )
+      return
     const res = await fetch(`${url}/functions/v1/frostbyte`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },

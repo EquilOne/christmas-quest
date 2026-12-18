@@ -357,7 +357,7 @@
   async function submit() {
     if (!file || !kind || busy) return
     if (gameEnded) {
-      error = 'Game over — submissions are closed.'
+      error = 'Submissions are closed.'
       return
     }
     if (hardStopped) {
@@ -468,7 +468,7 @@
       </p>
     {/if}
     {#if gameEnded}
-      <p class="error-box"><FinishFlagIcon /> Game over.</p>
+      <p class="error-box"><FinishFlagIcon /> Submissions closed.</p>
     {:else if hardStopped}
       <p class="error-box"><ClockIcon /> Time's up — submissions closed.</p>
     {:else if clockLoaded && !clockError && notStarted}

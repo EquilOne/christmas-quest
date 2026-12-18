@@ -430,9 +430,6 @@ async function scenarioBonusLabels(env) {
   }
 }
 
-// P-1529: the host drives one quiz ballot across every votable task. Voting
-// starts only on Open votes (never automatically), and while it is open the
-// panel offers the single Close votes & award action.
 async function scenarioBallotSwitch(env) {
   const { tag } = env
   const seed = { code: HOST_CODE, expiresAt: Date.now() + HOUR - 60_000 }
@@ -449,8 +446,8 @@ async function scenarioBallotSwitch(env) {
     try {
       await openBonuses(page)
       check(
-        `${tag}: voting starts closed`,
-        (await page.getByRole('button', { name: 'Open votes', exact: true }).count()) === 1
+        `${tag}: the panel explains automatic voting`,
+        await page.getByText(/Voting opens automatically at the hard limit/).isVisible()
       )
       check(
         `${tag}: the panel lists the votable task on the ballot`,
@@ -463,15 +460,16 @@ async function scenarioBallotSwitch(env) {
     fixtureVotesOpenAt = null
   }
 
-  // The host has opened the ballot: the panel switches to closing it.
   fixtureVotesOpenAt = new Date().toISOString()
   try {
     const { context, page } = await openFixture(env.type, env.browser, env.width, env.theme, seed)
     try {
       await openBonuses(page)
       check(
-        `${tag}: an open ballot offers close & award`,
-        (await page.getByRole('button', { name: 'Close votes & award', exact: true }).count()) === 1
+        `${tag}: an open ballot offers close & finalise`,
+        (await page
+          .getByRole('button', { name: 'Close votes & finalise', exact: true })
+          .count()) === 1
       )
       check(
         `${tag}: no open action while it is already open`,

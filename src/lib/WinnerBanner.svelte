@@ -34,7 +34,7 @@
   $effect(() => {
     const client = supabase
     const finalClock = untrack(() => clock)
-    if (finalClock.endedAt === null) return
+    if (finalClock.resultsFinalisedAt === null || finalClock.endedAt === null) return
     const endedAt = finalClock.endedAt
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
