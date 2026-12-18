@@ -473,10 +473,19 @@ html:has(dialog[open]) {
   line-height: 1;
 }
 
-.top-bar {
+.shell-header {
   /* Above Leaflet panes/controls and the map bubble so the hamburger menu
      stays clickable in the map view. */
   z-index: 1300;
+  flex: none;
+}
+
+.shell-header.pinned {
+  position: sticky;
+  top: 0;
+}
+
+.top-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -485,11 +494,6 @@ html:has(dialog[open]) {
     calc(16px + var(--inset-left));
   background: var(--bar-bg);
   border-bottom: 1px solid var(--border);
-}
-
-.top-bar.pinned {
-  position: sticky;
-  top: 0;
 }
 
 .bottom-nav.pinned {

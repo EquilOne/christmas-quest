@@ -1282,65 +1282,74 @@
 {/snippet}
 
 {#if showShell && !hostSetup}
-  <header class="top-bar" class:pinned={pinHeader} bind:offsetHeight={topBarHeight}>
-    <div class="brand">
-      <div class="brand-title">
-        <img
-          class="brand-mark"
-          src="{import.meta.env.BASE_URL}cq_logo.webp"
-          width="30"
-          height="30"
-          alt=""
-        />
-        <span class="brand-name">Christmas Quest</span>
+  <div class="shell-header" class:pinned={pinHeader} bind:offsetHeight={topBarHeight}>
+    <header class="top-bar">
+      <div class="brand">
+        <div class="brand-title">
+          <img
+            class="brand-mark"
+            src="{import.meta.env.BASE_URL}cq_logo.webp"
+            width="30"
+            height="30"
+            alt=""
+          />
+          <span class="brand-name">Christmas Quest</span>
+        </div>
       </div>
-    </div>
-    <div
-      class="top-actions"
-      onfocusout={(event) => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node))
-          menuScreen = null
-      }}
-    >
-      <button
-        class="top-action menu-toggle"
-        type="button"
-        aria-label="Game menu"
-        aria-expanded={menuScreen !== null}
-        aria-controls="game-menu"
-        bind:this={menuButton}
-        onclick={toggleMenu}
+      <div
+        class="top-actions"
+        onfocusout={(event) => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node))
+            menuScreen = null
+        }}
       >
-        <span aria-hidden="true">☰</span>
-      </button>
-      <div class="top-menu" id="game-menu" hidden={menuScreen === null}>
-        <button type="button" bind:this={firstMenuAction} onclick={() => runMenuAction(toTeam)}>
-          My team
-        </button>
-        <button type="button" onclick={() => runMenuAction(openHostSetup)}>Host setup</button>
         <button
+          class="top-action menu-toggle"
           type="button"
-          onclick={() => {
-            runMenuAction()
-            if (menuButton) openNotificationSettings(menuButton)
-          }}
+          aria-label="Game menu"
+          aria-expanded={menuScreen !== null}
+          aria-controls="game-menu"
+          bind:this={menuButton}
+          onclick={toggleMenu}
         >
-          Notifications
+          <span aria-hidden="true">☰</span>
         </button>
-        <button type="button" onclick={() => runMenuAction(leaveGame)}>Leave game</button>
-        <button
-          type="button"
-          aria-haspopup="dialog"
-          onclick={() => {
-            runMenuAction()
-            if (menuButton) reportBug(shellReportScreen, menuButton)
-          }}
-        >
-          Report a bug
-        </button>
+        <div class="top-menu" id="game-menu" hidden={menuScreen === null}>
+          <button type="button" bind:this={firstMenuAction} onclick={() => runMenuAction(toTeam)}>
+            My team
+          </button>
+          <button type="button" onclick={() => runMenuAction(openHostSetup)}>Host setup</button>
+          <button
+            type="button"
+            onclick={() => {
+              runMenuAction()
+              if (menuButton) openNotificationSettings(menuButton)
+            }}
+          >
+            Notifications
+          </button>
+          <button type="button" onclick={() => runMenuAction(leaveGame)}>Leave game</button>
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onclick={() => {
+              runMenuAction()
+              if (menuButton) reportBug(shellReportScreen, menuButton)
+            }}
+          >
+            Report a bug
+          </button>
+        </div>
       </div>
-    </div>
-  </header>
+    </header>
+    {#if supabase && gameClock?.endedAt != null}
+      {#key gameClock.endedAt}
+        {#await import('./lib/WinnerBanner.svelte') then { default: WinnerBanner }}
+          <WinnerBanner {supabase} clock={gameClock} onstandings={toScoreboard} />
+        {/await}
+      {/key}
+    {/if}
+  </div>
 {/if}
 
 {#if alerts && !tutorialBlocked}

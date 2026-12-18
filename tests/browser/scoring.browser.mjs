@@ -202,6 +202,14 @@ let gameState
 let capturedOps
 let hasReturnTask
 let badgeFixture
+let bonusAwards
+const tieBonus = {
+  id: '55555555-5555-5555-5555-555555555551',
+  name: 'Host bonus',
+  rule_type: 'manual',
+  points: 52,
+  active: true,
+}
 const taskPatches = new Map()
 function resetFixture({
   started = true,
@@ -213,6 +221,7 @@ function resetFixture({
   taskPatches.clear()
   hasReturnTask = hasReturn
   badgeFixture = badge
+  bonusAwards = []
   gameState = {
     id: 1,
     game_start: started ? new Date(start).toISOString() : null,
@@ -378,6 +387,8 @@ async function openFixture(
       return fulfill(pid ? (pid === PERSON_ID ? PERSON : null) : [PERSON])
     }
     if (u.pathname === '/rest/v1/tasks') return fulfill(fixtureTasks())
+    if (u.pathname === '/rest/v1/bonuses') return fulfill(bonusAwards.length ? [tieBonus] : [])
+    if (u.pathname === '/rest/v1/bonus_awards') return fulfill(bonusAwards)
     if (u.pathname === '/rest/v1/submissions') {
       return fulfill(
         fixtureSubmissions().filter((s) =>
@@ -401,7 +412,24 @@ async function openFixture(
     return fulfill([])
   })
 
+  let insertRealtime
   await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
+    const subscriptions = new Map()
+    insertRealtime = (table, record) => {
+      for (const [topic, { jref, bindings }] of subscriptions) {
+        const ids = bindings.filter((f) => f.table === table).map((f) => f.id)
+        if (!ids.length) continue
+        ws.send(
+          JSON.stringify([
+            jref,
+            null,
+            topic,
+            'postgres_changes',
+            { ids, data: { type: 'INSERT', schema: 'public', table, record, columns: [] } },
+          ])
+        )
+      }
+    }
     ws.onMessage((raw) => {
       const m = JSON.parse(raw)
       const [jref, ref, tpc, event, payload] = Array.isArray(m)
@@ -412,6 +440,7 @@ async function openFixture(
           id: i + 1,
           ...f,
         }))
+        subscriptions.set(tpc, { jref, bindings })
         ws.send(
           JSON.stringify([
             jref,
@@ -423,6 +452,7 @@ async function openFixture(
         )
         return
       }
+      if (event === 'phx_leave') subscriptions.delete(tpc)
       if (Array.isArray(m) || m.event) {
         ws.send(JSON.stringify([jref, ref, tpc, 'phx_reply', { status: 'ok', response: {} }]))
       }
@@ -483,7 +513,7 @@ async function openFixture(
     { person: PERSON, accuracy, gameStart: gameState.game_start, rootFont }
   )
   await page.goto(appUrl)
-  return { context, page }
+  return { context, page, insertRealtime: (...args) => insertRealtime(...args) }
 }
 
 let failures = 0
@@ -822,6 +852,97 @@ async function scenarioChampCaret(env) {
     console.log(
       `  ${tag}: carets at ${carets.map((c) => c.right).join('/')} (row right ${carets[0].rowRight}), rows ${carets.map((c) => c.rowHeight).join('/')}px`
     )
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioWinnerBanner(env) {
+  resetFixture({ start: START })
+  const end = START + 59 * MINUTE
+  const { context, page, insertRealtime } = await openFixture(
+    env.type,
+    env.browser,
+    env.width,
+    env.theme,
+    8,
+    end,
+    env.font
+  )
+  const tag = `${env.type}/${env.width}/${env.theme} winner banner`
+  const tasks = page.getByRole('heading', { name: 'Tasks', level: 1, exact: true })
+  const banner = page.getByRole('button', { name: /View scoreboard$/ })
+  const menu = page.getByRole('button', { name: 'Game menu' })
+  try {
+    await tasks.waitFor()
+    check(`${tag}: hidden while the game is running`, (await banner.count()) === 0)
+    await menu.focus()
+
+    gameState.ended_at = new Date(end).toISOString()
+    const winner = page.getByRole('button', {
+      name: 'Winner · Fixture Team — 62 pts. View scoreboard',
+    })
+    await winner.waitFor()
+    check(
+      `${tag}: announces the winner without taking focus`,
+      await menu.evaluate((node) => node === document.activeElement)
+    )
+    await page.keyboard.press('Tab')
+    check(
+      `${tag}: keyboard focusable`,
+      await winner.evaluate((node) => node === document.activeElement)
+    )
+    await page.waitForFunction(() => {
+      const banner = document.querySelector('.top-bar + [role="status"] button')
+      const box = banner?.getBoundingClientRect()
+      const nav = document.querySelector('.bottom-nav')?.getBoundingClientRect()
+      const header = document.querySelector('.top-bar')?.getBoundingClientRect()
+      const reserved = parseFloat(
+        document.documentElement.style.getPropertyValue('--top-bar-height')
+      )
+      return (
+        box &&
+        nav &&
+        header &&
+        box.height >= 44 &&
+        Math.abs(box.top - header.bottom) < 1 &&
+        Math.abs(reserved - box.bottom) < 1 &&
+        box.bottom < nav.top
+      )
+    })
+    check(`${tag}: fits below the title and above navigation`, await noHorizontalOverflow(page))
+
+    const tasksUrl = page.url()
+    await winner.click()
+    await page.getByRole('heading', { name: 'Scoreboard', level: 1 }).waitFor()
+    check(
+      `${tag}: opens the Scoreboard and stays visible there`,
+      new URL(page.url()).hash === '#/scoreboard' && (await winner.isVisible())
+    )
+    await page.goBack()
+    await tasks.waitFor()
+    check(`${tag}: Back returns to Tasks`, page.url() === tasksUrl)
+
+    const award = {
+      id: '55555555-5555-5555-5555-555555555552',
+      bonus_id: tieBonus.id,
+      team_id: RETURNED_TEAM.id,
+      awarded_at: new Date(end).toISOString(),
+    }
+    bonusAwards.push(award)
+    insertRealtime('bonus_awards', award)
+    const tie = page.getByRole('button', {
+      name: 'Tie · Fixture Team & Returned Team — 62 pts. View scoreboard',
+    })
+    await tie.waitFor()
+    check(
+      `${tag}: names both tied leaders after a post-game bonus`,
+      await noHorizontalOverflow(page)
+    )
+
+    resetFixture({ started: false })
+    await banner.waitFor({ state: 'hidden' })
+    check(`${tag}: disappears on clock reset`, (await banner.count()) === 0)
   } finally {
     await context.close()
   }
@@ -1411,6 +1532,7 @@ for (const env of envs) {
     }
     if (env.font) {
       await scenarioChampCaret(env)
+      await scenarioWinnerBanner(env)
       if (!phase1Only && env.theme === 'light') await scenarioClockStart(env, 8, true)
       continue
     }
