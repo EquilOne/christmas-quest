@@ -2,7 +2,7 @@
   import { untrack } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { isTeamMascot, type TeamMascot } from '../../supabase/functions/_shared/team-identity.ts'
-  import { colorHex, teamDisplayName, teamInk } from './config'
+  import { colorHex, teamDisplayName } from './config'
   import type { GameState } from './game'
   import TrophyDarkIcon from './icons/TrophyDarkIcon.svelte'
   import TrophyLightIcon from './icons/TrophyLightIcon.svelte'
@@ -88,7 +88,6 @@
       type="button"
       aria-label={`${result.label} · ${result.names} — ${result.points} pts. View scoreboard`}
       style:--team-color={result.color}
-      style:--team-ink={result.color ? teamInk(result.color) : null}
       onclick={onstandings}
     >
       <span class="crest" aria-hidden="true">
@@ -172,8 +171,9 @@
   }
 
   .points {
-    background: var(--team-color, var(--gold-soft));
-    color: var(--team-ink, var(--gold));
+    background: var(--gold-soft);
+    color: var(--text);
+    border-color: var(--team-color, var(--gold));
     font-variant-numeric: tabular-nums;
   }
 
