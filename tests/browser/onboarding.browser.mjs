@@ -1742,8 +1742,6 @@ async function scenarioHost(env) {
   const { context, page } = await open(env)
   try {
     const longName = 'Maximilianusbartholomewjohnsonsmithington'
-    peopleRows.set(PAT_ID, mkPerson(PAT_ID, 'Pat M.', { team_id: TEAM.id }))
-    peopleRows.set(LONG_ID, mkPerson(LONG_ID, longName, { small_team: true }))
     await joinChase(page, tag)
     await page.getByRole('button', { name: 'Host setup' }).click()
     await page.locator('input[placeholder="Host code"]').waitFor()
@@ -1756,6 +1754,24 @@ async function scenarioHost(env) {
 
     const card = page.locator('.onboarding-card')
     const rows = card.locator('.player-row')
+    const countInput = card.getByLabel('Team count')
+    const applyCount = card.getByRole('button', { name: 'Apply', exact: true })
+    const useRecommended = card.getByRole('button', { name: 'Use recommended' })
+    await card.getByText(/Recommended: \(1 players \+ 0 small-team\)/).waitFor()
+    check(
+      `${tag}: the one-player roster recommends two teams`,
+      (await countInput.inputValue()) === '2'
+    )
+    check(`${tag}: the input minimum is two`, (await countInput.getAttribute('min')) === '2')
+    await countInput.fill('1')
+    await card.getByText(/need at least 2 teams.*1 is too few/).waitFor()
+    await applyCount.click()
+    await page.getByText('Team count must be a whole number from 2 to 8.').waitFor()
+    check(`${tag}: applying one team sends no resize`, captured('set-team-count').length === 0)
+    await useRecommended.click()
+
+    peopleRows.set(PAT_ID, mkPerson(PAT_ID, 'Pat M.', { team_id: TEAM.id }))
+    peopleRows.set(LONG_ID, mkPerson(LONG_ID, longName, { small_team: true }))
 
     // P-1569/P-1574: Pool and seats read as ONE ranking by trivia score (the
     // host sees who leads before captains are chosen), so a seated captain can
@@ -1851,15 +1867,15 @@ async function scenarioHost(env) {
       `${tag}: an untouched count follows the roster`,
       await page.getByText(/· following the roster/).isVisible()
     )
-    await page.getByLabel('Team count').fill('3')
+    await countInput.fill('3')
     check(
       `${tag}: a typed count is marked as an override`,
       await page.getByText(/· overriding with 3/).isVisible()
     )
-    await page.getByRole('button', { name: 'Use recommended' }).click()
+    await useRecommended.click()
     check(
       `${tag}: use recommended restores the derived count`,
-      (await page.getByLabel('Team count').inputValue()) === '2'
+      (await countInput.inputValue()) === '2'
     )
 
     await page.getByRole('button', { name: 'Open trivia' }).click()
@@ -1930,8 +1946,8 @@ async function scenarioHost(env) {
     check(`${tag}: restart sent once`, captured('restart-captains').length === 1)
 
     faults.teamCount = 'locked'
-    await page.getByLabel('Team count').fill('3')
-    await page.getByRole('button', { name: 'Apply', exact: true }).click()
+    await countInput.fill('3')
+    await applyCount.click()
     await page.getByText(/Added 1 team/).waitFor()
     const counts = captured('set-team-count')
     check(
@@ -1941,8 +1957,8 @@ async function scenarioHost(env) {
 
     const dialogsBefore = env.dialogs
     faults.teamCount = 'artifact'
-    await page.getByLabel('Team count').fill('2')
-    await page.getByRole('button', { name: 'Apply', exact: true }).click()
+    await countInput.fill('2')
+    await applyCount.click()
     await page.getByText('has submissions').waitFor()
     check(
       `${tag}: an artifact blocker shows the real error with no force prompt`,

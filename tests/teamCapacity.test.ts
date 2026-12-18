@@ -5,8 +5,8 @@
 // against each other so the client can't show a number the server rejects.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { MAX_TEAMS } from '../supabase/functions/_shared/team-identity.ts'
 import {
-  MAX_TEAMS,
   SMALL_TEAM_SIZE,
   STANDARD_TEAM_SIZE,
   derivedTeamCount,
@@ -28,9 +28,10 @@ test('derivedTeamCount: flagged players are counted in the numerator', () => {
   assert.equal(derivedTeamCount(6, 5), 5)
 })
 
-test('derivedTeamCount: clamps to the host bound and has no opinion on an empty roster', () => {
+test('derivedTeamCount: clamps to 2–8 and has no opinion on an empty roster', () => {
   assert.equal(derivedTeamCount(0, 0), null)
-  assert.equal(derivedTeamCount(4, 0), 1)
+  assert.equal(derivedTeamCount(1, 0), 2)
+  assert.equal(derivedTeamCount(4, 0), 2)
   assert.equal(derivedTeamCount(200, 40), MAX_TEAMS)
 })
 
@@ -40,7 +41,8 @@ test('minimumTeams: a standard team seats 5, converting for flags costs one seat
   assert.equal(minimumTeams(11, 0), 3)
   assert.equal(minimumTeams(10, 4), 4)
   assert.equal(minimumTeams(9, 3), 3)
-  assert.equal(minimumTeams(0, 0), 1)
+  assert.equal(minimumTeams(0, 0), 2)
+  assert.equal(minimumTeams(1, 0), 2)
 })
 
 test('minimumTeams: never above the recommendation', () => {

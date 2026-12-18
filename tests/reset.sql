@@ -11,7 +11,8 @@
 
 delete from public.rate_limit;
 select public.reset_game(test_game_setup('{
-  "teams": [{"join_code": "RST1", "color": "#a61b1b", "name": "Resetters"}],
+  "teams": [{"join_code": "RST1", "color": "#a61b1b", "name": "Resetters"},
+            {"join_code": "RST2", "color": "#1e4e36"}],
   "categories": ["reset"],
   "tasks": [{"title": "Reset photo", "category": "reset", "difficulty": "easy", "points": 10}],
   "bonuses": [{"name": "Reset vote", "points": 5, "ruleType": "vote",
@@ -100,7 +101,7 @@ select p1517_assert(
   'a wiping clock-reset empties submissions/media/engagement/awards/votes/decisions/narrator/intents');
 
 select p1517_assert(
-  (select count(*) from public.teams) = 1
+  (select count(*) from public.teams) = 2
     and (select count(*) from public.tasks) = 2
     and (select count(*) from public.tasks where is_return) = 1
     and (select count(*) from public.bonuses) = 2

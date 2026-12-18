@@ -542,14 +542,15 @@ delete from public.rate_limit;
 delete from public.evidence_intents;
 
 select public.reset_game(test_game_setup('{
-  "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"}],
+  "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"},
+            {"join_code": "OPPO", "color": "#1e4e36"}],
   "categories": ["fetch", "test"],
   "tasks": [{"title": "T1", "category": "test", "difficulty": "easy", "points": 10},
             {"title": "T2", "category": "test", "difficulty": "hard", "points": 50}],
   "bonuses": [{"name": "Best of T1", "points": 5, "ruleType": "vote",
                "config": {"taskTitle": "T1", "tiebreak": "latest"}}]
 }'), false) as seeded \gset
-select p1517_assert((:'seeded'::jsonb->>'teams')::int = 1 and (:'seeded'::jsonb->>'tasks')::int = 3,
+select p1517_assert((:'seeded'::jsonb->>'teams')::int = 2 and (:'seeded'::jsonb->>'tasks')::int = 3,
   'reset_game reports counts');
 select p1517_assert((select config->>'task_id' from public.bonuses where name = 'Best of T1')
     = (select id::text from public.tasks where title = 'T1'),
@@ -594,7 +595,6 @@ insert into public.bug_reports (id, description, screen, request_hash, task_id, 
 
 -- Unknown category: the whole payload rolls back, nothing is touched.
 select p1517_fails('23503', 'unknown category', $f$select public.reset_game(test_game_setup('{
-  "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"}],
   "categories": ["fetch"],
   "tasks": [{"title": "T9", "category": "nope", "difficulty": "easy", "points": 10}]
 }'))$f$);
@@ -605,7 +605,6 @@ select p1517_assert(exists (select 1 from public.people where name_key = 'wipe m
 
 -- Unknown vote taskTitle: rejected loudly.
 select p1517_fails('23503', 'unknown taskTitle', $f$select public.reset_game(test_game_setup('{
-  "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"}],
   "categories": ["fetch"],
   "tasks": [],
   "bonuses": [{"name": "B", "points": 5, "ruleType": "vote", "config": {"taskTitle": "Missing"}}]
@@ -622,7 +621,6 @@ select p1517_fails('P17IX', 'export first, or call reset with force',
 -- Acknowledged export: reset succeeds...
 select public.acknowledge_game_results_export(public.export_game_results()->>'fingerprint');
 select public.reset_game(test_game_setup('{
-  "teams": [{"join_code": "TEST", "color": "#123456", "name": "Testers"}],
   "categories": ["fetch"],
   "tasks": [{"title": "T1", "category": "fetch", "difficulty": "easy", "points": 10}]
 }'), false);
@@ -653,7 +651,7 @@ select p1517_assert((select ended_at is null from public.game_state where id = 1
 -- same reservation invalidation, bug_reports preserved, and it never touches
 -- setup data.
 -- ---------------------------------------------------------------------------
--- The last reset used an empty payload — seed a task for the reservation FK.
+-- Seed a task for the reservation FK.
 insert into public.categories (name, display_order) values ('fetch2', 1)
   on conflict (name) do nothing;
 insert into public.tasks (title, category, difficulty, points)

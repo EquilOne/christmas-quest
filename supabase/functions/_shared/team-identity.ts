@@ -51,6 +51,8 @@ export const TEAM_COLOR_NAMES: Record<TeamColor, string> = {
 }
 
 export const TEAM_NAME_MAX = 40
+export const MIN_TEAMS = 2
+export const MAX_TEAMS = 8
 
 export interface TeamIdentity {
   name: string

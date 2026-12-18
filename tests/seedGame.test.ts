@@ -85,6 +85,17 @@ test('missing and duplicate return tasks are refused before any seed RPC', async
   }
 })
 
+test('zero or one team is refused before any seed RPC', async () => {
+  for (const teams of [[], definition.teams.slice(0, 1)]) {
+    const result = await seedGame(
+      { ...definition, teams },
+      { transport: async () => assert.fail('invalid seed reached the RPC') }
+    )
+    assert.equal(result.ok, false)
+    assert.match(result.error.message, /at least 2 teams\. Nothing was reset\./)
+  }
+})
+
 test('seed posts the whole definition and supplies team mascots (taskTitle is resolved in SQL)', async () => {
   calls.length = 0
   const result = await seedGame(definition, {

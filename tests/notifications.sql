@@ -17,6 +17,7 @@ select p1517_assert(exists (
     and column_name = 'host_until'
     and is_nullable = 'YES'), 'host push carries a server-side deadline');
 
+delete from public.teams where join_code in ('DFT1', 'DFT2');
 insert into public.teams (id, join_code, color) values
   ('b1531000-0000-0000-0000-000000000001', 'NT01', '#aa0000'),
   ('b1531000-0000-0000-0000-000000000002', 'NT02', '#00aa00');

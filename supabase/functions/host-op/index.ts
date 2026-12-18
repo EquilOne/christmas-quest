@@ -4,6 +4,8 @@ import { normalizePersonName, personNameKey } from '../_shared/person-name.ts'
 import {
   isTeamColor,
   isTeamMascot,
+  MAX_TEAMS,
+  MIN_TEAMS,
   nextTeamMascot,
   normalizeTeamName,
   randomTeamMascot,
@@ -200,12 +202,6 @@ async function generateJoinCode(admin: SupabaseClient): Promise<string> {
   throw new Error('Could not generate a unique join code')
 }
 
-// set-team-count bounds: 4-letter codes make any count technically possible,
-// but a family scavenger hunt tops out around 8 — the scoreboard/feed stay
-// readable on a phone and a 16-ish roster splits sensibly. 1 is a legal game
-// (solo run against the clock); sweep bonuses just degenerate.
-const MAX_TEAMS = 8
-
 // Colors for teams added by set-team-count: picked in order, skipping any
 // already in use. Mascots follow the same rule (nextTeamMascot), so a resize
 // never duplicates a mascot and the Nth added team is predictable.
@@ -379,10 +375,7 @@ function teamCountLocked(error: string): Response {
 // P-1573: a team-count change runs this BEFORE the guard clears onboarding.
 // A target that cannot seat the current roster (people + small_team flags,
 // draft capacity 5/4) is refused with the reason, so a wiped captain/draft
-// chain is never left behind an impossible resize. team_count_error returns
-// the message, or null when the target holds the roster; it also refuses a
-// zero target while the pool is non-empty, so delete-team cannot strand the
-// last team's players.
+// chain is never left behind an impossible resize.
 async function rosterCapacityError(
   admin: SupabaseClient,
   target: number
@@ -1298,10 +1291,11 @@ Deno.serve(async (req) => {
           .from('teams')
           .select('id', { count: 'exact', head: true })
         if (countError) return fail(countError.message, 400)
-        if (typeof teamTotal === 'number') {
-          const capacity = await rosterCapacityError(admin, teamTotal - 1)
-          if (capacity) return capacity
+        if (teamTotal == null || teamTotal <= MIN_TEAMS) {
+          return fail(`A game needs at least ${MIN_TEAMS} teams`, 409)
         }
+        const capacity = await rosterCapacityError(admin, teamTotal - 1)
+        if (capacity) return capacity
         const guard = await teamChangeGuard(admin, force === true)
         if (guard) return guard
         const { error: deleteError } = await admin.from('teams').delete().eq('id', teamId!)
@@ -1314,10 +1308,11 @@ Deno.serve(async (req) => {
 
       case 'set-team-count': {
         const { count, force } = body as { count?: unknown; force?: unknown }
-        if (!isInt(count, 1) || (count as number) > MAX_TEAMS) {
-          return fail(`count must be an integer between 1 and ${MAX_TEAMS}`)
+        // Team competition needs at least two teams for a meaningful scoreboard and feed.
+        if (!isInt(count, MIN_TEAMS) || count > MAX_TEAMS) {
+          return fail(`count must be an integer between ${MIN_TEAMS} and ${MAX_TEAMS}`)
         }
-        const target = count as number
+        const target = count
         // Newest-first: shrinking drops the most recently added teams, so
         // seeded/renamed teams survive auto-resizing. Seeded teams share one
         // created_at; the join_code tie-break keeps the order deterministic.

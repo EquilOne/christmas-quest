@@ -29,6 +29,7 @@
 import { readFileSync } from 'node:fs'
 import {
   isTeamMascot,
+  MIN_TEAMS,
   nextTeamMascot,
   TEAM_MASCOT_LABELS,
 } from '../supabase/functions/_shared/team-identity.ts'
@@ -49,6 +50,14 @@ export async function seedGame(definition, { baseUrl, apiKey, force = false, tra
       error: {
         message:
           'The game definition must be a JSON object with a "teams" array (a bare JSON array is not a game definition). Nothing was reset.',
+      },
+    }
+  }
+  if (definition.teams.length < MIN_TEAMS) {
+    return {
+      ok: false,
+      error: {
+        message: `The game definition must include at least ${MIN_TEAMS} teams. Nothing was reset.`,
       },
     }
   }

@@ -85,9 +85,9 @@ P-1526 export guard; see below), `export-results` and
 see below), `media-zip` and its GET download route (P-1611; see below),
 `set-limits`, `insert-bonus`, `update-bonus`,
 `award-bonus`, `award-computed`, `open-votes`, `close-votes`, `create-team`,
-`update-team`, `delete-team` (blocked with members, submissions, or bonus
-awards; `force=true` clears the onboarding chain first — see P-1519 below),
-`set-team-count` (resize the team roster to 1–8: growing adds teams with fresh
+`update-team`, `delete-team` (blocked at two teams or with members, submissions,
+or bonus awards; `force=true` clears the onboarding chain first — see P-1519 below),
+`set-team-count` (resize the team roster to 2–8: growing adds teams with fresh
 4-letter codes and unused palette colors; shrinking removes the newest teams
 first, all-or-nothing under the same occupied-team guard; both directions are
 REFUSED while the onboarding phase is `offers`/`draft` unless `force=true`),

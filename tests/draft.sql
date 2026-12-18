@@ -68,8 +68,9 @@ begin
 end;
 $$;
 
-select pg_temp.fixture(1, 1, array[1,2], false);
-update public.people set team_id = (select id from public.teams) where id = pg_temp.pid(2);
+select pg_temp.fixture(2, 1, array[1,3], false);
+update public.people set team_id = (select id from public.teams order by created_at, id limit 1)
+where id = pg_temp.pid(3);
 select p1517_fails('P17TC', 'flagged_spread',
   'select public.respond_captain_offer(pg_temp.pid(1), true)');
 select p1517_assert((select status = 'pending' from public.captain_offers where person_id = pg_temp.pid(1))
@@ -253,7 +254,7 @@ begin
 end;
 $$;
 
-select pg_temp.fixture(1, 0);
+select pg_temp.fixture(2, 0);
 select p1517_assert(public.start_draft()->>'phase' = 'complete',
   'an intentionally empty locked pool completes at start');
 

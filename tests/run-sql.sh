@@ -67,6 +67,7 @@ psqlq -v return_task="$return_task" <<'SQL'
 create function test_game_setup(setup jsonb default '{}')
 returns jsonb language sql immutable
 return setup || jsonb_build_object(
+  'teams', coalesce(setup->'teams', '[{"join_code":"DFT1"},{"join_code":"DFT2"}]'::jsonb),
   'tasks', coalesce(setup->'tasks', '[]'::jsonb) || jsonb_build_array(:'return_task'::jsonb),
   'categories', case when setup->'categories' ? (:'return_task'::jsonb->>'category')
     then setup->'categories'

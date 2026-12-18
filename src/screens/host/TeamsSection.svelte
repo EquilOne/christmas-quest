@@ -1,7 +1,12 @@
 <script lang="ts">
   import type { Supabase } from '../../lib/supabase'
   import { colorHex, teamDisplayName, type RosterPerson, type TeamRow } from '../../lib/config'
-  import { TEAM_COLORS, type TeamColor } from '../../../supabase/functions/_shared/team-identity.ts'
+  import {
+    MAX_TEAMS,
+    MIN_TEAMS,
+    TEAM_COLORS,
+    type TeamColor,
+  } from '../../../supabase/functions/_shared/team-identity.ts'
   import ColorSwatches from '../ColorSwatches.svelte'
   import { getOnboardingState } from '../../lib/trivia'
   import { assignFreeAgentAsHost } from '../../lib/teamIdentity'
@@ -42,10 +47,6 @@
   // -------------------------------------------------------------------------
   let newTeamColor = $state<TeamColor>(TEAM_COLORS[0])
   let newTeamName = $state('')
-
-  // Team count bounds mirror the set-team-count validation in host-op.
-  const MIN_TEAMS = 1
-  const MAX_TEAMS = 8
 
   const doCreateTeam = wrapOp(async () => {
     await createTeam(supabase, { color: newTeamColor, name: newTeamName.trim() || null })
@@ -104,16 +105,17 @@
     })
 
   const doGrowTeams = wrapOp(async () => {
-    await setTeamCount(supabase, teams.length + 1)
+    await setTeamCount(supabase, Math.max(MIN_TEAMS, teams.length + 1))
     onChanged()
     done('Team added.')
   })
 
   const doShrinkTeams = wrapOp(async () => {
     const target = teams.length - 1
+    if (target < MIN_TEAMS) return
     if (
       !confirm(
-        `Shrink to ${target} team${target === 1 ? '' : 's'}? The newest team is removed: teams with members, submissions, or awards block the change.`
+        `Shrink to ${target} teams? The newest team is removed: teams with members, submissions, or awards block the change.`
       )
     ) {
       return
@@ -159,7 +161,7 @@
       <button
         class="btn btn-sm btn-danger delete-team"
         type="button"
-        disabled={ctx.busy}
+        disabled={ctx.busy || teams.length <= MIN_TEAMS}
         aria-label={`Delete team ${teamDisplayName(team)}`}
         onclick={doDeleteTeam(team.id)}
       >

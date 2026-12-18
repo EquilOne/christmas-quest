@@ -17,12 +17,13 @@ select p1517_assert(:'doc'::jsonb ->> 'schema_version' = '1', 'empty game: schem
 select p1517_assert((:'doc'::jsonb ->> 'fingerprint') ~ '^[0-9a-f]{32}$', 'empty game: fingerprint is an md5');
 select p1517_assert((select count(*) from jsonb_each(:'doc'::jsonb) e where jsonb_typeof(e.value) = 'array') = 17
   and not exists (select 1 from jsonb_each(:'doc'::jsonb) e
-    where e.key not in ('categories', 'tasks')
+    where e.key not in ('teams', 'categories', 'tasks')
       and case when jsonb_typeof(e.value) = 'array' then jsonb_array_length(e.value) end > 0)
+  and jsonb_array_length(:'doc'::jsonb -> 'teams') = 2
   and jsonb_array_length(:'doc'::jsonb -> 'categories') = 1
   and jsonb_array_length(:'doc'::jsonb -> 'tasks') = 1
   and (:'doc'::jsonb -> 'tasks' -> 0 -> 'is_return') = 'true'::jsonb,
-  'unplayed game: lists are empty except for the seeded return task and its category');
+  'unplayed game: lists are empty except for the seeded teams, return task, and its category');
 select p1517_assert((:'doc'::jsonb -> 'game' ->> 'game_start') is null
   and (:'doc'::jsonb -> 'game' ->> 'ended_at') is null
   and (:'doc'::jsonb -> 'game' ->> 'soft_limit_minutes') = '60'

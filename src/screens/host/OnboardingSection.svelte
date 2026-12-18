@@ -3,12 +3,8 @@
   import { teamDisplayName, type TeamRow } from '../../lib/config'
   import { HostOpError, setTeamCount, type SetTeamCountResult } from '../../lib/host'
   import { serializeRefresh } from '../../lib/refresh'
-  import {
-    MAX_TEAMS,
-    SMALL_TEAM_SIZE,
-    derivedTeamCount,
-    minimumTeams,
-  } from '../../lib/teamCapacity'
+  import { MAX_TEAMS, MIN_TEAMS } from '../../../supabase/functions/_shared/team-identity.ts'
+  import { SMALL_TEAM_SIZE, derivedTeamCount, minimumTeams } from '../../lib/teamCapacity'
   import {
     getOnboardingState,
     fetchTriviaScores,
@@ -97,7 +93,8 @@
       onboarding = stateRes
       if (!countTouched)
         teamCountInput =
-          recommendationFor(playersRes.data ?? []) ?? stateRes.teamCount ?? teams.length
+          recommendationFor(playersRes.data ?? []) ??
+          Math.max(MIN_TEAMS, stateRes.teamCount ?? teams.length)
     }
     if (playersRes.data) players = playersRes.data
     if (offersRes.data) pendingOffers = offersRes.data
@@ -244,8 +241,8 @@
 
   const doSetTeamCount = wrapOp(async () => {
     const target = Number(teamCountInput)
-    if (!Number.isInteger(target) || target < 1 || target > MAX_TEAMS) {
-      fail(`Team count must be a whole number from 1 to ${MAX_TEAMS}.`)
+    if (!Number.isInteger(target) || target < MIN_TEAMS || target > MAX_TEAMS) {
+      fail(`Team count must be a whole number from ${MIN_TEAMS} to ${MAX_TEAMS}.`)
       return
     }
     if (target === liveTeams) {
@@ -466,11 +463,11 @@
   <h4 class="sub">Team count</h4>
   <p class="muted tiny" aria-live="polite">
     {#if recommended == null}
-      No players yet — the count stays as set ({liveTeams}).
+      No players yet. At least {MIN_TEAMS} teams are required.
     {:else}
       Recommended: ({players.length} players + {flagged} small-team) ÷ {SMALL_TEAM_SIZE}, with a
-      separate team for each Small-team player:
-      <strong>{recommended} team{recommended === 1 ? '' : 's'}</strong>
+      separate team for each Small-team player and a minimum of {MIN_TEAMS} teams:
+      <strong>{recommended} teams</strong>
       {#if overridden}· overriding with {teamCountInput}{:else}· following the roster{/if}
     {/if}
   </p>
@@ -482,7 +479,7 @@
   <div class="setup-row count-row">
     <input
       type="number"
-      min="1"
+      min={MIN_TEAMS}
       max={MAX_TEAMS}
       aria-label="Team count"
       bind:value={teamCountInput}

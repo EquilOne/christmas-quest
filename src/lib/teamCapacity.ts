@@ -1,4 +1,5 @@
-export const MAX_TEAMS = 8
+import { MAX_TEAMS, MIN_TEAMS } from '../../supabase/functions/_shared/team-identity.ts'
+
 export const SMALL_TEAM_SIZE = 4
 export const STANDARD_TEAM_SIZE = 5
 
@@ -22,10 +23,12 @@ export function hasSeatFor(
 
 export function derivedTeamCount(players: number, flagged: number): number | null {
   if (players <= 0) return null
-  return Math.min(MAX_TEAMS, Math.max(flagged, Math.ceil((players + flagged) / SMALL_TEAM_SIZE)))
+  return Math.min(
+    MAX_TEAMS,
+    Math.max(MIN_TEAMS, flagged, Math.ceil((players + flagged) / SMALL_TEAM_SIZE))
+  )
 }
 
 export function minimumTeams(players: number, flagged: number): number {
-  if (players <= 0) return 1
-  return Math.max(flagged, Math.ceil((players + flagged) / STANDARD_TEAM_SIZE))
+  return Math.max(MIN_TEAMS, flagged, Math.ceil((players + flagged) / STANDARD_TEAM_SIZE))
 }

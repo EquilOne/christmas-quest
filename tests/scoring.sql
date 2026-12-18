@@ -26,8 +26,12 @@ select p1517_fails('P17RT', 'exactly one task with is_return: true',
   $f$select public.reset_game('{}'::jsonb, true)$f$);
 select p1517_fails('P17RT', 'exactly one task with is_return: true',
   $f$select public.reset_game(test_game_setup(test_game_setup()), true)$f$);
+select p1517_fails('22023', 'Game setup must include at least 2 teams',
+  $f$select public.reset_game(test_game_setup('{"teams":[{"join_code":"SOLO"}]}'), true)$f$);
+select p1517_fails('22023', 'Game setup must include at least 2 teams',
+  $f$select public.reset_game(test_game_setup('{"teams":[]}'), true)$f$);
 select p1517_assert((select id from public.tasks where is_return) = :'seeded_return_id',
-  'invalid seeds do not replace the existing return task');
+  'invalid seeds do not wipe the existing setup');
 select p1517_fails('23505', 'tasks_single_return',
   $f$insert into public.tasks (title, category, difficulty, points, is_return)
      select 'Another return', category, difficulty, points, true from public.tasks where is_return$f$);
@@ -116,7 +120,7 @@ select p1517_assert(public.haversine_m(null, -96.8, 32.78, -96.8) is null,
 -- Flags seed through reset_game; the return task validates GPS within 150 m.
 -- ---------------------------------------------------------------------------
 select public.reset_game(test_game_setup($json$
-  {"teams":[{"join_code":"RET1","color":"#111111"}],
+  {"teams":[{"join_code":"RET1","color":"#111111"},{"join_code":"RET2","color":"#222222"}],
    "categories":["challenges"],
    "tasks":[
      {"title":"Any photo","category":"challenges","difficulty":"easy","points":10,
@@ -206,7 +210,7 @@ drop function p1527_upload_status(uuid, text, numeric, numeric);
 -- Bulk replacement can edit first_team but must keep the seeded return task.
 -- ---------------------------------------------------------------------------
 select public.reset_game($json$
-  {"teams":[{"join_code":"BLK1","color":"#111111"}],
+  {"teams":[{"join_code":"BLK1","color":"#111111"},{"join_code":"BLK2","color":"#222222"}],
    "categories":["challenges"],
    "tasks":[
      {"title":"Keep return","category":"challenges","difficulty":"easy","points":10,"is_return":true},

@@ -635,6 +635,12 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
               join_code: 'OLDA',
               color: '#321321',
             },
+            {
+              id: '33333333-3333-3333-3333-333333333333',
+              name: 'Oldest team',
+              join_code: 'OLDB',
+              color: '#1e4e36',
+            },
           ]
         : []
     )
@@ -1681,6 +1687,18 @@ Deno.test(
       }
     )
 
+    await t.step('set-team-count refuses one team even when forced', async () => {
+      for (const force of [false, true]) {
+        captured.length = 0
+        const reply = await post(JSON.stringify({ action: 'set-team-count', count: 1, force }), {
+          'x-host-code': HOST_CODE,
+        })
+        eq(reply.status, 400)
+        eq(reply.body.error, 'count must be an integer between 2 and 8')
+        eq(captured.length, 0)
+      }
+    })
+
     await t.step('forced shrink checks artifacts before clearing the clock or seats', async () => {
       onboardingClockRunning = true
       try {
@@ -1689,7 +1707,7 @@ Deno.test(
           for (const force of [false, true]) {
             captured.length = 0
             const reply = await post(
-              JSON.stringify({ action: 'set-team-count', count: 1, force }),
+              JSON.stringify({ action: 'set-team-count', count: 2, force }),
               {
                 'x-host-code': HOST_CODE,
               }
@@ -1728,11 +1746,9 @@ Deno.test(
       }
     })
 
-    await t.step('delete-team refuses to leave a non-empty pool with zero teams', async () => {
-      teamDeleteTarget = { id: UUID, name: 'Only team', color: '#a61b1b' }
-      teamTotalCount = 1
-      teamCountCapacityError =
-        '3 players (0 small-team) need at least 1 team — 0 would seat at most 0'
+    await t.step('delete-team refuses to leave one team even when forced', async () => {
+      teamDeleteTarget = { id: UUID, name: 'Red team', color: '#a61b1b' }
+      teamTotalCount = 2
       try {
         for (const force of [false, true]) {
           captured.length = 0
@@ -1741,14 +1757,13 @@ Deno.test(
             'x-host-instance': 'inst-t',
           })
           eq(reply.status, 409)
-          eq(reply.body.error, teamCountCapacityError)
-          deq(captured.find((c) => c.kind === 'team_count_error')?.body, { p_teams: 0 })
+          eq(reply.body.error, 'A game needs at least 2 teams')
+          ok(!captured.some((c) => c.kind === 'team_count_error'))
           ok(!captured.some((c) => c.kind === 'clear_onboarding_for_team_change'))
         }
       } finally {
         teamDeleteTarget = null
         teamTotalCount = null
-        teamCountCapacityError = null
       }
     })
 
@@ -2370,7 +2385,7 @@ Deno.test(
       }
     )
 
-    await t.step('set-team-count: a mascot already held by a live team is skipped', async () => {
+    await t.step('set-team-count: accepts two and skips the existing mascot', async () => {
       resizeTeams = [
         { id: UUID, name: 'Snow Patrol', join_code: 'SNOW', color: '#1E4E36', mascot_key: 'Santa' },
       ]
@@ -2378,6 +2393,7 @@ Deno.test(
       try {
         const resized = await post(JSON.stringify({ action: 'set-team-count', count: 2 }), host)
         eq(resized.status, 200)
+        eq(resized.body.added, 1)
         const inserts = captured
           .filter((call) => call.kind === 'teams.insert')
           .map((call) => call.body as { mascot_key?: string })
