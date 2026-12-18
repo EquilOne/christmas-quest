@@ -1,1 +1,0 @@
-const S=8,E=4;function a(t,n){return t&&n}function _(t,n){const A=t.some(({small_team:M})=>M);return!a(A,n)&&t.length<(n||A?4:5)}function u(t,n){return t<=0?null:Math.min(8,Math.max(n,Math.ceil((t+n)/4)))}function T(t,n){return t<=0?1:Math.max(n,Math.ceil((t+n)/5))}export{S as M,E as S,u as d,a as f,_ as h,T as m};
