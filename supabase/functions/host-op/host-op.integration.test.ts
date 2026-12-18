@@ -2225,6 +2225,39 @@ Deno.test(
     )
 
     await t.step(
+      'explicit host pickup requires the host code and refuses a full team',
+      async () => {
+        const pickup = JSON.stringify({
+          action: 'pickup-free-agent',
+          personId: FREE_AGENT,
+          teamId: UUID,
+        })
+        captured.length = 0
+        const missingCode = await post(pickup)
+        eq(missingCode.status, 400)
+        ok(missingCode.body.error.includes('captainPersonId'))
+        const wrongCode = await post(pickup, {
+          'x-host-code': 'wrong-code-value-xyz',
+          'x-host-instance': 'inst-roster-assign',
+        })
+        eq(wrongCode.status, 401)
+        eq(captured.length, 0)
+
+        teamError = { message: 'full: this team has no seat for this person', code: 'P17TC' }
+        try {
+          const full = await post(pickup, host)
+          eq(full.status, 409)
+          eq(full.body.code, 'full')
+          eq(captured.length, 1)
+          eq(captured[0].kind, 'pickup_free_agent')
+          deq(captured[0].body, { p_captain: null, p_person: FREE_AGENT, p_team: UUID })
+        } finally {
+          teamError = null
+        }
+      }
+    )
+
+    await t.step(
       'pickup RPC errors: wrong phase, full, and already seated map to 409 with a code',
       async () => {
         for (const message of [

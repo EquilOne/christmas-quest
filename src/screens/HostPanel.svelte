@@ -14,6 +14,7 @@
   import type { SVGAttributes } from 'svelte/elements'
   import { MediaQuery } from 'svelte/reactivity'
   import { DEFAULT_LIMITS, elapsedMinutes, type GameLimits } from '../lib/game'
+  import { getOnboardingState } from '../lib/trivia'
   import type { BonusRow, ScoreboardData, SubmissionRow } from '../lib/scoring'
   import { startNarratorWatcher } from '../lib/narrator'
   import BugIcon from '../lib/icons/BugIcon.svelte'
@@ -350,8 +351,25 @@
   })
 
   let section = $state<SectionId | null>(null)
+  let draftComplete = $state(false)
   let rootEl = $state<HTMLElement | null>(null)
   let menuTitleEl = $state<HTMLHeadingElement | null>(null)
+
+  $effect(() => {
+    if (!unlocked || section !== 'teams') {
+      draftComplete = false
+      return
+    }
+    void teams
+    void people
+    let active = true
+    void getOnboardingState(supabase).then((state) => {
+      if (active) draftComplete = state?.phase === 'complete'
+    })
+    return () => {
+      active = false
+    }
+  })
 
   const backLabel = 'Host menu'
 
@@ -462,8 +480,8 @@
       {#snippet icon()}
         <MedalIcon />
       {/snippet}
-      <TeamsSection {supabase} {teams} {people} {...hostProps} />
-      <RosterSection {supabase} {people} {...hostProps} />
+      <TeamsSection {supabase} {teams} {people} {draftComplete} {...hostProps} />
+      <RosterSection {supabase} {teams} {people} {draftComplete} {...hostProps} />
     </SectionShell>
   {:else if section === 'tasks'}
     <TasksSection {supabase} {tasks} {categories} reloadSetup={loadSetup} {...sectionProps} />

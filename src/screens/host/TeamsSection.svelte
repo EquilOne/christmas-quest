@@ -8,7 +8,6 @@
     type TeamColor,
   } from '../../../supabase/functions/_shared/team-identity.ts'
   import ColorSwatches from '../ColorSwatches.svelte'
-  import { getOnboardingState } from '../../lib/trivia'
   import { assignFreeAgentAsHost } from '../../lib/teamIdentity'
   import { hasSeatFor } from '../../lib/teamCapacity'
   import TeamIdentityForm from '../TeamIdentityForm.svelte'
@@ -19,6 +18,7 @@
     supabase,
     teams,
     people,
+    draftComplete,
     onChanged,
     ctx,
     wrap,
@@ -28,6 +28,7 @@
     supabase: Supabase
     teams: TeamRow[]
     people: RosterPerson[]
+    draftComplete: boolean
     onChanged: () => void | Promise<void>
     ctx: HostCtx
     wrap: HostOps['wrap']
@@ -69,19 +70,10 @@
     })
 
   // Free agents (P-1523)
-  let phase = $state<string | null>(null)
   let freeAgentTeam = $state<Record<string, string>>({})
   const freeAgents = $derived(
     people.filter((p) => !p.team_id).sort((a, b) => a.name.localeCompare(b.name))
   )
-
-  $effect(() => {
-    void teams
-    void people
-    void getOnboardingState(supabase).then((state) => {
-      phase = state?.phase ?? null
-    })
-  })
 
   function canSeat(teamId: string, agent: RosterPerson): boolean {
     return (
@@ -193,7 +185,7 @@
     </div>
   </div>
 
-  {#if phase === 'complete' && freeAgents.length > 0}
+  {#if draftComplete && freeAgents.length > 0}
     <h3 class="sub">Free agents</h3>
     {#each freeAgents as agent (agent.id)}
       <div class="setup-row">

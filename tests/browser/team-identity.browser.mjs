@@ -107,7 +107,9 @@ const MEMBER = '99999999-2323-2323-2323-232323232322'
 const RIVAL_CAPTAIN = '99999999-2323-2323-2323-232323232323'
 const FREE_ONE = '99999999-2323-2323-2323-232323232324'
 const FREE_TWO = '99999999-2323-2323-2323-232323232325'
-const FILLER = ['0a', '0b', '0c', '0d'].map((n) => `99999999-2323-2323-2323-2323232323${n}`)
+const FILLER = ['0a', '0b', '0c', '0d', '0e', '0f'].map(
+  (n) => `99999999-2323-2323-2323-2323232323${n}`
+)
 
 let state
 function resetState() {
@@ -201,10 +203,6 @@ const COLORS = {
 const hostCalls = []
 let emitter = null
 
-function seatCount(teamId) {
-  return state.people.filter((p) => p.team_id === teamId).length
-}
-
 function hostOp(body, headers) {
   hostCalls.push({ body, headers })
   const hostPath = Boolean(headers['x-host-code'])
@@ -257,7 +255,9 @@ function hostOp(body, headers) {
         },
       ]
     if (!team) return [403, { ok: false, error: 'Only a team captain can add free agents' }]
-    if (seatCount(team.id) >= 5)
+    const members = state.people.filter((p) => p.team_id === team.id)
+    const small = members.some((p) => p.small_team)
+    if ((small && person.small_team) || members.length >= (small || person.small_team ? 4 : 5))
       return [
         409,
         { ok: false, code: 'full', error: 'full: this team has no seat for this person' },
@@ -796,8 +796,11 @@ const SCENARIOS = {
     await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
     await page.getByRole('button', { name: 'Unlock' }).click()
     await page.getByRole('button', { name: /^Teams & Rosters\b/ }).click()
-    const plainOptions = page.getByLabel('Team for Dee Late')
-    const flaggedOptions = page.getByLabel('Team for Eli Late')
+    const teamsCard = page.locator('.host-panel > .card').filter({
+      has: page.getByRole('heading', { name: 'Free agents', exact: true }),
+    })
+    const plainOptions = teamsCard.getByLabel('Team for Dee Late')
+    const flaggedOptions = teamsCard.getByLabel('Team for Eli Late')
     check(
       'host cannot select a fifth seat on a Small-team',
       await plainOptions.locator(`option[value="${TEAM_A}"]`).isDisabled()
@@ -864,6 +867,97 @@ const SCENARIOS = {
       '.team-edit .swatch, .team-identity button, .team-identity input'
     )
     await noOverflow(page, `${env.tag} host`)
+  },
+
+  async 'host assigns a late player from Join names'(env) {
+    const openTeam = '11111111-2323-2323-2323-232323232325'
+    state.teams.push({
+      id: openTeam,
+      join_code: 'IJKL',
+      color: '#1e4e36',
+      name: 'Green Team',
+      captain_person_id: null,
+      mascot_key: 'Elf',
+      created_at: '2026-12-01T00:00:02Z',
+    })
+    state.people.find((p) => p.id === MEMBER).small_team = true
+    for (const [i, id] of FILLER.entries()) {
+      state.people.push({
+        id,
+        name: `Filler ${i}`,
+        team_id: i < 2 ? TEAM_A : TEAM_B,
+        small_team: false,
+        created_at: '2026-12-01T11:00:00Z',
+      })
+    }
+
+    const { context, page } = await openAs(
+      env.browser,
+      env.width,
+      env.theme,
+      MEMBER,
+      TEAM_A,
+      'Bo Member'
+    )
+    const pickup = Promise.withResolvers()
+    try {
+      await page.route('**/functions/v1/host-op', async (route) => {
+        if (route.request().postDataJSON()?.action === 'pickup-free-agent') await pickup.promise
+        return route.fallback()
+      })
+      const openHost = async () => {
+        await page.getByRole('button', { name: 'Game menu' }).click()
+        await page.getByRole('button', { name: 'Host setup' }).click()
+      }
+      const openTeams = () => page.getByRole('button', { name: /^Teams & Rosters\b/ }).click()
+      await openHost()
+      await page.getByLabel('Host code', { exact: true }).fill(HOST_CODE)
+      await page.getByRole('button', { name: 'Unlock' }).click()
+      await openTeams()
+
+      const row = page.locator('.roster-row').filter({
+        has: page.getByRole('textbox', { name: 'Name for Dee Late', exact: true }),
+      })
+      await row.getByText('Unassigned', { exact: true }).waitFor()
+      const picker = row.getByLabel('Team for Dee Late', { exact: true })
+      const assign = row.getByRole('button', { name: 'Assign Dee Late', exact: true })
+      await picker.waitFor()
+      check('Assign is disabled before picking a team', await assign.isDisabled())
+      check(
+        'Small-team has no fifth seat',
+        await picker.getByRole('option', { name: 'Blue Team (No seat)' }).isDisabled()
+      )
+      check(
+        'standard team has no sixth seat',
+        await picker.getByRole('option', { name: 'Red Team (No seat)' }).isDisabled()
+      )
+      await noOverflow(page, `${env.tag} roster picker`)
+
+      await picker.selectOption(openTeam)
+      await assign.click()
+      check('Assign is disabled while the pickup is pending', await assign.isDisabled())
+      pickup.resolve()
+      await page.getByText('Dee Late assigned to Green Team.', { exact: true }).waitFor()
+      await row.getByText('Green Team', { exact: true }).waitFor()
+      await picker.waitFor({ state: 'hidden' })
+      const call = hostCalls.findLast(({ body }) => body.action === 'pickup-free-agent')
+      check(
+        'the host seats Dee on the chosen team without a captain',
+        call?.body.personId === FREE_ONE &&
+          call.body.teamId === openTeam &&
+          call.headers['x-host-code'] === HOST_CODE &&
+          !('captainPersonId' in call.body)
+      )
+
+      await page.reload()
+      await openHost()
+      await openTeams()
+      await row.getByText('Green Team', { exact: true }).waitFor()
+      await picker.waitFor({ state: 'hidden' })
+    } finally {
+      pickup.resolve()
+      await context.close()
+    }
   },
 
   async 'join names shows one readable row per player'(env) {
