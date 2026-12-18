@@ -16,6 +16,7 @@
 // Run:
 //   node tests/browser/scoring.browser.mjs
 //   node tests/browser/scoring.browser.mjs --phase1 --browser chromium|firefox
+//   node tests/browser/scoring.browser.mjs --winner-banner
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { existsSync, globSync } from 'node:fs'
@@ -37,6 +38,7 @@ const seededReturn = JSON.parse(
 const args = process.argv.slice(2)
 const phase1Only = args.includes('--phase1')
 const taskFlagsOnly = args.includes('--task-flags')
+const winnerBannerOnly = args.includes('--winner-banner')
 const browserFilter = args.includes('--browser') ? args[args.indexOf('--browser') + 1] : null
 if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) {
   console.error('--browser requires chromium or firefox')
@@ -134,6 +136,7 @@ const TEAM = {
   join_code: 'FIXT',
   color: '#a61b1b',
   name: 'Fixture Team',
+  mascot_key: 'Santa',
   captain_person_id: null,
   created_at: '2026-12-09T00:00:00Z',
 }
@@ -203,11 +206,12 @@ let capturedOps
 let hasReturnTask
 let badgeFixture
 let bonusAwards
+let fixtureTeams
 const tieBonus = {
   id: '55555555-5555-5555-5555-555555555551',
   name: 'Host bonus',
   rule_type: 'manual',
-  points: 52,
+  points: 62,
   active: true,
 }
 const taskPatches = new Map()
@@ -216,12 +220,14 @@ function resetFixture({
   start = Date.now() - 75 * MINUTE,
   hasReturn = true,
   badge = null,
+  teams = TEAMS,
 } = {}) {
   capturedOps = []
   taskPatches.clear()
   hasReturnTask = hasReturn
   badgeFixture = badge
   bonusAwards = []
+  fixtureTeams = teams
   gameState = {
     id: 1,
     game_start: started ? new Date(start).toISOString() : null,
@@ -380,7 +386,7 @@ async function openFixture(
     }
     if (u.pathname === '/rest/v1/teams') {
       const id = eqParam(u, 'id')
-      return fulfill(id ? (TEAMS.find((team) => team.id === id) ?? null) : TEAMS)
+      return fulfill(id ? (fixtureTeams.find((team) => team.id === id) ?? null) : fixtureTeams)
     }
     if (u.pathname === '/rest/v1/people') {
       const pid = eqParam(u, 'id')
@@ -858,7 +864,7 @@ async function scenarioChampCaret(env) {
 }
 
 async function scenarioWinnerBanner(env) {
-  resetFixture({ start: START })
+  resetFixture({ start: START, hasReturn: false })
   const end = START + 59 * MINUTE
   const { context, page, insertRealtime } = await openFixture(
     env.type,
@@ -873,6 +879,21 @@ async function scenarioWinnerBanner(env) {
   const tasks = page.getByRole('heading', { name: 'Tasks', level: 1, exact: true })
   const banner = page.getByRole('button', { name: /View scoreboard$/ })
   const menu = page.getByRole('button', { name: 'Game menu' })
+  const variant = env.theme === 'dark' ? 'Dark' : 'Light'
+  async function showCrest(state, icon) {
+    const crest = banner.locator(`.crest image[href*="${icon}${variant}Icon"]`)
+    await crest.waitFor()
+    if (winnerBannerOnly) {
+      await crest.evaluate(async (node) => {
+        const image = new Image()
+        image.src = node.getAttribute('href')
+        await image.decode()
+      })
+      await page.screenshot({
+        path: join(repoRoot, '.playwright-mcp', `banner-${state}-${env.width}-${env.theme}.png`),
+      })
+    }
+  }
   try {
     await tasks.waitFor()
     check(`${tag}: hidden while the game is running`, (await banner.count()) === 0)
@@ -889,8 +910,16 @@ async function scenarioWinnerBanner(env) {
     )
     await page.keyboard.press('Tab')
     check(
-      `${tag}: keyboard focusable`,
-      await winner.evaluate((node) => node === document.activeElement)
+      `${tag}: keyboard focusable with a visible focus ring`,
+      await winner.evaluate((node) => {
+        const style = getComputedStyle(node)
+        return (
+          node === document.activeElement &&
+          node.matches(':focus-visible') &&
+          style.outlineStyle === 'solid' &&
+          parseFloat(style.outlineWidth) >= 3
+        )
+      })
     )
     await page.waitForFunction(() => {
       const banner = document.querySelector('.top-bar + [role="status"] button')
@@ -922,6 +951,7 @@ async function scenarioWinnerBanner(env) {
     await page.goBack()
     await tasks.waitFor()
     check(`${tag}: Back returns to Tasks`, page.url() === tasksUrl)
+    await showCrest('winner', 'Santa')
 
     const award = {
       id: '55555555-5555-5555-5555-555555555552',
@@ -939,10 +969,46 @@ async function scenarioWinnerBanner(env) {
       `${tag}: names both tied leaders after a post-game bonus`,
       await noHorizontalOverflow(page)
     )
+    await showCrest('tie', 'Trophy')
+
+    const thirdAward = {
+      ...award,
+      id: '55555555-5555-5555-5555-555555555553',
+      team_id: TRAIL_TEAM.id,
+    }
+    bonusAwards.push(thirdAward)
+    insertRealtime('bonus_awards', thirdAward)
+    await page
+      .getByRole('button', {
+        name: 'Tie · Fixture Team & Returned Team & Trail Team — 62 pts. View scoreboard',
+      })
+      .waitFor()
+    check(`${tag}: names a third tied leader without overflow`, await noHorizontalOverflow(page))
 
     resetFixture({ started: false })
     await banner.waitFor({ state: 'hidden' })
     check(`${tag}: disappears on clock reset`, (await banner.count()) === 0)
+
+    const longName = 'NorthPoleWinterWonderlandExpeditionCrew'
+    resetFixture({
+      start: START,
+      teams: [
+        { ...TEAM, name: longName, color: '#e9d8a6', mascot_key: 'Reindeer' },
+        ...TEAMS.slice(1),
+      ],
+    })
+    gameState.ended_at = new Date(end).toISOString()
+    await page.reload()
+    const longWinner = page.getByRole('button', {
+      name: `Winner · ${longName} — 62 pts. View scoreboard`,
+    })
+    const lineCount = await longWinner.locator('.team-name').evaluate((node) => {
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      return range.getClientRects().length
+    })
+    check(`${tag}: wraps a long unbroken name`, lineCount > 1 && (await noHorizontalOverflow(page)))
+    await showCrest('long-name', 'Reindeer')
   } finally {
     await context.close()
   }
@@ -1513,11 +1579,13 @@ const browsers = { chromium, firefox }
 const engines = browserFilter ? [browserFilter] : ['chromium']
 const envs = []
 for (const engine of engines) {
-  for (const width of taskFlagsOnly ? [390] : [320, 360]) {
-    envs.push({ type: engine, width, theme: width === 320 ? 'light' : 'dark' })
+  if (!winnerBannerOnly) {
+    for (const width of taskFlagsOnly ? [390] : [320, 360]) {
+      envs.push({ type: engine, width, theme: width === 320 ? 'light' : 'dark' })
+    }
   }
   // P-1614 acceptance: the caret matrix at 390px in both themes.
-  if (!taskFlagsOnly)
+  if (!taskFlagsOnly || winnerBannerOnly)
     for (const theme of ['light', 'dark']) envs.push({ type: engine, width: 390, theme, font: 16 })
 }
 
@@ -1526,6 +1594,10 @@ for (const env of envs) {
     executablePath: env.type === 'chromium' ? process.env.CHROME_BIN : undefined,
   })
   try {
+    if (winnerBannerOnly) {
+      await scenarioWinnerBanner(env)
+      continue
+    }
     if (taskFlagsOnly) {
       await scenarioTaskFlagEditor(env)
       continue
@@ -1557,5 +1629,5 @@ if (failures > 0) {
   process.exit(1)
 }
 console.log(
-  `\nscoring browser suite${taskFlagsOnly ? ' (task flags)' : phase1Only ? ' (Phase 1)' : ''}: passed`
+  `\nscoring browser suite${winnerBannerOnly ? ' (winner banner)' : taskFlagsOnly ? ' (task flags)' : phase1Only ? ' (Phase 1)' : ''}: passed`
 )
