@@ -420,17 +420,19 @@ created }` — `teamId` is the person's current team (null for a fresh
   the lock. Point values are editable until a task has submissions (a
   task with submissions is frozen — 409 from `update-task`); teams,
   categories, and bonuses stay editable anytime.
-- `open_votes()` is internal to SQL. Both clock stops call it to activate the
-  non-judged rounds. If any task has at least two eligible submissions it sets
-  `votes_open_at` and queues the sticky "Voting is open" alerts. Otherwise it
-  awards single entries and finalises without opening a ballot.
+- The `open-votes` host action was removed. `clock-stop` and automatic
+  hard-limit expiry both call the internal SQL `open_votes()` to activate
+  non-judged rounds. If any task has at least two eligible submissions it
+  sets `votes_open_at` and queues the sticky "Voting is open" alerts.
+  Otherwise it awards single entries and finalises without opening a ballot.
 - `submit_ballot()` takes the clock row's write lock before validating and
   recording picks. The second of two concurrent ballots sees the first commit
   and finalises if no seated player lacks a ballot. A player who has no
   eligible picks submits an empty ballot; it is not a way to skip a pick.
-- `close-votes`: awards every open round in one transaction and clears the
-  switch and stamps `results_finalised_at`. The host can do this at any time
-  during voting; there is no timeout. Plurality wins; ties use `config.tiebreak` (`earliest` default /
+- `close-votes`: awards every open round in one transaction, clears the
+  switch, and stamps `results_finalised_at`. The host can finalise at any
+  time during voting and must do so if anyone abstains; there is no timeout.
+  Plurality wins; ties use `config.tiebreak` (`earliest` default /
   `latest`), then submission ID. A task with exactly one eligible entry is
   auto-awarded (the owner's call for a ballot with no real choice); a task with
   no eligible entries awards nothing. Each round's result comes back in

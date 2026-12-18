@@ -324,18 +324,17 @@ Do this on your phone (that's the design target) plus the host panel on a laptop
 10. **Scoreboard updates** live for each of those.
 11. **Frostbyte narrator**: periodic ticks are due every **configured interval minutes** (`game_state.frostbyte_interval_minutes`, host setting in the Clock section, default **10**), starting at the interval. In timed mode, only ticks strictly below the hard limit are eligible; a hard limit at or below the interval suppresses all periodic ticks. Test mode ignores that limit and schedules ticks through minute 120 inclusive. The `quest-push` cron drives `frostbyte { tick: 'watch' }` every 10s (P-1608), so no panel needs to stay open; the host panel's own 30s watch runs alongside it.
     - **Deterministic reminders (no LLM key needed)**: ten minutes before the soft limit, ten minutes before the hard stop, and the game-end notice. They are keyed by `kind` + `event_key`, so each posts exactly once per game. Check them in dashboard → **Table Editor → narrator_posts** (`kind` column) or in the feed. The halfway beat (halfway to the soft limit) is LLM state-of-game commentary with the same once-per-game key: with `OPENROUTER_API_KEY` set it narrates the standings at that moment, without the key it stays silent (no canned fallback).
-    - **Fast check (no waiting)**: after **End game** (host panel → Game clock), the game-end reminder and the wrap-up tick (`tick: 'over'`, tick 0) fire on the next watcher invocation once `ended_at` is set — expect both within ~10s. Verify via dashboard → **Table Editor → narrator_posts** if you miss the feed cards.
-    - **Full periodic-tick check (P-1570, after redeploying `frostbyte`)**: start in test mode or use a timed hard limit **greater than 20** (e.g. 90). Allow at least 21 minutes and look for feed posts just after minutes 10 and 20, then end the game and check the wrap-up. **Send test post** bypasses the LLM and doesn't verify scheduled generation.
-12. **Vote round** (post-game only): end the game, then open votes — the ballot card appears in the Feed and survives a reload; take a ballot and confirm it is final and cannot be resubmitted; as host, close it and confirm the rounds award at once.
+    - **Fast check (no waiting)**: use **End game** (host panel → Game clock). The game-end reminder follows the clock stop; the wrap-up tick (`tick: 'over'`, tick 0) follows results finalisation. Check the next watcher invocation after each transition, or look in dashboard → **Table Editor → narrator_posts**.
+    - **Full periodic-tick check (P-1570, after redeploying `frostbyte`)**: start in test mode or use a timed hard limit **greater than 20** (e.g. 90). Allow at least 21 minutes and look for feed posts just after minutes 10 and 20, then stop the clock, finish any voting, and check the wrap-up. **Send test post** bypasses the LLM and doesn't verify scheduled generation.
+12. **Vote round**: submit two eligible entries from different teams on the same votable task before the clock stops. Verify the ballot opens automatically, appears in the Feed, and survives a reload. Confirm a submitted ballot cannot be resubmitted and that all rounds award at once when everyone has voted or the host closes voting.
 13. **Video upload interruption**: start a video upload, reload the page mid-upload, then retry — the second upload should succeed cleanly.
 
-### Wrap-up ordering: expiry → End game → wrap-up → Restart
+### Wrap-up ordering: hard limit → voting if contested → finalise
 
-Hitting the hard limit closes submissions ("Time's up — submissions closed"), but it does **not** put the game in the ended state: `ended_at` is only set when the host explicitly presses **End game**. After ending, the narrator's wrap-up post fires (see step 11), and only then does the host panel show the **Restart** control with its optional limit fields. So the correct order after a time-out or a completed rehearsal is:
-
-1. **End game** (explicit host action — stops the clock for everyone).
-2. Wait for the wrap-up narrator post (~30s with the watcher running).
-3. **Restart** from the ended-state card — empty limit fields keep the current limits; filled fields apply new limits atomically with the fresh clock start.
+1. At the hard limit, the clock stops automatically and submissions close. **End game** is the manual equivalent for an early stop or test mode.
+2. If a votable task has at least two eligible entries, voting opens automatically. Otherwise results finalise immediately.
+3. Results finalise when every seated player submits a ballot or the host selects **Close votes & finalise**. If anyone abstains, the host must close voting; there is no timeout.
+4. After finalisation, check the winner banner and Frostbyte wrap-up. Export the results JSON before using **Reset game…** to start over.
 
 ### Staging preflight checklist (before any rehearsal)
 

@@ -55,6 +55,73 @@ for m in supabase/migrations/*.sql; do
   if [[ $(basename "$m") == 20261231000001_team_identity.sql ]]; then
     psqlq -c "alter publication supabase_realtime add table public.teams" >/dev/null
   fi
+  if [[ ${1:-} != --realtime-only && $m == */20270119000007_vote_then_finalise.sql ]]; then
+    psqlq -v migration="$m" <<'SQL'
+begin;
+update public.game_state
+set game_start = now() - interval '20 minutes', ended_at = now() - interval '1 minute'
+where id = 1;
+\i :migration
+set local role anon;
+do $$
+begin
+  if not exists (
+    select 1 from public.game_state where id = 1
+      and ended_at = now() - interval '1 minute'
+      and results_finalised_at = ended_at
+      and isfinite(results_finalised_at)
+      and votes_open_at is null
+  ) then
+    raise exception 'Stopped game must be finalised at clock stop and eligible for the winner banner';
+  end if;
+end;
+$$;
+set local role service_role;
+do $$
+declare
+  doc jsonb := public.export_game_results();
+  ack jsonb;
+begin
+  if (doc #>> '{game,results_finalised_at}')::timestamptz is distinct from now() - interval '1 minute'
+    or doc->>'fingerprint' is null then
+    raise exception 'Stopped game must export the backfilled finalisation timestamp and a fingerprint';
+  end if;
+  begin
+    perform public.host_clock_reset(false, false);
+    raise exception 'Backfilled game must refuse reset until its export is acknowledged';
+  exception when sqlstate 'P17IX' then
+    null;
+  end;
+  ack := public.acknowledge_game_results_export(doc->>'fingerprint');
+  if ack->>'fingerprint' is distinct from doc->>'fingerprint'
+    or (ack->>'exported_at')::timestamptz is null then
+    raise exception 'Stopped game must acknowledge the exported fingerprint';
+  end if;
+  perform public.host_clock_reset(false, false);
+end;
+$$;
+rollback;
+
+begin;
+update public.game_state set game_start = now() - interval '1 minute' where id = 1;
+create temp table running_game_before as
+  select to_jsonb(gs) as snapshot from public.game_state gs where gs.id = 1;
+\i :migration
+do $$
+begin
+  if not exists (
+    select 1 from public.game_state gs cross join running_game_before b where gs.id = 1
+      and gs.results_finalised_at is null
+      and to_jsonb(gs) - 'results_finalised_at' = b.snapshot
+  ) then
+    raise exception 'Backfill must leave a running game unchanged and unfinalised';
+  end if;
+end;
+$$;
+rollback;
+\echo Vote-then-finalise backfill: stopped game finalised, export guard and acknowledgement passed, running game unchanged
+SQL
+  fi
   psqlq -f "$m" >/dev/null
 done
 psqlq -c "select schemaname || '.' || tablename from pg_publication_tables where pubname = 'supabase_realtime'" |

@@ -1,5 +1,13 @@
 alter table public.game_state add column results_finalised_at timestamptz;
 
+-- Legacy stops without a voting stage.
+update public.game_state
+  set results_finalised_at = coalesce(ended_at, clock_timestamp())
+  where id = 1
+    and ended_at is not null
+    and votes_open_at is null
+    and results_finalised_at is null;
+
 create function public.eligible_vote_entries(gs public.game_state)
 returns table (id uuid, task_id uuid, team_id uuid)
 language sql stable set search_path = ''
