@@ -4,9 +4,8 @@ Narrator bot (Linear P-1451, hardened per P-1453, split per P-1608). Two kinds
 of post, both rendered as Frostbyte cards in the feed:
 
 - **Deterministic** (no LLM, no API key): ten minutes before the soft limit,
-  ten minutes before the hard stop, and the game-end notice. The content is
-  fixed for the game — limits, decay window, penalty cap — so it is rendered
-  from `game_state`.
+  ten minutes before the hard stop, and the game-end notice. The copy comes
+  from the clock and `game_state`.
 - **LLM**: standings every configured number of game-clock minutes
   (`game_state.frostbyte_interval_minutes`, host setting, default 10, 1-60;
   P-1586), first-place changes, the halfway beat (elapsed ≥ soft / 2,
@@ -44,24 +43,21 @@ call it, and either one alone is enough:
   No host panel, no browser, no LLM key needed. See `docs/NOTIFICATIONS.md`.
 - **Host panel** (secondary): an unlocked panel invokes the watcher every 30s.
 
-Both can race; every post is claimed through a unique index, so a reminder or
-a tick is published exactly once.
+Both can race. PostgreSQL allows only one published card per elapsed minute
+since game start, in addition to the existing per-tick and per-event keys.
 
-Order inside one watch: deterministic reminders, then (when the game has
-ended) the wrap-up, then the one-off halfway post, then the highest
-due-but-unposted interval tick, then a lead change. The halfway beat goes
-ahead of the periodic ticks so a catch-up backlog cannot starve it.
+Precedence: deterministic reminders first, then either the post-game wrap-up
+or, while live, halfway, lead change, and finally the interval. If a warning
+or game-end notice arrives after a card was already published that minute, its
+copy goes at the top of that card instead of creating a second one. This also
+keeps both warnings when their windows overlap. A later LLM beat can use a
+subsequent free minute if it's still due. In particular, the wrap-up uses a
+minute after the game-end card and still describes the actual stopped time.
 
-In a timed game, only ticks strictly below the hard limit are eligible, even
-when the watcher catches up late. At the default 10-minute interval a
-90-minute hard limit allows 8 periodic posts plus the wrap-up (9 LLM calls
-without retries); a custom interval posts at its own multiples and stops at
-the last multiple below the bound.
-Test mode ignores the hard limit but schedules only through minute 120
-inclusive: two hours covers an ordinary rehearsal and limits catch-up even if
-a test game is left running overnight. After minute
-120, the watcher can still finish missed ticks from that window, but no new
-periodic ticks become due. The wrap-up still fires when the host ends the game.
+Only the current minute's interval tick is eligible. Skipped and missed
+intervals expire rather than queueing, so the next multiple is independent.
+In a timed game, ticks must be strictly below the hard limit. Test mode ignores
+the hard limit but still stops periodic ticks after minute 120.
 
 ## Deterministic schedule (P-1608)
 
@@ -93,7 +89,7 @@ version keeps its key and suppresses a second post.
 
 ## Lead changes (LLM)
 
-First place is checked on every watch that has no interval tick waiting. A
+First place is checked when neither a reminder nor halfway takes the minute. A
 change posts once, debounced to one post per 5 minutes: a change inside the
 window is announced when the window closes, and only if the new leader still
 leads. A tie at the top is not a lead. The key is
@@ -122,9 +118,12 @@ without it nothing is posted and no claim is taken.
   deterministically — the winner generates, losers get
   `{"ok":true,"skipped":true}` (M21: claims are keyed per game, so a clock
   restart gets a fresh namespace; `clock-start force` is the restart entry
-  point in host-op). Deterministic reminders are inserted complete in one
-  statement, so they need no claim at all: a duplicate key is a 23505 and
-  nothing else happens.
+  point in host-op). Deterministic reminders reserve their event key and
+  publish in one transaction, with a hidden key-only row if their content
+  was added to an already-published card.
+- **Minute guard**: LLM output only publishes in the minute it was selected
+  for. An occupied slot or elapsed minute releases the claim without adding a
+  second card. The host's explicit narrator test post is not scheduled.
 - **Stale claims (M18)**: a claim row with an empty body older than 5 minutes
   is recyclable — deleted and re-claimed — so a crashed generator never
   suppresses a tick. Rollback of any post-claim failure covers the "winner
@@ -141,10 +140,9 @@ without it nothing is posted and no claim is taken.
   even on HTTP 200.
 - **Validation**: use `"watch"`, `"over"`, or a positive safe integer multiple
   of the configured interval (default 10; a null/out-of-range row value falls
-  back to 10). Direct numeric calls require a running game and that the elapsed
-  clock (server time) has reached the tick; the scheduler limits apply only
-  to `"watch"`. `"over"` requires `ended_at` and is stored as tick 0. Existing
-  rows from the old cadence stay in the feed, and shared ticks are not reposted.
+  back to 10). Direct numeric calls require a running game and the exact
+  current elapsed minute, and follow the same precedence and scheduling limits
+  as `"watch"`. `"over"` requires `ended_at` and is stored as tick 0.
 - **Abuse limit**: in-memory, >1 LLM attempt per post key per 10s → 429
   (bounding retry bursts; the unique indexes are the durable guard).
 

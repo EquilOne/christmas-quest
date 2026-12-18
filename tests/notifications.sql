@@ -202,6 +202,41 @@ select p1517_assert(
   (select count(*) = 2 from public.narrator_posts where event_key = 'halfway'),
   'a new game may post the same reminder key');
 
+select p1517_assert(not has_function_privilege('anon',
+    'public.post_frostbyte_reminder(timestamptz,text,integer,text)', 'execute')
+  and not has_function_privilege('anon',
+    'public.publish_frostbyte_claim(uuid,text,integer)', 'execute'),
+  'only the server publishes Frostbyte minutes');
+
+set local role service_role;
+select clock_timestamp() - interval '3 minutes 10 seconds' as frostbyte_start \gset
+insert into public.narrator_posts (tick, game_start, body) values (3, :'frostbyte_start', '')
+returning id as interval_claim \gset
+select p1517_assert(not public.publish_frostbyte_claim(:'interval_claim', 'Too late.', 2),
+  'a claim cannot spill into the next minute');
+select p1517_assert(public.publish_frostbyte_claim(:'interval_claim', 'Standings.', 3),
+  'one claim can publish in the current minute');
+
+insert into public.narrator_posts (tick, game_start, kind, event_key, body)
+  values (-101, :'frostbyte_start', 'halfway', 'halfway', '');
+do $$
+begin
+  perform public.publish_frostbyte_claim(
+    (select id from public.narrator_posts where tick = -101 and body = ''), 'Halfway.', 3);
+  raise exception 'two unrelated claims published in the same minute';
+exception when unique_violation then null;
+end $$;
+
+select public.post_frostbyte_reminder(:'frostbyte_start', 'soft-warning', -102, 'Soft warning.');
+select public.post_frostbyte_reminder(:'frostbyte_start', 'hard-warning', -103, 'Hard warning.');
+select public.post_frostbyte_reminder(:'frostbyte_start', 'game-end', -104, 'Game ended.');
+select public.post_frostbyte_reminder(:'frostbyte_start', 'game-end', -104, 'Game ended again.');
+select p1517_assert((select count(*) = 1
+    and min(body) = E'Game ended.\n\nHard warning.\n\nSoft warning.\n\nStandings.'
+  from public.narrator_posts where game_start = :'frostbyte_start' and body <> ''),
+  'late or simultaneous reminders lead the same card, without dropping copy or duplicating it');
+reset role;
+
 -- P-1619: generic deadline and decay pushes. Each beat fires once per game,
 -- never before the start, and a team that already returned still gets the
 -- generic notices without a second return instruction.

@@ -8,6 +8,7 @@ interface NarratorPost {
   game_start: string
   body: string
   created_at: string
+  clock_minute: number | null
 }
 
 Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', async (t) => {
@@ -51,7 +52,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
     body: string,
     kind = 'interval',
     eventKey: string | null = null
-  ) => {
+  ): NarratorPost => {
     const post = {
       id: crypto.randomUUID(),
       tick,
@@ -60,6 +61,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       game_start: game.game_start,
       body,
       created_at: iso(),
+      clock_minute: null,
     }
     posts.push(post)
     return post
@@ -100,6 +102,29 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       equal(url.origin, env.SUPABASE_URL)
       const table = url.pathname.replace('/rest/v1/', '')
       const single = req.headers.get('accept')?.includes('vnd.pgrst.object')
+      const minute = Math.floor((now - Date.parse(game.game_start)) / 60_000)
+      const covered = posts.find(
+        (p) => p.game_start === game.game_start && p.clock_minute === minute
+      )
+      if (table === 'rpc/post_frostbyte_reminder') {
+        const { started_at, event_tick, event_kind, post_body } = await req.json()
+        equal(started_at, game.game_start)
+        if (!posts.some((p) => p.game_start === started_at && p.event_key === event_kind)) {
+          const reminder = seedPost(event_tick, covered ? '' : post_body, event_kind, event_kind)
+          if (covered) covered.body = `${post_body}\n\n${covered.body}`
+          else reminder.clock_minute = minute
+        }
+        return new Response(null, { status: 204 })
+      }
+      if (table === 'rpc/publish_frostbyte_claim') {
+        const args = await req.json()
+        const claim = posts.find((p) => p.id === args.claim_id && !p.body)
+        if (!claim || args.minute !== minute) return Response.json(false)
+        if (covered) return Response.json({ code: '23505' }, { status: 409 })
+        claim.body = args.post_body
+        claim.clock_minute = minute
+        return Response.json(true)
+      }
       if (table === 'game_state') return Response.json(single ? game : [game])
       if (['teams', 'tasks', 'submissions', 'bonuses', 'bonus_awards'].includes(table)) {
         return Response.json([])
@@ -128,7 +153,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
 
       const matches = posts.filter((p) => {
         return [...url.searchParams].every(([key, value]) => {
-          if (key === 'select') return true
+          if (key === 'select' || key === 'limit') return true
           const field = String(p[key as keyof NarratorPost])
           if (value.startsWith('eq.')) return field === value.slice(3)
           if (value.startsWith('neq.')) return field !== value.slice(4)
@@ -136,15 +161,13 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
           return fail(`Unexpected filter: ${key}=${value}`)
         })
       })
-      if (req.method === 'PATCH') {
-        const { body } = await req.json()
-        for (const row of matches) row.body = body
-      } else if (req.method === 'DELETE') {
+      if (req.method === 'DELETE') {
         for (const row of matches) posts.splice(posts.indexOf(row), 1)
       } else {
         equal(req.method, 'GET')
       }
-      return Response.json(single ? (matches[0] ?? null) : matches)
+      const limit = Number(url.searchParams.get('limit') ?? matches.length)
+      return Response.json(single ? (matches[0] ?? null) : matches.slice(0, limit))
     }
     await import('./index.ts')
 
@@ -186,7 +209,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
           release.resolve()
           await first
         }
-        equal((await post()).body.reason, 'no due tick')
+        equal((await post()).body.reason, 'clock minute covered')
         equal((await post(10)).body.reason, 'already posted')
         equal(prompts.length, 1)
         match(prompts[0], /Game clock: minute 10/)
@@ -204,57 +227,52 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
         atMinute(20)
         await expectPosted(20)
         atMinute(30)
-        const old30 = seedPost(30, 'Old cadence')
-        // The halfway beat (soft / 2) is an LLM state-of-game post: it takes
-        // this poll, and the next one finds every due tick already posted.
         deepEqual(await post(), { status: 200, body: { ok: true, tick: -101, posted: true } })
         equal(posts.filter((p) => p.kind === 'halfway').length, 1)
-        equal((await post()).body.reason, 'no due tick')
+        equal((await post()).body.reason, 'clock minute covered')
         atMinute(34)
         const stale = seedPost(40, '')
         atMinute(40)
         await expectPosted(40)
         equal(posts.includes(stale), false)
         equal(old15.body, 'Old cadence')
-        equal(old30.body, 'Old cadence')
       }
     )
 
-    await t.step('test mode tops out at tick 120 and can still wrap up', async () => {
-      atMinute(120)
-      await expectPosted(120)
-      atMinute(24 * 60)
-      for (const tick of [110, 100, 90, 80, 70, 60, 50]) {
-        await expectPosted(tick)
-        now += 30_000
+    await t.step(
+      'test mode tops out at tick 120 without catch-up and can still wrap up',
+      async () => {
+        atMinute(120)
+        await expectPosted(120)
+        atMinute(24 * 60)
+        equal((await post()).body.reason, 'no due tick')
+        game.ended_at = iso()
+        equal((await post()).body.reason, 'clock minute covered')
+        atMinute(1441)
+        await expectPosted(0)
+        match(prompts.at(-1)!, /ran 1440 minutes total/)
+        equal((await post()).body.reason, 'already posted')
+        equal((await post('over')).body.reason, 'already posted')
+        equal((await post(130)).status, 409)
+        equal(prompts.length, 6)
       }
-      equal((await post()).body.reason, 'no due tick')
-      game.ended_at = iso()
-      now += 30_000
-      await expectPosted(0)
-      match(prompts.at(-1)!, /ran 1444 minutes total/)
-      equal((await post()).body.reason, 'already posted')
-      equal((await post('over')).body.reason, 'already posted')
-      equal((await post(130)).status, 409)
-      equal(prompts.length, 13)
-    })
+    )
 
     await t.step(
-      'timed games exclude the hard-limit tick but can catch up earlier ticks',
+      'timed games exclude the hard-limit tick and do not catch up earlier ticks',
       async () => {
         game.game_start = iso()
         game.ended_at = null
-        game.hard_limit_minutes = 20
+        game.soft_limit_minutes = 6
+        game.hard_limit_minutes = 10
         game.test_mode = false
-        atMinute(20)
-        await expectPosted(10)
-        // At 31 the halfway beat (soft / 2 = 30) is due and takes the poll; the
-        // hard-limit tick at 20 is still excluded from the schedule.
-        atMinute(31)
+        atMinute(3)
         deepEqual(await post(), { status: 200, body: { ok: true, tick: -101, posted: true } })
+        atMinute(10)
         equal((await post()).body.reason, 'no due tick')
+        equal((await post(10)).body.reason, 'no due tick')
         equal(
-          posts.some((p) => p.game_start === game.game_start && p.tick === 20),
+          posts.some((p) => p.game_start === game.game_start && p.kind === 'interval'),
           false
         )
       }
@@ -263,7 +281,8 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
     await t.step('a configured 5-minute cadence drives ticking and its wrap-up', async () => {
       game.game_start = iso()
       game.ended_at = null
-      game.hard_limit_minutes = 60
+      game.soft_limit_minutes = 60
+      game.hard_limit_minutes = 90
       game.test_mode = false
       game.frostbyte_interval_minutes = 5
       atMinute(4)
@@ -278,11 +297,14 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       await expectPosted(5)
       equal((await post(5)).body.reason, 'already posted')
       atMinute(12)
-      await expectPosted(10)
-      match(prompts.at(-1)!, /minute 10/)
       equal((await post()).body.reason, 'no due tick')
+      equal((await post(10)).body.reason, 'clock minute passed')
       equal((await post(15)).status, 409)
+      atMinute(15)
+      await expectPosted(15)
       game.ended_at = iso()
+      equal((await post()).body.reason, 'clock minute covered')
+      atMinute(16)
       await expectPosted(0)
       equal((await post()).body.reason, 'already posted')
     })
@@ -292,6 +314,7 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       async () => {
         game.game_start = iso()
         game.ended_at = null
+        game.soft_limit_minutes = 38
         game.hard_limit_minutes = 40
         game.test_mode = false
         game.frostbyte_interval_minutes = 15
@@ -304,22 +327,24 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
         await expectPosted(15)
         atMinute(44)
         deepEqual(await post(), { status: 200, body: { ok: true, tick: -101, posted: true } })
-        await expectPosted(30)
+        equal((await post()).body.reason, 'clock minute covered')
         // 45 is at/above the 40-minute hard limit: the watcher stops there.
-        atMinute(90)
+        atMinute(45)
         equal((await post()).body.reason, 'no due tick')
-        equal((await post(30)).body.reason, 'already posted')
-        equal((await post(15)).body.reason, 'already posted')
+        equal((await post(45)).body.reason, 'no due tick')
 
         // Test mode schedules in 15-minute steps up to the 120-minute cap.
         game.test_mode = true
         atMinute(75)
         await expectPosted(75)
-        atMinute(200)
+        atMinute(120)
         await expectPosted(120)
-        equal((await post(30)).body.reason, 'already posted')
+        atMinute(135)
+        equal((await post()).body.reason, 'no due tick')
 
         game.ended_at = iso()
+        equal((await post()).body.reason, 'clock minute covered')
+        atMinute(136)
         await expectPosted(0)
         equal((await post()).body.reason, 'already posted')
       }
@@ -340,8 +365,8 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
     })
 
     await t.step('invalid OpenRouter responses leave the same tick open for retry', async (t) => {
-      game.game_start = iso()
-      atMinute(20)
+      game.soft_limit_minutes = 60
+      game.hard_limit_minutes = 90
       const partialChoice = { ...completeChoice, message: { content: 'Elf clings to' } }
       const error = { code: 502, message: 'Provider error' }
       const invalidResponses = {
@@ -358,6 +383,8 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
       }
       for (const [name, response] of Object.entries(invalidResponses)) {
         await t.step(name, async () => {
+          game.game_start = iso()
+          atMinute(20)
           routerResponse = response
           const callsBefore = prompts.length
           try {
@@ -377,6 +404,27 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
         })
       }
       await t.step('a complete response posts on retry', () => expectPosted(20))
+    })
+
+    await t.step('generation cannot spill a periodic post into the following minute', async () => {
+      game.game_start = iso()
+      atMinute(10.95)
+      generationGate = () => {
+        atMinute(11)
+        return Promise.resolve()
+      }
+      try {
+        equal((await post()).body.reason, 'claim expired or clock minute passed')
+        equal(
+          posts.some((p) => p.game_start === game.game_start),
+          false
+        )
+      } finally {
+        generationGate = undefined
+      }
+      equal((await post()).body.reason, 'no due tick')
+      atMinute(20)
+      await expectPosted(20)
     })
 
     await t.step('a missing key returns the silent sentinel without taking a claim', async () => {

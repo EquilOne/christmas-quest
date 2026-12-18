@@ -19,10 +19,10 @@ interface NarratorPost {
   game_start: string
   body: string
   created_at: string
+  clock_minute: number | null
 }
 
 interface Harness {
-  now: () => number
   atMinute: (minute: number) => void
   end: (minute: number) => void
   post: (tick?: unknown) => Promise<{ status: number; body: Record<string, unknown> }>
@@ -31,6 +31,7 @@ interface Harness {
   submissions: Record<string, unknown>[]
   addSubmission: (teamId: string, taskId: string, minute: number) => void
   setInterval: (minutes: number) => void
+  setLimits: (soft: number, hard: number) => void
   restore: () => void
 }
 
@@ -153,6 +154,35 @@ function harness(options: { apiKey: boolean }): Harness {
     equal(url.origin, 'https://quest.test')
     const table = url.pathname.replace('/rest/v1/', '')
     const single = req.headers.get('accept')?.includes('vnd.pgrst.object')
+    const minute = Math.floor((now - Date.parse(game.game_start)) / 60_000)
+    const covered = posts.find((p) => p.clock_minute === minute)
+    if (table === 'rpc/post_frostbyte_reminder') {
+      const { started_at, event_tick, event_kind, post_body } = await req.json()
+      equal(started_at, game.game_start)
+      if (!posts.some((p) => p.event_key === event_kind)) {
+        posts.push({
+          id: crypto.randomUUID(),
+          tick: event_tick,
+          kind: event_kind,
+          event_key: event_kind,
+          game_start: started_at,
+          body: covered ? '' : post_body,
+          created_at: iso(),
+          clock_minute: covered ? null : minute,
+        })
+        if (covered) covered.body = `${post_body}\n\n${covered.body}`
+      }
+      return new Response(null, { status: 204 })
+    }
+    if (table === 'rpc/publish_frostbyte_claim') {
+      const args = await req.json()
+      const claim = posts.find((p) => p.id === args.claim_id && !p.body)
+      if (!claim || args.minute !== minute) return Response.json(false)
+      if (covered) return Response.json({ code: '23505' }, { status: 409 })
+      claim.body = args.post_body
+      claim.clock_minute = minute
+      return Response.json(true)
+    }
     if (table === 'game_state') return Response.json(single ? game : [game])
     if (table === 'tasks') {
       const rows = tasks.filter((task) => matchesFilters(task, url))
@@ -184,17 +214,13 @@ function harness(options: { apiKey: boolean }): Harness {
         game_start,
         body,
         created_at: iso(),
+        clock_minute: null,
       }
       posts.push(row)
       return Response.json({ id: row.id }, { status: 201 })
     }
 
     const matches = posts.filter((row) => matchesFilters({ ...row }, url))
-    if (req.method === 'PATCH') {
-      const { body } = await req.json()
-      for (const row of matches) row.body = body
-      return Response.json(matches)
-    }
     if (req.method === 'DELETE') {
       for (const row of matches) posts.splice(posts.indexOf(row), 1)
       return Response.json(matches)
@@ -221,7 +247,6 @@ function harness(options: { apiKey: boolean }): Harness {
   globalThis.fetch = stubFetch
 
   return {
-    now: () => now,
     atMinute,
     end: (minute: number) => {
       atMinute(minute)
@@ -242,6 +267,10 @@ function harness(options: { apiKey: boolean }): Harness {
     addSubmission,
     setInterval: (minutes: number) => {
       game.frostbyte_interval_minutes = minutes
+    },
+    setLimits: (soft, hard) => {
+      game.soft_limit_minutes = soft
+      game.hard_limit_minutes = hard
     },
     // Restore the module-global stubs the caller replaced.
     restore: () => {
@@ -399,6 +428,119 @@ Deno.test('Frostbyte halfway is LLM state-of-game commentary', async (t) => {
   })
 })
 
+Deno.test('Frostbyte halfway owns minute 3 and the interval resumes at minute 6', async () => {
+  const h = harness({ apiKey: true })
+  try {
+    await import('./index.ts?halfway-collision')
+    h.setLimits(6, 18)
+    h.setInterval(3)
+    h.atMinute(3)
+    await Promise.all([h.post(), h.post(3)])
+    h.atMinute(3.5)
+    equal((await h.post()).body.reason, 'clock minute covered')
+    deepEqual(
+      h.posts.map((p) => [p.kind, p.clock_minute]),
+      [['halfway', 3]]
+    )
+    h.atMinute(4)
+    equal((await h.post(3)).body.reason, 'clock minute passed')
+    equal((await h.post()).body.reason, 'no due tick')
+    h.atMinute(6)
+    equal((await h.post()).body.posted, true)
+    deepEqual(
+      h.posts.map((p) => [p.tick, p.clock_minute]),
+      [
+        [-101, 3],
+        [6, 6],
+      ]
+    )
+    equal(h.prompts.length, 2)
+  } finally {
+    h.restore()
+  }
+})
+
+Deno.test(
+  'Frostbyte warns instead of posting an interval; the next minute is available',
+  async () => {
+    const h = harness({ apiKey: true })
+    try {
+      await import('./index.ts?warning-collision')
+      h.setLimits(13, 40)
+      h.setInterval(1)
+      h.atMinute(2)
+      equal((await h.post()).body.posted, true)
+      h.atMinute(3)
+      await h.post()
+      await h.post(3)
+      h.atMinute(4)
+      equal((await h.post()).body.posted, true)
+      deepEqual(
+        h.posts.map((p) => [p.kind, p.clock_minute]),
+        [
+          ['interval', 2],
+          ['soft-warning', 3],
+          ['interval', 4],
+        ]
+      )
+      match(h.posts[1].body, /10 minutes until the soft deadline at minute 13/)
+      equal(h.prompts.length, 2)
+
+      h.end(4.25)
+      await h.post()
+      await h.post('over')
+      const visible = h.posts.filter((p) => p.body)
+      equal(visible.length, 3)
+      match(visible[2].body, /The clock has stopped at minute 4/)
+      match(visible[2].body, /Narration 2/)
+      equal(visible[2].body.match(/The clock has stopped/g)?.length, 1)
+      h.atMinute(5)
+      equal((await h.post()).body.tick, 0)
+      equal(h.posts.filter((p) => p.body).length, 4)
+    } finally {
+      h.restore()
+    }
+  }
+)
+
+Deno.test('Frostbyte defers halfway when it becomes due after an interval posted', async () => {
+  const h = harness({ apiKey: true })
+  try {
+    await import('./index.ts?late-halfway')
+    h.setLimits(7, 18)
+    h.setInterval(1)
+    h.atMinute(3)
+    equal((await h.post()).body.tick, 3)
+    h.atMinute(3.5)
+    equal((await h.post()).body.reason, 'clock minute covered')
+    h.atMinute(4)
+    equal((await h.post()).body.tick, -101)
+    deepEqual(
+      h.posts.map((p) => p.clock_minute),
+      [3, 4]
+    )
+  } finally {
+    h.restore()
+  }
+})
+
+Deno.test('Frostbyte keeps both warnings when their windows coincide', async () => {
+  const h = harness({ apiKey: false })
+  try {
+    await import('./index.ts?overlapping-warnings')
+    h.setLimits(13, 14)
+    h.atMinute(4)
+    await h.post()
+    await h.post()
+    const visible = h.posts.filter((p) => p.body)
+    equal(visible.length, 1)
+    match(visible[0].body, /9 minutes until the soft deadline/)
+    match(visible[0].body, /10 minutes until the hard stop/)
+  } finally {
+    h.restore()
+  }
+})
+
 Deno.test('Frostbyte lead changes narrate once per change and debounce', async (t) => {
   const h = harness({ apiKey: true })
   try {
@@ -411,7 +553,8 @@ Deno.test('Frostbyte lead changes narrate once per change and debounce', async (
       equal(h.prompts.length, 0)
     })
 
-    await t.step('the first leader is announced', async () => {
+    await t.step('the first leader is announced instead of the interval', async () => {
+      h.setInterval(5)
       h.addSubmission(TEAM_A, TASK_RACE, 5)
       h.atMinute(5)
       deepEqual(await h.post(), { status: 200, body: { ok: true, tick: -110, posted: true } })
@@ -420,6 +563,8 @@ Deno.test('Frostbyte lead changes narrate once per change and debounce', async (
       equal(h.posts[0].event_key, 'lead:aaaa0000-0000-4000-8000-000000000001:5')
       match(h.prompts[0], /Reindeer has just taken first place/)
       match(h.prompts[0], /Current standings/)
+      equal((await h.post()).body.reason, 'clock minute covered')
+      h.setInterval(60)
     })
 
     await t.step('a second poll does not repeat the same change', async () => {
@@ -459,23 +604,6 @@ Deno.test('Frostbyte lead changes narrate once per change and debounce', async (
       equal(h.posts[2].event_key, 'lead:aaaa0000-0000-4000-8000-000000000001:17')
       match(h.prompts[2], /Reindeer has just taken first place from Elves/)
       equal(new Set(h.posts.map((post) => post.event_key)).size, 3)
-    })
-
-    await t.step('the halfway beat outranks a due interval tick, then the tick posts', async () => {
-      h.setInterval(10)
-      h.atMinute(60)
-      deepEqual(await h.post(), { status: 200, body: { ok: true, tick: -101, posted: true } })
-      const halfway = h.posts.filter((post) => post.kind === 'halfway')
-      equal(halfway.length, 1)
-      equal(halfway[0].tick, -101)
-      equal(halfway[0].event_key, 'halfway')
-      equal(h.posts.filter((post) => post.kind === 'interval').length, 0)
-      deepEqual(await h.post(), { status: 200, body: { ok: true, tick: 60, posted: true } })
-      const tick = h.posts.filter((post) => post.kind === 'interval' && post.tick === 60)
-      equal(tick.length, 1)
-      equal(tick[0].event_key, null)
-      equal(h.posts.filter((post) => post.kind === 'halfway').length, 1)
-      equal(h.prompts.length, 5)
     })
   } finally {
     h.restore()

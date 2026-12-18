@@ -3,8 +3,7 @@
 //
 //   deterministic (no LLM, no API key): ten minutes before the soft limit, ten
 //   minutes before the hard stop, and the game-end notice. Their content is
-//   fixed for the game (limits, decay window, penalty cap), so it is rendered
-//   from `game_state` and posted without asking a model.
+//   rendered from `game_state` and posted without asking a model.
 //
 //   LLM: anything that narrates state that can change — standings every
 //   configured number of game-clock minutes (`game_state.frostbyte_interval_minutes`,
@@ -79,9 +78,7 @@ const LEAD_TICK = -110
 // polls. A change inside the window is announced when the window closes, if
 // the new leader still leads.
 const LEAD_DEBOUNCE_MS = 5 * 60_000
-// Deadline warnings fire this many minutes before their limit, and only while
-// there are still that many minutes left: a game whose soft limit is shorter
-// than the lead time never gets a "ten minutes left" post at the start gun.
+// Deadline warnings start this many minutes before their limit.
 const DEADLINE_WARNING_MIN = 10
 
 // M18: a claim row with an empty body older than this is recyclable — the
@@ -113,6 +110,10 @@ function json(body: unknown, status = 200): Response {
 
 function fail(error: string, status = 400): Response {
   return json({ ok: false, error }, status)
+}
+
+function skipped(tick: number | 'watch', reason: string): Response {
+  return json({ ok: true, tick, posted: false, skipped: true, reason })
 }
 
 // ---------------------------------------------------------------------------
@@ -376,17 +377,12 @@ async function runTick(
   admin: SupabaseClient,
   key: PostKey,
   gs: GameStateLite,
+  minute: number,
   promptFor: (standings: Standing[]) => string
 ): Promise<Response> {
   const claim = await tryClaim(admin, key, gs.game_start)
   if (claim === 'posted' || claim === 'in-flight') {
-    return json({
-      ok: true,
-      tick: key.tick,
-      posted: false,
-      skipped: true,
-      reason: claim === 'posted' ? 'already posted' : 'in flight',
-    })
+    return skipped(key.tick, claim === 'posted' ? 'already posted' : 'in flight')
   }
   if (claim === 'error') return fail('Could not claim the post', 500)
 
@@ -412,24 +408,22 @@ async function runTick(
     return fail('Narrator generation failed — tick left unclaimed', 502)
   }
 
-  const upd = await admin
-    .from('narrator_posts')
-    .update({ body: text })
-    .eq('id', claim.id)
-    .eq('body', '')
-    .select('id')
-  if (upd.error || !upd.data?.length) {
+  const { data: published, error } = await admin.rpc('publish_frostbyte_claim', {
+    claim_id: claim.id,
+    post_body: text,
+    minute,
+  })
+  if (error || !published) {
     await releaseClaim(admin, claim.id)
-    return fail(upd.error?.message ?? 'Failed to store narrator post', 500)
+    if (error?.code === '23505') return skipped(key.tick, 'clock minute covered')
+    if (!error) return skipped(key.tick, 'claim expired or clock minute passed')
+    return fail(error.message, 500)
   }
   return json({ ok: true, tick: key.tick, posted: true })
 }
 
 // ---------------------------------------------------------------------------
-// Deterministic reminders (P-1608). Their content does not change while the
-// game runs: it is rendered from the same validated limits the scoreboard
-// uses. Each one is posted complete in a single insert, so there is no claim
-// dance, no LLM call, and no API key to miss.
+// Deterministic reminders (P-1608).
 // ---------------------------------------------------------------------------
 interface EventContext {
   soft: number
@@ -445,12 +439,17 @@ function penaltyClause(ctx: EventContext, open: boolean): string {
     : ` The return-to-start late penalty is already at its ${ctx.maxPenalty}-point cap and cannot grow any further.`
 }
 
+function timeUntil(deadline: number, minute: number): string {
+  const remaining = deadline - minute
+  return `${remaining} ${remaining === 1 ? 'minute' : 'minutes'}`
+}
+
 function eventBody(kind: EventKind, ctx: EventContext, elapsedMin: number): string {
   switch (kind) {
     case 'soft-warning':
-      return `${DEADLINE_WARNING_MIN} minutes until the soft deadline at minute ${ctx.soft}. From then on every approved task loses value minute by minute: full points at ${ctx.soft}, sliding to nothing at the ${ctx.hard}-minute hard stop, and the board updates live as it goes. Submit what you have now.${penaltyClause(ctx, true)}`
+      return `${timeUntil(ctx.soft, elapsedMin)} until the soft deadline at minute ${ctx.soft}. From then on every approved task loses value minute by minute: full points at ${ctx.soft}, sliding to nothing at the ${ctx.hard}-minute hard stop, and the board updates live as it goes. Submit what you have now.${penaltyClause(ctx, true)}`
     case 'hard-warning':
-      return `${DEADLINE_WARNING_MIN} minutes until the hard stop at minute ${ctx.hard}. At ${ctx.hard} the hunt closes: submissions after that are rejected, so anything still unsent will not count.${penaltyClause(ctx, false)}`
+      return `${timeUntil(ctx.hard, elapsedMin)} until the hard stop at minute ${ctx.hard}. At ${ctx.hard} the hunt closes: submissions after that are rejected, so anything still unsent will not count.${penaltyClause(ctx, false)}`
     case 'game-end':
       return `The clock has stopped at minute ${elapsedMin} and the hunt is over. No further submissions count, and the board is final once the host clears any last flagged photos. Frostbyte is signing off until next Christmas.`
   }
@@ -486,16 +485,16 @@ function dueEvents(
 async function postDueEvents(
   admin: SupabaseClient,
   gs: GameStateLite,
+  limits: ReturnType<typeof limitsFromRow>,
   elapsedMin: number
 ): Promise<void> {
-  const limits = limitsFromRow(gs)
   const due = dueEvents(gs, limits, elapsedMin)
   if (!due.length) return
 
   let hasReturn = false
   if (due.some((kind) => kind === 'soft-warning' || kind === 'hard-warning')) {
     const { data, error } = await admin.from('tasks').select('id').eq('is_return', true).limit(1)
-    if (error) return
+    if (error) throw new Error(error.message)
     hasReturn = (data?.length ?? 0) > 0
   }
 
@@ -507,18 +506,16 @@ async function postDueEvents(
   }
   const playedMin = gs.ended_at
     ? Math.max(0, Math.round((Date.parse(gs.ended_at) - Date.parse(gs.game_start)) / 60_000))
-    : Math.round(elapsedMin)
+    : elapsedMin
 
   for (const kind of due) {
-    const { error } = await admin.from('narrator_posts').insert({
-      tick: EVENT_TICK[kind],
-      kind,
-      event_key: kind,
-      body: eventBody(kind, ctx, playedMin),
-      game_start: gs.game_start,
+    const { error } = await admin.rpc('post_frostbyte_reminder', {
+      event_tick: EVENT_TICK[kind],
+      event_kind: kind,
+      post_body: eventBody(kind, ctx, playedMin),
+      started_at: gs.game_start,
     })
-    // 23505: another driver already posted this reminder.
-    if (error && error.code !== '23505') return
+    if (error) throw new Error(error.message)
   }
 }
 
@@ -534,10 +531,10 @@ async function postDueEvents(
 async function halfwayDue(
   admin: SupabaseClient,
   gs: GameStateLite,
-  elapsedMin: number
+  elapsedMin: number,
+  soft: number
 ): Promise<PostKey | null> {
-  if (gs.ended_at) return null
-  if (elapsedMin < limitsFromRow(gs).soft / 2) return null
+  if (elapsedMin < soft / 2) return null
   const { data, error } = await admin
     .from('narrator_posts')
     .select('id')
@@ -546,7 +543,8 @@ async function halfwayDue(
     .eq('event_key', 'halfway')
     .neq('body', '')
     .limit(1)
-  if (error || data?.length) return null
+  if (error) throw new Error(error.message)
+  if (data?.length) return null
   return { kind: 'halfway', tick: EVENT_TICK.halfway, eventKey: 'halfway' }
 }
 
@@ -662,101 +660,71 @@ Deno.serve(async (req) => {
       return fail('Game clock has not started', 409)
     }
 
-    const startMs = new Date(gs.game_start).getTime()
+    const startMs = preciseTimestamp(gs.game_start)
     const endedAtMs = gs.ended_at ? new Date(gs.ended_at).getTime() : null
     const now = Date.now()
     const elapsedMin = Math.max(0, (now - startMs) / 60_000)
-
-    if (tick === 'watch') {
-      // Scheduler entry point. Deterministic reminders go first: they must
-      // fire with no API key and with no host panel open. Then, when a model
-      // is configured, the wrap-up (M19: from the real end) or the highest due
-      // unposted tick (due-ness from server time), the one-off halfway post,
-      // or a lead change.
-      await postDueEvents(admin, gs, elapsedMin)
-
-      if (endedAtMs != null) {
-        if (!OPENROUTER_API_KEY) return json({ ok: false, error: 'not configured' })
-        const totalMin = Math.round((endedAtMs - startMs) / 60_000)
-        return await runTick(admin, tickKey(OVER_TICK), gs, (standings) =>
-          overPrompt(totalMin, standings)
-        )
-      }
-
-      if (!OPENROUTER_API_KEY) return json({ ok: false, error: 'not configured' })
-
-      // Halfway before the periodic ticks: it fires once per game, so a
-      // catch-up backlog of missed ticks must not starve it.
-      const halfway = await halfwayDue(admin, gs, elapsedMin)
-      if (halfway) {
-        const limits = limitsFromRow(gs)
-        return await runTick(admin, halfway, gs, (standings) =>
-          halfwayPrompt(Math.floor(elapsedMin), standings, limits)
-        )
-      }
-
-      const due: number[] = []
-      for (
-        let t = interval;
-        t <= elapsedMin && (gs.test_mode ? t <= TEST_TICK_CAP_MIN : t < gs.hard_limit_minutes);
-        t += interval
-      ) {
-        due.push(t)
-      }
-      if (due.length) {
-        const { data: posts, error } = await admin
-          .from('narrator_posts')
-          .select('tick')
-          .eq('game_start', gs.game_start)
-          .in('tick', due)
-          .neq('body', '')
-        if (error) return fail('Could not read narrator status', 500)
-        const selected = due.reverse().find((t) => !posts.some((p) => p.tick === t))
-        if (selected != null) {
-          return await runTick(admin, tickKey(selected), gs, (standings) =>
-            statusPrompt(selected, standings)
-          )
-        }
-      }
-
-      // A lead change is worth a post of its own, so it is checked only when
-      // no interval tick is waiting: the tick is finite and the change is
-      // debounced anyway.
-      const change = await leadChangeDue(admin, gs, elapsedMin, now)
-      if (change) {
-        return await runTick(admin, change.key, gs, (standings) =>
-          leadPrompt(change.newLeader, change.overtaken, Math.floor(elapsedMin), standings)
-        )
-      }
-      return json({ ok: true, tick: 'watch', posted: false, skipped: true, reason: 'no due tick' })
-    }
+    const minute = Math.floor(elapsedMin)
+    const limits = limitsFromRow(gs)
 
     if (tick === OVER_TICK) {
-      if (!endedAtMs)
+      if (endedAtMs == null)
         return fail("Game has not ended — 'over' only fires after ended_at is set", 409)
-    } else {
-      if (endedAtMs) return fail('Game has ended — only the wrap-up tick is allowed', 409)
-      if (elapsedMin < tick)
-        return fail(
-          `Tick ${tick} has not been reached yet (${Math.floor(elapsedMin)} min elapsed)`,
-          409
-        )
+    } else if (tick !== 'watch') {
+      if (endedAtMs != null) return fail('Game has ended — only the wrap-up tick is allowed', 409)
+      if (minute < tick)
+        return fail(`Tick ${tick} has not been reached yet (${minute} min elapsed)`, 409)
+      if (minute > tick) return skipped(tick, 'clock minute passed')
     }
 
-    // Graceful no-key path: return before claiming so the tick stays open for
-    // when the secret gets configured. The app treats this as silence.
+    await postDueEvents(admin, gs, limits, minute)
     if (!OPENROUTER_API_KEY) {
       return json({ ok: false, error: 'not configured' })
     }
 
-    if (tick === OVER_TICK) {
-      // The check above guarantees the game has ended.
-      const totalMin = Math.round(((endedAtMs ?? now) - startMs) / 60_000)
-      return await runTick(admin, tickKey(OVER_TICK), gs, (standings) =>
+    const { data: covered, error } = await admin
+      .from('narrator_posts')
+      .select('tick')
+      .eq('game_start', gs.game_start)
+      .eq('clock_minute', minute)
+      .maybeSingle()
+    if (error) return fail('Could not read narrator status', 500)
+    const requestedTick = endedAtMs != null ? OVER_TICK : tick
+    if (covered) {
+      return skipped(
+        requestedTick,
+        covered.tick === requestedTick ? 'already posted' : 'clock minute covered'
+      )
+    }
+
+    if (endedAtMs != null) {
+      const totalMin = Math.round((endedAtMs - startMs) / 60_000)
+      return await runTick(admin, tickKey(OVER_TICK), gs, minute, (standings) =>
         overPrompt(totalMin, standings)
       )
     }
-    return await runTick(admin, tickKey(tick), gs, (standings) => statusPrompt(tick, standings))
+
+    const halfway = await halfwayDue(admin, gs, elapsedMin, limits.soft)
+    if (halfway) {
+      return await runTick(admin, halfway, gs, minute, (standings) =>
+        halfwayPrompt(minute, standings, limits)
+      )
+    }
+
+    const change = await leadChangeDue(admin, gs, elapsedMin, now)
+    if (change) {
+      return await runTick(admin, change.key, gs, minute, (standings) =>
+        leadPrompt(change.newLeader, change.overtaken, minute, standings)
+      )
+    }
+
+    const withinLimit = gs.test_mode ? minute <= TEST_TICK_CAP_MIN : minute < limits.hard
+    if (minute > 0 && minute % interval === 0 && withinLimit) {
+      return await runTick(admin, tickKey(minute), gs, minute, (standings) =>
+        statusPrompt(minute, standings)
+      )
+    }
+    return skipped(tick, 'no due tick')
   } catch (e) {
     return fail(e instanceof Error ? e.message : 'Unexpected error', 500)
   }
