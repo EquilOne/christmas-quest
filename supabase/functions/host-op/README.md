@@ -370,14 +370,21 @@ created }` — `teamId` is the person's current team (null for a fresh
   `archive/<YYYY-MM-DD>T<HHMM>Z` stamp (**404** `Unknown archive folder`) or
   one with no objects (**404** `No archived media in that folder`), and
   returns `{ ok, action, folder, filename, files, failed }`. `filename` is
-  `christmas-quest-media-<stamp>.zip`; `failed` are the folders the listing
-  could not read. Host-only, like every non-player action. The panel calls it
+  `christmas-quest-media-<stamp>.zip`; `files` includes each object's
+  `entryName` in the ZIP; `failed` are the folders the listing could not read.
+  Host-only, like every non-player action. The panel calls it
   before the download so a broken archive is reported in the panel instead of
   replacing it with an error page.
 - `GET /host-op?action=media-zip&folder=…` (P-1611): the download itself, one
   response for the whole folder. It streams a ZIP built on the fly from the
-  archived objects — `evidence/<submissionId>/photo.jpg` keeps its path,
-  extensionless videos get a type extension (`video.webm`, `.mp4`, `.mov`) —
+  archived objects, with every file at the root. Each plan looks up the
+  folder's submission labels in one query. Where available, the name is
+  `<team>-<task>-<person>-<8-char submission ID>.<ext>`. If the submission
+  is gone, it uses `<original stem>-<8-char submission ID>.<ext>`; legacy
+  files without a submission ID use their basename. Name parts are
+  lowercased with accents stripped and non-alphanumeric runs replaced by
+  dashes. Collisions get `-2`, `-3`, and so on before the extension.
+  Extensionless videos get a type extension when known. The response comes
   with `Content-Disposition: attachment; filename="christmas-quest-media-<stamp>.zip"`.
   **No host code**: a download started from an anchor is a plain navigation,
   so it cannot carry a header, and the archived media is already public (the
@@ -388,7 +395,7 @@ created }` — `teamId` is the person's current team (null for a fresh
   server memory and nothing on the phone — and no ZIP object is ever written
   back to a bucket, which is what keeps it working past the 50 MiB per-object
   storage cap. **A failed object never aborts the archive**: it is skipped,
-  logged, and listed in a `failed-files.txt` entry inside the zip, so the host
+  logged, and listed in a `failed-files.txt` entry at the root, so the host
   still gets every file that could be read. No Zip64: archives stay under
   4 GiB. The results JSON export is untouched and stays a separate file.
 - `set-limits { softLimitMinutes, hardLimitMinutes }` (P-1503): allowed only

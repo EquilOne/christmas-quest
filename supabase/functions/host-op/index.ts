@@ -447,6 +447,30 @@ async function sweepMedia(admin: SupabaseClient): Promise<MediaArchive | { error
   }
 }
 
+interface MediaZipSubmission {
+  id: string
+  person_name: string
+  teams: { name: string | null; color: string } | null
+  tasks: { title: string } | null
+}
+
+function planArchiveDownload(admin: SupabaseClient, port: ArchiveReadPort, folder: string) {
+  return planMediaZip(port, folder, async (ids) => {
+    const { data, error } = await admin
+      .from('submissions')
+      .select('id,person_name,teams(name,color),tasks(title)')
+      .in('id', ids)
+      .overrideTypes<MediaZipSubmission[], { merge: false }>()
+    if (error) throw new Error(error.message)
+    return new Map(
+      (data ?? []).map(({ id, person_name, teams, tasks }) => [
+        id,
+        { team: teamDisplayName(teams), task: tasks?.title, person: person_name },
+      ])
+    )
+  })
+}
+
 // P-1611: ONE download for the whole archive. Streamed out of storage on the
 // way to the browser: a stored zip would have to be uploaded first, and the
 // buckets cap an object at 50 MiB while a game's evidence does not.
@@ -461,7 +485,7 @@ async function mediaZip(admin: SupabaseClient, req: Request): Promise<Response> 
   const port = storagePort(admin)
   let plan
   try {
-    plan = await planMediaZip(port, folder)
+    plan = await planArchiveDownload(admin, port, folder)
   } catch (error) {
     return fail(`Could not list the archive folder: ${message(error)}`, 502)
   }
@@ -936,7 +960,7 @@ Deno.serve(async (req) => {
         const folder = (body as { folder?: unknown }).folder
         if (typeof folder !== 'string' || !isArchiveFolder(folder))
           return fail('Unknown archive folder', 404)
-        const plan = await planMediaZip(storagePort(admin), folder)
+        const plan = await planArchiveDownload(admin, storagePort(admin), folder)
         if (!plan.files.length) return fail('No archived media in that folder', 404)
         return json({ ok: true, action: 'media-zip', folder, ...plan })
       }

@@ -134,6 +134,11 @@ let storageFailMoves = new Set<string>()
 // P-1611: objects that list fine but refuse to be read, so the zip's
 // per-object failure path runs against a real storage response.
 let storageFailReads = new Set<string>()
+const ZIP_PHOTO_ID = '11111111-1111-4111-8111-111111111111'
+const ZIP_COLLIDING_ID = '11111111-2222-4111-8111-111111111111'
+const ZIP_VIDEO_ID = '22222222-2222-4222-8222-222222222222'
+const zipLabelQueries: (string | null)[] = []
+let zipLabelsUnavailable = false
 
 function storageBucket(
   bucket: string
@@ -693,6 +698,25 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     url.searchParams.get('task_id') === `eq.${taskFlagRow?.id}`
   ) {
     return json([{ id: OTHER_SUB_ID }])
+  }
+  if (
+    url.pathname === '/rest/v1/submissions' &&
+    req.method === 'GET' &&
+    url.searchParams.get('select') === 'id,person_name,teams(name,color),tasks(title)'
+  ) {
+    const filter = url.searchParams.get('id')
+    zipLabelQueries.push(filter)
+    if (zipLabelsUnavailable) return json({ message: 'Labels unavailable' }, 500)
+    return json(
+      [ZIP_PHOTO_ID, ZIP_COLLIDING_ID]
+        .filter((id) => filter?.includes(id))
+        .map((id) => ({
+          id,
+          person_name: 'Éva',
+          teams: { name: 'Snow / Bells', color: '#ffffff' },
+          tasks: { title: 'Team Selfie' },
+        }))
+    )
   }
   if (
     url.pathname === '/rest/v1/submissions' &&
@@ -3783,12 +3807,18 @@ Deno.test('host-op edge routing: P-1566/P-1567 media archive sweep', async (t) =
   // the archived folder, so the download is a single navigation.
   async function archivedFolder(): Promise<string> {
     resetStorage()
-    storageBucket('images').set('evidence/aaa/photo.jpg', {
+    zipLabelQueries.length = 0
+    storageBucket('images').set(`evidence/${ZIP_PHOTO_ID}/photo.jpg`, {
       size: 10,
       mimetype: 'image/jpeg',
       body: 'jpeg-bytes',
     })
-    storageBucket('media').set('evidence/bbb/video', {
+    storageBucket('images').set(`evidence/${ZIP_COLLIDING_ID}/photo.jpg`, {
+      size: 10,
+      mimetype: 'image/jpeg',
+      body: 'other-jpeg',
+    })
+    storageBucket('media').set(`evidence/${ZIP_VIDEO_ID}/video`, {
       size: 12,
       mimetype: 'video/webm',
       body: 'webm-bytes',
@@ -3802,6 +3832,11 @@ Deno.test('host-op edge routing: P-1566/P-1567 media archive sweep', async (t) =
     return `http://localhost:${EDGE_PORT}/?action=media-zip&folder=${encodeURIComponent(folder)}`
   }
 
+  const photoName = 'snow-bells-team-selfie-eva-11111111.jpg'
+  const collidingName = 'snow-bells-team-selfie-eva-11111111-2.jpg'
+  const videoName = 'video-22222222.webm'
+  const zipFilter = `in.(${ZIP_PHOTO_ID},${ZIP_COLLIDING_ID},${ZIP_VIDEO_ID})`
+
   await t.step('the whole folder leaves as one zip', async () => {
     const folder = await archivedFolder()
     const res = await fetch(zipUrl(folder))
@@ -3813,9 +3848,15 @@ Deno.test('host-op edge routing: P-1566/P-1567 media archive sweep', async (t) =
     )
     eq(res.headers.get('access-control-allow-origin'), '*', 'the panel can read the header')
     const entries = unzipSync(new Uint8Array(await res.arrayBuffer()))
-    deq(Object.keys(entries).sort(), ['evidence/aaa/photo.jpg', 'evidence/bbb/video.webm'])
-    eq(new TextDecoder().decode(entries['evidence/aaa/photo.jpg']), 'jpeg-bytes')
-    eq(new TextDecoder().decode(entries['evidence/bbb/video.webm']), 'webm-bytes')
+    ok(
+      Object.keys(entries).every((name) => !/[/\\]/.test(name)),
+      'all entries are at the root'
+    )
+    deq(Object.keys(entries).sort(), [collidingName, photoName, videoName])
+    eq(new TextDecoder().decode(entries[photoName]), 'jpeg-bytes')
+    eq(new TextDecoder().decode(entries[collidingName]), 'other-jpeg')
+    eq(new TextDecoder().decode(entries[videoName]), 'webm-bytes')
+    deq(zipLabelQueries, [zipFilter], 'one submission lookup for the download')
   })
 
   await t.step('the plan names the one download and proves the folder', async () => {
@@ -3826,9 +3867,17 @@ Deno.test('host-op edge routing: P-1566/P-1567 media archive sweep', async (t) =
     eq(body.folder, folder)
     eq(body.filename, `christmas-quest-media-${folder.replace('archive/', '')}.zip`)
     deq(
-      body.files.map((file: { path: string }) => file.path),
-      [`${folder}/evidence/aaa/photo.jpg`, `${folder}/evidence/bbb/video`]
+      body.files.map(({ path, entryName }: { path: string; entryName: string }) => [
+        path,
+        entryName,
+      ]),
+      [
+        [`${folder}/evidence/${ZIP_PHOTO_ID}/photo.jpg`, photoName],
+        [`${folder}/evidence/${ZIP_COLLIDING_ID}/photo.jpg`, collidingName],
+        [`${folder}/evidence/${ZIP_VIDEO_ID}/video`, videoName],
+      ]
     )
+    deq(zipLabelQueries, [zipFilter], 'one submission lookup for the plan')
     eq(body.failed.length, 0)
   })
 
@@ -3843,6 +3892,7 @@ Deno.test('host-op edge routing: P-1566/P-1567 media archive sweep', async (t) =
     )
     eq(empty.status, 404)
     eq(empty.body.error, 'No archived media in that folder')
+    deq(zipLabelQueries, [], 'unknown and empty folders do not query submissions')
     ok(folder, 'the swept folder still plans')
   })
 
@@ -3852,20 +3902,17 @@ Deno.test('host-op edge routing: P-1566/P-1567 media archive sweep', async (t) =
     eq(denied.status, 401)
   })
 
-  await t.step('the whole folder leaves as one zip', async () => {
+  await t.step('unavailable submission labels do not stop the download', async () => {
     const folder = await archivedFolder()
-    const res = await fetch(zipUrl(folder))
-    eq(res.status, 200)
-    eq(res.headers.get('content-type'), 'application/zip')
-    eq(
-      res.headers.get('content-disposition'),
-      `attachment; filename="christmas-quest-media-${folder.replace('archive/', '')}.zip"`
-    )
-    eq(res.headers.get('access-control-allow-origin'), '*', 'the panel can read the header')
-    const entries = unzipSync(new Uint8Array(await res.arrayBuffer()))
-    deq(Object.keys(entries).sort(), ['evidence/aaa/photo.jpg', 'evidence/bbb/video.webm'])
-    eq(new TextDecoder().decode(entries['evidence/aaa/photo.jpg']), 'jpeg-bytes')
-    eq(new TextDecoder().decode(entries['evidence/bbb/video.webm']), 'webm-bytes')
+    zipLabelsUnavailable = true
+    try {
+      const res = await fetch(zipUrl(folder))
+      eq(res.status, 200)
+      const entries = unzipSync(new Uint8Array(await res.arrayBuffer()))
+      deq(Object.keys(entries).sort(), ['photo-11111111-2.jpg', 'photo-11111111.jpg', videoName])
+    } finally {
+      zipLabelsUnavailable = false
+    }
   })
 
   await t.step('the zip route refuses a folder that is not an archive stamp', async () => {
@@ -3878,11 +3925,12 @@ Deno.test('host-op edge routing: P-1566/P-1567 media archive sweep', async (t) =
 
   await t.step('an unreadable object is reported inside the zip, never fatal', async () => {
     const folder = await archivedFolder()
-    storageFailReads.add(`media:${folder}/evidence/bbb/video`)
+    storageFailReads.add(`media:${folder}/evidence/${ZIP_VIDEO_ID}/video`)
     const entries = unzipSync(new Uint8Array(await (await fetch(zipUrl(folder))).arrayBuffer()))
-    deq(Object.keys(entries).sort(), ['evidence/aaa/photo.jpg', 'failed-files.txt'])
+    deq(Object.keys(entries).sort(), ['failed-files.txt', collidingName, photoName])
     const report = new TextDecoder().decode(entries['failed-files.txt'])
-    ok(report.includes(`${folder}/evidence/bbb/video`), report)
+    ok(report.includes(videoName), report)
+    ok(report.includes(`${folder}/evidence/${ZIP_VIDEO_ID}/video`), report)
     ok(report.includes('HTTP 404'), report)
   })
 })

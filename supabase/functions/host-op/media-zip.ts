@@ -34,23 +34,30 @@ export interface ArchiveReadPort extends StoragePort {
 export interface MediaZipPlan {
   /** Attachment name for the single download. */
   filename: string
-  files: ArchivedFile[]
+  files: (ArchivedFile & { entryName: string })[]
   /** Folders the listing could not read; reported, never fatal. */
   failed: MediaArchiveFailure[]
+}
+
+interface SubmissionLabels {
+  team: string
+  task?: string
+  person: string
 }
 
 // `archive/<YYYY-MM-DD>T<HHMM>Z`, exactly the shape archiveFolderName makes.
 // Anything else is refused before a bucket path is built from it.
 const FOLDER_PATTERN = /^archive\/\d{4}-\d{2}-\d{2}T\d{4}Z$/
+const EVIDENCE_PATH = /^evidence\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\//i
 
 // Videos are stored extensionless (`evidence/<id>/video`); unzip tools and
 // phone galleries read a type extension far more reliably than a bare name.
-const VIDEO_EXTENSIONS: Record<string, string> = {
-  'video/mp4': '.mp4',
-  'video/webm': '.webm',
-  'video/quicktime': '.mov',
-  'video/x-m4v': '.m4v',
-}
+const VIDEO_EXTENSIONS = new Map([
+  ['video/mp4', '.mp4'],
+  ['video/webm', '.webm'],
+  ['video/quicktime', '.mov'],
+  ['video/x-m4v', '.m4v'],
+])
 
 // Objects storage refused to serve are named inside the archive itself: the
 // response body is the zip, so there is nowhere else to report them.
@@ -64,33 +71,84 @@ export function mediaZipFilename(folder: string): string {
   return `christmas-quest-media-${folder.replace(/^archive\//, '')}.zip`
 }
 
-// `archive/2026-12-23T0130Z/evidence/<id>/photo.jpg`
-//   -> `evidence/<id>/photo.jpg`
-export function zipEntryName(path: string, contentType: string | null): string {
-  const name = path.replace(/^archive\/(?:[^/]+\/)?/, '') || 'media'
-  if (/\.[A-Za-z0-9]{1,5}$/.test(name)) return name
-  const type = (contentType ?? '').split(';')[0].trim().toLowerCase()
-  return `${name}${VIDEO_EXTENSIONS[type] ?? ''}`
+function slug(label = ''): string {
+  return label
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/\p{M}/gu, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-/, '')
+    .slice(0, 48)
+    .replace(/-$/, '')
+}
+
+function zipEntryParts(
+  file: ArchivedFile,
+  id?: string,
+  labels?: SubmissionLabels
+): [stem: string, extension: string] {
+  const basename = file.path.split('/').at(-1) ?? ''
+  const originalExtension = /\.[a-z0-9]{1,5}$/i.exec(basename)?.[0] ?? ''
+  const type = (file.contentType ?? '').split(';')[0].trim().toLowerCase()
+  const extension = originalExtension.toLowerCase() || VIDEO_EXTENSIONS.get(type) || ''
+  const named = [slug(labels?.team), slug(labels?.task), slug(labels?.person)].filter(Boolean)
+  const original = slug(basename.slice(0, basename.length - originalExtension.length)) || 'media'
+  let stem = named.join('-') || original
+  if (id) stem = `${stem}-${id.slice(0, 8)}`
+  if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(stem)) stem = `media-${stem}`
+  return [stem, extension]
 }
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function failureReport(failures: MediaArchiveFailure[], total: number): Uint8Array {
+type ZipReadFailure = MediaArchiveFailure & { entryName: string }
+
+function failureReport(failures: ZipReadFailure[], total: number): Uint8Array {
   const lines = [
     `${failures.length} of ${total} archived file(s) could not be read from storage and are`,
     'missing from this archive. Everything else is here.',
     '',
-    ...failures.map((failure) => `${failure.bucket ?? '?'}:${failure.path} — ${failure.error}`),
+    ...failures.map(
+      ({ entryName, bucket, path, error }) => `${entryName} (${bucket}:${path}) — ${error}`
+    ),
     '',
   ]
   return new TextEncoder().encode(lines.join('\n'))
 }
 
-export async function planMediaZip(port: ArchiveReadPort, folder: string): Promise<MediaZipPlan> {
+export async function planMediaZip(
+  port: ArchiveReadPort,
+  folder: string,
+  loadLabels?: (ids: string[]) => Promise<ReadonlyMap<string, SubmissionLabels>>
+): Promise<MediaZipPlan> {
   const { files, failed } = await listArchiveFiles(port, folder)
-  return { filename: mediaZipFilename(folder), files, failed }
+  const fileIds = files.map(({ path }) =>
+    EVIDENCE_PATH.exec(path.slice(folder.length + 1))?.[1].toLowerCase()
+  )
+  const ids = [...new Set(fileIds.filter((id) => id !== undefined))]
+  let labels: ReadonlyMap<string, SubmissionLabels> | undefined
+  if (loadLabels && ids.length) {
+    try {
+      labels = await loadLabels(ids)
+    } catch (error) {
+      console.error(`media-zip: could not read submission labels: ${message(error)}`)
+    }
+  }
+
+  const usedNames = new Set([FAILURE_REPORT])
+  const namedFiles = files.map((file, index) => {
+    const id = fileIds[index]
+    const [stem, extension] = zipEntryParts(file, id, id ? labels?.get(id) : undefined)
+    let entryName = `${stem}${extension}`
+    for (let suffix = 2; usedNames.has(entryName); suffix++) {
+      entryName = `${stem}-${suffix}${extension}`
+    }
+    usedNames.add(entryName)
+    return { ...file, entryName }
+  })
+  return { filename: mediaZipFilename(folder), files: namedFiles, failed }
 }
 
 // Bridges fflate's chunk callback to an async iterator: the generator is only
@@ -116,7 +174,7 @@ async function* zipChunks(port: ArchiveReadPort, plan: MediaZipPlan): AsyncGener
     if (error) zipError = error
     else pending.push(chunk)
   })
-  const failures: MediaArchiveFailure[] = []
+  const failures: ZipReadFailure[] = []
 
   function* drain(): Generator<Uint8Array> {
     while (pending.length) yield pending.shift()!
@@ -135,10 +193,15 @@ async function* zipChunks(port: ArchiveReadPort, plan: MediaZipPlan): AsyncGener
       bytes = await port.read(file.bucket, file.path)
     } catch (error) {
       // One unreadable object must not cost the host the rest of the game.
-      failures.push({ bucket: file.bucket, path: file.path, error: message(error) })
+      failures.push({
+        bucket: file.bucket,
+        path: file.path,
+        entryName: file.entryName,
+        error: message(error),
+      })
       continue
     }
-    const entry = new ZipPassThrough(zipEntryName(file.path, file.contentType))
+    const entry = new ZipPassThrough(file.entryName)
     zip.add(entry)
     entry.push(bytes, true)
     const error = failed()
