@@ -1,6 +1,6 @@
 import type { Supabase } from './supabase'
 import type { SubmissionRow, TaskRow, TeamRow } from './config'
-import { getGameState, type GameLimits } from './game'
+import { getGameState, type GameLimits, type GameState } from './game'
 import { pagedAll, tableOrder } from './paged'
 import { computeScoreboard, rankScores, type BonusAwardRow, type BonusRow } from './scoring'
 
@@ -25,14 +25,17 @@ export interface TeamStandingInputs {
   limits: GameLimits
 }
 
-export async function fetchTeamStandingInputs(sb: Supabase): Promise<TeamStandingInputs | null> {
+export async function fetchTeamStandingInputs(
+  sb: Supabase,
+  clock?: GameState
+): Promise<TeamStandingInputs | null> {
   const [teams, tasks, subs, bonuses, awards, gs] = await Promise.all([
     pagedAll<TeamRow>(() => sb.from('teams').select('*'), tableOrder('teams')),
     pagedAll<TaskRow>(() => sb.from('tasks').select('*'), tableOrder('tasks')),
     pagedAll<SubmissionRow>(() => sb.from('submissions').select('*'), tableOrder('submissions')),
     pagedAll<BonusRow>(() => sb.from('bonuses').select('*'), tableOrder('bonuses')),
     pagedAll<BonusAwardRow>(() => sb.from('bonus_awards').select('*'), tableOrder('bonus_awards')),
-    getGameState(sb),
+    clock ?? getGameState(sb),
   ])
   if (teams.error || tasks.error || subs.error || bonuses.error || awards.error) return null
   return {
