@@ -162,8 +162,13 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
         name: al.name,
         points: al.points,
         source: 'award',
-        detail: al.voided ? 'voided — submission no longer counts' : 'awarded',
-        voided: al.voided,
+        detail:
+          al.status === 'deactivated'
+            ? 'bonus deactivated'
+            : al.status === 'voided'
+              ? 'voided — submission no longer counts'
+              : 'awarded',
+        voided: al.status !== 'awarded',
       })
     }
   }

@@ -206,6 +206,7 @@ let capturedOps
 let hasReturnTask
 let badgeFixture
 let bonusAwards
+let bonusActive
 let fixtureTeams
 const tieBonus = {
   id: '55555555-5555-5555-5555-555555555551',
@@ -227,6 +228,7 @@ function resetFixture({
   hasReturnTask = hasReturn
   badgeFixture = badge
   bonusAwards = []
+  bonusActive = true
   fixtureTeams = teams
   gameState = {
     id: 1,
@@ -394,7 +396,8 @@ async function openFixture(
       return fulfill(pid ? (pid === PERSON_ID ? PERSON : null) : [PERSON])
     }
     if (u.pathname === '/rest/v1/tasks') return fulfill(fixtureTasks())
-    if (u.pathname === '/rest/v1/bonuses') return fulfill(bonusAwards.length ? [tieBonus] : [])
+    if (u.pathname === '/rest/v1/bonuses')
+      return fulfill(bonusAwards.length ? [{ ...tieBonus, active: bonusActive }] : [])
     if (u.pathname === '/rest/v1/bonus_awards') return fulfill(bonusAwards)
     if (u.pathname === '/rest/v1/submissions') {
       return fulfill(
@@ -1056,6 +1059,34 @@ async function scenarioWinnerBanner(env) {
       })
       .waitFor()
     check(`${tag}: names a third tied leader without overflow`, await noHorizontalOverflow(page))
+
+    if (!winnerBannerOnly) {
+      await banner.click()
+      const teamRow = page.locator('.team-row').filter({ hasText: RETURNED_TEAM.name })
+      const bonusLine = page
+        .locator('.line')
+        .filter({ has: page.getByText(tieBonus.name, { exact: true }) })
+      await teamRow.click()
+      await bonusLine.getByText('+62', { exact: true }).waitFor()
+      check(
+        `${tag}: the active award contributes to the team total`,
+        (await teamRow.locator('.total').textContent()) === '62'
+      )
+
+      bonusActive = false
+      insertRealtime('bonuses', { ...tieBonus, active: false })
+      await bonusLine.getByText('bonus deactivated', { exact: true }).waitFor()
+      check(
+        `${tag}: the deactivated award remains visible at zero`,
+        await bonusLine.getByText('+0', { exact: true }).isVisible()
+      )
+      check(
+        `${tag}: the team total drops when the bonus is deactivated`,
+        (await teamRow.locator('.total').textContent()) === '0'
+      )
+      await page.goBack()
+      await tasks.waitFor()
+    }
 
     resetFixture({ started: false })
     await banner.waitFor({ state: 'hidden' })

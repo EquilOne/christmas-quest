@@ -253,8 +253,7 @@ export interface AwardLine {
   name: string
   points: number
   awardedAt: number
-  /** True when the underlying submission is no longer eligible (C11). */
-  voided: boolean
+  status: 'awarded' | 'voided' | 'deactivated'
 }
 
 export interface AwardRevalidation {
@@ -295,29 +294,14 @@ export function awardLines(
       else if (!earnsBonus(sub.created_at, revalidate?.gameStart, revalidate?.limits)) voided = true
     }
 
-    // Sweep awards render through the live sweep computation (formula amounts),
-    // never through bonuses.points — otherwise the board counts them twice.
-    // The live computation re-validates eligibility, so an eligible sweep row
-    // never renders here; a VOIDED one renders as a 0-pts note (the live line
-    // disappears, the award history must still show why).
-    if (b.rule_type === 'sweep_category') {
-      if (voided) {
-        lines.push({
-          bonusId: b.id,
-          name: b.name,
-          points: 0,
-          awardedAt: ts(a.awarded_at),
-          voided: true,
-        })
-      }
-      continue
-    }
+    const status = !b.active ? 'deactivated' : voided ? 'voided' : 'awarded'
+    if (b.rule_type === 'sweep_category' && status === 'awarded') continue
     lines.push({
       bonusId: b.id,
       name: b.name,
-      points: voided ? 0 : b.points,
+      points: status === 'awarded' ? b.points : 0,
       awardedAt: ts(a.awarded_at),
-      voided,
+      status,
     })
   }
   return lines.sort((a, b) => a.awardedAt - b.awardedAt)

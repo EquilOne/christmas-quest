@@ -243,6 +243,7 @@ async function openFixture(browserType, browser, width, colorScheme, seed) {
   const bonuses = [...BONUSES]
   const bonusInserts = []
   const bonusUpdates = []
+  const bonusFixture = { rows: bonuses, failRefresh: false, failUpdate: false }
   const categoryFixture = { rows: CATEGORIES, stalled: null, fail: false }
   const context = await browser.newContext({
     viewport: { width, height: 400 },
@@ -300,6 +301,8 @@ async function openFixture(browserType, browser, width, colorScheme, seed) {
       }
       if (body.action === 'update-bonus') {
         bonusUpdates.push(body)
+        if (bonusFixture.failUpdate)
+          return fulfill({ ok: false, error: 'Bonus update unavailable.' }, 503)
         const index = bonuses.findIndex((b) => b.id === body.bonusId)
         if (index === -1) return fulfill({ ok: false, error: 'Bonus not found' }, 404)
         if (bonuses[index].ballot_selected) {
@@ -314,6 +317,7 @@ async function openFixture(browserType, browser, width, colorScheme, seed) {
       await categoryFixture.stalled
       return categoryFixture.fail ? fulfill({}, 503) : fulfill(categoryFixture.rows)
     }
+    if (u.pathname === '/rest/v1/bonuses' && bonusFixture.failRefresh) return fulfill({}, 503)
     if (u.pathname.startsWith('/rest/v1/')) return fulfill(restBody(u.pathname, u, bonuses))
     return fulfill([])
   })
@@ -366,7 +370,7 @@ async function openFixture(browserType, browser, width, colorScheme, seed) {
     { font: 32, seedRecord: seed ?? null }
   )
   await page.goto(appUrl)
-  return { context, page, bonusInserts, bonusUpdates, categoryFixture }
+  return { context, page, bonusInserts, bonusUpdates, bonusFixture, categoryFixture }
 }
 
 const gateInput = (page) => page.locator('.host-panel .gate input[aria-label="Host code"]')
@@ -497,7 +501,7 @@ async function openBonuses(page) {
 async function scenarioToggleBonus(env) {
   const { tag } = env
   const seed = { code: HOST_CODE, expiresAt: Date.now() + HOUR - 60_000 }
-  const { context, page, bonusUpdates } = await openFixture(
+  const { context, page, bonusUpdates, bonusFixture } = await openFixture(
     env.type,
     env.browser,
     env.width,
@@ -512,46 +516,81 @@ async function scenarioToggleBonus(env) {
     const option = page
       .getByRole('combobox', { name: 'Bonus to award' })
       .getByRole('option', { name: 'Spirit (10 pts)' })
-    const deactivate = row.getByRole('button', { name: 'Deactivate Spirit', exact: true })
-    const reactivate = row.getByRole('button', { name: 'Reactivate Spirit', exact: true })
+    const deactivate = row.getByRole('button', { name: 'Deactivate Spirit (Manual: 10 pts)' })
+    const reactivate = row.getByRole('button', { name: 'Reactivate Spirit (Manual: 10 pts)' })
     const checkUpdate = (index, bonusId, active) =>
       check(
         `${tag}: update ${index + 1} only sets active to ${active}`,
         JSON.stringify(bonusUpdates[index]) ===
           JSON.stringify({ action: 'update-bonus', bonusId, patch: { active } })
       )
-    let confirmation
+    let cancelledPrompt
     page.once('dialog', (dialog) => {
-      confirmation = dialog.message()
+      cancelledPrompt = dialog.message()
       return dialog.dismiss()
     })
     await deactivate.click()
     check(`${tag}: cancellation sends no update`, bonusUpdates.length === 0)
-    check(`${tag}: deactivation warns about new awards`, confirmation.includes('new awards'))
+    check(`${tag}: deactivation warns about new awards`, cancelledPrompt.includes('new awards'))
+    check(
+      `${tag}: deactivation explains that stored awards stop counting`,
+      cancelledPrompt.includes('Existing awards are kept but no longer count')
+    )
+    check(
+      `${tag}: manual bonus deactivation does not mention the vote fallback`,
+      !cancelledPrompt.includes('automatic 10-point vote bonus')
+    )
 
+    bonusFixture.failRefresh = true
     page.once('dialog', (dialog) => dialog.accept())
     await deactivate.click()
+    await row
+      .getByRole('alert')
+      .filter({ hasText: "saved, but the list couldn't refresh" })
+      .waitFor()
+    check(
+      `${tag}: a failed refresh disables stale controls without showing a success message`,
+      (await deactivate.isDisabled()) && (await row.getByRole('status').count()) === 0
+    )
+    bonusFixture.failRefresh = false
+    await row.getByRole('button', { name: 'Retry refresh' }).click()
     await row.getByText('Deactivated', { exact: true }).waitFor()
     await row.getByRole('status').filter({ hasText: 'Bonus “Spirit” deactivated.' }).waitFor()
     await option.waitFor({ state: 'detached' })
     checkUpdate(0, manual.id, false)
+    check(`${tag}: retry refresh does not repeat the write`, bonusUpdates.length === 1)
 
+    let reactivatePrompt
     page.once('dialog', (dialog) => {
-      confirmation = dialog.message()
+      reactivatePrompt = dialog.message()
       return dialog.accept()
     })
     await reactivate.click()
     await row.getByText('Active', { exact: true }).waitFor()
     await row.getByRole('status').filter({ hasText: 'Bonus “Spirit” reactivated.' }).waitFor()
     await option.waitFor({ state: 'attached' })
-    check(`${tag}: reactivation confirmation names the bonus`, confirmation.includes('“Spirit”'))
+    check(
+      `${tag}: reactivation confirmation names the bonus`,
+      reactivatePrompt?.startsWith('Reactivate “Spirit”')
+    )
     checkUpdate(1, manual.id, true)
 
     page.once('dialog', (dialog) => dialog.accept())
-    await voteRow.getByRole('button', { name: 'Deactivate Best photo', exact: true }).click()
+    await voteRow
+      .getByRole('button', { name: `Deactivate Best photo (Task: ${BONUS_TASK.title})` })
+      .click()
     await voteRow.getByRole('alert').filter({ hasText: VOTE_BONUS_FROZEN }).waitFor()
     check(`${tag}: the refused row stays active`, await voteRow.getByText('Active').isVisible())
     checkUpdate(2, vote.id, false)
+
+    bonusFixture.failUpdate = true
+    page.once('dialog', (dialog) => dialog.accept())
+    await deactivate.click()
+    await row.getByRole('alert').filter({ hasText: 'Bonus update unavailable.' }).waitFor()
+    check(
+      `${tag}: non-conflict errors leave the row active`,
+      await row.getByText('Active').isVisible()
+    )
   } finally {
     await context.close()
   }
@@ -560,7 +599,7 @@ async function scenarioToggleBonus(env) {
 async function scenarioCreateVoteBonus(env) {
   const { tag } = env
   const seed = { code: HOST_CODE, expiresAt: Date.now() + HOUR - 60_000 }
-  const { context, page, bonusInserts } = await openFixture(
+  const { context, page, bonusInserts, bonusFixture } = await openFixture(
     env.type,
     env.browser,
     env.width,
@@ -612,7 +651,7 @@ async function scenarioCreateVoteBonus(env) {
     await task.selectOption({ label: BONUS_TASK.title })
     await page.getByText(/This replaces “Latest wins” \(25 pts\) for this task/).waitFor()
 
-    await name.fill('Best Display')
+    await name.fill('Latest wins')
     await task.selectOption({ label: `${NON_VOTABLE_TASK.title} (not votable)` })
     await add.click()
     await page
@@ -624,7 +663,7 @@ async function scenarioCreateVoteBonus(env) {
     await add.click()
     await page
       .getByRole('combobox', { name: 'Bonus to award' })
-      .getByRole('option', { name: 'Best Display (25 pts)' })
+      .getByRole('option', { name: 'Latest wins (25 pts)' })
       .waitFor({ state: 'attached' })
     const sent = bonusInserts[2]
     check(
@@ -632,6 +671,44 @@ async function scenarioCreateVoteBonus(env) {
       sent?.ruleType === 'vote' &&
         sent.config?.task_id === NON_VOTABLE_TASK.id &&
         sent.config.judged === true
+    )
+
+    const namedRows = page
+      .getByRole('listitem')
+      .filter({ has: page.getByText('Latest wins', { exact: true }) })
+    await namedRows.getByText(`Task: ${BONUS_TASK.title}`, { exact: true }).waitFor()
+    await namedRows.getByText(`Task: ${NON_VOTABLE_TASK.title}`, { exact: true }).waitFor()
+    const automaticIndex = bonusFixture.rows.findIndex((bonus) => bonus.automatic_vote)
+    bonusFixture.rows[automaticIndex] = { ...bonusFixture.rows[automaticIndex], active: false }
+    let votePrompt
+    page.once('dialog', (dialog) => {
+      votePrompt = dialog.message()
+      return dialog.accept()
+    })
+    await namedRows
+      .getByRole('button', {
+        name: `Deactivate Latest wins (Task: ${BONUS_TASK.title})`,
+        exact: true,
+      })
+      .click()
+    check(
+      `${tag}: the confirmation identifies the selected task for a duplicate name`,
+      votePrompt?.includes(`“Latest wins” (Task: ${BONUS_TASK.title})`)
+    )
+    check(
+      `${tag}: explicit vote bonus deactivation explains the automatic fallback`,
+      votePrompt?.includes('this task will use the automatic 10-point vote bonus instead')
+    )
+    const summary = page
+      .locator('.ballot-tasks')
+      .getByRole('listitem')
+      .filter({ hasText: BONUS_TASK.title })
+    await summary
+      .getByText('No active vote bonus. The automatic 10-point vote bonus will apply.')
+      .waitFor()
+    check(
+      `${tag}: a still-votable task is not reported missing`,
+      !(await page.getByText(/No votable tasks yet/).count())
     )
   } finally {
     await context.close()

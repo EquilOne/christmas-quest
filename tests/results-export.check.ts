@@ -1,4 +1,3 @@
-// Usage: deno run --allow-read tests/results-export.check.ts <export.json> <live.json>
 import { computeScoreboard } from '../supabase/functions/_shared/scoring.ts'
 import { preciseTimestamp } from '../supabase/functions/_shared/game.ts'
 import {
@@ -33,11 +32,13 @@ function assertEqual(actual: unknown, expected: unknown, label: string): void {
   if (a !== e) fail(`${label}\n  actual:   ${a.slice(0, 600)}\n  expected: ${e.slice(0, 600)}`)
 }
 
-const [dumpPath, livePath] = Deno.args
-if (!dumpPath || !livePath) fail('usage: <export.json> <live.json>')
+const [dumpPath, livePath, activeDumpPath] = Deno.args
+if (!dumpPath || !livePath || !activeDumpPath)
+  fail('usage: <export.json> <live.json> <export-active.json>')
 
 const dump = JSON.parse(await Deno.readTextFile(dumpPath)) as ResultsDocument
 const live = JSON.parse(await Deno.readTextFile(livePath)) as LiveSnapshot
+const activeDump = JSON.parse(await Deno.readTextFile(activeDumpPath)) as ResultsDocument
 
 const liveBoard = toScoreboardView(
   computeScoreboard({
@@ -56,6 +57,7 @@ const liveBoard = toScoreboardView(
   })
 )
 const dumpBoard = scoreboardFor(dump)
+const activeBoard = scoreboardFor(activeDump)
 
 assertEqual(dumpBoard, liveBoard, 'the dump recomputes to the live scoreboard')
 
@@ -74,15 +76,33 @@ assertEqual(
 )
 assertEqual(
   [red.base, red.bonusTotal, red.latePenalty, red.total],
-  [81, 15, 50, 46],
-  'Reds: the inactive sweep scores nothing, but the stored manual award still counts'
+  [81, 0, 50, 31],
+  'Reds: neither the inactive sweep nor the stored manual award scores points'
 )
 assertEqual(
   [blue.base, blue.bonusTotal, blue.latePenalty, blue.total],
-  [75, 20, 50, 45],
-  'Blues: the stored vote award still counts and the flagged manual award stays voided'
+  [75, 0, 50, 25],
+  'Blues: neither the stored vote award nor the flagged manual award scores points'
+)
+assertEqual(
+  activeBoard.sweeps.map((s) => [s.category, s.teams.map((t) => [t.teamId, t.points])]),
+  [['fetch', [[red.teamId, 50]]]],
+  'the active fetch sweep produces a 50-point scoreboard line for Reds only'
 )
 assertEqual(dumpBoard.sweeps, [], 'the inactive sweep produces no scoreboard lines')
+assertEqual(
+  activeBoard.teams.map((t) => [t.teamId, t.bonusTotal]),
+  [
+    [red.teamId, 65],
+    [blue.teamId, 20],
+  ],
+  'active sweep, manual and vote bonuses count; the flagged manual award does not'
+)
+assertEqual(
+  dump.bonus_awards,
+  activeDump.bonus_awards,
+  'all stored award records survive deactivation unchanged in the archive'
+)
 
 console.log(
   `results-export check: dump recomputes to the live scoreboard (Reds ${red.total}, Blues ${blue.total})`

@@ -113,6 +113,7 @@ select public.reopen_vote((select id from public.bonuses where name = 'Best sigh
 select public.cast_bonus_vote((select id from public.bonuses where name = 'Best sighting'),
   '50000000-0000-0000-0000-000000000008', (select id from public.people where name_key = 'bea'));
 select public.close_vote((select id from public.bonuses where name = 'Best sighting'), 2);
+update public.bonuses set active = true where name = 'Best sighting';
 
 update public.submissions set status = 'flagged' where id = '50000000-0000-0000-0000-000000000003';
 
@@ -151,6 +152,7 @@ select p1517_assert((select count(*) from public.submissions) = 9
 
 -- Document.
 select public.export_game_results() as doc \gset
+select :'doc' \g :active_export
 
 select p1517_assert((select count(*) from jsonb_object_keys(:'doc'::jsonb)) = 21
   and :'doc'::jsonb ?& array['schema_version', 'exported_at', 'fingerprint', 'game', 'teams', 'people',
