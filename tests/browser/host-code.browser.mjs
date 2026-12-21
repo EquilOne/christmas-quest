@@ -317,7 +317,11 @@ async function openFixture(browserType, browser, width, colorScheme, seed) {
       await categoryFixture.stalled
       return categoryFixture.fail ? fulfill({}, 503) : fulfill(categoryFixture.rows)
     }
-    if (u.pathname === '/rest/v1/bonuses' && bonusFixture.failRefresh) return fulfill({}, 503)
+    // 500 (not 503: postgrest-js retries that with a multi-second backoff),
+    // with a message: a message-less error body makes postgrest-js return an
+    // empty error object, which pagedAll reports as a silent success.
+    if (u.pathname === '/rest/v1/bonuses' && bonusFixture.failRefresh)
+      return fulfill({ message: 'Bonus list unavailable.' }, 500)
     if (u.pathname.startsWith('/rest/v1/')) return fulfill(restBody(u.pathname, u, bonuses))
     return fulfill([])
   })
@@ -699,17 +703,13 @@ async function scenarioCreateVoteBonus(env) {
       `${tag}: explicit vote bonus deactivation explains the automatic fallback`,
       votePrompt?.includes('this task will use the automatic 10-point vote bonus instead')
     )
-    const summary = page
-      .locator('.ballot-tasks')
-      .getByRole('listitem')
-      .filter({ hasText: BONUS_TASK.title })
-    await summary
-      .getByText('No active vote bonus. The automatic 10-point vote bonus will apply.')
-      .waitFor()
     check(
       `${tag}: a still-votable task is not reported missing`,
       !(await page.getByText(/No votable tasks yet/).count())
     )
+    await page
+      .getByText('Tasks without an active vote bonus use the automatic 10-point vote bonus.')
+      .waitFor()
   } finally {
     await context.close()
   }

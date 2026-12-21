@@ -600,16 +600,14 @@
       </p>
       <ul class="ballot-tasks">
         {#each ballotTasks as task (task.id)}
-          <li>
-            {task.title}
-            {#if task.needsFallback}
-              <small class="muted">
-                No active vote bonus. The automatic 10-point vote bonus will apply.
-              </small>
-            {/if}
-          </li>
+          <li>{task.title}</li>
         {/each}
       </ul>
+      {#if ballotTasks.some((t) => t.needsFallback)}
+        <p class="muted tiny">
+          Tasks without an active vote bonus use the automatic 10-point vote bonus.
+        </p>
+      {/if}
     {/if}
   </div>
 

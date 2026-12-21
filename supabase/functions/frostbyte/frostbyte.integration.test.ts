@@ -44,7 +44,13 @@ Deno.test('Frostbyte Edge Function: staged game clock and narrator claims', asyn
   const posts: NarratorPost[] = []
   const prompts: string[] = []
   const voteTeam = { id: 'team-reindeer', name: 'Reindeer', join_code: 'DEER' }
-  const voteBonus = { id: 'vote-bonus', name: 'Best entry', rule_type: 'vote', points: 15 }
+  const voteBonus = {
+    id: 'vote-bonus',
+    name: 'Best entry',
+    rule_type: 'vote',
+    points: 15,
+    active: true,
+  }
   let voteAwardedAt: string | null = null
   const completePost = 'The hunt is underway. The race is still wide open!'
   const completeChoice = { finish_reason: 'stop', message: { content: completePost } }
