@@ -132,6 +132,10 @@ const NON_VOTABLE_TASK = {
   title: 'Display task',
   votable: false,
 }
+const CATEGORIES = [
+  { name: 'sightings', display_order: 1 },
+  { name: 'challenges', display_order: 2 },
+]
 const PEOPLE = [
   { id: 'a1111111-4321-4321-4321-432143214321', name: 'Alice', team_id: TEAM.id },
   { id: 'b2222222-4321-4321-4321-432143214321', name: 'Bob', team_id: TEAM2.id },
@@ -207,7 +211,7 @@ function restBody(path, url, bonuses) {
     case '/rest/v1/vote_ballots':
       return []
     case '/rest/v1/categories':
-      return [{ name: 'sightings', display_order: 1 }]
+      return CATEGORIES
     case '/rest/v1/bug_reports':
       return []
     case '/rest/v1/game_state':
@@ -475,7 +479,7 @@ async function scenarioCreateVoteBonus(env) {
     await config.fill('{"category":"sightings"}')
     await rule.selectOption('vote')
     check(`${tag}: vote config uses no JSON field`, (await config.count()) === 0)
-    await rule.selectOption('sweep_category')
+    await rule.selectOption('manual')
     check(`${tag}: changing rules clears old JSON`, (await config.inputValue()) === '')
     await rule.selectOption('vote')
     const labels = await task.locator('option').allTextContents()
@@ -508,6 +512,64 @@ async function scenarioCreateVoteBonus(env) {
       sent?.ruleType === 'vote' &&
         sent.config?.task_id === NON_VOTABLE_TASK.id &&
         sent.config.judged === true
+    )
+  } finally {
+    await context.close()
+  }
+}
+
+async function scenarioCreateSweepBonus(env) {
+  const { tag } = env
+  const seed = { code: HOST_CODE, expiresAt: Date.now() + HOUR - 60_000 }
+  const { context, page, bonusInserts } = await openFixture(
+    env.type,
+    env.browser,
+    env.width,
+    env.theme,
+    seed
+  )
+  try {
+    await openBonuses(page)
+    const rule = page.getByRole('combobox', { name: 'Bonus rule' })
+    const category = page.getByRole('combobox', { name: 'Sweep category' })
+    const categoryError = page
+      .getByRole('alert')
+      .filter({ hasText: 'Pick the category this sweep covers.' })
+    const add = page.getByRole('button', { name: 'Add bonus', exact: true })
+
+    await rule.selectOption('sweep_category')
+    const config = page.getByPlaceholder('Config JSON', { exact: false })
+    check(`${tag}: sweep config uses no JSON field`, (await config.count()) === 0)
+    const labels = await category.locator('option').allTextContents()
+    check(
+      `${tag}: picker uses loaded categories`,
+      labels.slice(1).join(',') === 'sightings,challenges'
+    )
+
+    await page.getByPlaceholder('Name (e.g. Best Spirit)').fill('Sightings Sweep')
+    await add.click()
+    await categoryError.waitFor()
+    check(`${tag}: no request without a category`, bonusInserts.length === 0)
+
+    await category.selectOption('challenges')
+    await categoryError.waitFor({ state: 'hidden' })
+    await rule.selectOption('vote')
+    await rule.selectOption('sweep_category')
+    check(`${tag}: changing rules clears the old category`, (await category.inputValue()) === '')
+
+    await category.selectOption('sightings')
+    await add.click()
+    const option = page
+      .getByRole('combobox', { name: 'Bonus to award' })
+      .getByRole('option', { name: 'Sightings Sweep (automatic)' })
+    await option.waitFor({ state: 'attached' })
+    check(`${tag}: sweeps cannot be manually awarded`, await option.isDisabled())
+    const [sent] = bonusInserts
+    check(
+      `${tag}: picker sends the selected category name`,
+      bonusInserts.length === 1 &&
+        sent?.ruleType === 'sweep_category' &&
+        JSON.stringify(sent.config) === '{"category":"sightings"}'
     )
   } finally {
     await context.close()
@@ -567,6 +629,7 @@ const scenarios = [
   ['seeded live entry', scenarioSeededLive],
   ['bonus picker labels', scenarioBonusLabels],
   ['create vote bonus', scenarioCreateVoteBonus],
+  ['create sweep bonus', scenarioCreateSweepBonus],
   ['ballot switch', scenarioBallotSwitch],
 ]
 

@@ -506,6 +506,7 @@
       {teams}
       {submissions}
       {tasks}
+      {categories}
       {bonuses}
       {finalised}
       {votesOpenAt}

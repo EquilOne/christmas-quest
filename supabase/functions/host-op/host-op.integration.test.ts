@@ -674,6 +674,18 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     if (draftError) return json(draftError, 400)
     return json([{ id: UUID, small_team: true }])
   }
+  if (url.pathname === '/rest/v1/categories' && req.method === 'GET') {
+    return json(url.searchParams.get('name') === 'eq.sightings' ? [{ name: 'sightings' }] : [])
+  }
+  if (url.pathname === '/rest/v1/bonuses') {
+    if (req.method === 'GET' && url.searchParams.get('id') === `eq.${UUID}`) {
+      return json([{ rule_type: 'sweep_category' }])
+    }
+    if (req.method === 'POST' || req.method === 'PATCH') {
+      record(`bonuses.${req.method}`, await req.json())
+      return req.method === 'POST' ? json({ id: UUID }, 201) : json([{ id: UUID }])
+    }
+  }
   if (url.pathname === '/rest/v1/tasks' && req.method === 'GET' && !url.searchParams.has('id')) {
     return json([{ id: RETURN_TASK_ID, title: 'Back to base', is_return: true, first_team: false }])
   }
@@ -3262,6 +3274,41 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
       ok(String(body.error).includes(message), String(body.error))
     }
   })
+
+  for (const action of ['insert-bonus', 'update-bonus']) {
+    await t.step(`${action} requires a sweep config to name an existing category`, async () => {
+      const submit = (config: Record<string, unknown>) =>
+        post(
+          JSON.stringify(
+            action === 'insert-bonus'
+              ? { action, name: 'Sightings Sweep', points: 0, ruleType: 'sweep_category', config }
+              : { action, bonusId: UUID, patch: { config } }
+          ),
+          host
+        )
+      captured.length = 0
+      for (const [config, expectedStatus] of [
+        [{}, 400],
+        [{ category: 42 }, 400],
+        [{ category: '  ' }, 400],
+        [{ category: 'missing' }, 409],
+      ] as const) {
+        const { status, body } = await submit(config)
+        eq(status, expectedStatus)
+        eq(body.error, 'sweep bonus config.category must name an existing category')
+      }
+      const writeKind = action === 'insert-bonus' ? 'bonuses.POST' : 'bonuses.PATCH'
+      eq(captured.filter((call) => call.kind === writeKind).length, 0)
+
+      const config = { category: 'sightings' }
+      const { status, body } = await submit(config)
+      eq(status, 200)
+      eq(body.bonusId, UUID)
+      const writes = captured.filter((call) => call.kind === writeKind)
+      eq(writes.length, 1)
+      deq((writes[0].body as { config: unknown }).config, config)
+    })
+  }
 
   await t.step('scoring-start restart with the explicit bypass wipes through the RPC', async () => {
     captured.length = 0

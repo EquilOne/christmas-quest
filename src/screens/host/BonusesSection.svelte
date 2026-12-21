@@ -1,7 +1,7 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity'
   import type { Supabase } from '../../lib/supabase'
-  import { teamDisplayName, type TeamRow, type TaskRow } from '../../lib/config'
+  import { teamDisplayName, type CategoryRow, type TeamRow, type TaskRow } from '../../lib/config'
   import type { BonusRow, SubmissionRow } from '../../lib/scoring'
   import { awardBonus, closeVotes, insertBonus } from '../../lib/host'
   import StarDarkIcon from '../../lib/icons/StarDarkIcon.svelte'
@@ -16,6 +16,7 @@
     teams,
     submissions,
     tasks,
+    categories,
     bonuses,
     finalised,
     votesOpenAt,
@@ -31,6 +32,7 @@
     teams: TeamRow[]
     submissions: SubmissionRow[]
     tasks: TaskRow[]
+    categories: CategoryRow[]
     bonuses: BonusRow[]
     finalised: boolean
     votesOpenAt: number | null
@@ -90,6 +92,8 @@
   let newVoteTaskId = $state('')
   let newVoteJudged = $state(false)
   let voteTaskError = $state(false)
+  let newSweepCategory = $state('')
+  let sweepCategoryError = $state(false)
   const voteTasks = $derived([...tasks].sort((a, b) => Number(b.votable) - Number(a.votable)))
 
   function resetBonusConfig() {
@@ -97,6 +101,8 @@
     newVoteTaskId = ''
     newVoteJudged = false
     voteTaskError = false
+    newSweepCategory = ''
+    sweepCategoryError = false
   }
 
   const doInsertBonus = wrapOp(async () => {
@@ -111,6 +117,12 @@
         return
       }
       config = { task_id: newVoteTaskId, judged: newVoteJudged }
+    } else if (newBonusRule === 'sweep_category') {
+      if (!newSweepCategory || !categories.some((c) => c.name === newSweepCategory)) {
+        sweepCategoryError = true
+        return
+      }
+      config = { category: newSweepCategory }
     } else if (newBonusConfig.trim()) {
       try {
         const parsed: unknown = JSON.parse(newBonusConfig)
@@ -119,14 +131,14 @@
         }
         config = parsed as Record<string, unknown>
       } catch {
-        fail('Config must be a JSON object, e.g. {"category": "fetch"}')
+        fail('Config must be a JSON object.')
         return
       }
     }
     await insertBonus(supabase, {
       name: newBonusName.trim(),
       description: newBonusDesc.trim(),
-      points: Number(newBonusPoints) || 0,
+      points: newBonusRule === 'sweep_category' ? 0 : Number(newBonusPoints) || 0,
       ruleType: newBonusRule,
       config,
     })
@@ -139,6 +151,7 @@
   })
 
   const voteBonuses = $derived(bonuses.filter((b) => b.rule_type === 'vote'))
+  const activeSweeps = $derived(bonuses.filter((b) => b.active && b.rule_type === 'sweep_category'))
   const awardableBonuses = $derived(
     bonuses.filter(
       (b) => b.active && (b.rule_type === 'manual' || (b.rule_type === 'vote' && isJudged(b)))
@@ -236,7 +249,11 @@
     <h3 class="sub">Add bonus</h3>
     <input type="text" placeholder="Name (e.g. Best Spirit)" bind:value={newBonusName} />
     <div class="two-col">
-      <input type="number" min="0" bind:value={newBonusPoints} />
+      {#if newBonusRule === 'sweep_category'}
+        <p class="muted tiny">Sweep points are calculated automatically.</p>
+      {:else}
+        <input type="number" min="0" bind:value={newBonusPoints} />
+      {/if}
       <label class="select-field">
         <span>Bonus rule</span>
         <select bind:value={newBonusRule} onchange={resetBonusConfig}>
@@ -269,12 +286,28 @@
         <input type="checkbox" bind:checked={newVoteJudged} />
         <span>Judged by the host</span>
       </label>
+    {:else if newBonusRule === 'sweep_category'}
+      <label class="select-field">
+        <span>Sweep category</span>
+        <select
+          bind:value={newSweepCategory}
+          onchange={() => (sweepCategoryError = false)}
+          aria-invalid={sweepCategoryError}
+          aria-describedby={sweepCategoryError ? 'sweep-category-error' : undefined}
+        >
+          <option value="">Pick a category…</option>
+          {#each categories as category (category.name)}
+            <option value={category.name}>{category.name}</option>
+          {/each}
+        </select>
+      </label>
+      {#if sweepCategoryError}
+        <p class="error-box" id="sweep-category-error" role="alert">
+          Pick the category this sweep covers.
+        </p>
+      {/if}
     {:else}
-      <input
-        type="text"
-        placeholder={'Config JSON (optional, e.g. {"category":"fetch"})'}
-        bind:value={newBonusConfig}
-      />
+      <input type="text" placeholder="Config JSON (optional)" bind:value={newBonusConfig} />
     {/if}
     <button
       class="btn btn-sm btn-secondary"
@@ -330,6 +363,9 @@
         <option value="">Pick bonus…</option>
         {#each awardableBonuses as b (b.id)}
           <option value={b.id}>{b.name} ({b.points} pts)</option>
+        {/each}
+        {#each activeSweeps as b (b.id)}
+          <option value={b.id} disabled>{b.name} (automatic)</option>
         {/each}
       </select>
     </label>

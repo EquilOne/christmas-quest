@@ -282,6 +282,22 @@ async function validateVoteConfig(
   return null
 }
 
+async function validateSweepConfig(
+  admin: SupabaseClient,
+  config: Record<string, unknown>
+): Promise<Response | null> {
+  const category = config.category
+  const errorText = 'sweep bonus config.category must name an existing category'
+  if (typeof category !== 'string' || !category.trim()) return fail(errorText)
+  const { data, error } = await admin
+    .from('categories')
+    .select('name')
+    .eq('name', category)
+    .maybeSingle()
+  if (error) return fail(error.message, 400)
+  return data ? null : fail(errorText, 409)
+}
+
 // P-1528: first_team bonus rows are retired. First-mover is a per-task
 // toggle (tasks.first_team, P-1527), not a bonus row — the DB CHECK no
 // longer accepts rule_type 'first_team'. Reject it here with an actionable
@@ -1083,6 +1099,9 @@ Deno.serve(async (req) => {
         if (b.ruleType === 'vote') {
           const cfgErr = await validateVoteConfig(admin, config)
           if (cfgErr) return cfgErr
+        } else if (b.ruleType === 'sweep_category') {
+          const cfgErr = await validateSweepConfig(admin, config)
+          if (cfgErr) return cfgErr
         }
         const { data, error } = await admin
           .from('bonuses')
@@ -1144,6 +1163,12 @@ Deno.serve(async (req) => {
             if ('active' in update)
               return fail('Use voting round controls to change voting state', 409)
             const cfgErr = await validateVoteConfig(admin, update.config as Record<string, unknown>)
+            if (cfgErr) return cfgErr
+          } else if (bonus.rule_type === 'sweep_category' && 'config' in update) {
+            const cfgErr = await validateSweepConfig(
+              admin,
+              update.config as Record<string, unknown>
+            )
             if (cfgErr) return cfgErr
           }
         }
