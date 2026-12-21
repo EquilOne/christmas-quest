@@ -407,8 +407,8 @@
     {#if score.latePenalty > 0}
       <div class="line late-line">
         <span class="line-name">Late return penalty</span>
-        <span class="line-detail muted">Stops at an approved return or when the clock stops.</span>
         <span class="line-pts late">−{score.latePenalty}</span>
+        <span class="line-detail muted">Stops at an approved return or when the clock stops.</span>
       </div>
     {/if}
 
@@ -737,6 +737,7 @@
 
   .champ-profile .breakdown {
     flex-basis: 100%;
+    min-inline-size: 0;
   }
 
   .champ-row {
@@ -975,6 +976,23 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .late-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+
+  .late-line :is(.line-name, .line-detail) {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .late-line .line-detail {
+    grid-column: 1 / -1;
+    text-align: start;
   }
 
   .line-pts {
