@@ -382,4 +382,16 @@ select p1517_assert((select prosecdef from pg_proc where proname = 'export_game_
   and (select prosecdef from pg_proc where proname = 'acknowledge_game_results_export'),
   'export and acknowledgement are security definer');
 
+set role service_role;
+update public.bonuses set active = false where name in ('Fetch sweep', 'Good catch', 'Best sighting');
+reset role;
+select p1517_fails('P0001', 'Bonus cannot be awarded', $q$
+  select public.record_awards(jsonb_build_array(jsonb_build_object(
+    'bonusId', (select id from public.bonuses where name = 'Good catch'),
+    'teamId', (select id from public.teams where join_code = 'RED1')
+  )), false)
+$q$);
+select p1517_fails('P17IX', 'export again', $q$select public.host_clock_reset(false, false)$q$);
+select public.acknowledge_game_results_export(public.export_game_results()->>'fingerprint');
+
 select 'results-export.sql: ALL ASSERTIONS PASSED' as result;

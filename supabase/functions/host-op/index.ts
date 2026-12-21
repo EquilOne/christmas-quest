@@ -1170,9 +1170,7 @@ Deno.serve(async (req) => {
           if (error) return fail(error.message, 400)
           if (!bonus) return fail('Bonus not found', 404)
           if (bonus.ballot_selected) return fail(VOTE_BONUS_FROZEN, 409)
-          if (bonus.rule_type === 'vote') {
-            if ('active' in update)
-              return fail('Use voting round controls to change voting state', 409)
+          if (bonus.rule_type === 'vote' && 'config' in update) {
             const cfgErr = await validateVoteConfig(admin, update.config as Record<string, unknown>)
             if (cfgErr) return cfgErr
           } else if (bonus.rule_type === 'sweep_category' && 'config' in update) {

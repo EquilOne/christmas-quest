@@ -3,7 +3,7 @@
   import type { Supabase } from '../../lib/supabase'
   import { teamDisplayName, type CategoryRow, type TeamRow, type TaskRow } from '../../lib/config'
   import type { BonusRow, SubmissionRow } from '../../lib/scoring'
-  import { awardBonus, closeVotes, HostOpError, insertBonus } from '../../lib/host'
+  import { awardBonus, closeVotes, HostOpError, insertBonus, updateBonus } from '../../lib/host'
   import StarDarkIcon from '../../lib/icons/StarDarkIcon.svelte'
   import StarLightIcon from '../../lib/icons/StarLightIcon.svelte'
   import WarningDarkIcon from '../../lib/icons/WarningDarkIcon.svelte'
@@ -89,6 +89,39 @@
       .map((b) => ({ bonus: b, missing: sweepMissingCategory(b) }))
       .filter((w) => w.missing !== null)
   )
+
+  let bonusFeedback = $state<{ id: string; message: string; error: boolean } | null>(null)
+
+  function toggleBonus(bonus: BonusRow): void {
+    const active = !bonus.active
+    const action = active ? 'Reactivate' : 'Deactivate'
+    const effect =
+      bonus.rule_type === 'sweep_category'
+        ? active
+          ? 'Any completed sweep can count immediately.'
+          : 'This removes its live sweep points from the scoreboard.'
+        : active
+          ? 'This bonus can be used again.'
+          : 'This bonus cannot be used for new awards or ballots. Existing awards stay counted.'
+    if (!confirm(`${action} “${bonus.name}”? ${effect}`)) return
+
+    void wrap(async () => {
+      bonusFeedback = null
+      try {
+        await updateBonus(supabase, bonus.id, { active })
+      } catch (error) {
+        if (!(error instanceof HostOpError) || error.status !== 409) throw error
+        bonusFeedback = { id: bonus.id, message: error.message, error: true }
+        return
+      }
+      await onChanged()
+      bonusFeedback = {
+        id: bonus.id,
+        message: `Bonus “${bonus.name}” ${active ? 'reactivated' : 'deactivated'}.`,
+        error: false,
+      }
+    })()
+  }
 
   // -------------------------------------------------------------------------
   // Bonuses: add rows, open/close voting, award manual/judged/vote winners.
@@ -313,6 +346,44 @@
   {/if}
 
   <div class="card form-stack">
+    <h3 class="sub">Manage bonuses</h3>
+    {#if bonuses.length === 0}
+      <p class="muted">No bonuses yet.</p>
+    {:else}
+      <ul class="bonus-list" role="list">
+        {#each bonuses as bonus (bonus.id)}
+          <li>
+            <div class="setup-row">
+              <span>
+                <strong>{bonus.name}</strong><br />
+                <small class:menu-chip={!bonus.active}>
+                  {bonus.active ? 'Active' : 'Deactivated'}
+                </small>
+              </span>
+              <button
+                class="btn btn-sm btn-secondary"
+                type="button"
+                disabled={ctx.busy}
+                aria-label={`${bonus.active ? 'Deactivate' : 'Reactivate'} ${bonus.name}`}
+                onclick={() => toggleBonus(bonus)}
+              >
+                {bonus.active ? 'Deactivate' : 'Reactivate'}
+              </button>
+            </div>
+            {#if bonusFeedback?.id === bonus.id}
+              {#if bonusFeedback.error}
+                <p class="error-box" role="alert">{bonusFeedback.message}</p>
+              {:else}
+                <p class="notice" role="status">{bonusFeedback.message}</p>
+              {/if}
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+
+  <div class="card form-stack">
     <h3 class="sub">Add bonus</h3>
     <input type="text" placeholder="Name (e.g. Best Spirit)" bind:value={newBonusName} />
     <div class="two-col">
@@ -526,3 +597,11 @@
     </button>
   </div>
 </SectionShell>
+
+<style>
+  .bonus-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+</style>

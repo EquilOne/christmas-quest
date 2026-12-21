@@ -74,19 +74,15 @@ assertEqual(
 )
 assertEqual(
   [red.base, red.bonusTotal, red.latePenalty, red.total],
-  [81, 65, 50, 96],
-  'Reds: base, bonus, penalty, total'
+  [81, 15, 50, 46],
+  'Reds: the inactive sweep scores nothing, but the stored manual award still counts'
 )
 assertEqual(
   [blue.base, blue.bonusTotal, blue.latePenalty, blue.total],
   [75, 20, 50, 45],
-  'Blues: base, bonus, penalty, total'
+  'Blues: the stored vote award still counts and the flagged manual award stays voided'
 )
-assertEqual(
-  dumpBoard.sweeps.map((s) => [s.category, s.teams[0]?.teamId]),
-  [['fetch', red.teamId]],
-  'fetch sweep to Reds'
-)
+assertEqual(dumpBoard.sweeps, [], 'the inactive sweep produces no scoreboard lines')
 
 console.log(
   `results-export check: dump recomputes to the live scoreboard (Reds ${red.total}, Blues ${blue.total})`

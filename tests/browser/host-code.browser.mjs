@@ -91,6 +91,7 @@ const SUPABASE_ORIGIN = 'http://127.0.0.1:46150'
 const HOST_CODE = 'fixture-host-code-123'
 const HOST_KEY = 'csh-host-code'
 const HOUR = 60 * 60 * 1000
+const VOTE_BONUS_FROZEN = 'That vote has already opened. Change the bonus before the ballot opens.'
 
 function check(name, value) {
   if (!value) throw new Error(name)
@@ -241,6 +242,7 @@ function restBody(path, url, bonuses) {
 async function openFixture(browserType, browser, width, colorScheme, seed) {
   const bonuses = [...BONUSES]
   const bonusInserts = []
+  const bonusUpdates = []
   const categoryFixture = { rows: CATEGORIES, stalled: null, fail: false }
   const context = await browser.newContext({
     viewport: { width, height: 400 },
@@ -295,6 +297,16 @@ async function openFixture(browserType, browser, width, colorScheme, seed) {
           creation_order: bonuses.length + 1,
         })
         return fulfill({ ok: true, action: 'insert-bonus', bonusId: id })
+      }
+      if (body.action === 'update-bonus') {
+        bonusUpdates.push(body)
+        const index = bonuses.findIndex((b) => b.id === body.bonusId)
+        if (index === -1) return fulfill({ ok: false, error: 'Bonus not found' }, 404)
+        if (bonuses[index].ballot_selected) {
+          return fulfill({ ok: false, code: 'P17VF', error: VOTE_BONUS_FROZEN }, 409)
+        }
+        bonuses[index] = { ...bonuses[index], ...body.patch }
+        return fulfill({ ok: true, action: body.action, bonusId: body.bonusId, update: body.patch })
       }
       return fulfill({ ok: true, action: body.action })
     }
@@ -354,7 +366,7 @@ async function openFixture(browserType, browser, width, colorScheme, seed) {
     { font: 32, seedRecord: seed ?? null }
   )
   await page.goto(appUrl)
-  return { context, page, bonusInserts, categoryFixture }
+  return { context, page, bonusInserts, bonusUpdates, categoryFixture }
 }
 
 const gateInput = (page) => page.locator('.host-panel .gate input[aria-label="Host code"]')
@@ -480,6 +492,69 @@ async function openBonuses(page) {
   await menuHeading(page).waitFor()
   await page.getByRole('button', { name: /Bonuses/ }).click()
   await page.getByRole('heading', { name: 'Bonuses & awards', level: 2 }).waitFor()
+}
+
+async function scenarioToggleBonus(env) {
+  const { tag } = env
+  const seed = { code: HOST_CODE, expiresAt: Date.now() + HOUR - 60_000 }
+  const { context, page, bonusUpdates } = await openFixture(
+    env.type,
+    env.browser,
+    env.width,
+    env.theme,
+    seed
+  )
+  try {
+    await openBonuses(page)
+    const [vote, manual] = BONUSES
+    const row = page.getByRole('listitem').filter({ hasText: manual.name })
+    const voteRow = page.getByRole('listitem').filter({ hasText: vote.name })
+    const option = page
+      .getByRole('combobox', { name: 'Bonus to award' })
+      .getByRole('option', { name: 'Spirit (10 pts)' })
+    const deactivate = row.getByRole('button', { name: 'Deactivate Spirit', exact: true })
+    const reactivate = row.getByRole('button', { name: 'Reactivate Spirit', exact: true })
+    const checkUpdate = (index, bonusId, active) =>
+      check(
+        `${tag}: update ${index + 1} only sets active to ${active}`,
+        JSON.stringify(bonusUpdates[index]) ===
+          JSON.stringify({ action: 'update-bonus', bonusId, patch: { active } })
+      )
+    let confirmation
+    page.once('dialog', (dialog) => {
+      confirmation = dialog.message()
+      return dialog.dismiss()
+    })
+    await deactivate.click()
+    check(`${tag}: cancellation sends no update`, bonusUpdates.length === 0)
+    check(`${tag}: deactivation warns about new awards`, confirmation.includes('new awards'))
+
+    page.once('dialog', (dialog) => dialog.accept())
+    await deactivate.click()
+    await row.getByText('Deactivated', { exact: true }).waitFor()
+    await row.getByRole('status').filter({ hasText: 'Bonus “Spirit” deactivated.' }).waitFor()
+    await option.waitFor({ state: 'detached' })
+    checkUpdate(0, manual.id, false)
+
+    page.once('dialog', (dialog) => {
+      confirmation = dialog.message()
+      return dialog.accept()
+    })
+    await reactivate.click()
+    await row.getByText('Active', { exact: true }).waitFor()
+    await row.getByRole('status').filter({ hasText: 'Bonus “Spirit” reactivated.' }).waitFor()
+    await option.waitFor({ state: 'attached' })
+    check(`${tag}: reactivation confirmation names the bonus`, confirmation.includes('“Spirit”'))
+    checkUpdate(1, manual.id, true)
+
+    page.once('dialog', (dialog) => dialog.accept())
+    await voteRow.getByRole('button', { name: 'Deactivate Best photo', exact: true }).click()
+    await voteRow.getByRole('alert').filter({ hasText: VOTE_BONUS_FROZEN }).waitFor()
+    check(`${tag}: the refused row stays active`, await voteRow.getByText('Active').isVisible())
+    checkUpdate(2, vote.id, false)
+  } finally {
+    await context.close()
+  }
 }
 
 async function scenarioCreateVoteBonus(env) {
@@ -742,6 +817,7 @@ const scenarios = [
   ['expired entry', scenarioExpired],
   ['seeded live entry', scenarioSeededLive],
   ['bonus picker labels', scenarioBonusLabels],
+  ['toggle bonus activity and show a ballot freeze inline', scenarioToggleBonus],
   ['create vote bonus', scenarioCreateVoteBonus],
   ['create sweep bonus', scenarioCreateSweepBonus],
   ['sweep category loading, retry, empty and stale states', scenarioSweepCategoryStates],
