@@ -122,6 +122,22 @@ rollback;
 \echo Vote-then-finalise backfill: stopped game finalised, export guard and acknowledgement passed, running game unchanged
 SQL
   fi
+  if [[ ${1:-} != --realtime-only && $m == */20270119000008_one_vote_bonus_per_task.sql ]]; then
+    if psqlq -v migration="$m" >"$root/open-ballot-migration.log" 2>&1 <<'SQL'
+begin;
+update public.game_state
+set game_start = now() - interval '20 minutes', ended_at = now() - interval '1 minute',
+    votes_open_at = now()
+where id = 1;
+\i :migration
+rollback;
+SQL
+    then
+      echo "one-vote-bonus migration should refuse an open ballot" >&2
+      exit 1
+    fi
+    grep -F 'Cannot migrate while a ballot is open.' "$root/open-ballot-migration.log"
+  fi
   psqlq -f "$m" >/dev/null
 done
 psqlq -c "select schemaname || '.' || tablename from pg_publication_tables where pubname = 'supabase_realtime'" |

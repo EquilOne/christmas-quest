@@ -173,7 +173,10 @@ unlocking stores `{ code, expiresAt }` with an expiry about an hour out, a
 reload and a leave-and-return keep the panel unlocked, the explicit Lock
 button re-gates it, and a seeded expired entry re-gates it on boot (while a
 seeded live entry unlocks without typing; the run asserts the expired record
-is removed). 320/393 px at 32px text, light and dark.
+is removed). It also covers vote and sweep configuration in the host panel,
+including category refresh and a stale-selection rejection. 320/393 px at
+32px text, light and dark. The full `mise run verify` suite has 20 lanes,
+including `browser-host-code`; `verify:fast` skips browser lanes.
 
 ```sh
 node tests/browser/host-code.browser.mjs

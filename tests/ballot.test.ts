@@ -33,8 +33,7 @@ const TASK_OFF = 'cccccccc-0000-4000-8000-000000000003'
 
 const bonus = (over: Partial<BallotBonusLike> = {}): BallotBonusLike => ({
   id: 'bonus-a',
-  rule_type: 'vote',
-  active: true,
+  ballot_selected: true,
   config: { task_id: TASK_A },
   ...over,
 })
@@ -54,21 +53,13 @@ const sub = (id: string, teamId: string, over: Partial<BallotSubmissionLike> = {
   ...over,
 })
 
-test('ballotBonusTaskId / ballotBonusForTask: the non-judged vote on the task', () => {
+test('ballotBonusTaskId / ballotBonusForTask: only the server-selected bonus is on the ballot', () => {
   assert.equal(ballotBonusTaskId(bonus()), TASK_A)
   assert.equal(ballotBonusTaskId(bonus({ config: { task_id: 7 } })), null)
   assert.equal(ballotBonusForTask([bonus()], TASK_A)?.id, 'bonus-a')
-  // Judged is the host's pick, never a ballot; inactive is closed.
-  assert.equal(
-    ballotBonusForTask([bonus({ config: { task_id: TASK_A, judged: true } })], TASK_A),
-    null
-  )
-  assert.equal(
-    ballotBonusForTask([bonus({ config: { task_id: TASK_A, judged: 'true' } })], TASK_A),
-    null
-  )
-  assert.equal(ballotBonusForTask([bonus({ active: false })], TASK_A), null)
-  assert.equal(ballotBonusForTask([bonus({ rule_type: 'manual' })], TASK_A), null)
+  const fallback = bonus({ id: 'automatic', ballot_selected: false })
+  assert.equal(ballotBonusForTask([fallback], TASK_A), null)
+  assert.equal(ballotBonusForTask([fallback, bonus()], TASK_A)?.id, 'bonus-a')
   assert.equal(ballotBonusForTask([bonus({ config: { task_id: TASK_B } })], TASK_A), null)
 })
 

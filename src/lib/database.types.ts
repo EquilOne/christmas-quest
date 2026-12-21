@@ -109,7 +109,10 @@ export type Database = {
       bonuses: {
         Row: {
           active: boolean;
+          automatic_vote: boolean;
+          ballot_selected: boolean;
           config: NonNullable<Json>;
+          creation_order: number;
           description: string;
           id: string;
           name: string;
@@ -120,7 +123,10 @@ export type Database = {
         ComputedFields: never;
         Insert: {
           active?: boolean;
+          automatic_vote?: boolean;
+          ballot_selected?: boolean;
           config?: NonNullable<Json>;
+          creation_order?: never;
           description?: string;
           id?: string;
           name: string;
@@ -130,7 +136,10 @@ export type Database = {
         };
         Update: {
           active?: boolean;
+          automatic_vote?: boolean;
+          ballot_selected?: boolean;
           config?: NonNullable<Json>;
+          creation_order?: never;
           description?: string;
           id?: string;
           name?: string;

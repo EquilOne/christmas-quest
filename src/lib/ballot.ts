@@ -19,8 +19,7 @@ import { preciseTimestamp } from './game'
 
 export interface BallotBonusLike {
   id: string
-  rule_type: string
-  active: boolean
+  ballot_selected: boolean
   config: unknown
 }
 
@@ -85,18 +84,12 @@ export function ballotBonusTaskId(bonus: BallotBonusLike): string | null {
   return typeof taskId === 'string' ? taskId : null
 }
 
-function isPlayerVote(bonus: BallotBonusLike): boolean {
-  const judged = (bonus.config as { judged?: unknown } | null)?.judged
-  // Mirrors `b.config->>'judged' = 'true'` on the server.
-  return bonus.rule_type === 'vote' && bonus.active && !(judged === true || judged === 'true')
-}
-
-/** The non-judged vote bonus for a task, if the host has one. */
+/** The vote bonus selected by the server when the ballot opened. */
 export function ballotBonusForTask(
   bonuses: readonly BallotBonusLike[],
   taskId: string
 ): BallotBonusLike | null {
-  return bonuses.find((b) => isPlayerVote(b) && ballotBonusTaskId(b) === taskId) ?? null
+  return bonuses.find((b) => b.ballot_selected && ballotBonusTaskId(b) === taskId) ?? null
 }
 
 /**

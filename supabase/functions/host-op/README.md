@@ -422,7 +422,11 @@ created }` — `teamId` is the person's current team (null for a fresh
   categories, and bonuses stay editable anytime.
 - The `open-votes` host action was removed. `clock-stop` and automatic
   hard-limit expiry both call the internal SQL `open_votes()` to activate
-  non-judged rounds. If any task has at least two eligible submissions it
+  one non-judged round per votable task: the newest active explicitly
+  configured vote bonus in insertion order, or the automatic 10-point
+  bonus if none is active. These choices stay on the ballot through
+  finalisation. An explicit bonus added during voting can only replace
+  the award on a future ballot. If any task has at least two eligible submissions it
   sets `votes_open_at` and queues the sticky "Voting is open" alerts.
   Otherwise it awards single entries and finalises without opening a ballot.
 - `submit_ballot()` takes the clock row's write lock before validating and
@@ -454,7 +458,16 @@ created }` — `teamId` is the person's current team (null for a fresh
   same rule).
 - `insert-bonus` / `update-bonus` for vote bonuses (M9): `config.task_id`
   must exist in `tasks`, `config.judged` must be a boolean, `config.tiebreak`
-  must be `earliest` or `latest`.
+  may be `earliest` or `latest`. The task must be votable unless the host
+  judges the bonus. A bonus selected for the current ballot cannot change
+  config, rule type, or active state while the ballot is open.
+- **Deployment**: recreate the hosted database; in-place migration is not
+  supported. `20270119000008_one_vote_bonus_per_task.sql` refuses to run on
+  an open ballot: choosing a new bonus per task could discard picks already
+  cast against the old bonus IDs. Finalise voting on the old schema first.
+  Applying the migration in place after finalisation changes archived bonus
+  rows and invalidates the acknowledged results fingerprint for games with
+  bonuses. Export and acknowledge a fresh results JSON before resetting.
 - `update-task { taskId, patch }` (C15/C9): patch keys are validated
   (`title`, `category` must exist, `difficulty`, `points` int 0–1000 — sent
   explicitly only when the host overrides the difficulty-snapped value — and
