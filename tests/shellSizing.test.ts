@@ -350,7 +350,7 @@ test('page headers carry no clock or status line', async () => {
 
 // The floating pill must never flash a placeholder: it renders nothing until
 // a clock read resolves, and it remembers the last good read across the shell
-// unmount a task detail causes. Its label is the pure, unit-tested state
+// unmount a task detail causes. Its view is the pure, unit-tested state
 // machine in src/lib/countdown.ts (tests/countdown.test.ts).
 test('floating countdown pill waits for its first clock read', async () => {
   const pill = await readFile(resolve(repoRoot, 'src/lib/CountdownPill.svelte'), 'utf8')
@@ -364,10 +364,10 @@ test('floating countdown pill waits for its first clock read', async () => {
   assert.match(pill, /subscribeGameState\(supabase, \(\) => void apply\(\)\)/)
   // Seeds from the snapshot and only publishes the last good read.
   assert.match(pill, /lastGood = gs/)
-  assert.match(pill, /countdownLabel\(\{/)
+  assert.match(pill, /countdownView\(\{/)
   assert.ok(
     existsSync(resolve(repoRoot, 'tests/countdown.test.ts')),
-    'label state machine has a unit test'
+    'countdown state machine has a unit test'
   )
   // Mounted with the nav on every joined shell view, never inside <main>.
   assert.match(

@@ -1037,13 +1037,14 @@ async function scenarioWinnerBanner(env) {
 
 async function scenarioTaskBadgeStates(env) {
   resetFixture({ start: START, badge: {} })
+  const greenUntil = 45 * MINUTE - 1000
   const { context, page } = await openFixture(
     env.type,
     env.browser,
     env.width,
     env.theme,
     8,
-    START + 59 * MINUTE
+    START + greenUntil
   )
   const tag = `${env.type}/${env.width}/${env.theme}`
   const card = (id) => page.locator(`[data-task-id="${id}"]`)
@@ -1074,6 +1075,24 @@ async function scenarioTaskBadgeStates(env) {
     { minute: 59, text: 'Closed', palette: 'danger', ended: true, unscored: true, done: 0 },
     { minute: 105, text: '10 pts', palette: 'success', testMode: true },
   ]
+  const checkClock = async (label, border) => {
+    const pill = page.getByRole('timer').filter({ hasText: label })
+    await pill.waitFor()
+    const correctColors = await pill.evaluate((node, token) => {
+      const canvas = document.createElement('canvas').getContext('2d')
+      const normalize = (color) => {
+        canvas.fillStyle = color
+        return canvas.fillStyle
+      }
+      const style = getComputedStyle(node)
+      return (
+        normalize(style.borderTopColor) === normalize(style.getPropertyValue(token)) &&
+        normalize(style.color) === normalize(style.getPropertyValue('--text')) &&
+        style.boxShadow.includes('0px 2px 8px') === (token !== '--border-strong')
+      )
+    }, border)
+    check(`${tag}: clock ${label} uses ${border} without tinting text`, correctColors)
+  }
   const checkBadge = async (scope, { minute, text, palette, ended, testMode }, screen) => {
     const badge = scope.getByText(text, { exact: true })
     await badge.waitFor()
@@ -1117,6 +1136,14 @@ async function scenarioTaskBadgeStates(env) {
   }
 
   try {
+    await checkClock('15:01 left', '--green-text')
+    await page.clock.setFixedTime(START + 45 * MINUTE)
+    await checkClock('15:00 left', '--gold')
+    await page.clock.setFixedTime(START + 60 * MINUTE)
+    await checkClock('0:00 left', '--gold')
+    await page.clock.setFixedTime(START + 60 * MINUTE + 1000)
+    await checkClock('-0:01 · points decaying', '--red')
+
     for (const state of cases) {
       await page.clock.setFixedTime(START + state.minute * MINUTE)
       if (state.ended || state.testMode || state.photoMinute !== undefined) {
@@ -1127,6 +1154,8 @@ async function scenarioTaskBadgeStates(env) {
       }
       await checkBadge(card(TASK_RETURN), state, 'list')
       await checkPhoto(card(TASK_PHOTO), state, 'list')
+      if (state.minute === 90) await checkClock("Time's up", '--border-strong')
+      if (state.testMode) await checkClock('Test mode · 105 min', '--border-strong')
       await page
         .getByRole('button', { name: `${TEAM.name}: ${state.done ?? 2} of 3 tasks done` })
         .waitFor()

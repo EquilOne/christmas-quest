@@ -15,7 +15,7 @@
     subscribeGameState,
     type GameLimits,
   } from './game'
-  import { countdownLabel } from './countdown'
+  import { countdownView } from './countdown'
   import type { Supabase } from './supabase'
 
   let { supabase }: { supabase: Supabase } = $props()
@@ -34,8 +34,8 @@
   let now = $state(Date.now())
   let pillHeight = $state(0)
 
-  const label = $derived(
-    countdownLabel({
+  const clock = $derived(
+    countdownView({
       clockError,
       endedAt,
       resultsFinalisedAt,
@@ -86,7 +86,15 @@
 </script>
 
 {#if ready}
-  <p class="pill" role="timer" aria-live="off" bind:offsetHeight={pillHeight}>{label}</p>
+  <p
+    class="pill"
+    data-tone={clock.tone}
+    role="timer"
+    aria-live="off"
+    bind:offsetHeight={pillHeight}
+  >
+    {clock.label}
+  </p>
 {/if}
 
 <style>
@@ -109,7 +117,7 @@
     );
     margin: 0;
     padding: 6px 14px;
-    border: 1px solid var(--border-strong);
+    border: 2px solid var(--countdown-accent, var(--border-strong));
     border-radius: 999px;
     background: var(--card);
     color: var(--text);
@@ -123,5 +131,23 @@
     /* It covers the page, so it must never eat a tap: pointer events fall
        through to whatever sits underneath. */
     pointer-events: none;
+  }
+
+  .pill[data-tone] {
+    box-shadow:
+      var(--shadow-md),
+      0 2px 8px color-mix(in srgb, var(--countdown-accent) 30%, transparent);
+  }
+
+  .pill[data-tone='green'] {
+    --countdown-accent: var(--green-text);
+  }
+
+  .pill[data-tone='yellow'] {
+    --countdown-accent: var(--gold);
+  }
+
+  .pill[data-tone='red'] {
+    --countdown-accent: var(--red);
   }
 </style>
