@@ -422,7 +422,7 @@ psqlq -f tests/map.sql >/dev/null
 
 # P-1526 results export and scoring check (fixture left in place for the check).
 command -v deno >/dev/null || { echo "deno is required for the results scoring check (P-1526)" >&2; exit 1; }
-psqlq -f tests/results-export.sql
+psqlq -v active_export="$root/export-active.json" -f tests/results-export.sql
 psqlq >"$root/live.json" <<'SQL'
 select jsonb_build_object(
   'game', (select jsonb_build_object('game_start', game_start, 'ended_at', ended_at,
@@ -436,7 +436,7 @@ select jsonb_build_object(
   'bonus_awards', (select coalesce(jsonb_agg(to_jsonb(a) order by a.awarded_at, a.id), '[]'::jsonb) from public.bonus_awards a));
 SQL
 psqlq -c "select public.export_game_results()" >"$root/export.json"
-deno run --allow-read tests/results-export.check.ts "$root/export.json" "$root/live.json"
+deno run --allow-read tests/results-export.check.ts "$root/export.json" "$root/live.json" "$root/export-active.json"
 
 # P-1526 reset vs ballot: the archive lock must not deadlock a concurrent ballot.
 rm -f "$root/ballot-ready"

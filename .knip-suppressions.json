@@ -43,7 +43,6 @@
       "exports": {
         "hostInstanceId": {},
         "setLimits": {},
-        "updateBonus": {},
         "updateTeam": {}
       },
       "types": {

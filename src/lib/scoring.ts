@@ -134,8 +134,9 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
       if (!sc) continue
       // A stored bonus_awards row is authoritative — the same (bonus, team)
       // pair must count exactly once, always at the locked formula amount
-      // (never bonuses.points), so awardLines skips sweep rows entirely and
-      // the computed line just marks itself as awarded.
+      // (never bonuses.points), so awardLines skips 'awarded' sweep rows (a
+      // voided or deactivated sweep still renders at 0 pts) and the computed
+      // line just marks itself as awarded.
       const hasRow =
         sweep.bonusId != null &&
         awards.some((a) => a.bonus_id === sweep.bonusId && a.team_id === line.teamId)
@@ -162,8 +163,13 @@ export function computeScoreboard(input: ScoreInput): ScoreboardData {
         name: al.name,
         points: al.points,
         source: 'award',
-        detail: al.voided ? 'voided — submission no longer counts' : 'awarded',
-        voided: al.voided,
+        detail:
+          al.status === 'deactivated'
+            ? 'bonus deactivated'
+            : al.status === 'voided'
+              ? 'voided — submission no longer counts'
+              : 'awarded',
+        voided: al.status !== 'awarded',
       })
     }
   }

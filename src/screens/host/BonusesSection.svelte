@@ -3,7 +3,7 @@
   import type { Supabase } from '../../lib/supabase'
   import { teamDisplayName, type CategoryRow, type TeamRow, type TaskRow } from '../../lib/config'
   import type { BonusRow, SubmissionRow } from '../../lib/scoring'
-  import { awardBonus, closeVotes, HostOpError, insertBonus } from '../../lib/host'
+  import { awardBonus, closeVotes, HostOpError, insertBonus, updateBonus } from '../../lib/host'
   import StarDarkIcon from '../../lib/icons/StarDarkIcon.svelte'
   import StarLightIcon from '../../lib/icons/StarLightIcon.svelte'
   import WarningDarkIcon from '../../lib/icons/WarningDarkIcon.svelte'
@@ -89,6 +89,74 @@
       .map((b) => ({ bonus: b, missing: sweepMissingCategory(b) }))
       .filter((w) => w.missing !== null)
   )
+
+  let bonusFeedback = $state<
+    | { id: string; kind: 'error' | 'saved'; message: string }
+    | { id: string; kind: 'refresh'; active: boolean }
+    | null
+  >(null)
+
+  function bonusTarget(bonus: BonusRow): string {
+    if (bonus.rule_type === 'vote') return `Task: ${voteBonusTaskTitle(bonus)}`
+    if (bonus.rule_type === 'sweep_category') {
+      const category = sweepCategory(bonus)
+      return `Category: ${typeof category === 'string' ? category : 'unknown category'}`
+    }
+    return `Manual: ${bonus.points} pts`
+  }
+
+  async function refreshBonus(bonus: BonusRow, active: boolean): Promise<void> {
+    let refreshed = false
+    try {
+      await onChanged()
+      refreshed = bonuses.some((row) => row.id === bonus.id && row.active === active)
+    } catch {}
+    bonusFeedback = refreshed
+      ? {
+          id: bonus.id,
+          kind: 'saved',
+          message: `Bonus “${bonus.name}” ${active ? 'reactivated' : 'deactivated'}.`,
+        }
+      : { id: bonus.id, kind: 'refresh', active }
+  }
+
+  function toggleBonus(bonus: BonusRow): void {
+    const active = !bonus.active
+    const action = active ? 'Reactivate' : 'Deactivate'
+    const effect =
+      bonus.rule_type === 'sweep_category'
+        ? active
+          ? 'Any completed sweep can count immediately.'
+          : 'This removes its live sweep points from the scoreboard.'
+        : active
+          ? 'This bonus can be used again, and its eligible awards count again.'
+          : 'This bonus cannot be used for new awards or ballots. Existing awards are kept but no longer count.'
+    const fallback =
+      !active &&
+      bonus.rule_type === 'vote' &&
+      !bonus.automatic_vote &&
+      !isJudged(bonus) &&
+      votingEnabled(bonus)
+        ? ' If no other custom player vote bonus is active, this task will use the automatic 10-point vote bonus instead.'
+        : ''
+    if (!confirm(`${action} “${bonus.name}” (${bonusTarget(bonus)})? ${effect}${fallback}`)) return
+
+    void wrap(async () => {
+      bonusFeedback = null
+      try {
+        await updateBonus(supabase, bonus.id, { active })
+      } catch (error) {
+        bonusFeedback = {
+          id: bonus.id,
+          kind: 'error',
+          message: error instanceof Error ? error.message : 'Something went wrong.',
+        }
+        if (error instanceof HostOpError && error.status === 401) throw error
+        return
+      }
+      await refreshBonus(bonus, active)
+    })()
+  }
 
   // -------------------------------------------------------------------------
   // Bonuses: add rows, open/close voting, award manual/judged/vote winners.
@@ -222,10 +290,18 @@
   )
 
   const votesOpen = $derived(votesOpenAt !== null)
-  const votableVoteBonuses = $derived(
+  const ballotTasks = $derived(
     votesOpen
-      ? voteBonuses.filter((b) => b.ballot_selected)
-      : voteTasks.flatMap((t) => playerVoteBonuses.find((b) => voteTaskId(b) === t.id) ?? [])
+      ? voteBonuses
+          .filter((b) => b.ballot_selected)
+          .map((b) => ({ id: b.id, title: voteBonusTaskTitle(b), needsFallback: false }))
+      : voteTasks
+          .filter((t) => t.votable)
+          .map((t) => ({
+            id: t.id,
+            title: t.title,
+            needsFallback: !finalised && !playerVoteBonuses.some((b) => voteTaskId(b) === t.id),
+          }))
   )
 
   const doCloseVotes = wrapOp(async () => {
@@ -311,6 +387,61 @@
       {/each}
     </div>
   {/if}
+
+  <div class="card form-stack">
+    <h3 class="sub">Manage bonuses</h3>
+    {#if bonuses.length === 0}
+      <p class="muted">No bonuses yet.</p>
+    {:else}
+      <ul class="bonus-list" role="list">
+        {#each bonuses as bonus (bonus.id)}
+          {@const target = bonusTarget(bonus)}
+          {@const feedback = bonusFeedback?.id === bonus.id ? bonusFeedback : null}
+          <li>
+            <div class="setup-row">
+              <span>
+                <strong>{bonus.name}</strong><br />
+                <small class="muted">{target}</small><br />
+                <small class:menu-chip={!bonus.active || feedback?.kind === 'refresh'}>
+                  {feedback?.kind === 'refresh'
+                    ? 'Refresh needed'
+                    : bonus.active
+                      ? 'Active'
+                      : 'Deactivated'}
+                </small>
+              </span>
+              <button
+                class="btn btn-sm btn-secondary"
+                type="button"
+                disabled={ctx.busy || bonusFeedback?.kind === 'refresh'}
+                aria-label={`${bonus.active ? 'Deactivate' : 'Reactivate'} ${bonus.name} (${target})`}
+                onclick={() => toggleBonus(bonus)}
+              >
+                {bonus.active ? 'Deactivate' : 'Reactivate'}
+              </button>
+            </div>
+            {#if feedback?.kind === 'refresh'}
+              <p class="error-box" role="alert">
+                Bonus change saved, but the list couldn't refresh.
+              </p>
+              <button
+                class="btn btn-sm btn-secondary"
+                type="button"
+                disabled={ctx.busy}
+                onclick={wrapOp(() => refreshBonus(bonus, feedback.active))}
+              >
+                Retry refresh
+              </button>
+            {:else if feedback?.kind === 'error'}
+              <p class="error-box" role="alert">{feedback.message}</p>
+            {:else if feedback?.kind === 'saved'}
+              <p class="notice" role="status">{feedback.message}</p>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
 
   <div class="card form-stack">
     <h3 class="sub">Add bonus</h3>
@@ -464,18 +595,23 @@
         without a vote.
       </p>
     {/if}
-    {#if votableVoteBonuses.length === 0}
+    {#if !votesOpen && ballotTasks.length === 0}
       <p class="muted">No votable tasks yet — turn Votable on for a task first.</p>
-    {:else}
+    {:else if ballotTasks.length > 0}
       <p class="muted tiny">
         One ballot, one set per votable task. Players pick their favorite entry per task and submit
         once — final. A task with a single entry is auto-awarded on close.
       </p>
       <ul class="ballot-tasks">
-        {#each votableVoteBonuses as b (b.id)}
-          <li>{voteBonusTaskTitle(b)}</li>
+        {#each ballotTasks as task (task.id)}
+          <li>{task.title}</li>
         {/each}
       </ul>
+      {#if ballotTasks.some((t) => t.needsFallback)}
+        <p class="muted tiny">
+          Tasks without an active vote bonus use the automatic 10-point vote bonus.
+        </p>
+      {/if}
     {/if}
   </div>
 
@@ -526,3 +662,11 @@
     </button>
   </div>
 </SectionShell>
+
+<style>
+  .bonus-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+</style>

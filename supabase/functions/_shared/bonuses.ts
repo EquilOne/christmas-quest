@@ -246,9 +246,10 @@ export function evaluateSweeps(
 // ---------------------------------------------------------------------------
 // Stored bonus_awards rows (manual / vote inserted by the host path). Points
 // come from the referenced bonuses row — except sweeps, whose amount is
-// always the live formula. C11: eligibility is REVALIDATED live — when the
-// underlying submission is no longer approved or now sits at/after the
-// configured hard limit, the award displays 0 pts with a "voided" note
+// always the live formula. An inactive bonus keeps its award row but pays
+// 0 pts with a "deactivated" note. C11: eligibility is REVALIDATED live —
+// when the underlying submission is no longer approved or now sits at/after
+// the configured hard limit, the award displays 0 pts with a "voided" note
 // instead of its original amount.
 // ---------------------------------------------------------------------------
 
@@ -257,8 +258,7 @@ export interface AwardLine {
   name: string
   points: number
   awardedAt: number
-  /** True when the underlying submission is no longer eligible (C11). */
-  voided: boolean
+  status: 'awarded' | 'voided' | 'deactivated'
 }
 
 export interface AwardRevalidation {
@@ -299,29 +299,14 @@ export function awardLines(
       else if (!earnsBonus(sub.created_at, revalidate?.gameStart, revalidate?.limits)) voided = true
     }
 
-    // Sweep awards render through the live sweep computation (formula amounts),
-    // never through bonuses.points — otherwise the board counts them twice.
-    // The live computation re-validates eligibility, so an eligible sweep row
-    // never renders here; a VOIDED one renders as a 0-pts note (the live line
-    // disappears, the award history must still show why).
-    if (b.rule_type === 'sweep_category') {
-      if (voided) {
-        lines.push({
-          bonusId: b.id,
-          name: b.name,
-          points: 0,
-          awardedAt: ts(a.awarded_at),
-          voided: true,
-        })
-      }
-      continue
-    }
+    const status = !b.active ? 'deactivated' : voided ? 'voided' : 'awarded'
+    if (b.rule_type === 'sweep_category' && status === 'awarded') continue
     lines.push({
       bonusId: b.id,
       name: b.name,
-      points: voided ? 0 : b.points,
+      points: status === 'awarded' ? b.points : 0,
       awardedAt: ts(a.awarded_at),
-      voided,
+      status,
     })
   }
   return lines.sort((a, b) => a.awardedAt - b.awardedAt)

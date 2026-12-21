@@ -113,6 +113,7 @@ select public.reopen_vote((select id from public.bonuses where name = 'Best sigh
 select public.cast_bonus_vote((select id from public.bonuses where name = 'Best sighting'),
   '50000000-0000-0000-0000-000000000008', (select id from public.people where name_key = 'bea'));
 select public.close_vote((select id from public.bonuses where name = 'Best sighting'), 2);
+update public.bonuses set active = true where name = 'Best sighting';
 
 update public.submissions set status = 'flagged' where id = '50000000-0000-0000-0000-000000000003';
 
@@ -151,6 +152,7 @@ select p1517_assert((select count(*) from public.submissions) = 9
 
 -- Document.
 select public.export_game_results() as doc \gset
+select :'doc' \g :active_export
 
 select p1517_assert((select count(*) from jsonb_object_keys(:'doc'::jsonb)) = 21
   and :'doc'::jsonb ?& array['schema_version', 'exported_at', 'fingerprint', 'game', 'teams', 'people',
@@ -381,5 +383,17 @@ select p1517_assert(not has_function_privilege('anon', 'public.export_game_resul
 select p1517_assert((select prosecdef from pg_proc where proname = 'export_game_results')
   and (select prosecdef from pg_proc where proname = 'acknowledge_game_results_export'),
   'export and acknowledgement are security definer');
+
+set role service_role;
+update public.bonuses set active = false where name in ('Fetch sweep', 'Good catch', 'Best sighting');
+reset role;
+select p1517_fails('P0001', 'Bonus cannot be awarded', $q$
+  select public.record_awards(jsonb_build_array(jsonb_build_object(
+    'bonusId', (select id from public.bonuses where name = 'Good catch'),
+    'teamId', (select id from public.teams where join_code = 'RED1')
+  )), false)
+$q$);
+select p1517_fails('P17IX', 'export again', $q$select public.host_clock_reset(false, false)$q$);
+select public.acknowledge_game_results_export(public.export_game_results()->>'fingerprint');
 
 select 'results-export.sql: ALL ASSERTIONS PASSED' as result;

@@ -150,7 +150,7 @@ test('test mode standings count late tasks, first-mover and a voted award, but n
           points: 5,
           rule_type: 'vote',
           config: {},
-          active: false,
+          active: true,
           automatic_vote: false,
           ballot_selected: false,
           creation_order: 1,
@@ -571,7 +571,7 @@ const voteBonus = (points = 10): BonusRow => ({
   description: '',
   points,
   rule_type: 'vote',
-  active: false,
+  active: true,
   automatic_vote: false,
   ballot_selected: false,
   creation_order: 1,
@@ -590,12 +590,16 @@ const voteAward = (over: Partial<BonusAwardRow> = {}): BonusAwardRow => ({
   ...over,
 })
 
-const voteScores = (submissions: SubmissionRow[], bonusAwards: BonusAwardRow[]) =>
+const voteScores = (
+  submissions: SubmissionRow[],
+  bonusAwards: BonusAwardRow[],
+  bonus = voteBonus()
+) =>
   computeScoreboard({
     teams: [team('a'), team('b')],
     tasks: [task('t1', 50)],
     submissions,
-    bonuses: [voteBonus()],
+    bonuses: [bonus],
     bonusAwards,
     gameStart: START,
     endedAt: null,
@@ -640,6 +644,21 @@ test('vote award: the winning entry is paid the bonus once, never its task point
   assert.equal(b.base, 50)
   assert.equal(b.bonusTotal, 0)
   assert.equal(b.total, 50)
+})
+
+test('vote award: deactivation keeps the award line but removes its points', () => {
+  const bonus = voteBonus()
+  const submissions = [submission('s1', 't1', 'a', 30)]
+  const awards = [voteAward()]
+  const active = voteScores(submissions, awards, bonus).find((s) => s.teamId === 'a')!
+  const inactive = voteScores(submissions, awards, { ...bonus, active: false }).find(
+    (s) => s.teamId === 'a'
+  )!
+  assert.equal(active.bonusLines[0]?.points, bonus.points)
+  assert.deepEqual(inactive.bonusLines, [
+    { name: bonus.name, source: 'award', points: 0, detail: 'bonus deactivated', voided: true },
+  ])
+  assert.equal(inactive.total, active.total - bonus.points)
 })
 
 test('vote award: only the current round counts (superseded rows pay nothing)', () => {

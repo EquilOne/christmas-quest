@@ -83,6 +83,7 @@ const RETURN_TASK_ID = '44444444-4444-4444-4444-444444444444'
 const RETURN_SUB_ID = '55555555-5555-5555-5555-555555555555'
 const OTHER_SUB_ID = '66666666-6666-6666-6666-666666666666'
 let selectingBonus = false
+let bonusWriteError: { code: string; message: string } | null = null
 let shrinkArtifact: 'submissions' | 'bonus_awards' | null = null
 let taskFlagRow: {
   id: string
@@ -693,6 +694,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     }
     if (req.method === 'POST' || req.method === 'PATCH') {
       record(`bonuses.${req.method}`, await req.json())
+      if (req.method === 'PATCH' && bonusWriteError) return json(bonusWriteError, 400)
       if (
         req.method === 'PATCH' &&
         selectingBonus &&
@@ -3376,6 +3378,56 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     eq(status, 409)
     eq(body.error, 'That vote has already opened. Change the bonus before the ballot opens.')
     eq(captured.filter((call) => call.kind === 'bonuses.PATCH').length, 0)
+  })
+
+  await t.step(
+    'update-bonus toggles only active on sweep and unselected vote bonuses',
+    async () => {
+      for (const bonusId of [UUID, OTHER_SUB_ID]) {
+        for (const active of [false, true]) {
+          captured.length = 0
+          const patch = { active }
+          const { status, body } = await post(
+            JSON.stringify({ action: 'update-bonus', bonusId, patch }),
+            host
+          )
+          eq(status, 200)
+          deq(body.update, patch)
+          deq(
+            captured.filter((call) => call.kind === 'bonuses.PATCH').map((call) => call.body),
+            [patch]
+          )
+        }
+      }
+    }
+  )
+
+  await t.step('update-bonus refuses deactivation of a selected ballot bonus', async () => {
+    captured.length = 0
+    const { status, body } = await post(
+      JSON.stringify({ action: 'update-bonus', bonusId: RETURN_SUB_ID, patch: { active: false } }),
+      host
+    )
+    eq(status, 409)
+    eq(body.error, 'That vote has already opened. Change the bonus before the ballot opens.')
+    eq(captured.filter((call) => call.kind === 'bonuses.PATCH').length, 0)
+  })
+
+  await t.step('update-bonus maps a database ballot freeze on deactivation to 409', async () => {
+    captured.length = 0
+    const message = 'That vote has already opened. Change the bonus before the ballot opens.'
+    bonusWriteError = { code: 'P17VF', message }
+    try {
+      const { status, body } = await post(
+        JSON.stringify({ action: 'update-bonus', bonusId: OTHER_SUB_ID, patch: { active: false } }),
+        host
+      )
+      eq(status, 409)
+      eq(body.error, message)
+      eq(captured.filter((call) => call.kind === 'bonuses.PATCH').length, 1)
+    } finally {
+      bonusWriteError = null
+    }
   })
 
   await t.step(

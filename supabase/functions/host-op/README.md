@@ -461,6 +461,13 @@ created }` — `teamId` is the person's current team (null for a fresh
   may be `earliest` or `latest`. The task must be votable unless the host
   judges the bonus. A bonus selected for the current ballot cannot change
   config, rule type, or active state while the ballot is open.
+- `update-bonus { active }` (host panel deactivate/reactivate): a deactivated
+  bonus refuses new stored awards (`record_awards` fails), removes its live
+  sweep points, and pays its existing stored awards 0 points in the live
+  scoreboard and the exported recompute — the `bonus_awards` rows themselves
+  stay in the DB and archive. A votable task whose only explicit vote bonus
+  is deactivated falls back to the automatic 10-point vote bonus on the
+  ballot.
 - **Deployment**: recreate the hosted database; in-place migration is not
   supported. `20270119000008_one_vote_bonus_per_task.sql` refuses to run on
   an open ballot: choosing a new bonus per task could discard picks already
