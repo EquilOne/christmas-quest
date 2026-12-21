@@ -313,6 +313,7 @@ async function validateSweepConfig(
 // update-bonus cannot change rule_type, and seed rejects it before the RPC).
 const FIRST_TEAM_RETIRED =
   'First-mover is a per-task toggle (Tasks → first-team), not a bonus row — remove the bonus and set the task flag instead'
+const VOTE_BONUS_FROZEN = 'That vote has already opened. Change the bonus before the ballot opens.'
 
 // M1: durable global rate limiting backed by the rate_limit table (atomic
 // per-key upsert in the DB). X-Forwarded-For is client-supplied and never
@@ -1159,7 +1160,8 @@ Deno.serve(async (req) => {
           update.active = p.active
         }
         if (Object.keys(update).length === 0) return fail('patch has no updatable fields')
-        if ('config' in update || 'active' in update) {
+        const changesBallot = 'config' in update || 'active' in update
+        if (changesBallot) {
           const { data: bonus, error } = await admin
             .from('bonuses')
             .select('rule_type, ballot_selected')
@@ -1167,11 +1169,10 @@ Deno.serve(async (req) => {
             .maybeSingle()
           if (error) return fail(error.message, 400)
           if (!bonus) return fail('Bonus not found', 404)
+          if (bonus.ballot_selected) return fail(VOTE_BONUS_FROZEN, 409)
           if (bonus.rule_type === 'vote') {
             if ('active' in update)
               return fail('Use voting round controls to change voting state', 409)
-            if (bonus.ballot_selected)
-              return fail('Wait until voting closes to change this vote bonus config.', 409)
             const cfgErr = await validateVoteConfig(admin, update.config as Record<string, unknown>)
             if (cfgErr) return cfgErr
           } else if (bonus.rule_type === 'sweep_category' && 'config' in update) {
@@ -1182,13 +1183,13 @@ Deno.serve(async (req) => {
             if (cfgErr) return cfgErr
           }
         }
-        const { data, error } = await admin
-          .from('bonuses')
-          .update(update)
-          .eq('id', bonusId!)
-          .select('id')
-        if (error) return fail(error.message, 400)
-        if (!data?.length) return fail('Bonus not found', 404)
+        const write = admin.from('bonuses').update(update).eq('id', bonusId!)
+        if (changesBallot) write.eq('ballot_selected', false)
+        const { data, error } = await write.select('id')
+        if (error) return fail(error.message, error.code === 'P17VF' ? 409 : 400)
+        if (!data?.length) {
+          return changesBallot ? fail(VOTE_BONUS_FROZEN, 409) : fail('Bonus not found', 404)
+        }
         return json({ ok: true, action: 'update-bonus', bonusId, update })
       }
 

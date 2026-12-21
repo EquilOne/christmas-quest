@@ -460,7 +460,14 @@ created }` — `teamId` is the person's current team (null for a fresh
   must exist in `tasks`, `config.judged` must be a boolean, `config.tiebreak`
   may be `earliest` or `latest`. The task must be votable unless the host
   judges the bonus. A bonus selected for the current ballot cannot change
-  config while the ballot is open.
+  config, rule type, or active state while the ballot is open.
+- **Deployment**: recreate the hosted database; in-place migration is not
+  supported. `20270119000008_one_vote_bonus_per_task.sql` refuses to run on
+  an open ballot: choosing a new bonus per task could discard picks already
+  cast against the old bonus IDs. Finalise voting on the old schema first.
+  Applying the migration in place after finalisation changes archived bonus
+  rows and invalidates the acknowledged results fingerprint for games with
+  bonuses. Export and acknowledge a fresh results JSON before resetting.
 - `update-task { taskId, patch }` (C15/C9): patch keys are validated
   (`title`, `category` must exist, `difficulty`, `points` int 0–1000 — sent
   explicitly only when the host overrides the difficulty-snapped value — and

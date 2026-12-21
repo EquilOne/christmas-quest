@@ -1,7 +1,36 @@
+do $$
+declare
+  open_at timestamptz;
+begin
+  select votes_open_at into open_at from public.game_state where id = 1 for update;
+  if open_at is not null then
+    raise exception 'Cannot migrate while a ballot is open. Finalise voting and export results first.';
+  end if;
+end;
+$$;
+
 alter table public.bonuses
   add column creation_order bigint generated always as identity,
   add column automatic_vote boolean not null default false,
   add column ballot_selected boolean not null default false;
+
+create function public.guard_selected_vote_bonus()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  raise exception 'That vote has already opened. Change the bonus before the ballot opens.'
+    using errcode = 'P17VF';
+end;
+$$;
+
+create trigger guard_selected_vote_bonus before update on public.bonuses
+  for each row when (old.ballot_selected and (
+    old.config is distinct from new.config
+    or old.rule_type is distinct from new.rule_type
+    or old.active is distinct from new.active))
+  execute function public.guard_selected_vote_bonus();
 
 create or replace function public.ensure_task_vote_bonus()
 returns trigger
@@ -65,10 +94,11 @@ begin
     where bon.ballot_selected
     order by t.title, bon.id
   loop
+    update public.bonuses set ballot_selected = false where id = b.id;
     results := results || jsonb_build_array(
       public.award_vote_round(b.id) || jsonb_build_object(
         'bonusId', b.id, 'taskId', b.task_id, 'taskTitle', b.title));
-    update public.bonuses set active = true, ballot_selected = false where id = b.id;
+    update public.bonuses set active = true where id = b.id;
   end loop;
 
   update public.game_state set votes_open_at = null, results_finalised_at = clock_timestamp()
@@ -96,6 +126,8 @@ begin
   if gs.votes_open_at is not null then
     return jsonb_build_object('opened', 0, 'votesOpenAt', gs.votes_open_at);
   end if;
+
+  lock table public.bonuses in share row exclusive mode;
 
   insert into public.bonuses (name, points, rule_type, config, automatic_vote)
   select 'Best entry: ' || t.title, 10, 'vote', jsonb_build_object('task_id', t.id), true

@@ -205,13 +205,28 @@ const MEDIA = [
 ]
 const BONUSES = [
   {
-    id: BONUS_A,
-    name: 'Best decoration',
+    id: 'd1111111-4321-4321-4321-000000000003',
+    name: 'Best decoration (automatic)',
     description: '',
     points: 10,
     rule_type: 'vote',
     active: true,
+    automatic_vote: true,
+    ballot_selected: false,
+    creation_order: 1,
+    config: { task_id: TASK_A },
+    vote_round: 0,
+  },
+  {
+    id: BONUS_A,
+    name: 'Decoration winner',
+    description: '',
+    points: 25,
+    rule_type: 'vote',
+    active: true,
+    automatic_vote: false,
     ballot_selected: true,
+    creation_order: 3,
     config: { task_id: TASK_A },
     vote_round: 1,
   },
@@ -222,7 +237,9 @@ const BONUSES = [
     points: 10,
     rule_type: 'vote',
     active: true,
+    automatic_vote: true,
     ballot_selected: true,
+    creation_order: 2,
     config: { task_id: TASK_B },
     vote_round: 1,
   },
@@ -575,7 +592,7 @@ async function scenarioBallot(env) {
     const sent = captured.filter((body) => body.action === 'submit-ballot')
     check(`${tag}: one submit reached the server`, sent.length === 1)
     check(
-      `${tag}: the ballot carries one pick per set (${JSON.stringify(sent[0].picks)})`,
+      `${tag}: the ballot uses the selected bonus instead of the automatic fallback (${JSON.stringify(sent[0].picks)})`,
       sent[0].picks.length === 2 &&
         sent[0].picks.some((p) => p.bonusId === BONUS_A && p.submissionId === SUB_A) &&
         sent[0].picks.some((p) => p.bonusId === BONUS_B && p.submissionId === SUB_B)

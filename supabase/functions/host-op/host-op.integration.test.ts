@@ -82,6 +82,7 @@ let restartError: { message: string; code: string } | null = null
 const RETURN_TASK_ID = '44444444-4444-4444-4444-444444444444'
 const RETURN_SUB_ID = '55555555-5555-5555-5555-555555555555'
 const OTHER_SUB_ID = '66666666-6666-6666-6666-666666666666'
+let selectingBonus = false
 let shrinkArtifact: 'submissions' | 'bonus_awards' | null = null
 let taskFlagRow: {
   id: string
@@ -682,7 +683,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   }
   if (url.pathname === '/rest/v1/bonuses') {
     if (req.method === 'GET' && url.searchParams.get('id') === `eq.${UUID}`) {
-      return json([{ rule_type: 'sweep_category' }])
+      return json([{ rule_type: 'sweep_category', ballot_selected: false }])
     }
     if (req.method === 'GET' && url.searchParams.get('id') === `eq.${OTHER_SUB_ID}`) {
       return json([{ rule_type: 'vote', ballot_selected: false }])
@@ -692,6 +693,14 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     }
     if (req.method === 'POST' || req.method === 'PATCH') {
       record(`bonuses.${req.method}`, await req.json())
+      if (
+        req.method === 'PATCH' &&
+        selectingBonus &&
+        url.searchParams.get('id') === `eq.${OTHER_SUB_ID}` &&
+        url.searchParams.get('ballot_selected') === 'eq.false'
+      ) {
+        return json([])
+      }
       return req.method === 'POST' ? json({ id: UUID }, 201) : json([{ id: UUID }])
     }
   }
@@ -3365,9 +3374,32 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
       host
     )
     eq(status, 409)
-    eq(body.error, 'Wait until voting closes to change this vote bonus config.')
+    eq(body.error, 'That vote has already opened. Change the bonus before the ballot opens.')
     eq(captured.filter((call) => call.kind === 'bonuses.PATCH').length, 0)
   })
+
+  await t.step(
+    'update-bonus reports a conflict when selection happens before the write',
+    async () => {
+      captured.length = 0
+      selectingBonus = true
+      try {
+        const { status, body } = await post(
+          JSON.stringify({
+            action: 'update-bonus',
+            bonusId: OTHER_SUB_ID,
+            patch: { config: { task_id: UUID, judged: false, tiebreak: 'latest' } },
+          }),
+          host
+        )
+        eq(status, 409)
+        eq(body.error, 'That vote has already opened. Change the bonus before the ballot opens.')
+        eq(captured.filter((call) => call.kind === 'bonuses.PATCH').length, 1)
+      } finally {
+        selectingBonus = false
+      }
+    }
+  )
 
   await t.step('insert-bonus accepts a manual bonus with omitted or unrelated config', async () => {
     captured.length = 0

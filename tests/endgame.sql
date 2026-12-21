@@ -111,6 +111,28 @@ select p1517_assert(
     from public.bonuses b where public.vote_is_open(b.id))
   and (select count(*) = 2 from public.notification_events where kind = 'vote-open'),
   'only the newest active explicit bonus and the fallback open and send vote alerts');
+set role service_role;
+select p1517_fails('P17VF', 'That vote has already opened', $q$
+  update public.bonuses
+    set config = jsonb_build_object('task_id', (select id from public.tasks where title = 'Single'))
+    where name = 'Newest active'
+$q$);
+select p1517_fails('P17VF', 'That vote has already opened',
+  $$update public.bonuses set rule_type = 'manual' where name = 'Newest active'$$);
+select p1517_fails('P17VF', 'That vote has already opened',
+  $$update public.bonuses set active = false where name = 'Newest active'$$);
+update public.bonuses set config = jsonb_build_object('task_id',
+  (select id from public.tasks where title = 'Single')) where name = 'Older explicit';
+reset role;
+select p1517_assert(
+  (select b.config = jsonb_build_object('task_id', t.id, 'judged', false)
+     and b.active and b.rule_type = 'vote' and b.ballot_selected
+    from public.bonuses b cross join public.tasks t
+    where b.name = 'Newest active' and t.title = 'Contest')
+  and (select b.config->>'task_id' = t.id::text and not b.ballot_selected
+    from public.bonuses b cross join public.tasks t
+    where b.name = 'Older explicit' and t.title = 'Single'),
+  'the selected bonus is unchanged and an unselected bonus can still be moved');
 select p1517_fails('P17VB', 'not on this ballot', $q$
   select public.submit_ballot((select id from public.people where name_key = 'endgame two'),
     jsonb_build_array(jsonb_build_object(

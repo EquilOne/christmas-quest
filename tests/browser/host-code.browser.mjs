@@ -207,8 +207,13 @@ function restBody(path, url, bonuses) {
       return [NON_VOTABLE_TASK, BONUS_TASK]
     case '/rest/v1/submissions':
       return SUBMISSIONS
-    case '/rest/v1/bonuses':
+    case '/rest/v1/bonuses': {
+      const id = url.searchParams.get('id')?.slice(3)
+      const afterName = url.searchParams.get('name')?.slice(3)
       return bonuses
+        .filter((b) => (!id || b.id === id) && (afterName == null || b.name > afterName))
+        .sort((a, b) => (a.name === b.name ? (a.id < b.id ? -1 : 1) : a.name < b.name ? -1 : 1))
+    }
     case '/rest/v1/bonus_awards':
       return []
     case '/rest/v1/vote_ballots':
@@ -587,7 +592,8 @@ async function scenarioCreateSweepBonus(env) {
       labels.slice(1).join(',') === 'sightings,challenges (no tasks yet)'
     )
 
-    await page.getByPlaceholder('Name (e.g. Best Spirit)').fill('Sightings Sweep')
+    const name = page.getByPlaceholder('Name (e.g. Best Spirit)')
+    await name.fill('Z Sweep')
     await add.click()
     await categoryError.waitFor()
     check(`${tag}: no request without a category`, bonusInserts.length === 0)
@@ -600,9 +606,8 @@ async function scenarioCreateSweepBonus(env) {
 
     await category.selectOption('sightings')
     await add.click()
-    const option = page
-      .getByRole('combobox', { name: 'Bonus to award' })
-      .getByRole('option', { name: 'Sightings Sweep (automatic)' })
+    const award = page.getByRole('combobox', { name: 'Bonus to award' })
+    const option = award.getByRole('option', { name: 'Z Sweep (automatic)' })
     await option.waitFor({ state: 'attached' })
     check(`${tag}: sweeps cannot be manually awarded`, await option.isDisabled())
     const [sent] = bonusInserts
@@ -612,17 +617,20 @@ async function scenarioCreateSweepBonus(env) {
         sent?.ruleType === 'sweep_category' &&
         JSON.stringify(sent.config) === '{"category":"sightings"}'
     )
-    await page.getByPlaceholder('Name (e.g. Best Spirit)').fill('Second Sweep')
+    await name.fill('A Sweep')
     await category.selectOption('sightings')
-    const warning = page.getByText(/Only the first active sweep for this category counts/)
-    await warning.waitFor()
-    check(
-      `${tag}: duplicate warning names the earlier sweep`,
-      (await warning.textContent()).includes('“Sightings Sweep”')
-    )
+    await page
+      .getByText('“A Sweep” sorts before “Z Sweep” and will take over this category.')
+      .waitFor()
     await add.click()
-    await page.getByText('Bonus “Second Sweep” added.', { exact: true }).waitFor()
+    await award.getByRole('option', { name: 'A Sweep (automatic)' }).waitFor({ state: 'attached' })
     check(`${tag}: duplicate warning does not block saving`, bonusInserts.length === 2)
+
+    await name.fill('M Sweep')
+    await category.selectOption('sightings')
+    await page
+      .getByText('“A Sweep” already covers this category and will keep the award.')
+      .waitFor()
   } finally {
     await context.close()
   }

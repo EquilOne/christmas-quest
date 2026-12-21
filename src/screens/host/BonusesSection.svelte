@@ -109,6 +109,12 @@
   const voteTasks = $derived([...tasks].sort((a, b) => Number(b.votable) - Number(a.votable)))
   const taskCategories = $derived(new Set(tasks.map((t) => t.category)))
   const existingSweep = $derived(activeSweeps.find((b) => sweepCategory(b) === newSweepCategory))
+  const sweepName = $derived(newBonusName.trim())
+  const replacesSweep = $derived(
+    existingSweep && sweepName && sweepName !== existingSweep.name
+      ? sweepTakesPrecedence(existingSweep.id, sweepName)
+      : null
+  )
   const playerVoteBonuses = $derived(
     voteBonuses
       .filter((b) => b.active && !isJudged(b) && votingEnabled(b))
@@ -118,6 +124,15 @@
       )
   )
   const existingVote = $derived(playerVoteBonuses.find((b) => voteTaskId(b) === newVoteTaskId))
+
+  async function sweepTakesPrecedence(id: string, name: string): Promise<boolean | null> {
+    const { data, error } = await supabase
+      .from('bonuses')
+      .select('id')
+      .eq('id', id)
+      .gt('name', name)
+    return error ? null : !!data?.length
+  }
 
   $effect(() => {
     if (
@@ -388,8 +403,23 @@
           {/if}
           {#if existingSweep}
             <p class="notice">
-              Only the first active sweep for this category counts. “{existingSweep.name}” already
-              covers it.
+              {#if sweepName === existingSweep.name}
+                “{existingSweep.name}” already covers this category. For identical names, the lower
+                bonus ID wins.
+              {:else}
+                {#await replacesSweep}
+                  “{existingSweep.name}” currently covers this category.
+                {:then replaces}
+                  {#if replaces === true}
+                    “{sweepName}” sorts before “{existingSweep.name}” and will take over this
+                    category.
+                  {:else if replaces === false}
+                    “{existingSweep.name}” already covers this category and will keep the award.
+                  {:else}
+                    “{existingSweep.name}” currently covers this category.
+                  {/if}
+                {/await}
+              {/if}
             </p>
           {/if}
         {/if}
