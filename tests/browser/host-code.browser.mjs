@@ -710,6 +710,31 @@ async function scenarioCreateVoteBonus(env) {
     await page
       .getByText('Tasks without an active vote bonus use the automatic 10-point vote bonus.')
       .waitFor()
+
+    await name.fill('Judged favorite')
+    await task.selectOption({ label: BONUS_TASK.title })
+    await judged.check()
+    await add.click()
+    await page.getByText('Bonus “Judged favorite” added.', { exact: true }).waitFor()
+    const judgedRow = page
+      .getByRole('listitem')
+      .filter({ has: page.getByText('Judged favorite', { exact: true }) })
+    let judgedPrompt
+    page.once('dialog', (dialog) => {
+      judgedPrompt = dialog.message()
+      return dialog.accept()
+    })
+    await judgedRow
+      .getByRole('button', {
+        name: `Deactivate Judged favorite (Task: ${BONUS_TASK.title})`,
+        exact: true,
+      })
+      .click()
+    check(
+      `${tag}: judged vote bonus deactivation does not promise an automatic fallback`,
+      judgedPrompt?.includes(`Deactivate “Judged favorite” (Task: ${BONUS_TASK.title})`) === true &&
+        !judgedPrompt.includes('automatic 10-point vote bonus')
+    )
   } finally {
     await context.close()
   }

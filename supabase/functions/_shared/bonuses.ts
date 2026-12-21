@@ -246,9 +246,10 @@ export function evaluateSweeps(
 // ---------------------------------------------------------------------------
 // Stored bonus_awards rows (manual / vote inserted by the host path). Points
 // come from the referenced bonuses row — except sweeps, whose amount is
-// always the live formula. C11: eligibility is REVALIDATED live — when the
-// underlying submission is no longer approved or now sits at/after the
-// configured hard limit, the award displays 0 pts with a "voided" note
+// always the live formula. An inactive bonus keeps its award row but pays
+// 0 pts with a "deactivated" note. C11: eligibility is REVALIDATED live —
+// when the underlying submission is no longer approved or now sits at/after
+// the configured hard limit, the award displays 0 pts with a "voided" note
 // instead of its original amount.
 // ---------------------------------------------------------------------------
 

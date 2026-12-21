@@ -132,7 +132,11 @@
           ? 'This bonus can be used again, and its eligible awards count again.'
           : 'This bonus cannot be used for new awards or ballots. Existing awards are kept but no longer count.'
     const fallback =
-      !active && bonus.rule_type === 'vote' && !bonus.automatic_vote && votingEnabled(bonus)
+      !active &&
+      bonus.rule_type === 'vote' &&
+      !bonus.automatic_vote &&
+      !isJudged(bonus) &&
+      votingEnabled(bonus)
         ? ' If no other custom player vote bonus is active, this task will use the automatic 10-point vote bonus instead.'
         : ''
     if (!confirm(`${action} “${bonus.name}” (${bonusTarget(bonus)})? ${effect}${fallback}`)) return
