@@ -797,6 +797,58 @@ async function scenarioBadgesAndPenalty(env) {
   }
 }
 
+async function scenarioPenaltyReflow(env) {
+  resetFixture({ start: START })
+  const now = START + 80 * MINUTE
+  const { context, page } = await openFixture(env.type, env.browser, 390, 'dark', 8, now, 16)
+  try {
+    await page.getByRole('button', { name: 'Scores', exact: true }).click()
+    for (const team of [TEAM, TRAIL_TEAM]) {
+      const header = page.getByRole('button', { name: new RegExp(team.name) })
+      await header.getByText('−22 late return', { exact: true }).waitFor()
+      await header.click()
+    }
+
+    const rows = page.locator('.late-line')
+    for (const font of [16, 32]) {
+      await page.evaluate((size) => {
+        document.documentElement.style.fontSize = `${size}px`
+      }, font)
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme })
+        for (const width of [320, 360, 390, 393]) {
+          await page.setViewportSize({ width, height: 900 })
+          const measurements = await rows.evaluateAll((lines) =>
+            lines.map((row) => {
+              const detail = row.querySelector('.line-detail')
+              const label = row.querySelector('.line-name')
+              const card = row.closest('.card').getBoundingClientRect()
+              const { left, right, top } = detail.getBoundingClientRect()
+              return {
+                rowFits: row.scrollWidth <= row.clientWidth,
+                labelFits: label.scrollWidth <= label.clientWidth,
+                detailFits: detail.scrollWidth <= detail.clientWidth,
+                insideCard: left >= card.left && right <= card.right,
+                belowLabel: top >= label.getBoundingClientRect().bottom,
+              }
+            })
+          )
+          const pageFits = await noHorizontalOverflow(page)
+          check(
+            `${env.type}/${width}/${colorScheme}/${font}px: penalty copy fits below the label in both cards`,
+            measurements.length === 2 &&
+              measurements.every((row) => Object.values(row).every(Boolean)) &&
+              pageFits,
+            JSON.stringify({ measurements, pageFits })
+          )
+        }
+      }
+    }
+  } finally {
+    await context.close()
+  }
+}
+
 // P-1614: every team card's expand caret sits on the same right edge, first
 // place included, with a 44px row target and no shift when it expands.
 async function scenarioChampCaret(env) {
@@ -1659,6 +1711,7 @@ for (const env of envs) {
       if (!phase1Only && env.theme === 'light') await scenarioClockStart(env, 8, true)
       continue
     }
+    if (env.width === 320) await scenarioPenaltyReflow(env)
     await scenarioBadgesAndPenalty(env)
     await scenarioTaskBadgeStates(env)
     if (!phase1Only) {
