@@ -37,7 +37,7 @@ returns jsonb language sql as $$
     select jsonb_agg(jsonb_build_object('bonusId', b.id, 'submissionId', (
       select s.id from public.submissions s where s.task_id = t.id order by s.id limit 1)))
     from public.tasks t join public.bonuses b on b.config->>'task_id' = t.id::text
-    where p.name_key = 'endgame two' and t.votable
+    where p.name_key = 'endgame two' and t.votable and b.ballot_selected
   ), '[]'::jsonb))
   from public.people p where p.name_key = voter;
 $$;
@@ -76,5 +76,67 @@ select p1517_fails('P17IX', 'after finalisation', $q$select public.reset_game(te
 update public.game_state
   set results_exported_at = ended_at, results_fingerprint = md5(public.results_archive()::text);
 select p1517_fails('P17IX', 'after finalisation', $q$select public.reset_game(test_game_setup())$q$);
+
+select endgame_fixture(1, true);
+set role service_role;
+insert into public.bonuses (name, points, rule_type, config)
+select 'Explicit vote', 25, 'vote', jsonb_build_object('task_id', id, 'judged', false)
+from public.tasks where title = 'Contest';
+select public.host_clock_stop();
+reset role;
+select p1517_assert(
+  (select count(*) = 1 and sum(b.points) = 25
+    from public.bonus_awards a join public.bonuses b on b.id = a.bonus_id
+    join public.submissions s on s.id = a.submission_id
+    join public.tasks t on t.id = s.task_id where t.title = 'Contest'),
+  'an uncontested task with an explicit bonus gets exactly one 25-point award');
+select p1517_assert(
+  (select count(*) = 1 and sum(b.points) = 10 and bool_and(b.automatic_vote)
+    from public.bonus_awards a join public.bonuses b on b.id = a.bonus_id
+    join public.submissions s on s.id = a.submission_id
+    join public.tasks t on t.id = s.task_id where t.title = 'Single'),
+  'an uncontested task without an explicit bonus gets exactly one automatic 10-point award');
+
+select endgame_fixture(2, true);
+insert into public.bonuses (name, points, rule_type, config, active)
+select bonuses.name, bonuses.points, 'vote', jsonb_build_object('task_id', t.id, 'judged', false),
+  bonuses.active
+from public.tasks t cross join (values
+  ('Older explicit', 15, true, 1), ('Newest active', 25, true, 2), ('Newer inactive', 50, false, 3)
+) bonuses(name, points, active, sequence)
+where t.title = 'Contest' order by bonuses.sequence;
+select public.host_clock_stop();
+select p1517_assert(
+  (select array_agg(b.name order by b.name) = array['Best entry: Single', 'Newest active']
+    from public.bonuses b where public.vote_is_open(b.id))
+  and (select count(*) = 2 from public.notification_events where kind = 'vote-open'),
+  'only the newest active explicit bonus and the fallback open and send vote alerts');
+select p1517_fails('P17VB', 'not on this ballot', $q$
+  select public.submit_ballot((select id from public.people where name_key = 'endgame two'),
+    jsonb_build_array(jsonb_build_object(
+      'bonusId', (select id from public.bonuses where name = 'Best entry: Contest'),
+      'submissionId', (select s.id from public.submissions s join public.tasks t on t.id = s.task_id
+        where t.title = 'Contest' order by s.id limit 1))))
+$q$);
+insert into public.bonuses (name, points, rule_type, config)
+select 'Added mid-ballot', 75, 'vote', jsonb_build_object('task_id', id, 'judged', false)
+from public.tasks where title = 'Contest';
+select endgame_ballot('endgame two');
+set role service_role;
+select public.close_votes();
+reset role;
+select p1517_assert(
+  (select count(*) = 1 and sum(b.points) = 25 and bool_and(b.name = 'Newest active')
+    from public.bonus_awards a join public.bonuses b on b.id = a.bonus_id
+    join public.submissions s on s.id = a.submission_id
+    join public.tasks t on t.id = s.task_id where t.title = 'Contest')
+  and (select count(*) = 2 from public.bonus_awards),
+  'host close pays exactly the frozen newest active vote bonus; later inserts do not replace it');
+
+select endgame_fixture(2, true);
+select public.host_clock_stop();
+select public.host_clock_reset(false, true);
+select p1517_assert(not exists (select 1 from public.bonuses where ballot_selected),
+  'forcing a clock reset during voting clears the bonus selections');
 
 select endgame_fixture(2, true);

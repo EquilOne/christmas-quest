@@ -276,15 +276,21 @@
   // Teams/people/tasks flow in via props and refresh through onChanged().
   // -------------------------------------------------------------------------
   let categories = $state<CategoryRow[]>([])
+  let categoryStatus = $state<'loading' | 'ready' | 'error'>('loading')
+  let categoryRequest = 0
 
   async function loadSetup() {
+    const request = ++categoryRequest
+    categoryStatus = 'loading'
     const catsRes = await supabase.from('categories').select('*').order('display_order')
-    categories = (catsRes.data ?? []) as CategoryRow[]
+    if (request !== categoryRequest) return
+    if (catsRes.error) {
+      categoryStatus = 'error'
+    } else {
+      categories = catsRes.data
+      categoryStatus = 'ready'
+    }
   }
-
-  $effect(() => {
-    loadSetup()
-  })
 
   const flaggedCount = $derived(submissions.filter((s) => s.status === 'flagged').length)
 
@@ -386,6 +392,7 @@
   const backLabel = 'Host menu'
 
   async function openSection(id: SectionId) {
+    if (id === 'tasks' || id === 'bonuses') void loadSetup()
     section = id
     await tick()
     rootEl?.scrollIntoView({ block: 'start', behavior: 'auto' })
@@ -507,6 +514,8 @@
       {submissions}
       {tasks}
       {categories}
+      {categoryStatus}
+      reloadCategories={loadSetup}
       {bonuses}
       {finalised}
       {votesOpenAt}

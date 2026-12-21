@@ -3,7 +3,7 @@
   import type { Supabase } from '../../lib/supabase'
   import { teamDisplayName, type CategoryRow, type TeamRow, type TaskRow } from '../../lib/config'
   import type { BonusRow, SubmissionRow } from '../../lib/scoring'
-  import { awardBonus, closeVotes, insertBonus } from '../../lib/host'
+  import { awardBonus, closeVotes, HostOpError, insertBonus } from '../../lib/host'
   import StarDarkIcon from '../../lib/icons/StarDarkIcon.svelte'
   import StarLightIcon from '../../lib/icons/StarLightIcon.svelte'
   import WarningDarkIcon from '../../lib/icons/WarningDarkIcon.svelte'
@@ -17,6 +17,8 @@
     submissions,
     tasks,
     categories,
+    categoryStatus,
+    reloadCategories,
     bonuses,
     finalised,
     votesOpenAt,
@@ -33,6 +35,8 @@
     submissions: SubmissionRow[]
     tasks: TaskRow[]
     categories: CategoryRow[]
+    categoryStatus: 'loading' | 'ready' | 'error'
+    reloadCategories: () => Promise<void>
     bonuses: BonusRow[]
     finalised: boolean
     votesOpenAt: number | null
@@ -59,18 +63,23 @@
   const taskById = $derived(new Map(tasks.map((t) => [t.id, t])))
 
   function isJudged(b: BonusRow): boolean {
-    return Boolean((b.config as { judged?: unknown } | null)?.judged)
+    const judged = (b.config as { judged?: unknown } | null)?.judged
+    return judged === true || judged === 'true'
   }
 
   function voteTaskId(b: BonusRow): string | undefined {
     return (b.config as { task_id?: string } | null)?.task_id
   }
 
+  function sweepCategory(b: BonusRow): unknown {
+    return (b.config as { category?: unknown } | null)?.category
+  }
+
   // m9: a renamed/deleted task category leaves sweep bonuses pointing at a
   // category no task uses — surface it instead of silently zeroing sweeps.
   function sweepMissingCategory(b: BonusRow): string | null {
     if (b.rule_type !== 'sweep_category') return null
-    const category = (b.config as { category?: unknown } | null)?.category
+    const category = sweepCategory(b)
     if (typeof category !== 'string') return null
     return tasks.some((t) => t.category === category) ? null : category
   }
@@ -91,18 +100,44 @@
   let newBonusConfig = $state('')
   let newVoteTaskId = $state('')
   let newVoteJudged = $state(false)
-  let voteTaskError = $state(false)
+  let newVoteTiebreak = $state<'earliest' | 'latest'>('earliest')
+  let voteTaskError = $state('')
   let newSweepCategory = $state('')
-  let sweepCategoryError = $state(false)
+  let sweepCategoryError = $state('')
+  const voteBonuses = $derived(bonuses.filter((b) => b.rule_type === 'vote'))
+  const activeSweeps = $derived(bonuses.filter((b) => b.active && b.rule_type === 'sweep_category'))
   const voteTasks = $derived([...tasks].sort((a, b) => Number(b.votable) - Number(a.votable)))
+  const taskCategories = $derived(new Set(tasks.map((t) => t.category)))
+  const existingSweep = $derived(activeSweeps.find((b) => sweepCategory(b) === newSweepCategory))
+  const playerVoteBonuses = $derived(
+    voteBonuses
+      .filter((b) => b.active && !isJudged(b) && votingEnabled(b))
+      .sort(
+        (a, b) =>
+          Number(a.automatic_vote) - Number(b.automatic_vote) || b.creation_order - a.creation_order
+      )
+  )
+  const existingVote = $derived(playerVoteBonuses.find((b) => voteTaskId(b) === newVoteTaskId))
+
+  $effect(() => {
+    if (
+      categoryStatus === 'ready' &&
+      newSweepCategory &&
+      !categories.some((c) => c.name === newSweepCategory)
+    ) {
+      newSweepCategory = ''
+      sweepCategoryError = 'That category was removed. Pick another category.'
+    }
+  })
 
   function resetBonusConfig() {
     newBonusConfig = ''
     newVoteTaskId = ''
     newVoteJudged = false
-    voteTaskError = false
+    newVoteTiebreak = 'earliest'
+    voteTaskError = ''
     newSweepCategory = ''
-    sweepCategoryError = false
+    sweepCategoryError = ''
   }
 
   const doInsertBonus = wrapOp(async () => {
@@ -112,14 +147,21 @@
     }
     let config: Record<string, unknown> | undefined
     if (newBonusRule === 'vote') {
-      if (!taskById.has(newVoteTaskId)) {
-        voteTaskError = true
+      const task = taskById.get(newVoteTaskId)
+      if (!task) {
+        voteTaskError = 'Pick the task this vote decides.'
         return
       }
-      config = { task_id: newVoteTaskId, judged: newVoteJudged }
+      if (!task.votable && !newVoteJudged) {
+        voteTaskError =
+          'Pick a votable task, or turn on host judging. A non-votable task never reaches the ballot.'
+        return
+      }
+      config = { task_id: newVoteTaskId, judged: newVoteJudged, tiebreak: newVoteTiebreak }
     } else if (newBonusRule === 'sweep_category') {
-      if (!newSweepCategory || !categories.some((c) => c.name === newSweepCategory)) {
-        sweepCategoryError = true
+      if (categoryStatus !== 'ready' || categories.length === 0) return
+      if (!categories.some((c) => c.name === newSweepCategory)) {
+        sweepCategoryError ||= 'Pick the category this sweep covers.'
         return
       }
       config = { category: newSweepCategory }
@@ -135,31 +177,41 @@
         return
       }
     }
-    await insertBonus(supabase, {
-      name: newBonusName.trim(),
-      description: newBonusDesc.trim(),
-      points: newBonusRule === 'sweep_category' ? 0 : Number(newBonusPoints) || 0,
-      ruleType: newBonusRule,
-      config,
-    })
+    const ruleType = newBonusRule
+    try {
+      await insertBonus(supabase, {
+        name: newBonusName.trim(),
+        description: newBonusDesc.trim(),
+        points: ruleType === 'sweep_category' ? 0 : Number(newBonusPoints) || 0,
+        ruleType,
+        config,
+      })
+    } catch (error) {
+      if (ruleType === 'sweep_category' && error instanceof HostOpError && error.status === 409) {
+        await reloadCategories()
+      }
+      throw error
+    }
     const name = newBonusName.trim()
     newBonusName = ''
     newBonusDesc = ''
     resetBonusConfig()
-    onChanged()
+    await onChanged()
     done(`Bonus “${name}” added.`)
   })
 
-  const voteBonuses = $derived(bonuses.filter((b) => b.rule_type === 'vote'))
-  const activeSweeps = $derived(bonuses.filter((b) => b.active && b.rule_type === 'sweep_category'))
   const awardableBonuses = $derived(
     bonuses.filter(
       (b) => b.active && (b.rule_type === 'manual' || (b.rule_type === 'vote' && isJudged(b)))
     )
   )
 
-  const votableVoteBonuses = $derived(voteBonuses.filter((b) => !isJudged(b) && votingEnabled(b)))
   const votesOpen = $derived(votesOpenAt !== null)
+  const votableVoteBonuses = $derived(
+    votesOpen
+      ? voteBonuses.filter((b) => b.ballot_selected)
+      : voteTasks.flatMap((t) => playerVoteBonuses.find((b) => voteTaskId(b) === t.id) ?? [])
+  )
 
   const doCloseVotes = wrapOp(async () => {
     if (!confirm('Close voting now and finalise the results? No more ballots will be accepted.'))
@@ -269,8 +321,8 @@
         <span>Vote task</span>
         <select
           bind:value={newVoteTaskId}
-          onchange={() => (voteTaskError = false)}
-          aria-invalid={voteTaskError}
+          onchange={() => (voteTaskError = '')}
+          aria-invalid={!!voteTaskError}
           aria-describedby={voteTaskError ? 'vote-task-error' : undefined}
         >
           <option value="">Pick a task…</option>
@@ -280,31 +332,70 @@
         </select>
       </label>
       {#if voteTaskError}
-        <p class="error-box" id="vote-task-error" role="alert">Pick the task this vote decides.</p>
+        <p class="error-box" id="vote-task-error" role="alert">{voteTaskError}</p>
       {/if}
       <label class="custom-points">
-        <input type="checkbox" bind:checked={newVoteJudged} />
+        <input type="checkbox" bind:checked={newVoteJudged} onchange={() => (voteTaskError = '')} />
         <span>Judged by the host</span>
       </label>
+      {#if !newVoteJudged}
+        <label class="select-field">
+          <span>Vote tiebreak</span>
+          <select bind:value={newVoteTiebreak}>
+            <option value="earliest">Earliest entry</option>
+            <option value="latest">Latest entry</option>
+          </select>
+        </label>
+        {#if existingVote}
+          <p class="notice">
+            This replaces “{existingVote.name}” ({existingVote.points} pts) for this task{votesOpen ||
+            finalised
+              ? ' in the next ballot'
+              : ''}. Only one player-vote award counts.
+          </p>
+        {/if}
+      {/if}
     {:else if newBonusRule === 'sweep_category'}
-      <label class="select-field">
-        <span>Sweep category</span>
-        <select
-          bind:value={newSweepCategory}
-          onchange={() => (sweepCategoryError = false)}
-          aria-invalid={sweepCategoryError}
-          aria-describedby={sweepCategoryError ? 'sweep-category-error' : undefined}
-        >
-          <option value="">Pick a category…</option>
-          {#each categories as category (category.name)}
-            <option value={category.name}>{category.name}</option>
-          {/each}
-        </select>
-      </label>
-      {#if sweepCategoryError}
-        <p class="error-box" id="sweep-category-error" role="alert">
-          Pick the category this sweep covers.
-        </p>
+      {#if categoryStatus === 'loading'}
+        <p class="muted" role="status">Loading categories…</p>
+      {:else if categoryStatus === 'error'}
+        <p class="error-box" role="alert">Could not load categories.</p>
+        <button class="btn btn-sm btn-secondary" type="button" onclick={reloadCategories}>
+          Retry categories
+        </button>
+      {:else}
+        {#if categories.length === 0}
+          <p class="muted">No categories yet — add one in Setup.</p>
+        {:else}
+          <label class="select-field">
+            <span>Sweep category</span>
+            <select
+              bind:value={newSweepCategory}
+              onchange={() => (sweepCategoryError = '')}
+              aria-invalid={!!sweepCategoryError}
+              aria-describedby={sweepCategoryError ? 'sweep-category-error' : undefined}
+            >
+              <option value="">Pick a category…</option>
+              {#each categories as category (category.name)}
+                <option value={category.name}>
+                  {category.name}{taskCategories.has(category.name) ? '' : ' (no tasks yet)'}
+                </option>
+              {/each}
+            </select>
+          </label>
+          {#if sweepCategoryError}
+            <p class="error-box" id="sweep-category-error" role="alert">{sweepCategoryError}</p>
+          {/if}
+          {#if existingSweep}
+            <p class="notice">
+              Only the first active sweep for this category counts. “{existingSweep.name}” already
+              covers it.
+            </p>
+          {/if}
+        {/if}
+        <button class="btn btn-sm btn-secondary" type="button" onclick={reloadCategories}>
+          Refresh categories
+        </button>
       {/if}
     {:else}
       <input type="text" placeholder="Config JSON (optional)" bind:value={newBonusConfig} />
@@ -312,7 +403,10 @@
     <button
       class="btn btn-sm btn-secondary"
       type="button"
-      disabled={ctx.busy || !newBonusName.trim()}
+      disabled={ctx.busy ||
+        !newBonusName.trim() ||
+        (newBonusRule === 'sweep_category' &&
+          (categoryStatus !== 'ready' || categories.length === 0))}
       onclick={doInsertBonus}
     >
       Add bonus

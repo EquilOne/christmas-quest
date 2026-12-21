@@ -271,13 +271,21 @@ async function validateVoteConfig(
 ): Promise<Response | null> {
   const taskId = config.task_id
   if (!isUuid(taskId)) return fail('vote bonus config.task_id must be a task uuid')
-  const { data: task } = await admin.from('tasks').select('id').eq('id', taskId).maybeSingle()
+  const { data: task, error } = await admin
+    .from('tasks')
+    .select('votable')
+    .eq('id', taskId)
+    .maybeSingle()
+  if (error) return fail('Could not check the vote task. Try again.', 503)
   if (!task) return fail('vote bonus config.task_id must reference an existing task', 409)
   if (typeof config.judged !== 'boolean') {
     return fail('vote bonus config.judged must be a boolean')
   }
   if (config.tiebreak != null && !TIEBREAKS.includes(config.tiebreak as never)) {
     return fail(`vote bonus config.tiebreak must be one of: ${TIEBREAKS.join(', ')}`)
+  }
+  if (!config.judged && !task.votable) {
+    return fail('Pick a votable task or turn on host judging.', 409)
   }
   return null
 }
@@ -294,7 +302,7 @@ async function validateSweepConfig(
     .select('name')
     .eq('name', category)
     .maybeSingle()
-  if (error) return fail(error.message, 400)
+  if (error) return fail('Could not check the sweep category. Try again.', 503)
   return data ? null : fail(errorText, 409)
 }
 
@@ -1154,7 +1162,7 @@ Deno.serve(async (req) => {
         if ('config' in update || 'active' in update) {
           const { data: bonus, error } = await admin
             .from('bonuses')
-            .select('rule_type')
+            .select('rule_type, ballot_selected')
             .eq('id', bonusId!)
             .maybeSingle()
           if (error) return fail(error.message, 400)
@@ -1162,6 +1170,8 @@ Deno.serve(async (req) => {
           if (bonus.rule_type === 'vote') {
             if ('active' in update)
               return fail('Use voting round controls to change voting state', 409)
+            if (bonus.ballot_selected)
+              return fail('Wait until voting closes to change this vote bonus config.', 409)
             const cfgErr = await validateVoteConfig(admin, update.config as Record<string, unknown>)
             if (cfgErr) return cfgErr
           } else if (bonus.rule_type === 'sweep_category' && 'config' in update) {

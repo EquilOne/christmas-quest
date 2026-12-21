@@ -675,11 +675,20 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     return json([{ id: UUID, small_team: true }])
   }
   if (url.pathname === '/rest/v1/categories' && req.method === 'GET') {
+    if (url.searchParams.get('name') === 'eq.lookup-error') {
+      return json({ message: 'private database lookup detail', code: 'XX000' }, 500)
+    }
     return json(url.searchParams.get('name') === 'eq.sightings' ? [{ name: 'sightings' }] : [])
   }
   if (url.pathname === '/rest/v1/bonuses') {
     if (req.method === 'GET' && url.searchParams.get('id') === `eq.${UUID}`) {
       return json([{ rule_type: 'sweep_category' }])
+    }
+    if (req.method === 'GET' && url.searchParams.get('id') === `eq.${OTHER_SUB_ID}`) {
+      return json([{ rule_type: 'vote', ballot_selected: false }])
+    }
+    if (req.method === 'GET' && url.searchParams.get('id') === `eq.${RETURN_SUB_ID}`) {
+      return json([{ rule_type: 'vote', ballot_selected: true }])
     }
     if (req.method === 'POST' || req.method === 'PATCH') {
       record(`bonuses.${req.method}`, await req.json())
@@ -702,7 +711,12 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
     const row =
       taskFlagRow?.id === id
         ? taskFlagRow
-        : { id, is_return: id === RETURN_TASK_ID, first_team: false }
+        : {
+            id,
+            is_return: id === RETURN_TASK_ID,
+            first_team: false,
+            votable: id !== RETURN_TASK_ID,
+          }
     return (req.headers.get('accept') ?? '').includes('vnd.pgrst.object') ? json(row) : json([row])
   }
   if (
@@ -3276,6 +3290,33 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
   })
 
   for (const action of ['insert-bonus', 'update-bonus']) {
+    await t.step(`${action} requires votable tasks only for player votes`, async () => {
+      const submit = (config: Record<string, unknown>) =>
+        post(
+          JSON.stringify(
+            action === 'insert-bonus'
+              ? { action, name: 'Best photo', points: 10, ruleType: 'vote', config }
+              : { action, bonusId: OTHER_SUB_ID, patch: { config } }
+          ),
+          host
+        )
+      const writeKind = action === 'insert-bonus' ? 'bonuses.POST' : 'bonuses.PATCH'
+      captured.length = 0
+      const rejected = await submit({ task_id: RETURN_TASK_ID, judged: false, tiebreak: 'latest' })
+      eq(rejected.status, 409)
+      eq(rejected.body.error, 'Pick a votable task or turn on host judging.')
+      eq(captured.filter((call) => call.kind === writeKind).length, 0)
+
+      for (const config of [
+        { task_id: RETURN_TASK_ID, judged: true },
+        { task_id: UUID, judged: false, tiebreak: 'latest' },
+      ]) {
+        eq((await submit(config)).status, 200)
+        const write = captured.filter((call) => call.kind === writeKind).at(-1)
+        deq((write?.body as { config: unknown }).config, config)
+      }
+    })
+
     await t.step(`${action} requires a sweep config to name an existing category`, async () => {
       const submit = (config: Record<string, unknown>) =>
         post(
@@ -3297,6 +3338,9 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
         eq(status, expectedStatus)
         eq(body.error, 'sweep bonus config.category must name an existing category')
       }
+      const unavailable = await submit({ category: 'lookup-error' })
+      eq(unavailable.status, 503)
+      eq(unavailable.body.error, 'Could not check the sweep category. Try again.')
       const writeKind = action === 'insert-bonus' ? 'bonuses.POST' : 'bonuses.PATCH'
       eq(captured.filter((call) => call.kind === writeKind).length, 0)
 
@@ -3309,6 +3353,40 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
       deq((writes[0].body as { config: unknown }).config, config)
     })
   }
+
+  await t.step('update-bonus cannot change a selected ballot config mid-round', async () => {
+    captured.length = 0
+    const { status, body } = await post(
+      JSON.stringify({
+        action: 'update-bonus',
+        bonusId: RETURN_SUB_ID,
+        patch: { config: { task_id: UUID, judged: false, tiebreak: 'latest' } },
+      }),
+      host
+    )
+    eq(status, 409)
+    eq(body.error, 'Wait until voting closes to change this vote bonus config.')
+    eq(captured.filter((call) => call.kind === 'bonuses.PATCH').length, 0)
+  })
+
+  await t.step('insert-bonus accepts a manual bonus with omitted or unrelated config', async () => {
+    captured.length = 0
+    for (const config of [undefined, { category: 'missing', task_id: 'unrelated' }]) {
+      const { status } = await post(
+        JSON.stringify({
+          action: 'insert-bonus',
+          name: 'Spirit',
+          points: 10,
+          ruleType: 'manual',
+          config,
+        }),
+        host
+      )
+      eq(status, 200)
+      const write = captured.filter((call) => call.kind === 'bonuses.POST').at(-1)
+      deq((write?.body as { config: unknown }).config, config ?? {})
+    }
+  })
 
   await t.step('scoring-start restart with the explicit bypass wipes through the RPC', async () => {
     captured.length = 0

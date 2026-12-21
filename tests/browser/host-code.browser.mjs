@@ -30,7 +30,7 @@ if (browserFilter !== null && !['chromium', 'firefox'].includes(browserFilter)) 
   process.exit(1)
 }
 
-const distDir = join(repoRoot, 'dist')
+const distDir = process.env.QUEST_TEST_DIST ?? join(repoRoot, 'dist')
 if (!existsSync(join(distDir, 'index.html'))) {
   console.error('dist/index.html missing: run the fixture-env pnpm build first (see file header)')
   process.exit(1)
@@ -171,6 +171,9 @@ const BONUSES = [
     points: 10,
     rule_type: 'vote',
     active: true,
+    automatic_vote: true,
+    ballot_selected: true,
+    creation_order: 1,
     config: { task_id: BONUS_TASK.id },
     vote_round: 1,
   },
@@ -210,8 +213,6 @@ function restBody(path, url, bonuses) {
       return []
     case '/rest/v1/vote_ballots':
       return []
-    case '/rest/v1/categories':
-      return CATEGORIES
     case '/rest/v1/bug_reports':
       return []
     case '/rest/v1/game_state':
@@ -235,6 +236,7 @@ function restBody(path, url, bonuses) {
 async function openFixture(browserType, browser, width, colorScheme, seed) {
   const bonuses = [...BONUSES]
   const bonusInserts = []
+  const categoryFixture = { rows: CATEGORIES, stalled: null, fail: false }
   const context = await browser.newContext({
     viewport: { width, height: 400 },
     isMobile: browserType === 'chromium',
@@ -271,11 +273,29 @@ async function openFixture(browserType, browser, width, colorScheme, seed) {
         bonusInserts.push(body)
         if (body.name === 'Rejected bonus')
           return fulfill({ ok: false, error: 'This bonus could not be added.' }, 409)
+        if (
+          body.ruleType === 'sweep_category' &&
+          !categoryFixture.rows.some((row) => row.name === body.config.category)
+        ) {
+          return fulfill({ ok: false, error: 'Category no longer exists.' }, 409)
+        }
         const id = crypto.randomUUID()
-        bonuses.push({ ...body, id, rule_type: body.ruleType, active: true })
+        bonuses.push({
+          ...body,
+          id,
+          rule_type: body.ruleType,
+          active: true,
+          automatic_vote: false,
+          ballot_selected: false,
+          creation_order: bonuses.length + 1,
+        })
         return fulfill({ ok: true, action: 'insert-bonus', bonusId: id })
       }
       return fulfill({ ok: true, action: body.action })
+    }
+    if (u.pathname === '/rest/v1/categories') {
+      await categoryFixture.stalled
+      return categoryFixture.fail ? fulfill({}, 503) : fulfill(categoryFixture.rows)
     }
     if (u.pathname.startsWith('/rest/v1/')) return fulfill(restBody(u.pathname, u, bonuses))
     return fulfill([])
@@ -329,7 +349,7 @@ async function openFixture(browserType, browser, width, colorScheme, seed) {
     { font: 32, seedRecord: seed ?? null }
   )
   await page.goto(appUrl)
-  return { context, page, bonusInserts }
+  return { context, page, bonusInserts, categoryFixture }
 }
 
 const gateInput = (page) => page.locator('.host-panel .gate input[aria-label="Host code"]')
@@ -473,6 +493,7 @@ async function scenarioCreateVoteBonus(env) {
     const rule = page.getByRole('combobox', { name: 'Bonus rule' })
     const task = page.getByRole('combobox', { name: 'Vote task' })
     const judged = page.getByRole('checkbox', { name: 'Judged by the host' })
+    const tiebreak = page.getByRole('combobox', { name: 'Vote tiebreak' })
     const name = page.getByPlaceholder('Name (e.g. Best Spirit)')
     const add = page.getByRole('button', { name: 'Add bonus', exact: true })
 
@@ -494,19 +515,38 @@ async function scenarioCreateVoteBonus(env) {
     check(`${tag}: no request without a task`, bonusInserts.length === 0)
 
     await task.selectOption({ label: BONUS_TASK.title })
+    await page.getByText(/This replaces “Best photo” \(10 pts\) for this task/).waitFor()
     await add.click()
     await page.getByText('This bonus could not be added.', { exact: true }).waitFor()
     check(`${tag}: judging is off by default`, bonusInserts[0]?.config?.judged === false)
+    check(`${tag}: earliest tiebreak by default`, bonusInserts[0]?.config?.tiebreak === 'earliest')
+
+    await name.fill('Latest wins')
+    await tiebreak.selectOption('latest')
+    await add.click()
+    await page.getByText('Bonus “Latest wins” added.', { exact: true }).waitFor()
+    check(
+      `${tag}: replacement with latest tiebreak is saved`,
+      bonusInserts[1]?.config?.tiebreak === 'latest'
+    )
+    await task.selectOption({ label: BONUS_TASK.title })
+    await page.getByText(/This replaces “Latest wins” \(25 pts\) for this task/).waitFor()
 
     await name.fill('Best Display')
     await task.selectOption({ label: `${NON_VOTABLE_TASK.title} (not votable)` })
+    await add.click()
+    await page
+      .getByRole('alert')
+      .filter({ hasText: 'Pick a votable task, or turn on host judging.' })
+      .waitFor()
+    check(`${tag}: non-votable player vote is not sent`, bonusInserts.length === 2)
     await judged.check()
     await add.click()
     await page
       .getByRole('combobox', { name: 'Bonus to award' })
       .getByRole('option', { name: 'Best Display (25 pts)' })
       .waitFor({ state: 'attached' })
-    const sent = bonusInserts[1]
+    const sent = bonusInserts[2]
     check(
       `${tag}: picker sends the selected task id and judging flag`,
       sent?.ruleType === 'vote' &&
@@ -540,10 +580,11 @@ async function scenarioCreateSweepBonus(env) {
     await rule.selectOption('sweep_category')
     const config = page.getByPlaceholder('Config JSON', { exact: false })
     check(`${tag}: sweep config uses no JSON field`, (await config.count()) === 0)
+    await category.waitFor()
     const labels = await category.locator('option').allTextContents()
     check(
       `${tag}: picker uses loaded categories`,
-      labels.slice(1).join(',') === 'sightings,challenges'
+      labels.slice(1).join(',') === 'sightings,challenges (no tasks yet)'
     )
 
     await page.getByPlaceholder('Name (e.g. Best Spirit)').fill('Sightings Sweep')
@@ -571,7 +612,72 @@ async function scenarioCreateSweepBonus(env) {
         sent?.ruleType === 'sweep_category' &&
         JSON.stringify(sent.config) === '{"category":"sightings"}'
     )
+    await page.getByPlaceholder('Name (e.g. Best Spirit)').fill('Second Sweep')
+    await category.selectOption('sightings')
+    const warning = page.getByText(/Only the first active sweep for this category counts/)
+    await warning.waitFor()
+    check(
+      `${tag}: duplicate warning names the earlier sweep`,
+      (await warning.textContent()).includes('“Sightings Sweep”')
+    )
+    await add.click()
+    await page.getByText('Bonus “Second Sweep” added.', { exact: true }).waitFor()
+    check(`${tag}: duplicate warning does not block saving`, bonusInserts.length === 2)
   } finally {
+    await context.close()
+  }
+}
+
+async function scenarioSweepCategoryStates(env) {
+  const { tag } = env
+  const seed = { code: HOST_CODE, expiresAt: Date.now() + HOUR - 60_000 }
+  const { context, page, bonusInserts, categoryFixture } = await openFixture(
+    env.type,
+    env.browser,
+    env.width,
+    env.theme,
+    seed
+  )
+  const { promise, resolve } = Promise.withResolvers()
+  categoryFixture.stalled = promise
+  categoryFixture.fail = true
+  try {
+    await openBonuses(page)
+    await page.getByRole('combobox', { name: 'Bonus rule' }).selectOption('sweep_category')
+    await page.getByPlaceholder('Name (e.g. Best Spirit)').fill('Stale Sweep')
+    const category = page.getByRole('combobox', { name: 'Sweep category' })
+    const add = page.getByRole('button', { name: 'Add bonus', exact: true })
+    await page.getByRole('status').filter({ hasText: 'Loading categories…' }).waitFor()
+    check(`${tag}: cannot add a sweep while categories load`, await add.isDisabled())
+    resolve()
+    await page.getByRole('alert').filter({ hasText: 'Could not load categories.' }).waitFor()
+    check(`${tag}: cannot add a sweep after lookup fails`, await add.isDisabled())
+
+    categoryFixture.fail = false
+    categoryFixture.rows = []
+    await page.getByRole('button', { name: 'Retry categories' }).click()
+    await page.getByText('No categories yet — add one in Setup.', { exact: true }).waitFor()
+    check(`${tag}: cannot add a sweep with an empty category list`, await add.isDisabled())
+
+    categoryFixture.rows = CATEGORIES
+    const refresh = page.getByRole('button', { name: 'Refresh categories' })
+    await refresh.click()
+    await category.selectOption('challenges')
+    categoryFixture.rows = CATEGORIES.slice(0, 1)
+    await add.click()
+    await page.getByText('Category no longer exists.', { exact: true }).waitFor()
+    await page
+      .getByRole('alert')
+      .filter({ hasText: 'That category was removed. Pick another category.' })
+      .waitFor()
+    check(
+      `${tag}: a rejected stale selection is cleared on refresh`,
+      (await category.inputValue()) === ''
+    )
+    await add.click()
+    check(`${tag}: no second request with the stale category`, bonusInserts.length === 1)
+  } finally {
+    resolve()
     await context.close()
   }
 }
@@ -630,15 +736,15 @@ const scenarios = [
   ['bonus picker labels', scenarioBonusLabels],
   ['create vote bonus', scenarioCreateVoteBonus],
   ['create sweep bonus', scenarioCreateSweepBonus],
+  ['sweep category loading, retry, empty and stale states', scenarioSweepCategoryStates],
   ['ballot switch', scenarioBallotSwitch],
 ]
 
 let failed = 0
 for (const browserName of browserFilter ? [browserFilter] : ['chromium', 'firefox']) {
   const browserType = browserName === 'chromium' ? chromium : firefox
-  const browser = await browserType.launch(
-    browserName === 'chromium' ? { executablePath: '/usr/bin/chromium' } : {}
-  )
+  const executablePath = browserName === 'chromium' ? process.env.CHROME_BIN : undefined
+  const browser = await browserType.launch({ executablePath })
   try {
     for (const width of [320, 393]) {
       for (const theme of ['light', 'dark']) {

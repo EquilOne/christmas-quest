@@ -802,12 +802,7 @@
         title: task.title,
         votable: task.votable,
       })),
-      bonuses: (snap?.bonuses ?? []).map((bonus) => ({
-        id: bonus.id,
-        rule_type: bonus.rule_type,
-        active: bonus.active,
-        config: bonus.config,
-      })),
+      bonuses: snap?.bonuses ?? [],
       submissions: snap?.submissions ?? [],
       viewerTeamId: session.teamId,
       window: snap?.voteWindow ?? null,

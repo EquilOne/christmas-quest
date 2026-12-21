@@ -24,8 +24,8 @@ Static web app (GitHub Pages + Supabase) for Christmas Quest on **Dec 23, 2026**
 reviewing or editing. First-time setup: `mise install`, `pnpm install --frozen-lockfile`,
 then `pnpm exec playwright install chromium firefox`. The full run uses a
 disposable PostgreSQL cluster and the Playwright lanes (`browser`, `browser-ballot`,
-`browser-scoring`, `browser-push-prompt`, `browser-flagged-viewer`, and
-`browser-media-chromium` / `browser-media-firefox`). Use
+`browser-scoring`, `browser-push-prompt`, `browser-flagged-viewer`,
+`browser-host-code`, and `browser-media-chromium` / `browser-media-firefox`). Use
 `mise run verify:fast` for iteration without SQL or browsers. Append `--json`
 for a machine-readable summary. Both tasks exit nonzero on any failed lane.
 
@@ -91,9 +91,10 @@ The complete verify lane list and setup contract are maintained in `scripts/veri
   a reseed is reproducible and no two seeded teams share a mascot. `reset_game`
   stores the key as sent and permits duplicates — distinctness is the seed's
   job, not the DB's.
-- Set `"votable": true` on a task to allow a player vote round. An explicitly
-  configured player vote bonus supplies the award; otherwise the task gets a
-  10-point vote bonus. Omit `votable` or set it to `false` to leave voting off.
+- Set `"votable": true` on a task to allow a player vote round. At clock stop,
+  each votable task uses the newest active explicit player vote bonus, or the
+  automatic 10-point bonus when there is none. Omit `votable` or set it to
+  `false` to leave voting off.
   A full host reset restores this flag from the last seed, not from live edits.
   A vote task keeps its normal task points; the round is only the "best entry"
   award. Voting opens automatically after the hard limit or a host clock stop
