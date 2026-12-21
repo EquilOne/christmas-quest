@@ -126,6 +126,12 @@ const BONUS_TASK = {
   lng: null,
   created_at: '2026-12-01T00:00:00Z',
 }
+const NON_VOTABLE_TASK = {
+  ...BONUS_TASK,
+  id: 'c3333333-4321-4321-4321-432143214322',
+  title: 'Display task',
+  votable: false,
+}
 const PEOPLE = [
   { id: 'a1111111-4321-4321-4321-432143214321', name: 'Alice', team_id: TEAM.id },
   { id: 'b2222222-4321-4321-4321-432143214321', name: 'Bob', team_id: TEAM2.id },
@@ -181,7 +187,7 @@ const BONUSES = [
 // open voting (P-1529).
 let fixtureVotesOpenAt = null
 
-function restBody(path, url) {
+function restBody(path, url, bonuses) {
   // Keyset paging (pagedAll) issues an or= cursor filter for later pages;
   // serve it empty, exactly like the other fixture harnesses.
   if (url.searchParams.has('or')) return []
@@ -191,11 +197,11 @@ function restBody(path, url) {
     case '/rest/v1/people':
       return PEOPLE
     case '/rest/v1/tasks':
-      return [BONUS_TASK]
+      return [NON_VOTABLE_TASK, BONUS_TASK]
     case '/rest/v1/submissions':
       return SUBMISSIONS
     case '/rest/v1/bonuses':
-      return BONUSES
+      return bonuses
     case '/rest/v1/bonus_awards':
       return []
     case '/rest/v1/vote_ballots':
@@ -223,6 +229,8 @@ function restBody(path, url) {
 }
 
 async function openFixture(browserType, browser, width, colorScheme, seed) {
+  const bonuses = [...BONUSES]
+  const bonusInserts = []
   const context = await browser.newContext({
     viewport: { width, height: 400 },
     isMobile: browserType === 'chromium',
@@ -255,9 +263,17 @@ async function openFixture(browserType, browser, width, colorScheme, seed) {
           ? fulfill({ ok: true, action: 'ping' })
           : fulfill({ ok: false, error: 'Invalid host code' }, 401)
       }
+      if (body.action === 'insert-bonus') {
+        bonusInserts.push(body)
+        if (body.name === 'Rejected bonus')
+          return fulfill({ ok: false, error: 'This bonus could not be added.' }, 409)
+        const id = crypto.randomUUID()
+        bonuses.push({ ...body, id, rule_type: body.ruleType, active: true })
+        return fulfill({ ok: true, action: 'insert-bonus', bonusId: id })
+      }
       return fulfill({ ok: true, action: body.action })
     }
-    if (u.pathname.startsWith('/rest/v1/')) return fulfill(restBody(u.pathname, u))
+    if (u.pathname.startsWith('/rest/v1/')) return fulfill(restBody(u.pathname, u, bonuses))
     return fulfill([])
   })
   await context.routeWebSocket('**/realtime/v1/websocket*', (ws) => {
@@ -309,7 +325,7 @@ async function openFixture(browserType, browser, width, colorScheme, seed) {
     { font: 32, seedRecord: seed ?? null }
   )
   await page.goto(appUrl)
-  return { context, page }
+  return { context, page, bonusInserts }
 }
 
 const gateInput = (page) => page.locator('.host-panel .gate input[aria-label="Host code"]')
@@ -430,15 +446,77 @@ async function scenarioBonusLabels(env) {
   }
 }
 
+async function openBonuses(page) {
+  await openHostSetup(page)
+  await menuHeading(page).waitFor()
+  await page.getByRole('button', { name: /Bonuses/ }).click()
+  await page.getByRole('heading', { name: 'Bonuses & awards', level: 2 }).waitFor()
+}
+
+async function scenarioCreateVoteBonus(env) {
+  const { tag } = env
+  const seed = { code: HOST_CODE, expiresAt: Date.now() + HOUR - 60_000 }
+  const { context, page, bonusInserts } = await openFixture(
+    env.type,
+    env.browser,
+    env.width,
+    env.theme,
+    seed
+  )
+  try {
+    await openBonuses(page)
+    const config = page.getByPlaceholder('Config JSON', { exact: false })
+    const rule = page.getByRole('combobox', { name: 'Bonus rule' })
+    const task = page.getByRole('combobox', { name: 'Vote task' })
+    const judged = page.getByRole('checkbox', { name: 'Judged by the host' })
+    const name = page.getByPlaceholder('Name (e.g. Best Spirit)')
+    const add = page.getByRole('button', { name: 'Add bonus', exact: true })
+
+    await config.fill('{"category":"sightings"}')
+    await rule.selectOption('vote')
+    check(`${tag}: vote config uses no JSON field`, (await config.count()) === 0)
+    await rule.selectOption('sweep_category')
+    check(`${tag}: changing rules clears old JSON`, (await config.inputValue()) === '')
+    await rule.selectOption('vote')
+    const labels = await task.locator('option').allTextContents()
+    check(
+      `${tag}: votable tasks are first and non-votable tasks are marked`,
+      labels[1] === BONUS_TASK.title && labels[2] === `${NON_VOTABLE_TASK.title} (not votable)`
+    )
+
+    await name.fill('Rejected bonus')
+    await add.click()
+    await page.getByRole('alert').filter({ hasText: 'Pick the task this vote decides.' }).waitFor()
+    check(`${tag}: no request without a task`, bonusInserts.length === 0)
+
+    await task.selectOption({ label: BONUS_TASK.title })
+    await add.click()
+    await page.getByText('This bonus could not be added.', { exact: true }).waitFor()
+    check(`${tag}: judging is off by default`, bonusInserts[0]?.config?.judged === false)
+
+    await name.fill('Best Display')
+    await task.selectOption({ label: `${NON_VOTABLE_TASK.title} (not votable)` })
+    await judged.check()
+    await add.click()
+    await page
+      .getByRole('combobox', { name: 'Bonus to award' })
+      .getByRole('option', { name: 'Best Display (25 pts)' })
+      .waitFor({ state: 'attached' })
+    const sent = bonusInserts[1]
+    check(
+      `${tag}: picker sends the selected task id and judging flag`,
+      sent?.ruleType === 'vote' &&
+        sent.config?.task_id === NON_VOTABLE_TASK.id &&
+        sent.config.judged === true
+    )
+  } finally {
+    await context.close()
+  }
+}
+
 async function scenarioBallotSwitch(env) {
   const { tag } = env
   const seed = { code: HOST_CODE, expiresAt: Date.now() + HOUR - 60_000 }
-  const openBonuses = async (page) => {
-    await openHostSetup(page)
-    await menuHeading(page).waitFor()
-    await page.getByRole('button', { name: /Bonuses/ }).click()
-    await page.getByRole('heading', { name: 'Bonuses & awards', level: 2 }).waitFor()
-  }
 
   fixtureVotesOpenAt = null
   try {
@@ -488,6 +566,7 @@ const scenarios = [
   ['expired entry', scenarioExpired],
   ['seeded live entry', scenarioSeededLive],
   ['bonus picker labels', scenarioBonusLabels],
+  ['create vote bonus', scenarioCreateVoteBonus],
   ['ballot switch', scenarioBallotSwitch],
 ]
 

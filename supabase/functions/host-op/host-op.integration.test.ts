@@ -686,6 +686,7 @@ const mock = Deno.serve({ port: MOCK_PORT, signal: AbortSignal.timeout(120_000) 
   }
   if (url.pathname === '/rest/v1/tasks' && req.method === 'GET' && url.searchParams.has('id')) {
     const id = url.searchParams.get('id')?.replace(/^eq\./, '') ?? UUID
+    if (id === UNKNOWN) return json([])
     const row =
       taskFlagRow?.id === id
         ? taskFlagRow
@@ -3234,6 +3235,32 @@ Deno.test('host-op edge routing: P-1527 scoring mechanic actions', async (t) => 
     )
     eq(status, 400)
     ok(String(body.error).includes('ruleType'))
+  })
+
+  await t.step('insert-bonus rejects malformed vote configs', async () => {
+    for (const [config, expectedStatus, message] of [
+      [{ task_id: 'Back to base', judged: false }, 400, 'task_id must be a task uuid'],
+      [{ task_id: UNKNOWN, judged: false }, 409, 'task_id must reference an existing task'],
+      [{ task_id: RETURN_TASK_ID, judged: 'false' }, 400, 'judged must be a boolean'],
+      [
+        { task_id: RETURN_TASK_ID, judged: false, tiebreak: 'random' },
+        400,
+        'tiebreak must be one of: earliest, latest',
+      ],
+    ] as const) {
+      const { status, body } = await post(
+        JSON.stringify({
+          action: 'insert-bonus',
+          name: 'Best photo',
+          points: 10,
+          ruleType: 'vote',
+          config,
+        }),
+        host
+      )
+      eq(status, expectedStatus)
+      ok(String(body.error).includes(message), String(body.error))
+    }
   })
 
   await t.step('scoring-start restart with the explicit bypass wipes through the RPC', async () => {

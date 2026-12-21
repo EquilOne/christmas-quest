@@ -87,6 +87,17 @@
   let newBonusRule = $state<'manual' | 'vote' | 'sweep_category'>('manual')
   let newBonusDesc = $state('')
   let newBonusConfig = $state('')
+  let newVoteTaskId = $state('')
+  let newVoteJudged = $state(false)
+  let voteTaskError = $state(false)
+  const voteTasks = $derived([...tasks].sort((a, b) => Number(b.votable) - Number(a.votable)))
+
+  function resetBonusConfig() {
+    newBonusConfig = ''
+    newVoteTaskId = ''
+    newVoteJudged = false
+    voteTaskError = false
+  }
 
   const doInsertBonus = wrapOp(async () => {
     if (!newBonusName.trim()) {
@@ -94,7 +105,13 @@
       return
     }
     let config: Record<string, unknown> | undefined
-    if (newBonusConfig.trim()) {
+    if (newBonusRule === 'vote') {
+      if (!taskById.has(newVoteTaskId)) {
+        voteTaskError = true
+        return
+      }
+      config = { task_id: newVoteTaskId, judged: newVoteJudged }
+    } else if (newBonusConfig.trim()) {
       try {
         const parsed: unknown = JSON.parse(newBonusConfig)
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
@@ -102,7 +119,7 @@
         }
         config = parsed as Record<string, unknown>
       } catch {
-        fail('Config must be a JSON object, e.g. {"task_id": "…"}')
+        fail('Config must be a JSON object, e.g. {"category": "fetch"}')
         return
       }
     }
@@ -116,7 +133,7 @@
     const name = newBonusName.trim()
     newBonusName = ''
     newBonusDesc = ''
-    newBonusConfig = ''
+    resetBonusConfig()
     onChanged()
     done(`Bonus “${name}” added.`)
   })
@@ -222,7 +239,7 @@
       <input type="number" min="0" bind:value={newBonusPoints} />
       <label class="select-field">
         <span>Bonus rule</span>
-        <select bind:value={newBonusRule}>
+        <select bind:value={newBonusRule} onchange={resetBonusConfig}>
           <option value="manual">manual</option>
           <option value="vote">vote</option>
           <option value="sweep_category">sweep_category</option>
@@ -230,11 +247,35 @@
       </label>
     </div>
     <input type="text" placeholder="Description (optional)" bind:value={newBonusDesc} />
-    <input
-      type="text"
-      placeholder={'Config JSON (optional, e.g. {"category":"fetch"})'}
-      bind:value={newBonusConfig}
-    />
+    {#if newBonusRule === 'vote'}
+      <label class="select-field">
+        <span>Vote task</span>
+        <select
+          bind:value={newVoteTaskId}
+          onchange={() => (voteTaskError = false)}
+          aria-invalid={voteTaskError}
+          aria-describedby={voteTaskError ? 'vote-task-error' : undefined}
+        >
+          <option value="">Pick a task…</option>
+          {#each voteTasks as task (task.id)}
+            <option value={task.id}>{task.title}{task.votable ? '' : ' (not votable)'}</option>
+          {/each}
+        </select>
+      </label>
+      {#if voteTaskError}
+        <p class="error-box" id="vote-task-error" role="alert">Pick the task this vote decides.</p>
+      {/if}
+      <label class="custom-points">
+        <input type="checkbox" bind:checked={newVoteJudged} />
+        <span>Judged by the host</span>
+      </label>
+    {:else}
+      <input
+        type="text"
+        placeholder={'Config JSON (optional, e.g. {"category":"fetch"})'}
+        bind:value={newBonusConfig}
+      />
+    {/if}
     <button
       class="btn btn-sm btn-secondary"
       type="button"
