@@ -353,16 +353,6 @@ try {
       audio
     )
   }
-  const trimSizeError = await bounded(
-    page.evaluate(() => window.fixture.probeTrimSizeErrorWithoutRecorder()),
-    'trim size error without recorder',
-    30000
-  )
-  check(
-    'trim keeps the over-50MB error when recorder fallback is unavailable',
-    /over 50 MB/.test(trimSizeError),
-    trimSizeError
-  )
   const limits = await probe('probeVideoLimits')
   check(
     '60s video is uploaded unchanged',

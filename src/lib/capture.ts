@@ -1,7 +1,7 @@
 import { MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS, videoDurationSeconds } from './media'
 
 export const MAX_TRIM_SECONDS = MAX_VIDEO_SECONDS
-export const REENCODE_VIDEO_BITS_PER_SECOND = 6_000_000
+export const REENCODE_VIDEO_BITS_PER_SECOND = 5_000_000
 export const REENCODE_MAX_EDGE = 1920
 export const MIN_TRIM_SECONDS = 0.5
 
@@ -74,6 +74,21 @@ export function scaledVideoSize(width: number, height: number) {
   }
 }
 
+// Output-size bitrate on Mediabunny's 0.95 pixel curve; 1920×1080 targets the 5 Mbps anchor.
+export function videoBitrateForSize(width: number, height: number) {
+  return Math.round(
+    REENCODE_VIDEO_BITS_PER_SECOND * Math.pow((width * height) / (1920 * 1080), 0.95)
+  )
+}
+
+const TRIM_LIMIT_FAILURE = new RegExp(`over (?:50 MB|${MAX_VIDEO_SECONDS} seconds)`)
+
+export function trimFallbackError(conversionFailure: unknown, fallbackFailure: unknown) {
+  return conversionFailure instanceof Error && TRIM_LIMIT_FAILURE.test(conversionFailure.message)
+    ? conversionFailure
+    : fallbackFailure
+}
+
 export async function trimVideo(
   file: Blob,
   start: number,
@@ -101,10 +116,7 @@ export async function trimVideo(
     result = await recordTrim(file, start, end, options)
   } catch (error) {
     signal?.throwIfAborted()
-    if (conversionFailure instanceof Error && /over 50 MB/.test(conversionFailure.message)) {
-      throw conversionFailure
-    }
-    throw error
+    throw trimFallbackError(conversionFailure, error)
   }
   if (media) {
     const hasAudio = await media.verifyTrimmedBlob(result.blob, signal)

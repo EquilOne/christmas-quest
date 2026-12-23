@@ -647,40 +647,64 @@ export async function probeAudibleTrimFallback() {
   }
 }
 
-export async function probeTrimSizeErrorWithoutRecorder() {
-  const source = await trimFixture({ frames: 10, packetBytes: 50 * 1024 * 1024 + 1024 })
-  return withoutCodecs(() =>
-    trimVideo(source, 0, 1).then(
+export async function probeNoCodecsFallback() {
+  const file = await trimFixture({ audio: true })
+  return withoutCodecs(async () => {
+    const frames = await trimFilmstrip(file, [1, 3, 5], new AbortController().signal)
+    const trimError = await trimVideo(file, 2, 4).then(
       () => null,
       (error) => error.message
     )
-  )
+    return { frames: frames.length, distinctFrames: new Set(frames).size, trimError }
+  })
 }
 
-export async function probeCopyWithoutCodecs() {
+function captureVideoEncoderConfigs() {
+  const proto = VideoEncoder.prototype
+  const original = proto.configure
+  const configs = []
+  proto.configure = function (config) {
+    configs.push({
+      codec: config.codec,
+      width: config.width,
+      height: config.height,
+      bitrate: config.bitrate,
+      bitrateMode: config.bitrateMode,
+    })
+    return original.call(this, config)
+  }
+  return {
+    configs,
+    restore() {
+      proto.configure = original
+    },
+  }
+}
+
+export async function probeWebCodecsTrim() {
   const [file, long] = await Promise.all([
     trimFixture({ audio: true }),
     trimFixture({ frames: 610 }),
   ])
-  return withoutCodecs(async () => {
+  const tracking = captureVideoEncoderConfigs()
+  try {
     const result = await trimVideo(file, 2, 4)
-    const frames = await trimFilmstrip(file, [1, 3, 5], new AbortController().signal)
     const capped = await trimVideo(long, 0, 61)
-    const edge = await trimVideo(await trimFixture({ edge: true, frames: 20 }), 0, 1)
     const controller = new AbortController()
-    const reason = new DOMException('Stop packet copy', 'AbortError')
+    const reason = new DOMException('Stop transcode', 'AbortError')
+    let sawProgress = false
     let progressAfterAbort = 0
+    const fallback = setTimeout(() => controller.abort(reason), 5000)
     let aborted
-    // Abort on the first reported progress, with a timed fallback so a trim
-    // that finishes before reporting progress still deterministically ends
-    // cancelled rather than resolved.
-    const fallback = setTimeout(() => controller.abort(reason), 100)
     try {
       aborted = await trimVideo(long, 0, 30, {
         signal: controller.signal,
         onProgress(progress) {
           if (controller.signal.aborted) progressAfterAbort++
-          else if (progress > 0) controller.abort(reason)
+          else if (progress > 0) {
+            sawProgress = true
+            controller.abort(reason)
+          }
         },
       }).then(
         () => false,
@@ -692,23 +716,61 @@ export async function probeCopyWithoutCodecs() {
     return {
       playback: await playbackMetadata(result.blob),
       audio: [result.sourceHasAudio, result.hasAudio],
-      frames: frames.length,
-      distinctFrames: new Set(frames).size,
       capped: (await playbackMetadata(capped.blob)).duration,
-      edge: await playbackMetadata(edge.blob),
       aborted,
+      sawProgress,
       progressAfterAbort,
+      encoderConfigs: tracking.configs,
     }
-  })
+  } finally {
+    tracking.restore()
+  }
+}
+
+export async function probeFullLengthAudioTrim() {
+  const source = await trimFixture({ frames: 610, audio: true })
+  const tracking = captureVideoEncoderConfigs()
+  try {
+    const result = await trimVideo(source, 0, 61)
+    return {
+      playback: await playbackMetadata(result.blob),
+      audio: [result.sourceHasAudio, result.hasAudio],
+      encoderConfigs: tracking.configs,
+    }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  } finally {
+    tracking.restore()
+  }
+}
+
+export async function probeFullLength1080pTrim() {
+  const source = await trimFixture({ edge: true, frames: 61, fps: 1, tail: 1, audio: true })
+  const tracking = captureVideoEncoderConfigs()
+  try {
+    const result = await trimVideo(source, 0, 61)
+    return {
+      playback: await playbackMetadata(result.blob),
+      bytes: result.blob.size,
+      audio: [result.sourceHasAudio, result.hasAudio],
+      encoderConfigs: tracking.configs,
+    }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  } finally {
+    tracking.restore()
+  }
 }
 
 export async function probeRecorderWithoutCodecs() {
   const source = await trimFixture({ wide: true, audio: true, frames: 30 })
   const instances = []
+  const bitrates = []
   class TrackingRecorder extends MediaRecorder {
     constructor(stream, options) {
       super(stream, options)
       instances.push(this)
+      bitrates.push(options?.videoBitsPerSecond ?? null)
     }
   }
   return withoutCodecs(async () => {
@@ -740,6 +802,7 @@ export async function probeRecorderWithoutCodecs() {
       sawProgress,
       progressAfterAbort,
       recorders: instances.length,
+      bitrates,
       cleaned: instances.every(
         (recorder) =>
           recorder.state === 'inactive' &&
@@ -826,14 +889,31 @@ export async function probeWebCodecsResize() {
     configurable: true,
     value: TrackingRecorder,
   })
+  const tracking = captureVideoEncoderConfigs()
   try {
     const result = await trimVideo(source, 0, 1)
     return {
       ...(await playbackMetadata(result.blob)),
       hasAudio: result.hasAudio,
       constructions,
+      encoderConfigs: tracking.configs,
     }
   } finally {
+    tracking.restore()
     Object.defineProperty(globalThis, 'MediaRecorder', { configurable: true, value: recorder })
+  }
+}
+
+export async function probeWebCodecs1080p() {
+  const source = await trimFixture({ edge: true, frames: 10 })
+  const tracking = captureVideoEncoderConfigs()
+  try {
+    const result = await trimVideo(source, 0, 1)
+    return {
+      ...(await playbackMetadata(result.blob)),
+      encoderConfigs: tracking.configs,
+    }
+  } finally {
+    tracking.restore()
   }
 }

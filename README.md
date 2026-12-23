@@ -39,7 +39,7 @@ Players join by name without accounts and wait in a player pool until seated by 
 ### Media pipeline
 
 - Photos are compressed client-side via canvas (JPEG output; HEIC is converted to JPEG as a side effect) — photos are never size-rejected
-- Videos are limited to 60 s and 50 MB (`MAX_VIDEO_SECONDS`, `MAX_VIDEO_BYTES`). Picked or camera-captured videos over either limit route to the mandatory client-side trim (`src/lib/capture.ts`, `src/lib/trim-media.ts`) before submission; picked files are duration-checked from container packets on pick and rechecked on submit, and trim output enforces ≤60 s and ≤50 MB at up to a 1920px long edge.
+- Videos are limited to 60 s and 50 MB (`MAX_VIDEO_SECONDS`, `MAX_VIDEO_BYTES`). Picked or camera-captured videos over either limit route to the mandatory client-side trim (`src/lib/capture.ts`, `src/lib/trim-media.ts`) before submission; picked files are duration-checked from container packets on pick and rechecked on submit, and trim output enforces ≤60 s and ≤50 MB at up to a 1920px long edge (Mediabunny transcodes at 5 Mbps for 1920×1080 output, scaled by output pixels; the MediaRecorder fallback requests 5 Mbps).
 - On iPhone, Record video opens the normal file picker/library upload with no `capture` attribute and no in-app recorder; Android mobile keeps native camera capture (`capture="environment"`), and desktop uses normal file pickers.
 - Video uploads use resumable tus uploads (`tus-js-client`, Supabase's `/storage/v1/upload/resumable` endpoint), so an interrupted upload resumes instead of restarting
 - Storage bucket size caps act as a server-side backstop
