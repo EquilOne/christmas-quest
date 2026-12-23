@@ -300,19 +300,19 @@ try {
   const pickers = await probe('probeDetailPickers')
   const [android, iphone, desktop] = pickers.results
   check(
-    'Android uses native capture and iPhone opens the recorder without a video picker',
+    'Android keeps native capture, iPhone uses the video upload picker with no capture, desktop stays a picker',
     android.inputs === 2 &&
       android.clicks.join() === 'image/*,video/*' &&
-      iphone.inputs === 1 &&
-      iphone.clicks.join() === 'image/*' &&
       android.actions.join() === 'Take a photo,Record video' &&
-      iphone.actions.join() === 'Take a selfie,Record video' &&
       android.captures.join() === 'environment,environment' &&
-      iphone.captures.join() === 'user' &&
-      iphone.iphoneError &&
-      iphone.iphoneNoPicker &&
-      iphone.noPromptUntilOpen &&
-      pickers.inAppRequests === 1,
+      iphone.videoPresent &&
+      iphone.inputs === 2 &&
+      iphone.clicks.join() === 'image/*,video/*' &&
+      iphone.actions.join() === 'Take a selfie,Record video' &&
+      iphone.captures[0] === 'user' &&
+      iphone.captures[1] === null &&
+      iphone.noRecorder &&
+      pickers.inAppRequests === 0,
     [android, iphone]
   )
   check(
@@ -331,23 +331,16 @@ try {
     'Android Firefox never opens its library chooser and gives recovery steps',
     pickers.firefoxRecovery
   )
-  const recorder = await probe('probeIPhoneRecorder')
+  const iphoneLimits = await probe('probeIPhoneUploadLimits')
   check(
-    'iPhone flips before and during one recording with stable audio and video tracks',
-    recorder.stable,
-    recorder
+    'iPhone uploads over 60s open mandatory trim and a 60s/50MB pick is accepted unchanged',
+    iphoneLimits.present &&
+      iphoneLimits.capture === null &&
+      iphoneLimits.longBlocked &&
+      iphoneLimits.longError.includes('trim it to 60s') &&
+      iphoneLimits.accepted,
+    iphoneLimits
   )
-  check(
-    'iPhone starts the prepared recorder inside the record click',
-    recorder.startInsideClick && recorder.noEarlyMicrophone,
-    recorder
-  )
-  check(
-    'iPhone oversized recording opens mandatory trim and produces an acceptable clip',
-    recorder.oversized,
-    recorder
-  )
-  check('iPhone recorder cleanup stops all mock tracks', recorder.cleaned, recorder)
   if (engine === 'chromium') {
     const audio = await bounded(
       page.evaluate(() => window.fixture.probeAudibleTrimFallback()),
@@ -359,18 +352,6 @@ try {
       audio.source.every((level) => level > 0.01) && audio.output.every((level) => level > 0.01),
       audio
     )
-    const synthetic = await bounded(
-      page.evaluate(() => window.fixture.probeSyntheticCameraSwitch()),
-      'synthetic camera switch',
-      30000
-    )
-    check(
-      'real canvas and recorder preserve changing camera frames and decoded tone across a flip',
-      synthetic.before[0] > synthetic.before[2] * 2 &&
-        synthetic.after[2] > synthetic.after[0] * 2 &&
-        synthetic.levels.every((level) => level > 0.01),
-      synthetic
-    )
   }
   const trimSizeError = await bounded(
     page.evaluate(() => window.fixture.probeTrimSizeErrorWithoutRecorder()),
@@ -379,7 +360,7 @@ try {
   )
   check(
     'trim keeps the over-50MB error when recorder fallback is unavailable',
-    trimSizeError.every((message) => /over 50 MB/.test(message)),
+    /over 50 MB/.test(trimSizeError),
     trimSizeError
   )
   const limits = await probe('probeVideoLimits')
@@ -397,8 +378,9 @@ try {
     limits
   )
   check(
-    'over-50MB capture cannot submit and can be discarded',
-    limits.sizeBlocked && limits.recovered
+    'over-50MB pick cannot submit, opens trim, and can be discarded',
+    limits.sizeBlocked && limits.sizeTrimOpened && limits.recovered,
+    limits
   )
   check(
     'underdeclared WebM packet duration cannot be submitted raw',

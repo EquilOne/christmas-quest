@@ -16,80 +16,6 @@ Two things get tested, and they are separate:
 Family-party scale only: 4 teams, ~16 people, one run. No load, uptime, or
 retention testing.
 
-## iPhone recorder prototype: production device check
-
-This recorder is a prototype. Automated tests include mocked tracks and a
-synthetic Chromium canvas and tone, not an iPhone. They do not prove iPhone
-camera switching, audio continuity, orientation, frame rate, or actual camera
-quality. Independent review and deployment are separate steps. This check is
-to be performed after deployment on the owner's iPhone using the production
-HTTPS URL in Safari. Camera access requires a
-secure context. Do not change game settings or submit test evidence unless the
-owner intends to write to the production game.
-
-- Record the iPhone model, iOS version, browser, and production build ID.
-- Open a task, tap Open camera and Enable microphone, and record the on-screen
-  camera track, frame, and output sizes.
-  Check both cameras show at least 1920×1080 or 1080×1920 after settling. A
-  lower or unavailable source should show an error rather than create a clip.
-  The prototype also requires the browser to report the requested facing mode;
-  if it cannot, recording stops rather than assuming the camera switched.
-- Flip before starting, then speak continuously while flipping in both
-  directions during one recording. Play the complete result and check the
-  audio across each flip, both views, focus, correct orientation and mirroring.
-  The output orientation is fixed at recording start; an incompatible rotation
-  or camera source is rejected rather than upscaled or letterboxed.
-- Repeat in portrait and landscape, including rotating the phone while
-  recording. Check the final displayed output dimensions and playback; camera
-  dimensions do not by themselves prove image quality or correct orientation.
-- Record to the automatic stop and confirm the final playable clip is at most
-  60 seconds. If the encoded file exceeds 50 MiB, move a trim handle to shorten
-  it and verify the result is accepted, or discard and record again. The
-  recorder and Mediabunny converter choose their own bitrate, so size can vary.
-  The existing MediaRecorder trimming fallback requests 6 Mbps; iPhone takes
-  requiring microphone audio refuse that fallback if conversion fails, because
-  an audio track alone cannot verify preserved sound. Record a shorter take.
-- Deny camera and microphone permissions separately, cancel while permissions
-  or a flip are pending, and background the app during recording. Confirm a
-  useful error or cancellation and that a new attempt works. Confirm there is
-  no iPhone video file picker.
-- With permission to write test evidence, submit one clip and verify sound and
-  playback in the feed. Separately confirm Samsung still opens native video
-  capture. Log failures before considering the prototype ready for use.
-
-### Frontend-only rollback preparation
-
-Before deploying the prototype, the operator can preserve the currently
-deployed GitHub Pages artifact without changing production. The current deploy
-task builds `dist/` and publishes it to the `gh-pages` branch. Fetch that branch
-and archive its exact contents, including `CNAME` and dotfiles, in a durable
-private directory outside the worktree. Run the commands in order and stop if
-any command fails:
-
-```sh
-git fetch origin gh-pages
-BACKUP="$(mktemp -d "$HOME/christmas-quest-pages-XXXXXX")"
-git rev-parse --verify FETCH_HEAD > "$BACKUP/pages-commit.txt"
-mkdir "$BACKUP/site"
-git archive FETCH_HEAD | tar -x -C "$BACKUP/site"
-test -f "$BACKUP/site/index.html" && test -f "$BACKUP/site/CNAME" && test -f "$BACKUP/site/.nojekyll" && printf 'Saved frontend artifact in %s\n' "$BACKUP"
-```
-
-Check that the saved commit corresponds to the known-good production release
-and retain the production frontend configuration securely. The artifact already
-contains its build-time configuration; do not print or commit `.env` or secrets.
-If rollback is separately authorized, from the repository with `BACKUP` set to
-that saved directory, republish the saved artifact without rebuilding:
-
-```sh
-pnpm exec gh-pages -d "$BACKUP/site" --dotfiles --nojekyll --silent
-```
-
-This changes the Pages frontend only: it does not reset the game, database,
-storage, or Edge Functions. Wait for Pages deployment, then reload and check
-the build on a phone. The previous native iPhone camera UI may record at 480p
-and does not guarantee 1080p or mid-record camera flip.
-
 ---
 
 ## 0. Pre-flight (before touching the hosted stack)
@@ -290,32 +216,40 @@ Galaxy S24 Ultra and Safari on iPhone.
 
 | Device | Browser | Proves |
 | --- | --- | --- |
-| Galaxy S24 Ultra | Chrome (primary) | whole loop, 320–393 px, native capture, GPS, touch map, push |
+| Galaxy S24 Ultra | Chrome (primary) | whole loop, 320–393 px, native photo/video capture, GPS, touch map, push |
 | Any Android | Firefox | capture prompts players to switch to Chrome and rejoin by name; no picker (GH #54) |
-| iPhone (iOS 16.4+) | Safari tab | layout, camera, video record/trim, GPS, in-app-only alerts |
+| iPhone (iOS 16.4+) | Safari tab | layout, photo camera, video upload picker + forced trim, GPS, in-app-only alerts |
 | iPhone | Home Screen PWA | Web Push after Add to Home Screen, tap deep link |
 | Any Android | in-app browser (Instagram/Messenger) | best-effort fallback, not a gate |
 
 Per-device checks:
 
-- [ ] **Camera**: Take a photo and Record video open the device camera without
-      a library action in Task Detail. Verify front/rear switching, zoom, and
-      flash where the camera app supports them. Cancel or deny access, then
-      check the guidance and confirm retry works.
+- [ ] **Camera**: On Android, Take a photo and Record video open the device
+      camera without a library action in Task Detail. On iPhone, Take a selfie
+      (or Take a photo) opens the camera, while Record video opens the normal
+      file/library picker with no `capture` attribute and no in-app recorder.
+      Verify front/rear switching, zoom, and flash where the camera app
+      supports them. Cancel or deny access, then check the guidance and
+      confirm retry works.
 - [ ] **Camera app hand-off**: a photo or short video returns to the submission
-      preview; a video over 60 s cannot submit until trimmed. Check that video
-      records and plays back with sound.
+      preview; a video over 60 s or over 50 MB cannot submit until trimmed.
+      Check that video plays back with sound. On iPhone pick a video longer
+      than 60 s or larger than 50 MB from the library and confirm it routes to
+      the trim flow before submission; verify a video within both limits is
+      accepted unchanged.
 - [ ] **Desktop exception**: Upload photo and Upload video intentionally use
       normal file pickers without `capture`.
-- [ ] **Video trim**: drag both handles, preview the kept region, save ≤60 s;
-      the end handle is reachable at both ends. Check up to 1080p (1920×1080)
-      output for landscape 16:9 video.
+- [ ] **Video trim**: drag both handles, preview the kept region, save ≤60 s
+      and ≤50 MB; the end handle is reachable at both ends. Check up to 1080p
+      (1920×1080) output for landscape 16:9 video.
 
 HTML `capture` requests the device camera but cannot control or hide the
-browser's own chooser. Task Detail does not open the known Android Firefox
-chooser; use Chrome and rejoin by name instead. If another mobile browser
-shows the library, record the browser and version and try Safari or Chrome.
-Headless tests cannot verify the native UI.
+browser's own chooser. iPhone video inputs intentionally omit `capture` so
+tapping Record video offers the normal picker/library upload instead of a
+forced camera. Task Detail does not open the known Android Firefox chooser; use
+Chrome and rejoin by name instead. If another mobile browser shows the library,
+record the browser and version and try Safari or Chrome. Headless tests cannot
+verify the native UI.
 
 - [ ] **Real GPS**: marker accuracy in the venue's building/outdoors; the return
       task boundary behaves at ~100 m and ~200 m. Samsung power saving must not
@@ -401,7 +335,7 @@ touched.
 | Issue | Blocks | Note |
 | --- | --- | --- |
 | P-1570 | §1.14 | Frostbyte has never been observed working end to end. Rehearsal cannot claim the narrator leg until this is verified on the hosted stack; `frostbyte-test` covers the pipeline, not the LLM call. |
-| P-1581 | §2 camera/picker/mic | Android Firefox pickers, upload progress, and VideoCapture button overlap (#54/#55/#56). Re-run the affected device rows after it lands. |
+| P-1581 | §2 camera/picker/mic | Android Firefox pickers and upload progress (#54/#55/#56). Re-run the affected device rows after it lands. |
 | P-1584 | §1.14 cadence | Ticks are still 15/30/45/60/75 on `main`; the 10-minute cadence changes what "one observed tick" means. Rehearse against whatever cadence is deployed, or redo the leg. |
 | P-1576 | §2 video trim | Dual-handle slider + Mediabunny encode replaces the current trim UX; trim drag and encode time are device gates that must be redone after the rebuild. |
 | P-1507 | §2 layout | Review findings (320 px brand collision, bottom-nav/report overlap, non-color current indicator, 44 px at 200% text) are device-verified only on the S24 Ultra Firefox pass. |

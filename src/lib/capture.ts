@@ -64,7 +64,6 @@ export interface TrimResult {
 export interface TrimOptions {
   signal?: AbortSignal
   onProgress?: (fraction: number) => void
-  requireAudio?: boolean
 }
 
 export function scaledVideoSize(width: number, height: number) {
@@ -96,12 +95,6 @@ export async function trimVideo(
     conversionFailure = error
   }
   signal?.throwIfAborted()
-  if (options.requireAudio) {
-    if (conversionFailure instanceof Error && /over 50 MB/.test(conversionFailure.message)) {
-      throw conversionFailure
-    }
-    throw new Error("This browser can't verify sound in fallback trimming. Record a shorter video.")
-  }
   onProgress?.(0)
   let result: TrimResult
   try {
@@ -205,7 +198,7 @@ async function recordTrim(
         elStream = undefined
       }
       if (typeof AudioContext === 'undefined') {
-        throw new Error("Can't keep sound while trimming in this browser. Record a shorter video.")
+        throw new Error("Can't keep sound while trimming in this browser. Try a shorter video.")
       }
       try {
         audioCtx = new AudioContext()
@@ -238,7 +231,7 @@ async function recordTrim(
         video.muted = false
       } catch {
         signal?.throwIfAborted()
-        throw new Error("Can't keep sound while trimming. Record a shorter video.")
+        throw new Error("Can't keep sound while trimming. Try a shorter video.")
       }
 
       const recorder = new MediaRecorder(stream, {
