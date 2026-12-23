@@ -3,8 +3,6 @@
   import { MediaQuery } from 'svelte/reactivity'
   import {
     compressImage,
-    videoDurationSeconds,
-    VideoDurationUnverifiedError,
     fmtSeconds,
     submitEvidence,
     discardPendingVideo,
@@ -290,10 +288,9 @@
     busy = true
     stage = 'Checking video…'
     try {
-      const details = recorded
-        ? await import('../lib/trim-media').then((m) => m.verifyRecordedBlob(f))
-        : null
-      const duration = details?.duration ?? (await videoDurationSeconds(f))
+      const media = await import('../lib/trim-media')
+      const details = recorded ? await media.verifyRecordedBlob(f) : null
+      const duration = details?.duration ?? (await media.verifyVideoDuration(f))
       if (!alive) return
       if (details)
         cameraNotice = `Recorded output: ${details.width}×${details.height}. Check orientation and sound before submitting.`
@@ -316,13 +313,9 @@
         error =
           recorded && e instanceof Error
             ? e.message
-            : e instanceof VideoDurationUnverifiedError
-              ? mobile
-                ? "Video duration can't be verified — please record a new clip."
-                : e.message
-              : mobile
-                ? "Couldn't read that video. Record it again and retry."
-                : "Couldn't read that video. Try a different one."
+            : mobile
+              ? "Couldn't verify that video's format or duration. Record it again."
+              : "Couldn't verify that video's format or duration. Try a different video."
       }
     }
     if (!alive) return
@@ -422,6 +415,20 @@
     const isVideo = kind === 'video'
     const current = () => alive && uploadController === controller
     try {
+      if (isVideo) {
+        const duration = await import('../lib/trim-media').then((m) =>
+          m.verifyVideoDuration(file!, controller.signal)
+        )
+        if (!current()) return
+        if (duration > MAX_VIDEO_SECONDS || file.size > MAX_VIDEO_BYTES) {
+          error =
+            duration > MAX_VIDEO_SECONDS
+              ? `That video is ${fmtSeconds(duration)} — please trim it to ${MAX_VIDEO_SECONDS}s or less and retry.`
+              : 'That video is over 50 MB. Trim it down and retry.'
+          if (duration > MIN_TRIM_SECONDS) videoToTrim = { blob: file, duration }
+          return
+        }
+      }
       await submitEvidence(
         supabase,
         { personId, taskId: task.id, kind, file },

@@ -86,6 +86,29 @@ export function verifyTrimmedBlob(file: Blob, signal?: AbortSignal) {
   })
 }
 
+export function verifyVideoDuration(file: Blob, signal?: AbortSignal) {
+  if (!file.size) throw new Error("Couldn't verify that video. Record it again.")
+  return withInput(file, signal, async (input) => {
+    const video = await input.getPrimaryVideoTrack()
+    if (
+      !video ||
+      !(await video.getCodec()) ||
+      !(await new EncodedPacketSink(video).getFirstPacket())
+    ) {
+      throw new Error("Couldn't verify that video format. Record it again.")
+    }
+    const [duration, declared] = await Promise.all([
+      input.computeDuration(),
+      input.getDurationFromMetadata(),
+    ])
+    const seconds = Math.max(duration, declared ?? 0)
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      throw new Error("Couldn't verify that video's duration. Record it again.")
+    }
+    return seconds
+  })
+}
+
 export function verifyRecordedBlob(file: Blob) {
   if (!file.size) throw new Error('The recording was empty. Record again.')
   return withInput(file, undefined, async (input) => {

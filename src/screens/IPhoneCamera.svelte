@@ -8,8 +8,16 @@
   let canvas: HTMLCanvasElement
   let camera: IPhoneCamera | undefined
   let phase = $state<
-    'opening' | 'ready' | 'starting' | 'recording' | 'switching' | 'stopping' | 'error'
-  >('opening')
+    | 'idle'
+    | 'opening'
+    | 'ready'
+    | 'starting'
+    | 'armed'
+    | 'recording'
+    | 'switching'
+    | 'stopping'
+    | 'error'
+  >('idle')
   let error = $state('')
   let diagnostics = $state('')
   let elapsed = $state(0)
@@ -27,15 +35,6 @@
     camera = new IPhoneCamera(video, canvas, fail, (blob) => {
       if (alive) ondone(blob)
     })
-    void camera
-      .open()
-      .then(() => {
-        if (alive) phase = 'ready'
-      })
-      .catch((e) => {
-        camera?.cleanup()
-        fail(cameraMessage(e))
-      })
     interval = setInterval(() => {
       if (!camera) return
       const info = camera.diagnostics()
@@ -52,6 +51,19 @@
     return () => document.removeEventListener('visibilitychange', hidden)
   })
 
+  function open() {
+    phase = 'opening'
+    void camera
+      ?.open()
+      .then(() => {
+        if (alive && phase === 'opening') phase = 'ready'
+      })
+      .catch((e) => {
+        camera?.cleanup()
+        fail(cameraMessage(e))
+      })
+  }
+
   onDestroy(() => {
     alive = false
     clearInterval(interval)
@@ -59,16 +71,22 @@
   })
 
   async function flip() {
-    const recording = phase === 'recording'
+    const previous = phase
     phase = 'switching'
     await camera?.flip()
-    if (alive && phase === 'switching') phase = recording ? 'recording' : 'ready'
+    if (alive && phase === 'switching') phase = previous
   }
 
-  async function start() {
+  async function prepare() {
     phase = 'starting'
-    await camera?.start()
+    await camera?.prepare()
     if (alive && phase === 'starting') {
+      phase = 'armed'
+    }
+  }
+
+  function start() {
+    if (camera?.start()) {
       started = performance.now()
       phase = 'recording'
     }
@@ -99,9 +117,14 @@
 {:else if phase === 'recording'}
   <p role="status">Recording: {elapsed} / 60 seconds</p>
 {/if}
-{#if phase === 'ready' || phase === 'recording'}
+{#if phase === 'idle'}
+  <button class="btn btn-primary" type="button" onclick={open}>Open camera</button>
+{/if}
+{#if phase === 'ready' || phase === 'armed' || phase === 'recording'}
   <button class="btn btn-secondary" type="button" onclick={flip}>Flip camera</button>
   {#if phase === 'ready'}
+    <button class="btn btn-primary" type="button" onclick={prepare}>Enable microphone</button>
+  {:else if phase === 'armed'}
     <button class="btn btn-primary" type="button" onclick={start}>Start recording</button>
   {:else}
     <button class="btn btn-primary" type="button" onclick={stop}>Stop recording</button>

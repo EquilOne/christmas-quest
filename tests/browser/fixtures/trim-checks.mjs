@@ -411,7 +411,7 @@ export async function trimChecks(page, engine, check) {
     'trim: native MediaRecorder fallback resizes and cancelling releases tracks',
     async () => {
       const result = await call('probeRecorderWithoutCodecs')
-      const { playback, sourceHasAudio, hasAudio, ...behavior } = result
+      const { playback, sourceHasAudio, hasAudio, requiredAudioError, ...behavior } = result
       assert.deepEqual([playback.width, playback.height], [1920, 58])
       approximately(playback.duration, 1.2, 0.25, 'MediaRecorder duration')
       // Audio survival depends on AudioContext state and timing, which flipped
@@ -424,6 +424,7 @@ export async function trimChecks(page, engine, check) {
         'boolean',
         `sourceHasAudio must be a boolean: ${result.sourceHasAudio}`
       )
+      assert.match(requiredAudioError, /can't verify sound in fallback trimming/)
       assert.deepEqual(behavior, {
         aborted: true,
         sawProgress: true,

@@ -164,6 +164,7 @@
     try {
       const result = await trimVideo(blob, trim.start, trim.end, {
         signal: request.signal,
+        requireAudio,
         onProgress: (fraction) => {
           if (!request.signal.aborted) progress = Math.round(fraction * 100)
         },

@@ -52,8 +52,13 @@ const { outputFiles } = await build({
     {
       name: 'fixture-stubs',
       setup(build) {
-        const stubNames = { media: 'media', capture: 'capture', game: 'game' }
-        build.onResolve({ filter: /^\.\.\/lib\/(media|capture|game)$/ }, (args) => {
+        const stubNames = {
+          media: 'media',
+          capture: 'capture',
+          game: 'game',
+          'trim-media': 'trim-media',
+        }
+        build.onResolve({ filter: /^\.\.\/lib\/(media|capture|game|trim-media)$/ }, (args) => {
           if (!args.importer.includes(join('src', 'screens'))) return null
           const name = args.path.split('/').pop()
           return stubNames[name] ? { path: stubPath(name), namespace: 'fixture-stub' } : null
@@ -86,6 +91,13 @@ export * from ${real}
 export function trimVideo(blob, start, end, options) {
   const run = globalThis.__trimCase?.encode
   return run ? run(blob, start, end, options) : real.trimVideo(blob, start, end, options)
+}
+`,
+            'trim-media': `
+import * as real from ${real}
+export * from ${real}
+export async function verifyVideoDuration(file, ...args) {
+  return file.name === 'clip.mp4' || file.name === 'large.mp4' ? 10 : real.verifyVideoDuration(file, ...args)
 }
 `,
             game: `
@@ -299,6 +311,7 @@ try {
       iphone.captures.join() === 'user' &&
       iphone.iphoneError &&
       iphone.iphoneNoPicker &&
+      iphone.noPromptUntilOpen &&
       pickers.inAppRequests === 1,
     [android, iphone]
   )
@@ -325,11 +338,50 @@ try {
     recorder
   )
   check(
+    'iPhone starts the prepared recorder inside the record click',
+    recorder.startInsideClick && recorder.noEarlyMicrophone,
+    recorder
+  )
+  check(
     'iPhone oversized recording opens mandatory trim and produces an acceptable clip',
     recorder.oversized,
     recorder
   )
   check('iPhone recorder cleanup stops all mock tracks', recorder.cleaned, recorder)
+  if (engine === 'chromium') {
+    const audio = await bounded(
+      page.evaluate(() => window.fixture.probeAudibleTrimFallback()),
+      'audible trim fallback',
+      30000
+    )
+    check(
+      'trim fallback preserves a decoded audible tone without media-element captureStream',
+      audio.source.every((level) => level > 0.01) && audio.output.every((level) => level > 0.01),
+      audio
+    )
+    const synthetic = await bounded(
+      page.evaluate(() => window.fixture.probeSyntheticCameraSwitch()),
+      'synthetic camera switch',
+      30000
+    )
+    check(
+      'real canvas and recorder preserve changing camera frames and decoded tone across a flip',
+      synthetic.before[0] > synthetic.before[2] * 2 &&
+        synthetic.after[2] > synthetic.after[0] * 2 &&
+        synthetic.levels.every((level) => level > 0.01),
+      synthetic
+    )
+  }
+  const trimSizeError = await bounded(
+    page.evaluate(() => window.fixture.probeTrimSizeErrorWithoutRecorder()),
+    'trim size error without recorder',
+    30000
+  )
+  check(
+    'trim keeps the over-50MB error when recorder fallback is unavailable',
+    trimSizeError.every((message) => /over 50 MB/.test(message)),
+    trimSizeError
+  )
   const limits = await probe('probeVideoLimits')
   check(
     '60s video is uploaded unchanged',
@@ -348,6 +400,12 @@ try {
     'over-50MB capture cannot submit and can be discarded',
     limits.sizeBlocked && limits.recovered
   )
+  check(
+    'underdeclared WebM packet duration cannot be submitted raw',
+    limits.underdeclaredBlocked,
+    limits
+  )
+  check('unsupported video is rejected with a recoverable error', limits.unsupportedBlocked, limits)
   check(
     'trim actions fit with a 12px gap at 320px and 200% text',
     limits.inViewport && samePosition(limits.gap, 12),

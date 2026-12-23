@@ -29,6 +29,7 @@ export async function trimFixture({
   edge = false,
   audio = false,
   tail = 0.1,
+  packetBytes = 0,
 } = {}) {
   const target = new BufferTarget()
   const output = new Output({ target, format: new WebMOutputFormat() })
@@ -43,7 +44,12 @@ export async function trimFixture({
   colors.push(gunzipSync(decode(wideBlue)), gunzipSync(decode(edgeBlue)))
   const silence = Uint8Array.of(0xf8, 0xff, 0xfe) // 20 ms Opus comfort-noise packet
   for (let i = 0; i < frames; i++) {
-    const color = colors[wide ? 3 : edge ? 4 : i < 20 ? 0 : i < 40 ? 1 : 2]
+    let color = colors[wide ? 3 : edge ? 4 : i < 20 ? 0 : i < 40 ? 1 : 2]
+    if (i === 0 && packetBytes > color.length) {
+      const padded = new Uint8Array(packetBytes)
+      padded.set(color)
+      color = padded
+    }
     await video.add(new EncodedPacket(color, 'key', i / 10, i === frames - 1 ? tail : 0.1), {
       decoderConfig: {
         codec: 'vp8',
