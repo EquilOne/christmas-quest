@@ -51,6 +51,46 @@ export function clampTrim(
   return { start: s, end: e }
 }
 
+export function setTrimEdge(
+  range: TrimRange,
+  edge: keyof TrimRange,
+  value: number,
+  duration: number,
+  maxSeconds = MAX_TRIM_SECONDS
+): TrimRange | null {
+  if (!Number.isFinite(duration) || duration <= MIN_TRIM_SECONDS) return null
+  if (!Number.isFinite(value)) return null
+  let { start, end } = range
+  if (edge === 'end') {
+    if (value > start + maxSeconds) {
+      start = Math.min(Math.max(0, value - maxSeconds), Math.max(0, duration - maxSeconds))
+      end = Math.min(duration, start + maxSeconds)
+    } else {
+      end = Math.max(start + MIN_TRIM_SECONDS, Math.min(duration, value))
+    }
+  } else if (value < end - maxSeconds) {
+    start = Math.max(0, Math.min(duration - maxSeconds, value))
+    end = Math.min(duration, start + maxSeconds)
+  } else {
+    start = Math.max(0, Math.min(end - MIN_TRIM_SECONDS, value))
+  }
+  return clampTrim(start, end, duration, maxSeconds)
+}
+
+export function trimBounds(range: TrimRange, duration: number, maxSeconds = MAX_TRIM_SECONDS) {
+  const atMax = range.end - range.start >= maxSeconds - 1e-6
+  return {
+    start: {
+      min: atMax ? 0 : Math.max(0, range.end - maxSeconds),
+      max: range.end - MIN_TRIM_SECONDS,
+    },
+    end: {
+      min: range.start + MIN_TRIM_SECONDS,
+      max: atMax ? duration : Math.min(duration, range.start + maxSeconds),
+    },
+  }
+}
+
 export function needsTrim(duration: number): boolean {
   return Number.isFinite(duration) && duration > MAX_TRIM_SECONDS
 }

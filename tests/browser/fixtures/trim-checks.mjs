@@ -72,6 +72,59 @@ export async function trimChecks(page, engine, check) {
       'kept end vs. rail'
     )
   }
+  const rangeIs = async ([expectedStart, expectedEnd], tolerance, label) => {
+    const [s, e] = await bounds()
+    approximately(s, expectedStart, tolerance, `${label} start`)
+    approximately(e, expectedEnd, tolerance, `${label} end`)
+  }
+  const railPoint = async (seconds, duration) => {
+    const rail = await bar.boundingBox()
+    return { x: rail.x + (seconds / duration) * rail.width, y: rail.y + rail.height / 2 }
+  }
+  const beginDrag = async (input, duration, from) => {
+    const origin = await railPoint(from, duration)
+    let cdp
+    if (input === 'touch') {
+      cdp = await page.context().newCDPSession(page)
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: origin.x, y: origin.y }],
+      })
+    } else {
+      await page.mouse.move(origin.x, origin.y)
+      await page.mouse.down()
+    }
+    return {
+      async move(to) {
+        const point = await railPoint(to, duration)
+        if (input === 'touch') {
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x: point.x, y: point.y }],
+          })
+        } else {
+          await page.mouse.move(point.x, point.y)
+        }
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+      },
+      async end() {
+        if (input === 'touch') {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+          await cdp.detach()
+        } else {
+          await page.mouse.up()
+        }
+      },
+    }
+  }
+  const dragHandle = async (input, duration, from, to) => {
+    const drag = await beginDrag(input, duration, from)
+    try {
+      await drag.move(to)
+    } finally {
+      await drag.end()
+    }
+  }
 
   for (const input of engine === 'chromium' ? ['mouse', 'touch'] : ['mouse']) {
     await check(`trim: keyboard constraints, kept alignment and overlapping thumb (${input})`, () =>
@@ -82,11 +135,12 @@ export async function trimChecks(page, engine, check) {
         await page.keyboard.press('Tab')
         assert.equal(await end.evaluate((el) => el === document.activeElement), true)
         await page.keyboard.press('ArrowUp')
-        assert.deepEqual(await bounds(), [0, 60], 'the end cannot exceed start + 60 seconds')
+        await rangeIs([0.1, 60.1], 0.001, 'ArrowUp slides at max span')
         await start.press('PageUp')
-        await seek(1)
+        await rangeIs([1.1, 60.1], 0.001, 'PageUp moves the start')
+        await seek(1.1)
         await end.press('End')
-        assert.deepEqual(await bounds(), [1, 61])
+        await rangeIs([1.1, 61], 0.001, 'End expands to the clip end')
         assert.equal(await value(start, 'min'), 1)
         await start.press('Home')
         assert.deepEqual(await bounds(), [1, 61], 'the start cannot exceed the maximum window')
@@ -146,6 +200,131 @@ export async function trimChecks(page, engine, check) {
       })
     )
   }
+
+  for (const input of engine === 'chromium' ? ['mouse', 'touch'] : ['mouse']) {
+    await check(`trim: dragging at max span slides and clamps at video bounds (${input})`, () =>
+      editor({ long: true, seconds: 90 }, async () => {
+        assert.deepEqual(await bounds(), [0, 60])
+        assert.equal(await value(start, 'min'), 0, 'start can slide to zero at max span')
+        assert.equal(await value(end, 'max'), 90, 'end can slide to duration at max span')
+        await aligned(90)
+        await dragHandle(input, 90, 60, 70)
+        await rangeIs([10, 70], 0.5, 'end slide right')
+        const [, slidEnd] = await bounds()
+        await seek(slidEnd)
+        await aligned(90)
+        await dragHandle(input, 90, slidEnd, 95)
+        await rangeIs([30, 90], 0.01, 'end slide clamps at duration')
+        await aligned(90)
+        await dragHandle(input, 90, 30, 5)
+        await rangeIs([5, 65], 0.5, 'start slide left')
+        const [slidStart] = await bounds()
+        await seek(slidStart)
+        await aligned(90)
+        await dragHandle(input, 90, 5, -5)
+        await rangeIs([0, 60], 0.01, 'start slide clamps at zero')
+        await aligned(90)
+      })
+    )
+  }
+
+  for (const input of engine === 'chromium' ? ['mouse', 'touch'] : ['mouse']) {
+    await check(`trim: inward drags from max span shrink and respect the minimum (${input})`, () =>
+      editor({ long: true, seconds: 90 }, async () => {
+        assert.deepEqual(await bounds(), [0, 60])
+        await dragHandle(input, 90, 60, 45)
+        await rangeIs([0, 45], 0.5, 'end drag inward')
+        assert.equal(await value(end, 'max'), 60, 'sub-max bounds keep the coupled end limit')
+        await aligned(90)
+        const [, shrunkEnd] = await bounds()
+        await dragHandle(input, 90, shrunkEnd, 60)
+        await rangeIs([0, 60], 0.5, 'end drag outward expands to max')
+        await dragHandle(input, 90, 0, 15)
+        await rangeIs([15, 60], 0.5, 'start drag inward')
+        await aligned(90)
+        const [shrunkStart] = await bounds()
+        await dragHandle(input, 90, shrunkStart, 0)
+        await rangeIs([0, 60], 0.5, 'start drag outward expands to max')
+        await dragHandle(input, 90, 60, 0)
+        await rangeIs([0, 0.5], 0.01, 'end drag inward reaches minimum span')
+      })
+    )
+  }
+
+  for (const input of engine === 'chromium' ? ['mouse', 'touch'] : ['mouse']) {
+    await check(`trim: sub-max drag expands then slides past max in one drag (${input})`, () =>
+      editor({ long: true, seconds: 90 }, async () => {
+        for (let i = 0; i < 10; i++) await end.press('PageDown')
+        for (let i = 0; i < 10; i++) await start.press('PageUp')
+        await rangeIs([10, 50], 0.001, 'sub-max setup')
+        const drag = await beginDrag(input, 90, 50)
+        try {
+          await drag.move(60)
+          await rangeIs([10, 60], 0.5, 'outward drag expands only')
+          await drag.move(70)
+          await rangeIs([10, 70], 0.5, 'outward drag reaches max span')
+          await drag.move(78)
+          await rangeIs([18, 78], 0.5, 'continued drag slides the window')
+        } finally {
+          await drag.end()
+        }
+        const [s, e] = await bounds()
+        approximately(e - s, 60, 0.5, 'slid range keeps max span')
+        await seek(e)
+        await aligned(90)
+      })
+    )
+  }
+
+  await check('trim: a clip shorter than 60 seconds cannot slide past the whole video', () =>
+    editor({}, async () => {
+      assert.deepEqual(await bounds(), [0, 6])
+      await aligned(6)
+      await dragHandle('mouse', 6, 6, 6.4)
+      await rangeIs([0, 6], 0.01, 'short clip end drag outward')
+      await dragHandle('mouse', 6, 0, -0.2)
+      await rangeIs([0, 6], 0.01, 'short clip start drag outward')
+      await dragHandle('mouse', 6, 6, 3)
+      await rangeIs([0, 3], 0.5, 'short clip inward shrink')
+      await aligned(6)
+    })
+  )
+
+  await check('trim: keyboard slide keys, aria bounds and alignment at max span', () =>
+    editor({ long: true, seconds: 90 }, async () => {
+      assert.deepEqual(await bounds(), [0, 60])
+      assert.equal(await value(start, 'min'), 0, 'start can slide to zero at max span')
+      assert.equal(await value(start, 'max'), 59.5)
+      assert.equal(await value(end, 'min'), 0.5)
+      assert.equal(await value(end, 'max'), 90, 'end can slide to duration at max span')
+      await start.focus()
+      await page.keyboard.press('Tab')
+      assert.equal(await end.evaluate((el) => el === document.activeElement), true)
+      await page.keyboard.press('ArrowUp')
+      await rangeIs([0.1, 60.1], 0.001, 'ArrowUp slides end right')
+      await page.keyboard.press('PageUp')
+      await rangeIs([1.1, 61.1], 0.001, 'PageUp slides end right')
+      await page.keyboard.press('End')
+      await rangeIs([30, 90], 0.001, 'End slides end to duration')
+      await aligned(90)
+      assert.equal(await value(start, 'min'), 0, 'start can slide to zero from the clip end')
+      await start.focus()
+      await page.keyboard.press('ArrowLeft')
+      await rangeIs([29.9, 89.9], 0.001, 'ArrowLeft slides start left')
+      await page.keyboard.press('PageDown')
+      await rangeIs([28.9, 88.9], 0.001, 'PageDown slides start left')
+      await page.keyboard.press('Home')
+      await rangeIs([0, 60], 0.001, 'Home slides start to zero')
+      await aligned(90)
+      await page.keyboard.press('ArrowLeft')
+      await rangeIs([0, 60], 0.001, 'slide clamps at zero')
+      await end.focus()
+      await page.keyboard.press('PageDown')
+      await rangeIs([0, 59], 0.001, 'PageDown shrinks end below max')
+      assert.equal(await value(end, 'max'), 60, 'sub-max end bound returns to coupled limit')
+      assert.equal(await value(start, 'min'), 0)
+    })
+  )
 
   await check('trim: clickable filmstrip and bounded source playback', () =>
     editor({}, async () => {

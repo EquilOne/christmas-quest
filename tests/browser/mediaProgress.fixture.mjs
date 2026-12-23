@@ -467,8 +467,9 @@ export async function probeIPhoneUploadLimits() {
 
 let trimEditor
 
-export async function openTrimEditor({ long = false, hold = false } = {}) {
-  const source = await trimFixture({ frames: long ? 610 : 60, audio: !long })
+export async function openTrimEditor({ long = false, hold = false, seconds } = {}) {
+  const frames = Math.round((seconds ?? (long ? 61 : 6)) * 10)
+  const source = await trimFixture({ frames, audio: !long && !seconds })
   const state = { delivered: [], attempts: [] }
   globalThis.__trimCase = state
   if (hold) {

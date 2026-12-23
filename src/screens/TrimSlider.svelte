@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  import { clampTrim, MAX_TRIM_SECONDS, MIN_TRIM_SECONDS, type TrimRange } from '../lib/capture'
+  import { setTrimEdge, trimBounds, type TrimRange } from '../lib/capture'
 
   type Edge = keyof TrimRange
 
@@ -17,13 +17,7 @@
   const edges = ['start', 'end'] as const
   const HANDLE_SLOP = 22
   const DRAG_THRESHOLD = 4
-  const bounds = $derived({
-    start: { min: Math.max(0, range.end - MAX_TRIM_SECONDS), max: range.end - MIN_TRIM_SECONDS },
-    end: {
-      min: range.start + MIN_TRIM_SECONDS,
-      max: Math.min(duration, range.start + MAX_TRIM_SECONDS),
-    },
-  })
+  const bounds = $derived(trimBounds(range, duration))
   let rail: HTMLDivElement
   let drag = $state<{ pointer: number; edge: Edge; offset: number } | null>(null)
   // A press that started away from both handles: the selection only moves once
@@ -33,14 +27,8 @@
   let active = $state<Edge>('end')
 
   function setEdge(edge: Edge, value: number) {
-    const { min, max } = bounds[edge]
-    const next = Math.min(max, Math.max(min, value))
-    const clamped = clampTrim(
-      edge === 'start' ? next : range.start,
-      edge === 'end' ? next : range.end,
-      duration
-    )
-    if (clamped) onchange(clamped, edge)
+    const next = setTrimEdge(range, edge, value, duration)
+    if (next) onchange(next, edge)
   }
 
   function pointerDown(e: PointerEvent & { currentTarget: HTMLDivElement }) {

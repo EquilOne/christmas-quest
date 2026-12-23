@@ -5,6 +5,8 @@ import {
   MIN_TRIM_SECONDS,
   pickRecorderMime,
   clampTrim,
+  setTrimEdge,
+  trimBounds,
   needsTrim,
   scaledVideoSize,
   trimFilmstrip,
@@ -70,6 +72,76 @@ test('clampTrim enforces a minimum window', () => {
   assert.equal(clampTrim(0, 0, NaN), null)
   const tiny = clampTrim(5, 5, 20)!
   assert.ok(tiny.end - tiny.start >= MIN_TRIM_SECONDS)
+})
+
+test('setTrimEdge slides an at-limit end handle and clamps at duration', () => {
+  const right = setTrimEdge({ start: 0, end: 60 }, 'end', 70, 90)
+  assert.deepEqual(right, { start: 10, end: 70 })
+  assert.deepEqual(clampTrim(right!.start, right!.end, 90), right)
+  assert.deepEqual(setTrimEdge({ start: 10, end: 70 }, 'end', 95, 90), { start: 30, end: 90 })
+  assert.deepEqual(setTrimEdge({ start: 10, end: 70 }, 'end', 120, 90), {
+    start: 30,
+    end: 90,
+  })
+})
+
+test('setTrimEdge slides an at-limit start handle and clamps at zero', () => {
+  const left = setTrimEdge({ start: 10, end: 70 }, 'start', 5, 90)
+  assert.deepEqual(left, { start: 5, end: 65 })
+  assert.deepEqual(clampTrim(left!.start, left!.end, 90), left)
+  assert.deepEqual(setTrimEdge({ start: 5, end: 65 }, 'start', -5, 90), { start: 0, end: 60 })
+})
+
+test('setTrimEdge expands a sub-max window then slides past the limit', () => {
+  assert.deepEqual(setTrimEdge({ start: 10, end: 50 }, 'end', 60, 90), { start: 10, end: 60 })
+  assert.deepEqual(setTrimEdge({ start: 10, end: 60 }, 'end', 70, 90), { start: 10, end: 70 })
+  assert.deepEqual(setTrimEdge({ start: 10, end: 50 }, 'end', 78, 90), { start: 18, end: 78 })
+  assert.deepEqual(setTrimEdge({ start: 20, end: 70 }, 'start', 15, 90), { start: 15, end: 70 })
+  assert.deepEqual(setTrimEdge({ start: 20, end: 70 }, 'start', 5, 90), { start: 5, end: 65 })
+})
+
+test('setTrimEdge shrinks inward from max span down to the minimum', () => {
+  assert.deepEqual(setTrimEdge({ start: 0, end: 60 }, 'end', 45, 90), { start: 0, end: 45 })
+  assert.deepEqual(setTrimEdge({ start: 0, end: 60 }, 'end', 0, 90), { start: 0, end: 0.5 })
+  assert.deepEqual(setTrimEdge({ start: 0, end: 60 }, 'start', 15, 90), { start: 15, end: 60 })
+  assert.deepEqual(setTrimEdge({ start: 0, end: 60 }, 'start', 59.8, 90), {
+    start: 59.5,
+    end: 60,
+  })
+})
+
+test('setTrimEdge cannot slide a clip shorter than the maximum span', () => {
+  assert.deepEqual(setTrimEdge({ start: 0, end: 6 }, 'end', 10, 6), { start: 0, end: 6 })
+  assert.deepEqual(setTrimEdge({ start: 0, end: 6 }, 'start', -2, 6), { start: 0, end: 6 })
+  assert.deepEqual(setTrimEdge({ start: 0, end: 6 }, 'end', 3, 6), { start: 0, end: 3 })
+})
+
+test('setTrimEdge rejects invalid duration and edge values', () => {
+  assert.equal(setTrimEdge({ start: 0, end: 1 }, 'end', 1, 0.5), null)
+  assert.equal(setTrimEdge({ start: 0, end: 1 }, 'end', NaN, 10), null)
+})
+
+test('trimBounds exposes slide reach at max span and coupled limits below it', () => {
+  assert.deepEqual(trimBounds({ start: 0, end: 60 }, 90), {
+    start: { min: 0, max: 59.5 },
+    end: { min: 0.5, max: 90 },
+  })
+  assert.deepEqual(trimBounds({ start: 10, end: 70 }, 90), {
+    start: { min: 0, max: 69.5 },
+    end: { min: 10.5, max: 90 },
+  })
+  assert.deepEqual(trimBounds({ start: 10, end: 50 }, 90), {
+    start: { min: 0, max: 49.5 },
+    end: { min: 10.5, max: 70 },
+  })
+  assert.deepEqual(trimBounds({ start: 15, end: 70 }, 90), {
+    start: { min: 10, max: 69.5 },
+    end: { min: 15.5, max: 75 },
+  })
+  assert.deepEqual(trimBounds({ start: 0, end: 6 }, 6), {
+    start: { min: 0, max: 5.5 },
+    end: { min: 0.5, max: 6 },
+  })
 })
 
 test('scaled video size fits the 1920px edge with even dimensions and a 2px floor', () => {
