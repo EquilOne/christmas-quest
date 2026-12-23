@@ -72,13 +72,16 @@ test('clampTrim enforces a minimum window', () => {
   assert.ok(tiny.end - tiny.start >= MIN_TRIM_SECONDS)
 })
 
-test('scaled video size fits the 1080px edge with even dimensions and a 2px floor', () => {
+test('scaled video size fits the 1920px edge with even dimensions and a 2px floor', () => {
   assert.deepEqual(scaledVideoSize(160, 90), { width: 160, height: 90 })
-  assert.deepEqual(scaledVideoSize(1281, 721), { width: 1080, height: 608 })
-  assert.deepEqual(scaledVideoSize(721, 1281), { width: 608, height: 1080 })
+  assert.deepEqual(scaledVideoSize(1281, 721), { width: 1280, height: 720 })
+  assert.deepEqual(scaledVideoSize(721, 1281), { width: 720, height: 1280 })
   assert.deepEqual(scaledVideoSize(1000, 999), { width: 1000, height: 998 })
   assert.deepEqual(scaledVideoSize(1080, 608), { width: 1080, height: 608 })
-  assert.deepEqual(scaledVideoSize(1920, 1080), { width: 1080, height: 608 })
+  assert.deepEqual(scaledVideoSize(1920, 1080), { width: 1920, height: 1080 })
+  assert.deepEqual(scaledVideoSize(1080, 1920), { width: 1080, height: 1920 })
+  assert.deepEqual(scaledVideoSize(3840, 2160), { width: 1920, height: 1080 })
+  assert.deepEqual(scaledVideoSize(2160, 3840), { width: 1080, height: 1920 })
   assert.deepEqual(scaledVideoSize(1, 1), { width: 2, height: 2 })
   assert.deepEqual(scaledVideoSize(3, 1), { width: 2, height: 2 })
 })

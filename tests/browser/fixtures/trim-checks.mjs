@@ -387,7 +387,7 @@ export async function trimChecks(page, engine, check) {
       assert.equal(frames, 3)
       assert.equal(distinctFrames, 3)
       assert.equal(capped, 60, 'a requested 61-second crop must still produce at most 60 seconds')
-      assert.deepEqual([edge.width, edge.height], [1080, 72])
+      assert.deepEqual([edge.width, edge.height], [1920, 1080])
       assert.equal(aborted, true)
       assert.equal(progressAfterAbort, 0)
     }
@@ -398,7 +398,7 @@ export async function trimChecks(page, engine, check) {
     async () => {
       const result = await call('probeRecorderWithoutCodecs')
       const { playback, sourceHasAudio, hasAudio, ...behavior } = result
-      assert.deepEqual([playback.width, playback.height], [1080, 64])
+      assert.deepEqual([playback.width, playback.height], [1920, 58])
       approximately(playback.duration, 1.2, 0.25, 'MediaRecorder duration')
       // Audio survival depends on AudioContext state and timing, which flipped
       // between runs on the same tree, and a track can survive in the output
@@ -427,11 +427,11 @@ export async function trimChecks(page, engine, check) {
   })
 
   await check(
-    'trim: WebCodecs conversion resizes a source over the 1080px edge instead of recording it',
+    'trim: WebCodecs conversion resizes a source over the 1920px edge instead of recording it',
     async () => {
       const result = await call('probeWebCodecsResize')
       const { width, height, duration, hasAudio, constructions } = result
-      assert.deepEqual([width, height], [1080, 64])
+      assert.deepEqual([width, height], [1920, 58])
       approximately(duration, 1, 0.1, 'transcoded duration')
       assert.equal(hasAudio, true)
       assert.equal(constructions, 0, 'the recorder fallback must not be needed here')

@@ -6,6 +6,7 @@ import {
   Output,
   WebMOutputFormat,
 } from 'mediabunny'
+import { gunzipSync } from 'fflate'
 
 // Real independent VP8 keyframes, generated with
 // ffmpeg -f lavfi -i color=COLOR:s=SIZE -frames:v 1 -c:v libvpx -pix_fmt yuv420p -f ivf -
@@ -18,9 +19,9 @@ const green =
 const blue =
   '8AUAnQEqoABaAABHCIWFiIWEiAICAnWqA/gCBpoT4Iaqk13EOqpNdxDqqTXcQ6qk13EOqpNdxBgA/v9NEv/8WFfxYV/FhX/xYV/8/M7txfzmAA=='
 const wideBlue =
-  '0BYAnQEqsARIAABHCIWFiIWEiAICAnWqA/gCBoaE9waBZJ9r25snOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOGQA/v9NEv/8WFfxYV/FhX/xYV/8/M7txfzmAA=='
+  'H4sIAAAAAAACA/ugxTCXUSuB04OBwZ2jtbWjtaWDiYmpdBXzDya2tpbvbI0p87Nvz1a3qB5FZCC1Ewz//vsK/f8TEf4xMf5oaz2Q/PPn3Nujf54xAABWwSV+egEAAA=='
 const edgeBlue =
-  '8BQAnQEqOARIAABHCIWFiIWEiAICAnWqA/gCBoaE9waBZJ9r25snOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOGQA/v9NEv/8WFfxYV/FhX/xYV/8/M7txfzmAA=='
+  'H4sIAAAAAAACA7uwnXEuo1YDuwULgztHa2tHa0sHExNT6SrmH0xsbS3f2RpT5mffnq1uUT2KRtEoGkWjaBSNolE0ikbRKBpFo2gQoEqGf/99hf7/iQj/mBh/tLUeSP75c+7t0T/PGACf7AFb4Q0AAA=='
 
 export async function trimFixture({
   frames = 60,
@@ -37,17 +38,17 @@ export async function trimFixture({
   if (sound) output.addAudioTrack(sound)
   await output.start()
 
-  const colors = [red, green, blue, wideBlue, edgeBlue].map((frame) =>
-    Uint8Array.from(atob(frame), (c) => c.charCodeAt(0))
-  )
+  const decode = (frame) => Uint8Array.from(atob(frame), (c) => c.charCodeAt(0))
+  const colors = [red, green, blue].map(decode)
+  colors.push(gunzipSync(decode(wideBlue)), gunzipSync(decode(edgeBlue)))
   const silence = Uint8Array.of(0xf8, 0xff, 0xfe) // 20 ms Opus comfort-noise packet
   for (let i = 0; i < frames; i++) {
     const color = colors[wide ? 3 : edge ? 4 : i < 20 ? 0 : i < 40 ? 1 : 2]
     await video.add(new EncodedPacket(color, 'key', i / 10, i === frames - 1 ? tail : 0.1), {
       decoderConfig: {
         codec: 'vp8',
-        codedWidth: wide ? 1200 : edge ? 1080 : 160,
-        codedHeight: wide || edge ? 72 : 90,
+        codedWidth: wide ? 2400 : edge ? 1920 : 160,
+        codedHeight: wide ? 72 : edge ? 1080 : 90,
       },
     })
     for (let j = 0; sound && j < 5; j++) {

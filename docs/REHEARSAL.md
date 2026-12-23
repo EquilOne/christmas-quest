@@ -234,7 +234,8 @@ Per-device checks:
 - [ ] **Desktop exception**: Upload photo and Upload video intentionally use
       normal file pickers without `capture`.
 - [ ] **Video trim**: drag both handles, preview the kept region, save ≤60 s;
-      the end handle is reachable at both ends.
+      the end handle is reachable at both ends. Check up to 1080p (1920×1080)
+      output for landscape 16:9 video.
 
 HTML `capture` requests the device camera but cannot control or hide the
 browser's own chooser. Task Detail does not open the known Android Firefox

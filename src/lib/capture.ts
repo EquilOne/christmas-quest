@@ -2,7 +2,7 @@ import { MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS, videoDurationSeconds } from './medi
 
 export const MAX_TRIM_SECONDS = MAX_VIDEO_SECONDS
 export const REENCODE_VIDEO_BITS_PER_SECOND = 6_000_000
-export const REENCODE_MAX_EDGE = 1080
+export const REENCODE_MAX_EDGE = 1920
 export const MIN_TRIM_SECONDS = 0.5
 
 // MP4 first (iOS/Safari and most Android pipelines produce MP4, which Storage
