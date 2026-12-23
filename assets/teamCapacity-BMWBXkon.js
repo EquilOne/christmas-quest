@@ -1,1 +1,0 @@
-import{b5 as M,b4 as o}from"./index-DOiSklmq.js";const r=4,s=5;function i(n,t){return n&&t}function c(n,t){const a=n.some(({small_team:u})=>u);return!i(a,t)&&n.length<(t||a?r:s)}function h(n,t){return n<=0?null:Math.min(M,Math.max(o,t,Math.ceil((n+t)/r)))}function m(n,t){return Math.max(o,t,Math.ceil((n+t)/s))}export{r as S,h as d,i as f,c as h,m};
