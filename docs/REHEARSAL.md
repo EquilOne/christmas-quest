@@ -244,6 +244,13 @@ Per-device checks:
       and ≤50 MB; the end handle is reachable at both ends. Check up to 1080p
       (1920×1080) output for landscape 16:9 video.
 
+Trim transcodes at a pinned 5 Mbps for 1920×1080 output (scaled by output
+pixels; the MediaRecorder fallback requests the same 5 Mbps). A full 60 s
+audio-bearing 1080p clip stays under the 60 s limit through the encoder's end
+guard. The real iPhone Safari WebCodecs H.264 encoder completing a 60 s 1080p
+transcode is unverified on device (iOS 26 has H.264 High/Main encoder stall
+reports); confirm this row on a physical iPhone before claiming it works.
+
 HTML `capture` requests the device camera but cannot control or hide the
 browser's own chooser. iPhone video inputs intentionally omit `capture` so
 tapping Record video offers the normal picker/library upload instead of a

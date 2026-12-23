@@ -10,13 +10,30 @@ import {
   Mp4OutputFormat,
   Output,
   QTFF,
+  Quality,
   WEBM,
   WebMOutputFormat,
 } from 'mediabunny'
-import { scaledVideoSize, type TrimOptions, type TrimRange, type TrimResult } from './capture'
+import {
+  scaledVideoSize,
+  videoBitrateForSize,
+  type TrimOptions,
+  type TrimRange,
+  type TrimResult,
+} from './capture'
 import { MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS } from './media'
 
 const formats = [MP4, QTFF, WEBM, MATROSKA]
+const TRANSCODE_END_GUARD_SECONDS = 0.1
+
+export function transcodeTrimRange(start: number, end: number, origin: number) {
+  const span = Math.min(end - start, MAX_VIDEO_SECONDS)
+  const guarded =
+    span >= MAX_VIDEO_SECONDS - TRANSCODE_END_GUARD_SECONDS
+      ? MAX_VIDEO_SECONDS - TRANSCODE_END_GUARD_SECONDS
+      : span
+  return { start: start + origin, end: start + guarded + origin }
+}
 
 async function withInput<T>(
   file: Blob,
@@ -124,6 +141,7 @@ export function convertTrimmedVideo(
     if (!video) throw new Error('No video track to trim')
     const [width, height] = await Promise.all([video.getDisplayWidth(), video.getDisplayHeight()])
     const size = scaledVideoSize(width, height)
+    const quality = new Quality({ bitrate: videoBitrateForSize(size.width, size.height) })
     const origin = Math.max(0, first)
     const mp4 = new Mp4OutputFormat()
     const webm = new WebMOutputFormat()
@@ -144,12 +162,12 @@ export function convertTrimmedVideo(
           input,
           output,
           tracks: 'primary',
-          trim: { start: start + origin, end: end + origin },
+          trim: transcodeTrimRange(start, end, origin),
           copy: { boundaryPolicy: 'shrink', boundaryTolerance: 0.08 },
           video:
             width === size.width && height === size.height
-              ? {}
-              : { ...size, fit: 'fill', allowTransformationMetadata: false },
+              ? { quality }
+              : { ...size, fit: 'fill', allowTransformationMetadata: false, quality },
         })
         signal?.throwIfAborted()
         if (

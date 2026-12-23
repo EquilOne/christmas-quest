@@ -30,6 +30,7 @@ export async function trimFixture({
   audio = false,
   tail = 0.1,
   packetBytes = 0,
+  fps = 10,
 } = {}) {
   const target = new BufferTarget()
   const output = new Output({ target, format: new WebMOutputFormat() })
@@ -43,6 +44,9 @@ export async function trimFixture({
   const colors = [red, green, blue].map(decode)
   colors.push(gunzipSync(decode(wideBlue)), gunzipSync(decode(edgeBlue)))
   const silence = Uint8Array.of(0xf8, 0xff, 0xfe) // 20 ms Opus comfort-noise packet
+  const frameDuration = 1 / fps
+  const audioPerFrame = Math.round(50 / fps)
+  let audioPackets = 0
   for (let i = 0; i < frames; i++) {
     let color = colors[wide ? 3 : edge ? 4 : i < 20 ? 0 : i < 40 ? 1 : 2]
     if (i === 0 && packetBytes > color.length) {
@@ -50,15 +54,18 @@ export async function trimFixture({
       padded.set(color)
       color = padded
     }
-    await video.add(new EncodedPacket(color, 'key', i / 10, i === frames - 1 ? tail : 0.1), {
-      decoderConfig: {
-        codec: 'vp8',
-        codedWidth: wide ? 2400 : edge ? 1920 : 160,
-        codedHeight: wide ? 72 : edge ? 1080 : 90,
-      },
-    })
-    for (let j = 0; sound && j < 5; j++) {
-      await sound.add(new EncodedPacket(silence, 'key', (i * 5 + j) / 50, 0.02), {
+    await video.add(
+      new EncodedPacket(color, 'key', i / fps, i === frames - 1 ? tail : frameDuration),
+      {
+        decoderConfig: {
+          codec: 'vp8',
+          codedWidth: wide ? 2400 : edge ? 1920 : 160,
+          codedHeight: wide ? 72 : edge ? 1080 : 90,
+        },
+      }
+    )
+    for (let j = 0; sound && j < audioPerFrame; j++) {
+      await sound.add(new EncodedPacket(silence, 'key', audioPackets++ / 50, 0.02), {
         decoderConfig: { codec: 'opus', sampleRate: 48000, numberOfChannels: 1 },
       })
     }

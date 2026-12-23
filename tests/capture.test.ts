@@ -3,17 +3,20 @@ import assert from 'node:assert/strict'
 import {
   MAX_TRIM_SECONDS,
   MIN_TRIM_SECONDS,
+  REENCODE_VIDEO_BITS_PER_SECOND,
   pickRecorderMime,
   clampTrim,
   setTrimEdge,
   trimBounds,
   needsTrim,
   scaledVideoSize,
+  trimFallbackError,
   trimFilmstrip,
   trimVideo,
+  videoBitrateForSize,
   type IsTypeSupported,
 } from '../src/lib/capture'
-import { verifyTrimmedBlob } from '../src/lib/trim-media'
+import { transcodeTrimRange, verifyTrimmedBlob } from '../src/lib/trim-media'
 
 const allSupported: IsTypeSupported = () => true
 const noneSupported: IsTypeSupported = () => false
@@ -176,6 +179,39 @@ test('scaled video size fits the 1920px edge with even dimensions and a 2px floo
   assert.deepEqual(scaledVideoSize(2160, 3840), { width: 1080, height: 1920 })
   assert.deepEqual(scaledVideoSize(1, 1), { width: 2, height: 2 })
   assert.deepEqual(scaledVideoSize(3, 1), { width: 2, height: 2 })
+})
+
+test('trim bitrate targets 5 Mbps at 1080p and follows the output pixel curve', () => {
+  assert.equal(REENCODE_VIDEO_BITS_PER_SECOND, 5_000_000)
+  assert.equal(videoBitrateForSize(1920, 1080), 5_000_000)
+  assert.equal(videoBitrateForSize(1280, 720), 2_314_177)
+  assert.ok(Math.abs(videoBitrateForSize(1280, 720) - 2_300_000) < 50_000)
+  assert.equal(videoBitrateForSize(1080, 1920), 5_000_000)
+  assert.equal(videoBitrateForSize(1920, 58), 310_795)
+  const uhd = scaledVideoSize(3840, 2160)
+  assert.deepEqual(uhd, { width: 1920, height: 1080 })
+  assert.equal(videoBitrateForSize(uhd.width, uhd.height), 5_000_000)
+  assert.equal(Number.isInteger(videoBitrateForSize(2, 2)), true)
+  assert.ok(videoBitrateForSize(2, 2) > 0)
+})
+
+test('a full 60s transcode window guards its end for audio padding', () => {
+  assert.deepEqual(transcodeTrimRange(0, 60, 0), { start: 0, end: 59.9 })
+  assert.deepEqual(transcodeTrimRange(0, 61, 0), { start: 0, end: 59.9 })
+  assert.deepEqual(transcodeTrimRange(5, 65, 2.5), { start: 7.5, end: 67.4 })
+  assert.deepEqual(transcodeTrimRange(0, 59.95, 0), { start: 0, end: 59.9 })
+  assert.deepEqual(transcodeTrimRange(0, 59.8, 0), { start: 0, end: 59.8 })
+})
+
+test('fallback failures keep conversion limit errors', () => {
+  const fallback = new Error("Couldn't read that video — try a different one.")
+  const over50 = new Error('Still over 50 MB after trimming — try a shorter clip.')
+  const over60 = new Error('Still over 60 seconds after trimming — try a shorter clip.')
+  const codec = new Error('Video or audio codec unavailable for trimming')
+  assert.equal(trimFallbackError(over50, fallback), over50)
+  assert.equal(trimFallbackError(over60, fallback), over60)
+  assert.equal(trimFallbackError(codec, fallback), fallback)
+  assert.equal(trimFallbackError(undefined, fallback), fallback)
 })
 
 test('mandatory-trim gate blocks takes over the output cap', () => {

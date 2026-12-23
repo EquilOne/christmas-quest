@@ -608,29 +608,85 @@ export async function trimChecks(page, engine, check) {
   )
 
   await check(
-    'trim: copy and seek-based filmstrip work without WebCodecs or MediaRecorder',
+    'trim: without WebCodecs or MediaRecorder only the seek-based filmstrip works',
     async () => {
-      const { playback, audio, frames, distinctFrames, capped, edge, aborted, progressAfterAbort } =
-        await call('probeCopyWithoutCodecs')
-      assert.deepEqual([playback.width, playback.height], [160, 90])
-      approximately(playback.duration, 2, 0.05, 'packet-copy duration')
-      assert.deepEqual(audio, [true, true])
+      const { frames, distinctFrames, trimError } = await call('probeNoCodecsFallback')
       assert.equal(frames, 3)
       assert.equal(distinctFrames, 3)
-      assert.equal(capped, 60, 'a requested 61-second crop must still produce at most 60 seconds')
-      assert.deepEqual([edge.width, edge.height], [1920, 1080])
-      assert.equal(aborted, true)
-      assert.equal(progressAfterAbort, 0)
+      assert.match(trimError ?? '', /Trimming is not available in this browser/)
     }
   )
 
   await check(
-    'trim: native MediaRecorder fallback resizes and cancelling releases tracks',
+    'trim: WebCodecs trim transcodes audio, guards the 60s cap and aborts cleanly',
+    async () => {
+      const { playback, audio, capped, aborted, sawProgress, progressAfterAbort, encoderConfigs } =
+        await call('probeWebCodecsTrim')
+      assert.deepEqual([playback.width, playback.height], [160, 90])
+      approximately(playback.duration, 2, 0.1, 'transcoded duration')
+      assert.deepEqual(audio, [true, true])
+      assert.ok(capped > 59 && capped <= 59.95, `guarded capped duration: ${capped}`)
+      assert.equal(sawProgress, true)
+      assert.equal(aborted, true)
+      assert.equal(progressAfterAbort, 0)
+      assert.ok(encoderConfigs.length > 0, 'expected a VideoEncoder.configure call')
+      assert.ok(
+        encoderConfigs.every(
+          (config) => config.width === 160 && config.height === 90 && config.bitrate === 44_517
+        ),
+        `unexpected encoder config: ${JSON.stringify(encoderConfigs)}`
+      )
+    }
+  )
+
+  await check('trim: a full-length 60s audio trim stays under the limit', async () => {
+    const result = await call('probeFullLengthAudioTrim')
+    assert.equal(result.error, undefined, result.error)
+    const { playback, audio, encoderConfigs } = result
+    assert.ok(
+      playback.duration > 59 && playback.duration <= 59.95,
+      `duration must fit under the guarded 60s window: ${playback.duration}`
+    )
+    assert.deepEqual(audio, [true, true])
+    assert.ok(encoderConfigs.length > 0, 'expected a VideoEncoder.configure call')
+    assert.ok(
+      encoderConfigs.every((config) => config.bitrate === 44_517),
+      `unexpected encoder config: ${JSON.stringify(encoderConfigs)}`
+    )
+  })
+
+  await check('trim: a 61s 1080p audio source trims to 60s at 5 Mbps', async () => {
+    const result = await call('probeFullLength1080pTrim')
+    assert.equal(result.error, undefined, result.error)
+    const { playback, bytes, audio, encoderConfigs } = result
+    assert.deepEqual([playback.width, playback.height], [1920, 1080])
+    assert.ok(
+      playback.duration > 59 && playback.duration <= 59.95,
+      `duration must fit under the guarded 60s window: ${playback.duration}`
+    )
+    assert.ok(bytes > 0 && bytes < 50 * 1024 * 1024, `output size: ${bytes}`)
+    assert.deepEqual(audio, [true, true])
+    assert.ok(encoderConfigs.length > 0, 'expected a VideoEncoder.configure call')
+    assert.ok(
+      encoderConfigs.every(
+        (config) => config.width === 1920 && config.height === 1080 && config.bitrate === 5_000_000
+      ),
+      `unexpected encoder config: ${JSON.stringify(encoderConfigs)}`
+    )
+  })
+
+  await check(
+    'trim: native MediaRecorder fallback resizes, requests 5 Mbps and cancelling releases tracks',
     async () => {
       const result = await call('probeRecorderWithoutCodecs')
-      const { playback, sourceHasAudio, hasAudio, ...behavior } = result
+      const { playback, sourceHasAudio, hasAudio, bitrates, ...behavior } = result
       assert.deepEqual([playback.width, playback.height], [1920, 58])
       approximately(playback.duration, 1.2, 0.25, 'MediaRecorder duration')
+      assert.equal(bitrates.length, 2)
+      assert.ok(
+        bitrates.every((rate) => rate === 5_000_000),
+        `expected 5 Mbps recorder requests: ${JSON.stringify(bitrates)}`
+      )
       // Audio survival depends on AudioContext state and timing, which flipped
       // between runs on the same tree, and a track can survive in the output
       // without audible packets. Assert the shape of the contract instead of an
@@ -661,13 +717,34 @@ export async function trimChecks(page, engine, check) {
     'trim: WebCodecs conversion resizes a source over the 1920px edge instead of recording it',
     async () => {
       const result = await call('probeWebCodecsResize')
-      const { width, height, duration, hasAudio, constructions } = result
+      const { width, height, duration, hasAudio, constructions, encoderConfigs } = result
       assert.deepEqual([width, height], [1920, 58])
       approximately(duration, 1, 0.1, 'transcoded duration')
       assert.equal(hasAudio, true)
       assert.equal(constructions, 0, 'the recorder fallback must not be needed here')
+      assert.ok(encoderConfigs.length > 0, 'expected a VideoEncoder.configure call')
+      assert.ok(
+        encoderConfigs.every(
+          (config) => config.width === 1920 && config.height === 58 && config.bitrate === 310_795
+        ),
+        `unexpected encoder config: ${JSON.stringify(encoderConfigs)}`
+      )
     }
   )
+
+  await check('trim: a 1080p transcode configures the encoder at 5 Mbps', async () => {
+    const result = await call('probeWebCodecs1080p')
+    const { width, height, duration, encoderConfigs } = result
+    assert.deepEqual([width, height], [1920, 1080])
+    approximately(duration, 1, 0.1, '1080p duration')
+    assert.ok(encoderConfigs.length > 0, 'expected a VideoEncoder.configure call')
+    assert.ok(
+      encoderConfigs.every(
+        (config) => config.width === 1920 && config.height === 1080 && config.bitrate === 5_000_000
+      ),
+      `unexpected encoder config: ${JSON.stringify(encoderConfigs)}`
+    )
+  })
 
   await check(
     'trim: output validation rejects over 60s and 50 MiB, including recorder output',
