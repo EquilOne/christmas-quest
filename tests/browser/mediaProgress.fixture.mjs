@@ -340,7 +340,19 @@ export async function probeDetailPickers() {
 export async function probeVideoLimits() {
   const detail = mountDetail()
   try {
-    const long = await trimFixture({ frames: 350 })
+    const exact = await trimFixture({ frames: 600 })
+    const exactFile = new File([padWebM(exact, 50 * 1024 * 1024)], 'trim-fixture.webm', {
+      type: exact.type,
+    })
+    pick(await waitFor(() => inputs().video, 'video input'), exactFile)
+    await waitFor(() => button('Submit') && !button('Submit').disabled, '60 second video')
+    const acceptedUntrimmed = !button('Preview trimmed clip')
+    setScenario(async () => {})
+    button('Submit').click()
+    await waitFor(() => button('Add another photo/video'), '60 second video submitted')
+    const uploadedOriginal = calls.at(-1).evidence.file === exactFile
+    button('Add another photo/video').click()
+    const long = await trimFixture({ frames: 650 })
     pick(
       await waitFor(() => inputs().video, 'video input'),
       new File([long], 'trim-fixture.webm', { type: long.type })
@@ -375,6 +387,8 @@ export async function probeVideoLimits() {
     await waitFor(() => inputs().video, 'video input after discard')
     return {
       firstError,
+      acceptedUntrimmed,
+      uploadedOriginal,
       rawBlocked,
       trimmedDuration,
       sizeBlocked,
@@ -390,7 +404,7 @@ export async function probeVideoLimits() {
 let trimEditor
 
 export async function openTrimEditor({ long = false, hold = false } = {}) {
-  const source = await trimFixture({ frames: long ? 310 : 60, audio: !long })
+  const source = await trimFixture({ frames: long ? 610 : 60, audio: !long })
   const state = { delivered: [], attempts: [] }
   globalThis.__trimCase = state
   if (hold) {
@@ -484,12 +498,13 @@ async function playbackMetadata(blob) {
 export async function probeCopyWithoutCodecs() {
   const [file, long] = await Promise.all([
     trimFixture({ audio: true }),
-    trimFixture({ frames: 310 }),
+    trimFixture({ frames: 610 }),
   ])
   return withoutCodecs(async () => {
     const result = await trimVideo(file, 2, 4)
     const frames = await trimFilmstrip(file, [1, 3, 5], new AbortController().signal)
-    const capped = await trimVideo(long, 0, 31)
+    const capped = await trimVideo(long, 0, 61)
+    const edge = await trimVideo(await trimFixture({ edge: true, frames: 20 }), 0, 1)
     const controller = new AbortController()
     const reason = new DOMException('Stop packet copy', 'AbortError')
     let progressAfterAbort = 0
@@ -518,6 +533,7 @@ export async function probeCopyWithoutCodecs() {
       frames: frames.length,
       distinctFrames: new Set(frames).size,
       capped: (await playbackMetadata(capped.blob)).duration,
+      edge: await playbackMetadata(edge.blob),
       aborted,
       progressAfterAbort,
     }
@@ -582,8 +598,8 @@ export async function probeRecorderSilentSource() {
 
 export async function probeTrimOutputLimits() {
   const [exact, overDuration, wide] = await Promise.all([
-    trimFixture({ frames: 300 }),
-    trimFixture({ frames: 301, tail: 0.01 }),
+    trimFixture({ frames: 600 }),
+    trimFixture({ frames: 601, tail: 0.01 }),
     trimFixture({ wide: true, frames: 20 }),
   ])
   const limit = 50 * 1024 * 1024
@@ -601,9 +617,6 @@ export async function probeTrimOutputLimits() {
   const underdeclared = await understateWebMDuration(overDuration)
   const underdeclaredError = await failure(() => verifyTrimmedBlob(underdeclared))
 
-  // Inject deterministic recorder output instead of recording for 30 seconds
-  // or trying to generate fifty MiB at a particular browser's target bitrate.
-  // The real scratch video/canvas, recorder selection, and final verifier run.
   let data
   let recorderStarts = 0
   class OutputRecorder {
@@ -638,9 +651,6 @@ export async function probeTrimOutputLimits() {
 }
 
 export async function probeWebCodecsResize() {
-  // Chromium has real VP8/Opus encoders, so a >720p source must transcode and
-  // resize inside Mediabunny. A MediaRecorder instance would mean the
-  // conversion path bailed out and the fallback answered instead.
   const source = await trimFixture({ wide: true, audio: true, frames: 20 })
   const recorder = globalThis.MediaRecorder
   let constructions = 0

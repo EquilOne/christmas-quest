@@ -18,9 +18,17 @@ const green =
 const blue =
   '8AUAnQEqoABaAABHCIWFiIWEiAICAnWqA/gCBpoT4Iaqk13EOqpNdxDqqTXcQ6qk13EOqpNdxBgA/v9NEv/8WFfxYV/FhX/xYV/8/M7txfzmAA=='
 const wideBlue =
-  'EBAAnQEqIANIAABHCIWFiIWEiAICAnWqA/gCBoaE9waBZJ9r25snOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHkA/v9NEv/8WFfxYV/FhX/xYV/8/M7txfzmAA=='
+  '0BYAnQEqsARIAABHCIWFiIWEiAICAnWqA/gCBoaE9waBZJ9r25snOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOGQA/v9NEv/8WFfxYV/FhX/xYV/8/M7txfzmAA=='
+const edgeBlue =
+  '8BQAnQEqOARIAABHCIWFiIWEiAICAnWqA/gCBoaE9waBZJ9r25snOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOHsnOGQA/v9NEv/8WFfxYV/FhX/xYV/8/M7txfzmAA=='
 
-export async function trimFixture({ frames = 60, wide = false, audio = false, tail = 0.1 } = {}) {
+export async function trimFixture({
+  frames = 60,
+  wide = false,
+  edge = false,
+  audio = false,
+  tail = 0.1,
+} = {}) {
   const target = new BufferTarget()
   const output = new Output({ target, format: new WebMOutputFormat() })
   const video = new EncodedVideoPacketSource('vp8')
@@ -29,14 +37,18 @@ export async function trimFixture({ frames = 60, wide = false, audio = false, ta
   if (sound) output.addAudioTrack(sound)
   await output.start()
 
-  const colors = [red, green, blue, wideBlue].map((frame) =>
+  const colors = [red, green, blue, wideBlue, edgeBlue].map((frame) =>
     Uint8Array.from(atob(frame), (c) => c.charCodeAt(0))
   )
   const silence = Uint8Array.of(0xf8, 0xff, 0xfe) // 20 ms Opus comfort-noise packet
   for (let i = 0; i < frames; i++) {
-    const color = colors[wide ? 3 : i < 20 ? 0 : i < 40 ? 1 : 2]
+    const color = colors[wide ? 3 : edge ? 4 : i < 20 ? 0 : i < 40 ? 1 : 2]
     await video.add(new EncodedPacket(color, 'key', i / 10, i === frames - 1 ? tail : 0.1), {
-      decoderConfig: { codec: 'vp8', codedWidth: wide ? 800 : 160, codedHeight: wide ? 72 : 90 },
+      decoderConfig: {
+        codec: 'vp8',
+        codedWidth: wide ? 1200 : edge ? 1080 : 160,
+        codedHeight: wide || edge ? 72 : 90,
+      },
     })
     for (let j = 0; sound && j < 5; j++) {
       await sound.add(new EncodedPacket(silence, 'key', (i * 5 + j) / 50, 0.02), {
@@ -52,16 +64,14 @@ export async function understateWebMDuration(blob) {
   const bytes = new Uint8Array(await blob.arrayBuffer())
   const info = bytes.subarray(0, 4096)
   const view = new DataView(bytes.buffer)
-  // Accept any declared value a hair over 30s; the packet tail is what makes
-  // the true duration longer, so the header alone must not satisfy the cap.
   const offset = info.findIndex((value, i) => {
     if (value !== 0x44 || info[i + 1] !== 0x89 || info[i + 2] !== 0x88 || i + 11 > info.length)
       return false
     const declared = view.getFloat64(i + 3)
-    return declared > 30_000 && declared < 30_100
+    return declared > 60_000 && declared < 60_100
   })
-  if (offset < 0) throw new Error('Expected a WebM Duration element just over 30 seconds')
-  view.setFloat64(offset + 3, 30_000)
+  if (offset < 0) throw new Error('Expected a WebM Duration element just over 60 seconds')
+  view.setFloat64(offset + 3, 60_000)
   return new Blob([bytes], { type: blob.type })
 }
 

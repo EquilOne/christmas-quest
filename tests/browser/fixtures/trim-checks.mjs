@@ -7,8 +7,7 @@ const approximately = (actual, expected, tolerance, label) => {
   )
 }
 
-// openTrimEditor({long:true}) records 310 frames at 10 fps.
-const LONG_SECONDS = 31
+const LONG_SECONDS = 61
 
 export async function trimChecks(page, engine, check) {
   const start = page.getByRole('slider', { name: 'Clip start time', exact: true })
@@ -77,37 +76,37 @@ export async function trimChecks(page, engine, check) {
   for (const input of engine === 'chromium' ? ['mouse', 'touch'] : ['mouse']) {
     await check(`trim: keyboard constraints, kept alignment and overlapping thumb (${input})`, () =>
       editor({ long: true }, async () => {
-        assert.deepEqual(await bounds(), [0, 30])
+        assert.deepEqual(await bounds(), [0, 60])
         await aligned(LONG_SECONDS)
         await start.focus()
         await page.keyboard.press('Tab')
         assert.equal(await end.evaluate((el) => el === document.activeElement), true)
         await page.keyboard.press('ArrowUp')
-        assert.deepEqual(await bounds(), [0, 30], 'the end cannot exceed start + 30 seconds')
+        assert.deepEqual(await bounds(), [0, 60], 'the end cannot exceed start + 60 seconds')
         await start.press('PageUp')
         await seek(1)
         await end.press('End')
-        assert.deepEqual(await bounds(), [1, 31])
+        assert.deepEqual(await bounds(), [1, 61])
         assert.equal(await value(start, 'min'), 1)
         await start.press('Home')
-        assert.deepEqual(await bounds(), [1, 31], 'the start cannot exceed the maximum window')
+        assert.deepEqual(await bounds(), [1, 61], 'the start cannot exceed the maximum window')
         await end.press('PageDown')
         await end.press('PageDown')
         await start.press('End')
-        assert.deepEqual(await bounds(), [28.5, 29])
-        await seek(28.5)
+        assert.deepEqual(await bounds(), [58.5, 59])
+        await seek(58.5)
         await aligned(LONG_SECONDS)
-        assert.equal(await value(end, 'min'), 29)
-        assert.equal(await value(start, 'max'), 28.5)
+        assert.equal(await value(end, 'min'), 59)
+        assert.equal(await value(start, 'max'), 58.5)
         await start.press('ArrowRight')
-        assert.deepEqual(await bounds(), [28.5, 29], 'keyboard cannot cross the other thumb')
+        assert.deepEqual(await bounds(), [58.5, 59], 'keyboard cannot cross the other thumb')
 
         // The focused start thumb is on top of the end center; a locator click
         // on the end would wait for the overlay to go away instead of testing
         // the real hit target and the rail's edge selection.
         await bar.scrollIntoViewIfNeeded()
         const rail = await bar.boundingBox()
-        const x = rail.x + (29 / LONG_SECONDS) * rail.width
+        const x = rail.x + (59 / LONG_SECONDS) * rail.width
         const y = rail.y + rail.height / 2
         assert.equal(
           await page.evaluate(
@@ -117,7 +116,7 @@ export async function trimChecks(page, engine, check) {
           'Clip start time',
           'the pointer must actually land on the overlapping thumb'
         )
-        const to = rail.x + (30.5 / LONG_SECONDS) * rail.width
+        const to = rail.x + (60.5 / LONG_SECONDS) * rail.width
         if (input === 'touch') {
           const cdp = await page.context().newCDPSession(page)
           try {
@@ -140,8 +139,8 @@ export async function trimChecks(page, engine, check) {
           await page.mouse.up()
         }
         const [s, e] = await bounds()
-        assert.equal(s, 28.5, 'the top thumb must not move')
-        approximately(e, 30.5, 0.2, 'dragged end time (subpixel pointer rounding)')
+        assert.equal(s, 58.5, 'the top thumb must not move')
+        approximately(e, 60.5, 0.2, 'dragged end time (subpixel pointer rounding)')
         await seek(e)
         await aligned(LONG_SECONDS)
       })
@@ -309,17 +308,17 @@ export async function trimChecks(page, engine, check) {
     })
   )
 
-  await check('trim: an encoded clip over 30s cannot be delivered', () =>
+  await check('trim: an encoded clip over 60s cannot be delivered', () =>
     editor({ hold: true }, async () => {
       await start.press('PageUp')
       await button('Preview trimmed clip').click()
-      await page.evaluate(() => window.fixture.resolveTrimAttempt(0, { frames: 310 }))
+      await page.evaluate(() => window.fixture.resolveTrimAttempt(0, { frames: 610 }))
       await page.waitForFunction(() => {
         const video = document.querySelector('video[data-preview="encoded"]')
         return video?.readyState >= HTMLMediaElement.HAVE_METADATA
       })
       const use = page.getByRole('button', { name: 'Use trimmed clip', exact: true })
-      assert.equal(await use.isDisabled(), true, 'an over-30s encode must not be deliverable')
+      assert.equal(await use.isDisabled(), true, 'an over-60s encode must not be deliverable')
       assert.match(await page.locator('.error-box').textContent(), /Couldn't play the trimmed clip/)
       assert.equal(await events().then((result) => result.delivered), 0)
     })
@@ -331,48 +330,48 @@ export async function trimChecks(page, engine, check) {
       const rail = await bar.boundingBox()
       const at = (seconds) => rail.x + (seconds / LONG_SECONDS) * rail.width
       const y = rail.y + rail.height / 2
-      assert.deepEqual(await bounds(), [0, 30])
+      assert.deepEqual(await bounds(), [0, 60])
 
       // Vertical movement is a scroll, not a trim: nothing may move.
-      await page.mouse.move(at(20), y)
+      await page.mouse.move(at(50), y)
       await page.mouse.down()
-      await page.mouse.move(at(20), y - 40, { steps: 4 })
+      await page.mouse.move(at(50), y - 40, { steps: 4 })
       await page.mouse.up()
-      assert.deepEqual(await bounds(), [0, 30], 'a vertical drag must not move a handle')
+      assert.deepEqual(await bounds(), [0, 60], 'a vertical drag must not move a handle')
 
       // A press far from both handles does not jump the selection either.
-      await page.mouse.move(at(24), y)
+      await page.mouse.move(at(54), y)
       await page.mouse.down()
       await page.mouse.up()
-      assert.deepEqual(await bounds(), [0, 30], 'a press alone must not jump a handle')
+      assert.deepEqual(await bounds(), [0, 60], 'a press alone must not jump a handle')
 
       // Horizontal movement past the threshold grabs the nearest edge.
-      await page.mouse.move(at(20), y)
+      await page.mouse.move(at(50), y)
       await page.mouse.down()
-      await page.mouse.move(at(24), y, { steps: 4 })
+      await page.mouse.move(at(54), y, { steps: 4 })
       await page.mouse.up()
-      approximately((await bounds())[1], 24, 0.4, 'dragged end time')
+      approximately((await bounds())[1], 54, 0.4, 'dragged end time')
 
       if (engine === 'chromium') {
-        await page.mouse.move(at(20), y)
+        await page.mouse.move(at(50), y)
         const cdp = await page.context().newCDPSession(page)
         try {
           await cdp.send('Input.dispatchTouchEvent', {
             type: 'touchStart',
-            touchPoints: [{ x: at(20), y }],
+            touchPoints: [{ x: at(50), y }],
           })
           await cdp.send('Input.dispatchTouchEvent', {
             type: 'touchMove',
-            touchPoints: [{ x: at(20), y: y - 40 }],
+            touchPoints: [{ x: at(50), y: y - 40 }],
           })
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
         } finally {
           await cdp.detach()
         }
-        await seek(24)
+        await seek(54)
         const [touchStart, touchEnd] = await bounds()
         assert.equal(touchStart, 0, 'a touch scroll must not move the start')
-        approximately(touchEnd, 24, 0.01, 'a touch scroll must not move the end')
+        approximately(touchEnd, 54, 0.01, 'a touch scroll must not move the end')
       }
     })
   )
@@ -380,14 +379,15 @@ export async function trimChecks(page, engine, check) {
   await check(
     'trim: copy and seek-based filmstrip work without WebCodecs or MediaRecorder',
     async () => {
-      const { playback, audio, frames, distinctFrames, capped, aborted, progressAfterAbort } =
+      const { playback, audio, frames, distinctFrames, capped, edge, aborted, progressAfterAbort } =
         await call('probeCopyWithoutCodecs')
       assert.deepEqual([playback.width, playback.height], [160, 90])
       approximately(playback.duration, 2, 0.05, 'packet-copy duration')
       assert.deepEqual(audio, [true, true])
       assert.equal(frames, 3)
       assert.equal(distinctFrames, 3)
-      assert.equal(capped, 30, 'a requested 31-second crop must still produce at most 30 seconds')
+      assert.equal(capped, 60, 'a requested 61-second crop must still produce at most 60 seconds')
+      assert.deepEqual([edge.width, edge.height], [1080, 72])
       assert.equal(aborted, true)
       assert.equal(progressAfterAbort, 0)
     }
@@ -398,7 +398,7 @@ export async function trimChecks(page, engine, check) {
     async () => {
       const result = await call('probeRecorderWithoutCodecs')
       const { playback, sourceHasAudio, hasAudio, ...behavior } = result
-      assert.deepEqual([playback.width, playback.height], [720, 64])
+      assert.deepEqual([playback.width, playback.height], [1080, 64])
       approximately(playback.duration, 1.2, 0.25, 'MediaRecorder duration')
       // Audio survival depends on AudioContext state and timing, which flipped
       // between runs on the same tree, and a track can survive in the output
@@ -427,11 +427,11 @@ export async function trimChecks(page, engine, check) {
   })
 
   await check(
-    'trim: WebCodecs conversion resizes a >720p source instead of recording it',
+    'trim: WebCodecs conversion resizes a source over the 1080px edge instead of recording it',
     async () => {
       const result = await call('probeWebCodecsResize')
       const { width, height, duration, hasAudio, constructions } = result
-      assert.deepEqual([width, height], [720, 64])
+      assert.deepEqual([width, height], [1080, 64])
       approximately(duration, 1, 0.1, 'transcoded duration')
       assert.equal(hasAudio, true)
       assert.equal(constructions, 0, 'the recorder fallback must not be needed here')
@@ -439,18 +439,18 @@ export async function trimChecks(page, engine, check) {
   )
 
   await check(
-    'trim: output validation rejects over 30s and 50 MiB, including recorder output',
+    'trim: output validation rejects over 60s and 50 MiB, including recorder output',
     async () => {
       const result = await call('probeTrimOutputLimits')
       assert.equal(
         result.atLimits,
         false,
-        'exactly 30s and 50 MiB must pass (fixture has no audio)'
+        'exactly 60s and 50 MiB must pass (fixture has no audio)'
       )
       assert.equal(result.recorderStarts, 2)
-      assert.match(result.durationError, /over 30 seconds/)
-      assert.match(result.underdeclaredError, /over 30 seconds/)
-      assert.match(result.fallbackDurationError, /over 30 seconds/)
+      assert.match(result.durationError, /over 60 seconds/)
+      assert.match(result.underdeclaredError, /over 60 seconds/)
+      assert.match(result.fallbackDurationError, /over 60 seconds/)
       assert.match(result.sizeError, /over 50 MB/)
       assert.match(result.fallbackSizeError, /over 50 MB/)
     }

@@ -314,11 +314,16 @@ try {
   )
   const limits = await probe('probeVideoLimits')
   check(
-    '35s capture cannot submit raw, keeps rejection copy, and submits after trimming',
+    '60s video is uploaded unchanged',
+    limits.acceptedUntrimmed && limits.uploadedOriginal,
+    limits
+  )
+  check(
+    '65s capture cannot submit raw, keeps rejection copy, and submits after trimming',
     limits.rawBlocked &&
-      limits.firstError === 'That video is 0:35 — please trim it to 30s or less and retry.' &&
+      limits.firstError === 'That video is 1:05 — please trim it to 60s or less and retry.' &&
       limits.trimmedDuration > 0 &&
-      limits.trimmedDuration <= 30,
+      limits.trimmedDuration <= 60,
     limits
   )
   check(

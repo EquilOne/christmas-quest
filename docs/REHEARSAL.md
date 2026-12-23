@@ -117,7 +117,7 @@ should be locked later.
 ### 1.7 Submissions
 
 - [ ] Photo submit from each team; GPS captured on submit, never blocks.
-- [ ] Video submit: device-camera recording, trimmed to ≤30 s, ≤50 MB, posts and
+- [ ] Video submit: device-camera recording, trimmed if needed to ≤60 s, ≤50 MB, posts and
       plays in feed and host review.
 - [ ] Duplicate submission on an already-completed task posts without changing
       the score.
@@ -229,11 +229,11 @@ Per-device checks:
       flash where the camera app supports them. Cancel or deny access, then
       check the guidance and confirm retry works.
 - [ ] **Camera app hand-off**: a photo or short video returns to the submission
-      preview; a video over 30 s cannot submit until trimmed. Check that video
+      preview; a video over 60 s cannot submit until trimmed. Check that video
       records and plays back with sound.
 - [ ] **Desktop exception**: Upload photo and Upload video intentionally use
       normal file pickers without `capture`.
-- [ ] **Video trim**: drag both handles, preview the kept region, save ≤30 s;
+- [ ] **Video trim**: drag both handles, preview the kept region, save ≤60 s;
       the end handle is reachable at both ends.
 
 HTML `capture` requests the device camera but cannot control or hide the
@@ -256,7 +256,7 @@ Headless tests cannot verify the native UI.
       deployed path. Test captain offer, draft turn, feed post (with All), vote
       open, bonus award, the four deadline beats (soft warning, decay, hard
       warning, closed), a Frostbyte post, and the return deadline.
-- [ ] **Upload over cellular**: a 30 s video posts on the venue's real network
+- [ ] **Upload over cellular**: a 60 s video posts on the venue's real network
       (or a throttled hotspot), with progress and a working retry.
 
 ---

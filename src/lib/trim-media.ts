@@ -74,7 +74,9 @@ export function verifyTrimmedBlob(file: Blob, signal?: AbortSignal) {
       throw new Error("Couldn't verify the trimmed clip — try again.")
     }
     if (Math.max(duration, declaredDuration ?? 0) > MAX_VIDEO_SECONDS) {
-      throw new Error('Still over 30 seconds after trimming — try a shorter clip.')
+      throw new Error(
+        `Still over ${MAX_VIDEO_SECONDS} seconds after trimming — try a shorter clip.`
+      )
     }
     const size = scaledVideoSize(width, height)
     if (width !== size.width || height !== size.height) {
