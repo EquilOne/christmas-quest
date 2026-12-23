@@ -290,6 +290,58 @@ export async function trimChecks(page, engine, check) {
     })
   )
 
+  for (const input of engine === 'chromium' ? ['mouse', 'touch'] : ['mouse']) {
+    await check(
+      `trim: dragging past the rail on a sub-max clip expands without sliding (${input})`,
+      async () => {
+        await editor({ long: true, seconds: 61 }, async () => {
+          await dragHandle(input, 61, 60, 20)
+          await dragHandle(input, 61, 0, 5)
+          const [, subMaxEnd] = await bounds()
+          await rangeIs([5, 20], 0.5, 'sub-max setup')
+          await dragHandle(input, 61, subMaxEnd, 65.1)
+          await rangeIs([5, 61], 0.5, 'sub-max end overshoot keeps the start')
+          await aligned(61)
+        })
+        await editor({ long: true, seconds: 61 }, async () => {
+          await dragHandle(input, 61, 60, 59)
+          await dragHandle(input, 61, 0, 20)
+          const [subMaxStart] = await bounds()
+          await rangeIs([20, 59], 0.5, 'sub-max start setup')
+          await dragHandle(input, 61, subMaxStart, -1.1)
+          await rangeIs([0, 59], 0.5, 'sub-max start overshoot keeps the end')
+          await aligned(61)
+        })
+      }
+    )
+  }
+
+  for (const input of engine === 'chromium' ? ['mouse', 'touch'] : ['mouse']) {
+    await check(
+      `trim: dragging past the rail on a 59 second clip keeps the fixed edge (${input})`,
+      async () => {
+        await editor({ long: true, seconds: 59 }, async () => {
+          await dragHandle(input, 59, 59, 20)
+          await dragHandle(input, 59, 0, 2)
+          const [, fixedEnd] = await bounds()
+          await rangeIs([2, 20], 0.5, '59 s end setup')
+          await dragHandle(input, 59, fixedEnd, 62.1)
+          await rangeIs([2, 59], 0.5, '59 s end overshoot keeps the start')
+          await aligned(59)
+        })
+        await editor({ long: true, seconds: 59 }, async () => {
+          await dragHandle(input, 59, 59, 57)
+          await dragHandle(input, 59, 0, 40)
+          const [fixedStart] = await bounds()
+          await rangeIs([40, 57], 0.5, '59 s start setup')
+          await dragHandle(input, 59, fixedStart, -3.1)
+          await rangeIs([0, 57], 0.5, '59 s start overshoot keeps the end')
+          await aligned(59)
+        })
+      }
+    )
+  }
+
   await check('trim: keyboard slide keys, aria bounds and alignment at max span', () =>
     editor({ long: true, seconds: 90 }, async () => {
       assert.deepEqual(await bounds(), [0, 60])

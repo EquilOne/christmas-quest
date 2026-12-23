@@ -62,13 +62,13 @@ export function setTrimEdge(
   if (!Number.isFinite(value)) return null
   let { start, end } = range
   if (edge === 'end') {
-    if (value > start + maxSeconds) {
+    if (value > start + maxSeconds && start + maxSeconds <= duration) {
       start = Math.min(Math.max(0, value - maxSeconds), Math.max(0, duration - maxSeconds))
       end = Math.min(duration, start + maxSeconds)
     } else {
       end = Math.max(start + MIN_TRIM_SECONDS, Math.min(duration, value))
     }
-  } else if (value < end - maxSeconds) {
+  } else if (value < end - maxSeconds && end >= maxSeconds) {
     start = Math.max(0, Math.min(duration - maxSeconds, value))
     end = Math.min(duration, start + maxSeconds)
   } else {

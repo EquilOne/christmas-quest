@@ -27,7 +27,8 @@
   let active = $state<Edge>('end')
 
   function setEdge(edge: Edge, value: number) {
-    const next = setTrimEdge(range, edge, value, duration)
+    const bounded = Math.min(duration, Math.max(0, value))
+    const next = setTrimEdge(range, edge, bounded, duration)
     if (next) onchange(next, edge)
   }
 

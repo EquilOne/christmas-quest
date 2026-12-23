@@ -114,6 +114,26 @@ test('setTrimEdge cannot slide a clip shorter than the maximum span', () => {
   assert.deepEqual(setTrimEdge({ start: 0, end: 6 }, 'end', 10, 6), { start: 0, end: 6 })
   assert.deepEqual(setTrimEdge({ start: 0, end: 6 }, 'start', -2, 6), { start: 0, end: 6 })
   assert.deepEqual(setTrimEdge({ start: 0, end: 6 }, 'end', 3, 6), { start: 0, end: 3 })
+  assert.deepEqual(setTrimEdge({ start: 0, end: 60 }, 'end', 70, 60), { start: 0, end: 60 })
+  assert.deepEqual(setTrimEdge({ start: 0, end: 60 }, 'start', -5, 60), { start: 0, end: 60 })
+  assert.deepEqual(setTrimEdge({ start: 5, end: 40 }, 'end', 75, 60), { start: 5, end: 60 })
+})
+
+test('setTrimEdge keeps the opposite edge fixed when overshoot cannot reach max span', () => {
+  assert.deepEqual(setTrimEdge({ start: 2, end: 20 }, 'end', 62.1, 59), { start: 2, end: 59 })
+  assert.deepEqual(setTrimEdge({ start: 40, end: 57 }, 'start', -3.1, 59), {
+    start: 0,
+    end: 57,
+  })
+  assert.deepEqual(setTrimEdge({ start: 5, end: 20 }, 'end', 65.1, 61), { start: 5, end: 61 })
+  assert.deepEqual(setTrimEdge({ start: 20, end: 59 }, 'start', -1.1, 61), {
+    start: 0,
+    end: 59,
+  })
+  assert.deepEqual(setTrimEdge({ start: 40, end: 50 }, 'end', 100.1, 90), {
+    start: 40,
+    end: 90,
+  })
 })
 
 test('setTrimEdge rejects invalid duration and edge values', () => {
