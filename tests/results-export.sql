@@ -204,7 +204,7 @@ select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'tasks') = 4
   and jsonb_array_length(:'doc'::jsonb -> 'bonuses') = 3
   and jsonb_array_length(:'doc'::jsonb -> 'categories') = 3
   and (select count(*) from jsonb_array_elements(:'doc'::jsonb -> 'tasks') t
-    where t @> '{"title":"Return to start","is_return":true}'::jsonb) = 1,
+    where t @> '{"title":"Home for Christmas","is_return":true}'::jsonb) = 1,
   'categories, tasks, and bonuses are complete');
 select p1517_assert(jsonb_array_length(:'doc'::jsonb -> 'submissions') = 9
   and (select count(*) from jsonb_array_elements(:'doc'::jsonb -> 'submissions') s

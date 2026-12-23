@@ -27,7 +27,7 @@ retention testing.
       build was produced from that `.env`.
 - [ ] `pnpm exec supabase migration list` shows nothing pending.
 - [ ] `node scripts/seed-game.mjs` run against that ref — output reads
-      `teams: 4, categories: 4, tasks: 10, bonuses: 1, trivia: 12 questions`.
+      `teams: 4, categories: 3, tasks: 44, bonuses: 6, trivia: 12 questions`.
       Both seeders must have run at least once, or the host-panel reset has no
       stored setup to rebuild from.
 - [ ] Edge function secrets set (`HOST_CODE` ≥12 chars, `OPENROUTER_*`,
@@ -49,15 +49,16 @@ One host laptop (host panel) + 4 phones (one per team). Staging data only.
 
 ### 1.1 Setup
 
-- [ ] Host panel shows 4 teams, 4 categories, 10 tasks, "Best decoration" vote
-      bonus, trivia idle, clock not started.
-- [ ] Flag the return task: `set-task-flags` → `Couch check-in` `isReturn`.
-      `config/game.json` ships **no** return flag; without this there is no
+- [ ] Host panel shows 4 teams, 3 categories, 44 tasks, 6 bonuses (3 sweep, 3
+      vote), trivia idle, clock not started.
+- [ ] Confirm the seeded return task: `set-task-flags` → `Home for Christmas`
+      already has `isReturn` from `config/game.json`; without it there is no
       penalty clock and no 150 m validation.
-- [ ] Flag one first-mover task (`firstTeam`). No `first_team` bonus row exists
-      and none can be inserted; the toggle is the only path.
-- [ ] Optional: insert a `sweep_category` bonus mid-game if the run should cover
-      sweeps.
+- [ ] Confirm the seeded first-mover tasks: all 10 hard tasks have `firstTeam`.
+      No `first_team` bonus row exists and none can be inserted; the toggle is
+      the only path.
+- [ ] The three `sweep_category` bonuses (`Fetch Sweep`, `Sightings Sweep`,
+      `Challenges Sweep`) are seeded; cover them if the run allows.
 - [ ] Scoring settings before start: soft 60 / hard 90 / maxPenalty 50,
       **test mode off** (decay and penalties are part of the run).
 

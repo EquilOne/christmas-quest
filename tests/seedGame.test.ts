@@ -69,7 +69,7 @@ test('configured teams have four distinct, valid mascots', () => {
 
 test('the game seed includes exactly one return task with the team-selfie criteria', () => {
   assert.equal(gameJson.tasks.filter((task) => task.is_return === true).length, 1)
-  assert.equal(returnTask.title, 'Return to start')
+  assert.equal(returnTask.title, 'Home for Christmas')
   assert.match(returnTask.description, /team selfie at the start location/)
   assert.ok(Number.isInteger(returnTask.points))
 })
@@ -197,7 +197,7 @@ test('an explicit config name is preserved even when the mascot has a label', as
 })
 
 const execFileAsync = promisify(execFile)
-const gameCounts = { teams: 4, categories: 4, tasks: 11, bonuses: 1 }
+const gameCounts = { teams: 4, categories: 3, tasks: 44, bonuses: 6 }
 
 async function runSeedCli(t, replies) {
   const requests = []

@@ -25,7 +25,7 @@
       "mascot_key": "Gingerbread"
     }
   ],
-  "categories": ["fetch", "sightings", "challenges", "test"],
+  "categories": ["fetch", "sightings", "challenges"],
   "difficultyPoints": {
     "easy": 10,
     "medium": 25,
@@ -33,78 +33,321 @@
   },
   "tasks": [
     {
-      "title": "Hello tree",
-      "description": "Take a photo of any Christmas tree — real, plastic, or even on a screen.",
-      "category": "test",
+      "title": "Pinecone Pickup",
+      "description": "Find and bring back a real pinecone to put in Elizabeth's Christmas tree.",
+      "category": "fetch",
       "difficulty": "easy",
       "points": 10
     },
     {
-      "title": "Couch check-in",
-      "description": "Photograph any couch or chair near you and submit — this checks you in on the map.",
-      "category": "test",
+      "title": "Festive Cup",
+      "description": "Bring back a holiday-themed coffee cup or cup sleeve.",
+      "category": "fetch",
       "difficulty": "easy",
       "points": 10
     },
     {
-      "title": "Selfie wave",
-      "description": "Record a 5-second selfie video of yourself waving at the camera.",
-      "category": "test",
+      "title": "Holiday Flyer",
+      "description": "Bring back a printed Christmas ad, catalog, or seasonal flyer from a store.",
+      "category": "fetch",
       "difficulty": "easy",
       "points": 10
     },
     {
-      "title": "Something blue",
-      "description": "Take a photo of anything blue near you right now.",
-      "category": "test",
+      "title": "Holiday Napkin",
+      "description": "Bring back a Christmas-printed napkin from a café, restaurant, or shop.",
+      "category": "fetch",
       "difficulty": "easy",
       "points": 10
     },
     {
-      "title": "Stand up, sit down",
-      "description": "Record a 5-second selfie video of yourself standing up and sitting back down — once is plenty.",
-      "category": "test",
+      "title": "Jingle Bell",
+      "description": "Bring back a real jingle bell (freebie, craft aisle, or dollar store).",
+      "category": "fetch",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Dollar-Store Ornament",
+      "description": "Bring back the funniest or tackiest ornament you can find for $2 or less.",
+      "category": "fetch",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Thrift Store Treasure",
+      "description": "Bring back the weirdest Christmas item you can find at a thrift or dollar store for $3 or less.",
+      "category": "fetch",
+      "difficulty": "hard",
+      "points": 50,
+      "first_team": true
+    },
+    {
+      "title": "Bakery Treat",
+      "description": "Bring back a Christmas-shaped cookie or seasonal treat from a bakery or grocery store (low cost) for the host to judge.",
+      "category": "fetch",
+      "difficulty": "hard",
+      "points": 50,
+      "first_team": true
+    },
+    {
+      "title": "Homemake the Holiday",
+      "description": "Create a homemade ornament from things you collect throughout your quest.",
+      "category": "fetch",
+      "difficulty": "hard",
+      "points": 50,
+      "first_team": true,
+      "votable": true
+    },
+    {
+      "title": "Peppermint Mint",
+      "description": "Bring back a classic red-and-white wrapped peppermint from a restaurant, bank, or front desk.",
+      "category": "fetch",
       "difficulty": "easy",
       "points": 10
     },
     {
-      "title": "Best decoration",
-      "description": "Photograph the best holiday decoration you can see right now. This one gets voted on later.",
-      "category": "test",
+      "title": "Festive Socks",
+      "description": "Bring back a pair of Christmas-themed socks from a dollar or thrift store ($3 or less).",
+      "category": "fetch",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Cheesy Christmas Card",
+      "description": "Bring back the cheesiest Christmas greeting card you can find ($2 or less).",
+      "category": "fetch",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Local Business Holiday Promo",
+      "description": "Bring back a free holiday-themed promo item from a local business (coaster, button, magnet, bookmark, etc.).",
+      "category": "fetch",
+      "difficulty": "hard",
+      "points": 50,
+      "first_team": true
+    },
+    {
+      "title": "The Big Tree",
+      "description": "Photo of the most decorated Christmas tree you can find.",
+      "category": "sightings",
       "difficulty": "easy",
       "points": 10,
       "votable": true
     },
     {
-      "title": "Clap clap clap",
-      "description": "Record a 5-second selfie video of yourself clapping three times.",
-      "category": "test",
+      "title": "Wrapped Wonder",
+      "description": "Photo of a wrapped present with a bow.",
+      "category": "sightings",
       "difficulty": "easy",
       "points": 10
     },
     {
-      "title": "Thumbs up",
-      "description": "Photograph your own hand giving a thumbs up.",
-      "category": "test",
+      "title": "Silver Bell",
+      "description": "Photo of a bell decoration.",
+      "category": "sightings",
       "difficulty": "easy",
       "points": 10
     },
     {
-      "title": "Round thing",
-      "description": "Photograph anything round near you — a plate, a coin, a button.",
-      "category": "test",
+      "title": "Candy Cane Count",
+      "description": "One photo containing 3+ candy canes.",
+      "category": "sightings",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Light Show",
+      "description": "Photo of the best lit-up display.",
+      "category": "sightings",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Ugly Sweater Selfie",
+      "description": "Photo of someone in a holiday sweater.",
+      "category": "sightings",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Nativity Spotting",
+      "description": "Photo of a nativity scene.",
+      "category": "sightings",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Nutcracker!",
+      "description": "Photo of a nutcracker.",
+      "category": "sightings",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Reindeer Roundup",
+      "description": "Photo with 2+ reindeer figures.",
+      "category": "sightings",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Gingerbread House",
+      "description": "Photo of a real or candy gingerbread house.",
+      "category": "sightings",
+      "difficulty": "hard",
+      "points": 50,
+      "first_team": true
+    },
+    {
+      "title": "The Hidden Mistletoe",
+      "description": "Find the mistletoe.",
+      "category": "sightings",
+      "difficulty": "hard",
+      "points": 50,
+      "first_team": true
+    },
+    {
+      "title": "Inflatable Giant",
+      "description": "Photo of a giant inflatable yard decoration (Santa, snowman, Grinch, etc.).",
+      "category": "sightings",
       "difficulty": "easy",
       "points": 10
     },
     {
-      "title": "Merry message",
-      "description": "Record a 5-second selfie video of yourself saying “Merry Christmas!” to the camera.",
-      "category": "test",
+      "title": "Wreath Watch",
+      "description": "Photo of a wreath hung on a front door or storefront.",
+      "category": "sightings",
       "difficulty": "easy",
       "points": 10
     },
     {
-      "title": "Return to start",
+      "title": "Car Antlers",
+      "description": "Photo of a car decorated with reindeer antlers, a red nose, or a grille wreath.",
+      "category": "sightings",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Festive Pet",
+      "description": "Photo of a dog or pet wearing a Christmas sweater, bandana, or Santa hat.",
+      "category": "sightings",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Roofline Santa",
+      "description": "Photo of Santa or his sleigh perched on a roof.",
+      "category": "sightings",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Window Wonderland",
+      "description": "Photo of a decorated storefront holiday window display.",
+      "category": "sightings",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Grinch Sighting",
+      "description": "Photo of a Grinch decoration, cutout, or inflatable in the wild.",
+      "category": "sightings",
+      "difficulty": "hard",
+      "points": 50,
+      "first_team": true
+    },
+    {
+      "title": "Matching Holiday Outfits",
+      "description": "Photo of two or more people (not on your team) wearing matching Christmas sweaters or outfits.",
+      "category": "sightings",
+      "difficulty": "hard",
+      "points": 50,
+      "first_team": true
+    },
+    {
+      "title": "Ho Ho Ho",
+      "description": "Video of your best Santa laugh.",
+      "category": "challenges",
+      "difficulty": "easy",
+      "points": 10
+    },
+    {
+      "title": "Cookie Reaction",
+      "description": "Dramatic reaction video tasting a cookie.",
+      "category": "challenges",
+      "difficulty": "easy",
+      "points": 10
+    },
+    {
+      "title": "Carol on Camera",
+      "description": "10-second video singing a Christmas carol.",
+      "category": "challenges",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Jingle Bell Rock",
+      "description": "10-second dance video.",
+      "category": "challenges",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Snow Angel",
+      "description": "Photo or video of a teammate making a snow angel (or dramatic grass/carpet angel if there's no snow).",
+      "category": "challenges",
+      "difficulty": "easy",
+      "points": 10
+    },
+    {
+      "title": "Reindeer Pose",
+      "description": "Team photo where everyone makes antlers.",
+      "category": "challenges",
+      "difficulty": "easy",
+      "points": 10
+    },
+    {
+      "title": "Holiday Dad Joke",
+      "description": "10-second video of a teammate delivering their worst Christmas pun with a straight face.",
+      "category": "challenges",
+      "difficulty": "easy",
+      "points": 10,
+      "votable": true
+    },
+    {
+      "title": "Human Christmas Tree",
+      "description": "Decorate one teammate like a Christmas tree using whatever you have on hand; photo it.",
+      "category": "challenges",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Elf on a Shelf",
+      "description": "Photo of a teammate perched awkwardly on a bench, wall, or chair like an Elf on the Shelf.",
+      "category": "challenges",
+      "difficulty": "medium",
+      "points": 25
+    },
+    {
+      "title": "Public Caroling",
+      "description": "Video of your whole team singing a Christmas carol line to a willing stranger (or store employee) and getting a wave or cheer.",
+      "category": "challenges",
+      "difficulty": "hard",
+      "points": 50,
+      "first_team": true
+    },
+    {
+      "title": "Christmas Freestyle",
+      "description": "15-second video of your team performing an improvised holiday rap about your team name.",
+      "category": "challenges",
+      "difficulty": "hard",
+      "points": 50,
+      "first_team": true
+    },
+    {
+      "title": "Home for Christmas",
       "description": "Take a team selfie at the start location before the clock runs out. This is the only task checked against the start point.",
       "category": "challenges",
       "difficulty": "easy",
@@ -114,12 +357,57 @@
   ],
   "bonuses": [
     {
-      "name": "Best decoration vote",
-      "description": "Vote for the best decoration photo. One vote per person — change it any time until voting closes.",
+      "name": "Fetch Sweep",
+      "description": "Complete every task in the fetch category.",
+      "points": 15,
+      "ruleType": "sweep_category",
+      "config": {
+        "category": "fetch"
+      }
+    },
+    {
+      "name": "Sightings Sweep",
+      "description": "Complete every task in the sightings category.",
+      "points": 22,
+      "ruleType": "sweep_category",
+      "config": {
+        "category": "sightings"
+      }
+    },
+    {
+      "name": "Challenges Sweep",
+      "description": "Complete every task in the challenges category.",
+      "points": 14,
+      "ruleType": "sweep_category",
+      "config": {
+        "category": "challenges"
+      }
+    },
+    {
+      "name": "The Big Tree vote",
+      "description": "Vote for the best Christmas tree photo. One vote per person — change it any time until voting closes.",
       "points": 10,
       "ruleType": "vote",
       "config": {
-        "taskTitle": "Best decoration"
+        "taskTitle": "The Big Tree"
+      }
+    },
+    {
+      "name": "Homemake the Holiday vote",
+      "description": "Vote for the best homemade ornament. One vote per person — change it any time until voting closes.",
+      "points": 10,
+      "ruleType": "vote",
+      "config": {
+        "taskTitle": "Homemake the Holiday"
+      }
+    },
+    {
+      "name": "Holiday Dad Joke vote",
+      "description": "Vote for the best holiday dad joke. One vote per person — change it any time until voting closes.",
+      "points": 10,
+      "ruleType": "vote",
+      "config": {
+        "taskTitle": "Holiday Dad Joke"
       }
     }
   ]

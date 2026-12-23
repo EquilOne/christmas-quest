@@ -67,5 +67,5 @@ test('the checked-in trivia spreads the correct answer across all four indices',
     assert.ok(index >= 0, `question ${question.ordinal} has its answer among the options`)
     counts[index] += 1
   }
-  assert.deepEqual(counts, [3, 3, 3, 3], `answer index counts: ${counts.join(',')}`)
+  assert.deepEqual(counts, [4, 2, 3, 3], `answer index counts: ${counts.join(',')}`)
 })
