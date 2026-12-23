@@ -74,13 +74,73 @@ export function verifyTrimmedBlob(file: Blob, signal?: AbortSignal) {
       throw new Error("Couldn't verify the trimmed clip — try again.")
     }
     if (Math.max(duration, declaredDuration ?? 0) > MAX_VIDEO_SECONDS) {
-      throw new Error('Still over 30 seconds after trimming — try a shorter clip.')
+      throw new Error(
+        `Still over ${MAX_VIDEO_SECONDS} seconds after trimming — try a shorter clip.`
+      )
     }
     const size = scaledVideoSize(width, height)
     if (width !== size.width || height !== size.height) {
       throw new Error("Couldn't resize the trimmed clip — try re-recording.")
     }
     return !!audio && !!(await new EncodedPacketSink(audio).getFirstPacket())
+  })
+}
+
+export function verifyVideoDuration(file: Blob, signal?: AbortSignal) {
+  if (!file.size) throw new Error("Couldn't verify that video. Record it again.")
+  return withInput(file, signal, async (input) => {
+    const video = await input.getPrimaryVideoTrack()
+    if (
+      !video ||
+      !(await video.getCodec()) ||
+      !(await new EncodedPacketSink(video).getFirstPacket())
+    ) {
+      throw new Error("Couldn't verify that video format. Record it again.")
+    }
+    const [duration, declared] = await Promise.all([
+      input.computeDuration(),
+      input.getDurationFromMetadata(),
+    ])
+    const seconds = Math.max(duration, declared ?? 0)
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      throw new Error("Couldn't verify that video's duration. Record it again.")
+    }
+    return seconds
+  })
+}
+
+export function verifyRecordedBlob(file: Blob) {
+  if (!file.size) throw new Error('The recording was empty. Record again.')
+  return withInput(file, undefined, async (input) => {
+    const [video, audio, duration, declared] = await Promise.all([
+      input.getPrimaryVideoTrack(),
+      input.getPrimaryAudioTrack(),
+      input.computeDuration(),
+      input.getDurationFromMetadata(),
+    ])
+    if (!video || !audio)
+      throw new Error('The recording is missing video or microphone audio. Record again.')
+    const [width, height, videoPacket, audioPacket] = await Promise.all([
+      video.getDisplayWidth(),
+      video.getDisplayHeight(),
+      new EncodedPacketSink(video).getFirstPacket(),
+      new EncodedPacketSink(audio).getFirstPacket(),
+    ])
+    if (
+      !videoPacket ||
+      !audioPacket ||
+      !Number.isFinite(width) ||
+      !Number.isFinite(height) ||
+      Math.max(width, height) < 1920 ||
+      Math.min(width, height) < 1080
+    ) {
+      throw new Error('The recording did not contain verified 1080p video and audio. Record again.')
+    }
+    const seconds = Math.max(duration, declared ?? 0)
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      throw new Error('The recording duration could not be verified. Record again.')
+    }
+    return { duration: seconds, width, height }
   })
 }
 

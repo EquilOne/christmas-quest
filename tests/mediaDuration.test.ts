@@ -103,7 +103,7 @@ test('finite duration resolves after the quiescence window (lab: 30.018)', async
   assert.equal(revoked.length, 1)
 })
 
-test('exact MP4 fast path (lab: exact-30s.mp4 → 30, equal to the cap)', async (t) => {
+test('exact MP4 fast path (lab: exact-30s.mp4 → 30, within the cap)', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { nextVideo } = install(t)
   const v = nextVideo()
@@ -112,7 +112,7 @@ test('exact MP4 fast path (lab: exact-30s.mp4 → 30, equal to the cap)', async 
   v.loadedmetadata()
   t.mock.timers.tick(SETTLE_MS)
   assert.equal(await p, 30)
-  assert.equal(await p, MAX_VIDEO_SECONDS) // passes the strict > cap gate
+  assert.ok((await p) < MAX_VIDEO_SECONDS)
 })
 
 test('a revision inside the window wins over the first estimate (simulated 29→32)', async (t) => {

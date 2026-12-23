@@ -1,8 +1,8 @@
 import { MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS, videoDurationSeconds } from './media'
 
 export const MAX_TRIM_SECONDS = MAX_VIDEO_SECONDS
-export const REENCODE_VIDEO_BITS_PER_SECOND = 2_500_000
-export const REENCODE_MAX_EDGE = 720
+export const REENCODE_VIDEO_BITS_PER_SECOND = 6_000_000
+export const REENCODE_MAX_EDGE = 1920
 export const MIN_TRIM_SECONDS = 0.5
 
 // MP4 first (iOS/Safari and most Android pipelines produce MP4, which Storage
@@ -64,6 +64,7 @@ export interface TrimResult {
 export interface TrimOptions {
   signal?: AbortSignal
   onProgress?: (fraction: number) => void
+  requireAudio?: boolean
 }
 
 export function scaledVideoSize(width: number, height: number) {
@@ -87,14 +88,31 @@ export async function trimVideo(
   end = Math.min(end, start + MAX_TRIM_SECONDS)
   signal?.throwIfAborted()
   const media = await import('./trim-media').catch(() => null)
+  let conversionFailure: unknown
   try {
     if (media) return await media.convertTrimmedVideo(file, { start, end }, options)
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted()
+    conversionFailure = error
   }
   signal?.throwIfAborted()
+  if (options.requireAudio) {
+    if (conversionFailure instanceof Error && /over 50 MB/.test(conversionFailure.message)) {
+      throw conversionFailure
+    }
+    throw new Error("This browser can't verify sound in fallback trimming. Record a shorter video.")
+  }
   onProgress?.(0)
-  const result = await recordTrim(file, start, end, options)
+  let result: TrimResult
+  try {
+    result = await recordTrim(file, start, end, options)
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (conversionFailure instanceof Error && /over 50 MB/.test(conversionFailure.message)) {
+      throw conversionFailure
+    }
+    throw error
+  }
   if (media) {
     const hasAudio = await media.verifyTrimmedBlob(result.blob, signal)
     return {
@@ -107,7 +125,7 @@ export async function trimVideo(
     throw new Error("Couldn't trim that video within 50 MB — try a shorter clip.")
   }
   if ((await videoDurationSeconds(result.blob, undefined, signal)) > MAX_TRIM_SECONDS) {
-    throw new Error('Still over 30 seconds after trimming — try a shorter clip.')
+    throw new Error(`Still over ${MAX_TRIM_SECONDS} seconds after trimming — try a shorter clip.`)
   }
   return result
 }
@@ -183,22 +201,44 @@ async function recordTrim(
         elStream = el.captureStream?.() ?? el.mozCaptureStream?.()
         const audioTracks = elStream?.getAudioTracks() ?? []
         sourceHasAudio = audioTracks.length > 0
-        for (const track of audioTracks) stream.addTrack(track)
       } catch {
         elStream = undefined
       }
-      if (!stream.getAudioTracks().length && typeof AudioContext !== 'undefined') {
+      if (typeof AudioContext === 'undefined') {
+        throw new Error("Can't keep sound while trimming in this browser. Record a shorter video.")
+      }
+      try {
+        audioCtx = new AudioContext()
+        const source = audioCtx.createMediaElementSource(video)
+        const dest = audioCtx.createMediaStreamDestination()
+        source.connect(dest)
+        let resumeTimer: ReturnType<typeof setTimeout> | undefined
+        let abort = () => {}
         try {
-          audioCtx = new AudioContext()
-          void audioCtx.resume().catch(() => undefined)
-          const source = audioCtx.createMediaElementSource(video)
-          const dest = audioCtx.createMediaStreamDestination()
-          source.connect(dest)
-          const track = dest.stream.getAudioTracks()[0]
-          if (track) stream.addTrack(track)
-        } catch {
-          video.muted = true
+          await Promise.race([
+            audioCtx.resume(),
+            new Promise<never>((_, reject) => {
+              abort = () => reject(signal?.reason)
+              signal?.addEventListener('abort', abort, { once: true })
+              resumeTimer = setTimeout(
+                () => reject(new Error("Can't keep sound while trimming.")),
+                3000
+              )
+            }),
+          ])
+          signal?.throwIfAborted()
+        } finally {
+          clearTimeout(resumeTimer)
+          signal?.removeEventListener('abort', abort)
         }
+        if (audioCtx.state !== 'running') throw new Error('Audio unavailable.')
+        const track = dest.stream.getAudioTracks()[0]
+        if (!track) throw new Error('Audio unavailable.')
+        stream.addTrack(track)
+        video.muted = false
+      } catch {
+        signal?.throwIfAborted()
+        throw new Error("Can't keep sound while trimming. Record a shorter video.")
       }
 
       const recorder = new MediaRecorder(stream, {
@@ -271,7 +311,7 @@ async function recordTrim(
       }
     } finally {
       for (const track of stream.getTracks()) track.stop()
-      for (const track of elStream?.getVideoTracks() ?? []) track.stop()
+      for (const track of elStream?.getTracks() ?? []) track.stop()
       void audioCtx?.close().catch(() => undefined)
     }
   })

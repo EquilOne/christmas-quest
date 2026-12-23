@@ -4,7 +4,8 @@ import TaskDetail from '../../src/screens/TaskDetail.svelte'
 import VideoTrim from '../../src/screens/VideoTrim.svelte'
 import { videoDurationSeconds } from '../../src/lib/media'
 import { trimFilmstrip, trimVideo } from '../../src/lib/capture'
-import { verifyTrimmedBlob } from '../../src/lib/trim-media'
+import { IPhoneCamera } from '../../src/lib/iphone-camera'
+import { verifyRecordedBlob, verifyTrimmedBlob } from '../../src/lib/trim-media'
 import { padWebM, trimFixture, understateWebMDuration } from './fixtures/trim-video.mjs'
 // The stub media module registers its controls on the page global (the
 // harness resolves it virtually, so it has no importable path).
@@ -286,27 +287,48 @@ export async function probeDetailPickers() {
         const videoAction = button(videoLabel)
         const { photo, video } = inputs()
         const clicks = []
-        for (const input of [photo, video]) {
+        for (const input of [photo, video].filter(Boolean)) {
           input.addEventListener('click', (event) => {
             event.preventDefault()
             clicks.push(input.accept)
           })
         }
         photoAction.click()
-        video.dispatchEvent(new Event('cancel', { bubbles: true }))
+        ;(video ?? photo).dispatchEvent(new Event('cancel', { bubbles: true }))
         await tick()
         const recovered =
           target().textContent.includes('No evidence captured') && !videoAction.disabled
+        const captures = [photo, video]
+          .filter(Boolean)
+          .map((input) => input.getAttribute('capture'))
+        const inputCount = target().querySelectorAll('input[type=file]').length
+        const actions = [...target().querySelectorAll('.detail .card button')].map((b) =>
+          b.textContent.trim()
+        )
         videoAction.click()
         await tick()
+        let iphoneError = false
+        let iphoneNoPicker = false
+        let noPromptUntilOpen = false
+        if (!video) {
+          noPromptUntilOpen = window.inAppCameraRequests === 0
+          ;(await waitFor(() => button('Open camera'), 'open camera')).click()
+          await waitFor(() => button('Close and try again'), 'camera error')
+          iphoneError = !!target().querySelector('[role=alert]')
+          iphoneNoPicker = !target().querySelector('input[type=file]')
+          button('Close and try again').click()
+          await tick()
+        }
         results.push({
-          captures: [photo, video].map((input) => input.getAttribute('capture')),
-          inputs: target().querySelectorAll('input[type=file]').length,
-          actions: [...target().querySelectorAll('.detail .card button')].map((b) =>
-            b.textContent.trim()
-          ),
+          captures,
+          inputs: inputCount,
+          actions,
           clicks,
-          recovered: recovered && !target().textContent.includes('No evidence captured'),
+          recovered:
+            recovered && (!video || !target().textContent.includes('No evidence captured')),
+          iphoneError,
+          iphoneNoPicker,
+          noPromptUntilOpen,
           desktopHint: target().textContent.includes('Desktop uses a file picker'),
         })
       } finally {
@@ -340,7 +362,19 @@ export async function probeDetailPickers() {
 export async function probeVideoLimits() {
   const detail = mountDetail()
   try {
-    const long = await trimFixture({ frames: 350 })
+    const exact = await trimFixture({ frames: 600 })
+    const exactFile = new File([padWebM(exact, 50 * 1024 * 1024)], 'trim-fixture.webm', {
+      type: exact.type,
+    })
+    pick(await waitFor(() => inputs().video, 'video input'), exactFile)
+    await waitFor(() => button('Submit') && !button('Submit').disabled, '60 second video')
+    const acceptedUntrimmed = !button('Preview trimmed clip')
+    setScenario(async () => {})
+    button('Submit').click()
+    await waitFor(() => button('Add another photo/video'), '60 second video submitted')
+    const uploadedOriginal = calls.at(-1).evidence.file === exactFile
+    button('Add another photo/video').click()
+    const long = await trimFixture({ frames: 650 })
     pick(
       await waitFor(() => inputs().video, 'video input'),
       new File([long], 'trim-fixture.webm', { type: long.type })
@@ -373,11 +407,28 @@ export async function probeVideoLimits() {
     const sizeBlocked = target().textContent.includes('over 50 MB') && !button('Submit')
     button('Discard clip').click()
     await waitFor(() => inputs().video, 'video input after discard')
+    const spoofed = await understateWebMDuration(await trimFixture({ frames: 601, tail: 0.01 }))
+    pick(inputs().video, new File([spoofed], 'trim-fixture.webm', { type: spoofed.type }))
+    await waitFor(() => button('Discard clip'), 'underdeclared duration rejected')
+    const underdeclaredBlocked =
+      !button('Submit') && target().textContent.includes('trim it to 60s')
+    button('Discard clip').click()
+    await waitFor(() => inputs().video, 'video input after underdeclared clip')
+    pick(inputs().video, new File([new Uint8Array(128)], 'broken.mov', { type: 'video/quicktime' }))
+    await waitFor(
+      () => target().textContent.includes("Couldn't verify that video's format or duration"),
+      'unsupported video error'
+    )
+    const unsupportedBlocked = !button('Submit') && !button('Record video').disabled
     return {
       firstError,
+      acceptedUntrimmed,
+      uploadedOriginal,
       rawBlocked,
       trimmedDuration,
       sizeBlocked,
+      underdeclaredBlocked,
+      unsupportedBlocked,
       recovered: !button('Record video').disabled,
       gap,
       inViewport,
@@ -387,10 +438,158 @@ export async function probeVideoLimits() {
   }
 }
 
+export async function probeIPhoneRecorder() {
+  const source = await trimFixture({ frames: 100, edge: true, audio: true })
+  const oversizedBlob = padWebM(source, 50 * 1024 * 1024 + 1)
+  const saved = []
+  const set = (object, key, value) => {
+    saved.push([object, key, Object.getOwnPropertyDescriptor(object, key)])
+    Object.defineProperty(object, key, { configurable: true, writable: true, value })
+  }
+  const tracks = []
+  const recorders = []
+  let inStartClick = false
+  let startInsideClick = false
+  const requests = []
+  const track = (kind, facing = 'environment') => {
+    const value = {
+      kind,
+      readyState: 'live',
+      muted: false,
+      getSettings: () => ({ width: 1920, height: 1080, facingMode: facing }),
+      stop() {
+        this.readyState = 'ended'
+      },
+    }
+    tracks.push(value)
+    return value
+  }
+  const stream = (items) => ({
+    tracks: items,
+    getTracks() {
+      return this.tracks
+    },
+    getVideoTracks() {
+      return this.tracks.filter((item) => item.kind === 'video')
+    },
+    getAudioTracks() {
+      return this.tracks.filter((item) => item.kind === 'audio')
+    },
+    addTrack(item) {
+      this.tracks.push(item)
+    },
+  })
+  class FakeRecorder {
+    static isTypeSupported() {
+      return true
+    }
+    constructor(output) {
+      this.output = output
+      this.mimeType = 'video/webm'
+      this.state = 'inactive'
+      recorders.push(this)
+    }
+    start() {
+      startInsideClick = inStartClick
+      this.state = 'recording'
+    }
+    stop() {
+      this.state = 'inactive'
+      queueMicrotask(() => {
+        this.ondataavailable?.({ data: oversizedBlob })
+        this.onstop?.()
+      })
+    }
+  }
+  set(navigator, 'userAgent', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Mobile Safari/605')
+  set(navigator, 'mediaDevices', {
+    getUserMedia: async (constraints) => {
+      requests.push(constraints.audio ? 'audio' : 'video')
+      return stream([
+        track(constraints.audio ? 'audio' : 'video', constraints.video?.facingMode?.exact),
+      ])
+    },
+  })
+  set(globalThis, 'MediaRecorder', FakeRecorder)
+  set(HTMLMediaElement.prototype, 'play', async () => {})
+  set(HTMLMediaElement.prototype, 'srcObject', null)
+  set(HTMLMediaElement.prototype, 'readyState', 4)
+  set(HTMLVideoElement.prototype, 'videoWidth', 1920)
+  set(HTMLVideoElement.prototype, 'videoHeight', 1080)
+  set(HTMLVideoElement.prototype, 'requestVideoFrameCallback', (callback) =>
+    setTimeout(() => callback(performance.now(), { width: 1920, height: 1080 }), 20)
+  )
+  set(HTMLVideoElement.prototype, 'cancelVideoFrameCallback', (id) => clearTimeout(id))
+  set(HTMLCanvasElement.prototype, 'getContext', () => ({ fillRect() {}, drawImage() {} }))
+  set(HTMLCanvasElement.prototype, 'captureStream', () => stream([track('video')]))
+  const detail = mountDetail()
+  try {
+    ;(await waitFor(() => button('Record video'), 'record action')).click()
+    ;(await waitFor(() => button('Open camera'), 'open camera')).click()
+    ;(await waitFor(() => button('Flip camera'), 'camera ready')).click()
+    await tick()
+    const noEarlyMicrophone = !requests.includes('audio')
+    ;(await waitFor(() => button('Enable microphone'), 'flipped camera ready')).click()
+    await tick()
+    const startAction = await waitFor(() => button('Start recording'), 'flipped camera ready')
+    startAction.addEventListener(
+      'click',
+      () => {
+        inStartClick = true
+        queueMicrotask(() => (inStartClick = false))
+      },
+      { capture: true, once: true }
+    )
+    startAction.click()
+    await tick()
+    await waitFor(() => button('Stop recording'), 'recording')
+    const recorder = recorders[0]
+    const original = [...recorder.output.getTracks()]
+    button('Flip camera').click()
+    await tick()
+    await waitFor(() => button('Stop recording'), 'recording after flip')
+    const stable =
+      recorders.length === 1 &&
+      recorder.output.getTracks().every((item, index) => item === original[index]) &&
+      original.some((item) => item.kind === 'audio' && item.readyState === 'live')
+    button('Stop recording').click()
+    await waitFor(() => button('Discard clip'), 'oversized recording trim')
+    const oversizedBlocked =
+      target().textContent.includes('over 50 MB') &&
+      !target().querySelector('input[accept="video/*"]') &&
+      !button('Submit')
+    const cleaned = tracks.every((item) => item.readyState === 'ended')
+    target()
+      .querySelector('.thumb-start')
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+    await tick()
+    button('Preview trimmed clip').click()
+    const use = await waitFor(() => {
+      const item = button('Use trimmed clip')
+      return item && !item.disabled && item
+    }, 'encoded oversized recording')
+    use.click()
+    await waitFor(() => button('Submit'), 'trimmed recording ready')
+    const oversized = oversizedBlocked && !!button('Submit')
+    return { stable, oversized, cleaned, startInsideClick, noEarlyMicrophone }
+  } finally {
+    await unmount(detail)
+    for (const [object, key, descriptor] of saved.reverse()) {
+      if (descriptor) Object.defineProperty(object, key, descriptor)
+      else delete object[key]
+    }
+  }
+}
+
 let trimEditor
 
-export async function openTrimEditor({ long = false, hold = false } = {}) {
-  const source = await trimFixture({ frames: long ? 310 : 60, audio: !long })
+export async function openTrimEditor({
+  long = false,
+  hold = false,
+  requireAudio = false,
+  dropAudio = false,
+} = {}) {
+  const source = await trimFixture({ frames: long ? 610 : 60, audio: !long })
   const state = { delivered: [], attempts: [] }
   globalThis.__trimCase = state
   if (hold) {
@@ -401,11 +600,15 @@ export async function openTrimEditor({ long = false, hold = false } = {}) {
       return gate.promise
     }
   }
+  if (dropAudio) {
+    state.encode = async (blob) => ({ blob, hasAudio: false, sourceHasAudio: true })
+  }
   trimEditor = mount(VideoTrim, {
     target: target(),
     props: {
       blob: source,
       duration: await videoDurationSeconds(source),
+      requireAudio,
       ondone: (blob) => state.delivered.push(blob),
       onclose: () => {},
     },
@@ -481,15 +684,235 @@ async function playbackMetadata(blob) {
   }
 }
 
+async function decodedAudioLevels(blob) {
+  const context = new AudioContext()
+  try {
+    const buffer = await context.decodeAudioData(await blob.arrayBuffer())
+    const data = buffer.getChannelData(0)
+    const rms = (from, to) => {
+      let sum = 0
+      const start = Math.floor(data.length * from)
+      const end = Math.floor(data.length * to)
+      for (let i = start; i < end; i++) sum += data[i] * data[i]
+      return Math.sqrt(sum / (end - start))
+    }
+    return [rms(0.1, 0.4), rms(0.6, 0.9)]
+  } finally {
+    await context.close()
+  }
+}
+
+async function syntheticToneVideo() {
+  const context = new AudioContext()
+  const oscillator = context.createOscillator()
+  const gain = context.createGain()
+  const audio = context.createMediaStreamDestination()
+  gain.gain.value = 0.25
+  oscillator.frequency.value = 440
+  oscillator.connect(gain).connect(audio)
+  const canvas = document.createElement('canvas')
+  canvas.width = 2400
+  canvas.height = 72
+  const ctx = canvas.getContext('2d')
+  const stream = canvas.captureStream(15)
+  stream.addTrack(audio.stream.getAudioTracks()[0])
+  const chunks = []
+  const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8,opus' })
+  const stopped = new Promise((resolve, reject) => {
+    recorder.ondataavailable = (event) => chunks.push(event.data)
+    recorder.onerror = reject
+    recorder.onstop = resolve
+  })
+  let n = 0
+  const paint = () => {
+    ctx.fillStyle = n++ % 2 ? 'red' : 'blue'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+  }
+  let timer
+  try {
+    await context.resume()
+    paint()
+    timer = setInterval(paint, 70)
+    oscillator.start()
+    recorder.start()
+    await sleep(1800)
+    recorder.stop()
+    await stopped
+    return new Blob(chunks, { type: recorder.mimeType })
+  } finally {
+    clearInterval(timer)
+    if (recorder.state !== 'inactive') recorder.stop()
+    oscillator.stop()
+    stream.getTracks().forEach((track) => track.stop())
+    await context.close()
+  }
+}
+
+export async function probeAudibleTrimFallback() {
+  const source = await syntheticToneVideo()
+  const proto = HTMLMediaElement.prototype
+  const descriptors = ['captureStream', 'mozCaptureStream'].map((key) =>
+    Object.getOwnPropertyDescriptor(proto, key)
+  )
+  for (const key of ['captureStream', 'mozCaptureStream']) {
+    Object.defineProperty(proto, key, { configurable: true, value: undefined })
+  }
+  try {
+    const recorder = MediaRecorder
+    const result = await withoutCodecs(() => trimVideo(source, 0.2, 1.2), recorder)
+    return {
+      source: await decodedAudioLevels(source),
+      output: await decodedAudioLevels(result.blob),
+    }
+  } finally {
+    for (const [index, key] of ['captureStream', 'mozCaptureStream'].entries()) {
+      if (descriptors[index]) Object.defineProperty(proto, key, descriptors[index])
+      else delete proto[key]
+    }
+  }
+}
+
+export async function probeTrimSizeErrorWithoutRecorder() {
+  const source = await trimFixture({ frames: 10, packetBytes: 50 * 1024 * 1024 + 1024 })
+  return withoutCodecs(async () => {
+    const failure = (options) =>
+      trimVideo(source, 0, 1, options).then(
+        () => null,
+        (error) => error.message
+      )
+    return [await failure({}), await failure({ requireAudio: true })]
+  })
+}
+
+export async function probeSyntheticCameraSwitch() {
+  const original = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+  const context = new AudioContext()
+  const oscillator = context.createOscillator()
+  const gain = context.createGain()
+  const audio = context.createMediaStreamDestination()
+  gain.gain.value = 0.25
+  oscillator.frequency.value = 440
+  oscillator.connect(gain).connect(audio)
+  const sources = {}
+  for (const facing of ['user', 'environment']) {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1920
+    canvas.height = 1080
+    sources[facing] = canvas
+  }
+  let count = 0
+  const paint = () => {
+    count++
+    for (const [facing, canvas] of Object.entries(sources)) {
+      const ctx = canvas.getContext('2d')
+      const bright = count % 2 ? 240 : 200
+      ctx.fillStyle = facing === 'user' ? `rgb(10,10,${bright})` : `rgb(${bright},10,10)`
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+    }
+  }
+  const input = document.createElement('video')
+  input.muted = true
+  input.playsInline = true
+  input.autoplay = true
+  input.style.width = '64px'
+  const output = document.createElement('canvas')
+  target().append(input, output)
+  let resolveResult
+  let rejectResult
+  const result = new Promise((resolve, reject) => {
+    resolveResult = resolve
+    rejectResult = reject
+  })
+  result.catch(() => {})
+  const camera = new IPhoneCamera(
+    input,
+    output,
+    (message) => rejectResult(new Error(message)),
+    resolveResult
+  )
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: {
+      getUserMedia: async (constraints) => {
+        if (constraints.audio) return audio.stream
+        const facing = constraints.video.facingMode.exact
+        const stream = sources[facing].captureStream(15)
+        const track = stream.getVideoTracks()[0]
+        Object.defineProperty(track, 'getSettings', {
+          value: () => ({ width: 1920, height: 1080, facingMode: facing }),
+        })
+        return stream
+      },
+    },
+  })
+  paint()
+  const timer = setInterval(paint, 70)
+  let url
+  const playback = document.createElement('video')
+  try {
+    await context.resume()
+    oscillator.start()
+    await camera.open()
+    await camera.prepare()
+    if (!camera.start()) throw new Error('Synthetic recorder did not start')
+    await sleep(800)
+    await camera.flip()
+    await sleep(800)
+    camera.stop()
+    const blob = await result
+    const details = await verifyRecordedBlob(blob)
+    const levels = await decodedAudioLevels(blob)
+    url = URL.createObjectURL(blob)
+    playback.muted = true
+    playback.src = url
+    await new Promise((resolve, reject) => {
+      playback.onloadeddata = resolve
+      playback.onerror = () => reject(new Error('Synthetic recording did not play'))
+    })
+    const frame = async (time) => {
+      await new Promise((resolve, reject) => {
+        playback.onseeked = resolve
+        playback.onerror = () => reject(new Error('Synthetic recording did not seek'))
+        playback.currentTime = time
+      })
+      const sample = document.createElement('canvas')
+      sample.width = sample.height = 1
+      const ctx = sample.getContext('2d')
+      ctx.drawImage(playback, 0, 0, 1, 1)
+      return [...ctx.getImageData(0, 0, 1, 1).data]
+    }
+    return {
+      before: await frame(0.25),
+      after: await frame(details.duration - 0.25),
+      levels,
+      duration: details.duration,
+    }
+  } finally {
+    clearInterval(timer)
+    camera.cleanup()
+    oscillator.stop()
+    audio.stream.getTracks().forEach((track) => track.stop())
+    await context.close()
+    playback.removeAttribute('src')
+    playback.load()
+    if (url) URL.revokeObjectURL(url)
+    input.remove()
+    output.remove()
+    if (original) Object.defineProperty(navigator, 'mediaDevices', original)
+    else delete navigator.mediaDevices
+  }
+}
+
 export async function probeCopyWithoutCodecs() {
   const [file, long] = await Promise.all([
     trimFixture({ audio: true }),
-    trimFixture({ frames: 310 }),
+    trimFixture({ frames: 610 }),
   ])
   return withoutCodecs(async () => {
     const result = await trimVideo(file, 2, 4)
     const frames = await trimFilmstrip(file, [1, 3, 5], new AbortController().signal)
-    const capped = await trimVideo(long, 0, 31)
+    const capped = await trimVideo(long, 0, 61)
+    const edge = await trimVideo(await trimFixture({ edge: true, frames: 20 }), 0, 1)
     const controller = new AbortController()
     const reason = new DOMException('Stop packet copy', 'AbortError')
     let progressAfterAbort = 0
@@ -518,6 +941,7 @@ export async function probeCopyWithoutCodecs() {
       frames: frames.length,
       distinctFrames: new Set(frames).size,
       capped: (await playbackMetadata(capped.blob)).duration,
+      edge: await playbackMetadata(edge.blob),
       aborted,
       progressAfterAbort,
     }
@@ -535,6 +959,10 @@ export async function probeRecorderWithoutCodecs() {
   }
   return withoutCodecs(async () => {
     const completed = await trimVideo(source, 0, 1.2)
+    const requiredAudioError = await trimVideo(source, 0, 1.2, { requireAudio: true }).then(
+      () => null,
+      (error) => error.message
+    )
     const controller = new AbortController()
     const reason = new DOMException('Stop encoding', 'AbortError')
     let sawProgress = false
@@ -558,6 +986,7 @@ export async function probeRecorderWithoutCodecs() {
       playback: await playbackMetadata(completed.blob),
       hasAudio: completed.hasAudio,
       sourceHasAudio: completed.sourceHasAudio,
+      requiredAudioError,
       aborted,
       sawProgress,
       progressAfterAbort,
@@ -582,8 +1011,8 @@ export async function probeRecorderSilentSource() {
 
 export async function probeTrimOutputLimits() {
   const [exact, overDuration, wide] = await Promise.all([
-    trimFixture({ frames: 300 }),
-    trimFixture({ frames: 301, tail: 0.01 }),
+    trimFixture({ frames: 600 }),
+    trimFixture({ frames: 601, tail: 0.01 }),
     trimFixture({ wide: true, frames: 20 }),
   ])
   const limit = 50 * 1024 * 1024
@@ -601,9 +1030,6 @@ export async function probeTrimOutputLimits() {
   const underdeclared = await understateWebMDuration(overDuration)
   const underdeclaredError = await failure(() => verifyTrimmedBlob(underdeclared))
 
-  // Inject deterministic recorder output instead of recording for 30 seconds
-  // or trying to generate fifty MiB at a particular browser's target bitrate.
-  // The real scratch video/canvas, recorder selection, and final verifier run.
   let data
   let recorderStarts = 0
   class OutputRecorder {
@@ -638,9 +1064,6 @@ export async function probeTrimOutputLimits() {
 }
 
 export async function probeWebCodecsResize() {
-  // Chromium has real VP8/Opus encoders, so a >720p source must transcode and
-  // resize inside Mediabunny. A MediaRecorder instance would mean the
-  // conversion path bailed out and the fallback answered instead.
   const source = await trimFixture({ wide: true, audio: true, frames: 20 })
   const recorder = globalThis.MediaRecorder
   let constructions = 0
