@@ -18,7 +18,7 @@ select public.reset_game(:'game_config'::jsonb, true);
 select id as seeded_return_id from public.tasks where is_return \gset
 select p1517_assert(
   (select count(*) from public.tasks where is_return) = 1
-  and (select title = 'Return to start'
+  and (select title = 'Home for Christmas'
     and description like '%team selfie at the start location%'
     and not first_team from public.tasks where id = :'seeded_return_id'),
   'the checked-in seed creates exactly one return task with the team-selfie criteria');
@@ -40,7 +40,7 @@ select p1517_fails('P17RT', 'cannot be deleted',
 select p1517_fails('P17RT', 'role is set by the game seed',
   $f$update public.tasks set is_return = false where is_return$f$);
 select p1517_fails('P17RT', 'role is set by the game seed',
-  $f$update public.tasks set is_return = true where title = 'Hello tree'$f$);
+  $f$update public.tasks set is_return = true where title = 'Pinecone Pickup'$f$);
 select p1517_assert(
   (select soft_limit_minutes = 60 and hard_limit_minutes = 90 and max_penalty = 50
      and frostbyte_interval_minutes = 10
@@ -127,7 +127,7 @@ select public.reset_game(test_game_setup($json$
       "is_return":false,"first_team":true}]}
 $json$), true);
 select p1517_assert(
-  (select is_return and not first_team from public.tasks where title = 'Return to start'),
+  (select is_return and not first_team from public.tasks where title = 'Home for Christmas'),
   'reset_game seeds is_return from the payload');
 select p1517_assert(
   (select first_team and not is_return from public.tasks where title = 'Any photo'),
@@ -160,19 +160,19 @@ end $$;
 
 -- Inside the radius: approved (the return task's normal path).
 select p1517_assert(
-  p1527_upload_status('eee10000-0000-0000-0000-000000000001', 'Return to start', 32.78134, -96.8000)
+  p1527_upload_status('eee10000-0000-0000-0000-000000000001', 'Home for Christmas', 32.78134, -96.8000)
     = 'approved',
   'a return-task submission inside 150 m is approved');
 
 -- Outside the radius: allowed but flagged for host review (never rejected).
 select p1517_assert(
-  p1527_upload_status('eee10000-0000-0000-0000-000000000002', 'Return to start', 32.78136, -96.8000)
+  p1527_upload_status('eee10000-0000-0000-0000-000000000002', 'Home for Christmas', 32.78136, -96.8000)
     = 'flagged',
   'a return-task submission outside 150 m is flagged, not rejected');
 
 -- No GPS at all: flagged (the host decides).
 select p1517_assert(
-  p1527_upload_status('eee10000-0000-0000-0000-000000000003', 'Return to start', null, null)
+  p1527_upload_status('eee10000-0000-0000-0000-000000000003', 'Home for Christmas', null, null)
     = 'flagged',
   'a return-task submission with no GPS is flagged');
 
@@ -186,7 +186,7 @@ select p1517_assert(
 -- so it is flagged rather than silently approved.
 update public.game_state set start_lat = null, start_lng = null where id = 1;
 select p1517_assert(
-  p1527_upload_status('eee10000-0000-0000-0000-000000000005', 'Return to start', 32.7800, -96.8000)
+  p1527_upload_status('eee10000-0000-0000-0000-000000000005', 'Home for Christmas', 32.7800, -96.8000)
     = 'flagged',
   'a return submission with no start marker is flagged');
 

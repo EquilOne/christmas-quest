@@ -149,7 +149,7 @@ The seeder is `scripts/seed-game.mjs`. It needs two env vars: `SUPABASE_URL` and
    ```
    Expected output:
    ```
-   Seed complete (reset) — teams: 4, categories: 4, tasks: 11, bonuses: 1, trivia: 12 questions. Source: config/game.json
+   Seed complete (reset) — teams: 4, categories: 3, tasks: 44, bonuses: 6, trivia: 12 questions. Source: config/game.json
    ```
 3. Seeding **resets** setup and scoring data. People are not seeded; they join by name. Export an ended game's results before reseeding.
 4. To reseed only trivia, run `node scripts/seed-trivia.mjs` with the same credentials. If a game reset succeeds but trivia seeding fails, `seed-game.mjs` exits nonzero and reports the partial failure. Fix the error and run the trivia-only command rather than resetting the game again.
