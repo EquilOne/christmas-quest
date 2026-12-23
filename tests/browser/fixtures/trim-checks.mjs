@@ -198,20 +198,6 @@ export async function trimChecks(page, engine, check) {
     })
   )
 
-  await check('trim: required microphone audio cannot be dropped', () =>
-    editor({ requireAudio: true, dropAudio: true }, async () => {
-      await start.press('PageUp')
-      await button('Preview trimmed clip').click()
-      await page
-        .getByText(
-          "This browser couldn't keep microphone audio while trimming. Try a shorter recording."
-        )
-        .waitFor()
-      assert.equal(await button('Use trimmed clip').count(), 0)
-      assert.equal((await events()).delivered, 0)
-    })
-  )
-
   await check('trim: real encoded preview is the blob delivered only on confirmation', () =>
     editor({}, async () => {
       await start.press('PageUp')
@@ -411,7 +397,7 @@ export async function trimChecks(page, engine, check) {
     'trim: native MediaRecorder fallback resizes and cancelling releases tracks',
     async () => {
       const result = await call('probeRecorderWithoutCodecs')
-      const { playback, sourceHasAudio, hasAudio, requiredAudioError, ...behavior } = result
+      const { playback, sourceHasAudio, hasAudio, ...behavior } = result
       assert.deepEqual([playback.width, playback.height], [1920, 58])
       approximately(playback.duration, 1.2, 0.25, 'MediaRecorder duration')
       // Audio survival depends on AudioContext state and timing, which flipped
@@ -424,7 +410,6 @@ export async function trimChecks(page, engine, check) {
         'boolean',
         `sourceHasAudio must be a boolean: ${result.sourceHasAudio}`
       )
-      assert.match(requiredAudioError, /can't verify sound in fallback trimming/)
       assert.deepEqual(behavior, {
         aborted: true,
         sawProgress: true,

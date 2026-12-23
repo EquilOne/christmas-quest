@@ -39,8 +39,8 @@ Players join by name without accounts and wait in a player pool until seated by 
 ### Media pipeline
 
 - Photos are compressed client-side via canvas (JPEG output; HEIC is converted to JPEG as a side effect) — photos are never size-rejected
-- Videos can be captured in-app (`getUserMedia` + `MediaRecorder`, MP4-first mime chain, 60s wall-clock cap from the Record tap, `src/lib/capture.ts` + `src/screens/VideoCapture.svelte`) with a bounded head/tail trim before posting; takes longer than 30s must be trimmed. The fallback video picker lets the browser offer the camera or gallery.
-- Videos are checked for ≤30s duration and a 50 MB size cap (`MAX_VIDEO_BYTES`) pre-upload; oversized uploads are rejected client-side (the capture flow only delivers ≤30s clips — longer takes are trimmed first, and a full 60s take at 2 Mbps stays ≈15 MB — so captured takes skip the duration read, whose metadata iOS can mis-report)
+- Videos are limited to 60 s and 50 MB (`MAX_VIDEO_SECONDS`, `MAX_VIDEO_BYTES`). Picked or camera-captured videos over either limit route to the mandatory client-side trim (`src/lib/capture.ts`, `src/lib/trim-media.ts`) before submission; picked files are duration-checked from container packets on pick and rechecked on submit, and trim output enforces ≤60 s and ≤50 MB at up to a 1920px long edge.
+- On iPhone, Record video opens the normal file picker/library upload with no `capture` attribute and no in-app recorder; Android mobile keeps native camera capture (`capture="environment"`), and desktop uses normal file pickers.
 - Video uploads use resumable tus uploads (`tus-js-client`, Supabase's `/storage/v1/upload/resumable` endpoint), so an interrupted upload resumes instead of restarting
 - Storage bucket size caps act as a server-side backstop
 
