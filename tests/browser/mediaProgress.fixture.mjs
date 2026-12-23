@@ -286,27 +286,44 @@ export async function probeDetailPickers() {
         const videoAction = button(videoLabel)
         const { photo, video } = inputs()
         const clicks = []
-        for (const input of [photo, video]) {
+        for (const input of [photo, video].filter(Boolean)) {
           input.addEventListener('click', (event) => {
             event.preventDefault()
             clicks.push(input.accept)
           })
         }
         photoAction.click()
-        video.dispatchEvent(new Event('cancel', { bubbles: true }))
+        ;(video ?? photo).dispatchEvent(new Event('cancel', { bubbles: true }))
         await tick()
         const recovered =
           target().textContent.includes('No evidence captured') && !videoAction.disabled
+        const captures = [photo, video]
+          .filter(Boolean)
+          .map((input) => input.getAttribute('capture'))
+        const inputCount = target().querySelectorAll('input[type=file]').length
+        const actions = [...target().querySelectorAll('.detail .card button')].map((b) =>
+          b.textContent.trim()
+        )
         videoAction.click()
         await tick()
+        let iphoneError = false
+        let iphoneNoPicker = false
+        if (!video) {
+          await waitFor(() => button('Close and try again'), 'camera error')
+          iphoneError = !!target().querySelector('[role=alert]')
+          iphoneNoPicker = !target().querySelector('input[type=file]')
+          button('Close and try again').click()
+          await tick()
+        }
         results.push({
-          captures: [photo, video].map((input) => input.getAttribute('capture')),
-          inputs: target().querySelectorAll('input[type=file]').length,
-          actions: [...target().querySelectorAll('.detail .card button')].map((b) =>
-            b.textContent.trim()
-          ),
+          captures,
+          inputs: inputCount,
+          actions,
           clicks,
-          recovered: recovered && !target().textContent.includes('No evidence captured'),
+          recovered:
+            recovered && (!video || !target().textContent.includes('No evidence captured')),
+          iphoneError,
+          iphoneNoPicker,
           desktopHint: target().textContent.includes('Desktop uses a file picker'),
         })
       } finally {
@@ -401,9 +418,136 @@ export async function probeVideoLimits() {
   }
 }
 
+export async function probeIPhoneRecorder() {
+  const source = await trimFixture({ frames: 100, edge: true, audio: true })
+  const oversizedBlob = padWebM(source, 50 * 1024 * 1024 + 1)
+  const saved = []
+  const set = (object, key, value) => {
+    saved.push([object, key, Object.getOwnPropertyDescriptor(object, key)])
+    Object.defineProperty(object, key, { configurable: true, writable: true, value })
+  }
+  const tracks = []
+  const recorders = []
+  const track = (kind, facing = 'environment') => {
+    const value = {
+      kind,
+      readyState: 'live',
+      muted: false,
+      getSettings: () => ({ width: 1920, height: 1080, facingMode: facing }),
+      stop() {
+        this.readyState = 'ended'
+      },
+    }
+    tracks.push(value)
+    return value
+  }
+  const stream = (items) => ({
+    tracks: items,
+    getTracks() {
+      return this.tracks
+    },
+    getVideoTracks() {
+      return this.tracks.filter((item) => item.kind === 'video')
+    },
+    getAudioTracks() {
+      return this.tracks.filter((item) => item.kind === 'audio')
+    },
+    addTrack(item) {
+      this.tracks.push(item)
+    },
+  })
+  class FakeRecorder {
+    static isTypeSupported() {
+      return true
+    }
+    constructor(output) {
+      this.output = output
+      this.mimeType = 'video/webm'
+      this.state = 'inactive'
+      recorders.push(this)
+    }
+    start() {
+      this.state = 'recording'
+    }
+    stop() {
+      this.state = 'inactive'
+      queueMicrotask(() => {
+        this.ondataavailable?.({ data: oversizedBlob })
+        this.onstop?.()
+      })
+    }
+  }
+  set(navigator, 'userAgent', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Mobile Safari/605')
+  set(navigator, 'mediaDevices', {
+    getUserMedia: async (constraints) =>
+      stream([track(constraints.audio ? 'audio' : 'video', constraints.video?.facingMode?.exact)]),
+  })
+  set(globalThis, 'MediaRecorder', FakeRecorder)
+  set(HTMLMediaElement.prototype, 'play', async () => {})
+  set(HTMLMediaElement.prototype, 'srcObject', null)
+  set(HTMLMediaElement.prototype, 'readyState', 4)
+  set(HTMLVideoElement.prototype, 'videoWidth', 1920)
+  set(HTMLVideoElement.prototype, 'videoHeight', 1080)
+  set(HTMLVideoElement.prototype, 'requestVideoFrameCallback', (callback) =>
+    setTimeout(() => callback(performance.now(), { width: 1920, height: 1080 }), 20)
+  )
+  set(HTMLVideoElement.prototype, 'cancelVideoFrameCallback', (id) => clearTimeout(id))
+  set(HTMLCanvasElement.prototype, 'getContext', () => ({ fillRect() {}, drawImage() {} }))
+  set(HTMLCanvasElement.prototype, 'captureStream', () => stream([track('video')]))
+  const detail = mountDetail()
+  try {
+    ;(await waitFor(() => button('Record video'), 'record action')).click()
+    ;(await waitFor(() => button('Flip camera'), 'camera ready')).click()
+    await tick()
+    ;(await waitFor(() => button('Start recording'), 'flipped camera ready')).click()
+    await tick()
+    await waitFor(() => button('Stop recording'), 'recording')
+    const recorder = recorders[0]
+    const original = [...recorder.output.getTracks()]
+    button('Flip camera').click()
+    await tick()
+    await waitFor(() => button('Stop recording'), 'recording after flip')
+    const stable =
+      recorders.length === 1 &&
+      recorder.output.getTracks().every((item, index) => item === original[index]) &&
+      original.some((item) => item.kind === 'audio' && item.readyState === 'live')
+    button('Stop recording').click()
+    await waitFor(() => button('Discard clip'), 'oversized recording trim')
+    const oversizedBlocked =
+      target().textContent.includes('over 50 MB') &&
+      !target().querySelector('input[accept="video/*"]') &&
+      !button('Submit')
+    const cleaned = tracks.every((item) => item.readyState === 'ended')
+    target()
+      .querySelector('.thumb-start')
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+    await tick()
+    button('Preview trimmed clip').click()
+    const use = await waitFor(() => {
+      const item = button('Use trimmed clip')
+      return item && !item.disabled && item
+    }, 'encoded oversized recording')
+    use.click()
+    await waitFor(() => button('Submit'), 'trimmed recording ready')
+    const oversized = oversizedBlocked && !!button('Submit')
+    return { stable, oversized, cleaned }
+  } finally {
+    await unmount(detail)
+    for (const [object, key, descriptor] of saved.reverse()) {
+      if (descriptor) Object.defineProperty(object, key, descriptor)
+      else delete object[key]
+    }
+  }
+}
+
 let trimEditor
 
-export async function openTrimEditor({ long = false, hold = false } = {}) {
+export async function openTrimEditor({
+  long = false,
+  hold = false,
+  requireAudio = false,
+  dropAudio = false,
+} = {}) {
   const source = await trimFixture({ frames: long ? 610 : 60, audio: !long })
   const state = { delivered: [], attempts: [] }
   globalThis.__trimCase = state
@@ -415,11 +559,15 @@ export async function openTrimEditor({ long = false, hold = false } = {}) {
       return gate.promise
     }
   }
+  if (dropAudio) {
+    state.encode = async (blob) => ({ blob, hasAudio: false, sourceHasAudio: true })
+  }
   trimEditor = mount(VideoTrim, {
     target: target(),
     props: {
       blob: source,
       duration: await videoDurationSeconds(source),
+      requireAudio,
       ondone: (blob) => state.delivered.push(blob),
       onclose: () => {},
     },

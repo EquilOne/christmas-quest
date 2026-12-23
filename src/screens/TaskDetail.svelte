@@ -99,12 +99,14 @@
   let videoDuration = $state(0)
   let videoToTrim = $state<{ blob: Blob; duration: number } | null>(null)
   let cameraNotice = $state('')
+  let cameraOpen = $state(false)
+  let requiresVideoAudio = $state(false)
 
   let photoInput = $state<HTMLInputElement | null>(null)
   let videoInput = $state<HTMLInputElement | null>(null)
 
   $effect(() => {
-    onbusy?.(busy || videoToTrim !== null, videoToTrim !== null)
+    onbusy?.(busy || cameraOpen || videoToTrim !== null, videoToTrim !== null)
   })
 
   const mobile =
@@ -112,6 +114,7 @@
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
   const androidFirefox =
     /Android/i.test(navigator.userAgent) && /Firefox\//i.test(navigator.userAgent)
+  const iphone = /iPhone|iPod/i.test(navigator.userAgent)
 
   // The badge tells the player whether their team already cleared this task.
   // Approved rows only; submitting is still allowed (a resubmission is a
@@ -155,6 +158,9 @@
   // C21 fail-closed: a clock failure blocks submission rather than assuming
   // full points.
   const submitBlocked = $derived(!clockLoaded || notStarted || hardStopped || clockError)
+  $effect(() => {
+    if (submitBlocked) cameraOpen = false
+  })
   const earnedPoints = $derived(
     !clockLoaded || clockError
       ? undefined
@@ -275,17 +281,29 @@
     const f = input.files?.[0]
     input.value = ''
     if (!f) return onPickerCancel()
+    await prepareVideo(f)
+  }
+
+  async function prepareVideo(f: Blob, recorded = false) {
     reset()
+    requiresVideoAudio = recorded
     busy = true
     stage = 'Checking video…'
     try {
-      const duration = await videoDurationSeconds(f)
+      const details = recorded
+        ? await import('../lib/trim-media').then((m) => m.verifyRecordedBlob(f))
+        : null
+      const duration = details?.duration ?? (await videoDurationSeconds(f))
       if (!alive) return
+      if (details)
+        cameraNotice = `Recorded output: ${details.width}×${details.height}. Check orientation and sound before submitting.`
       if (duration > MAX_VIDEO_SECONDS) {
         error = `That video is ${fmtSeconds(duration)} — please trim it to ${MAX_VIDEO_SECONDS}s or less and retry.`
         videoToTrim = { blob: f, duration }
       } else if (f.size > MAX_VIDEO_BYTES) {
-        error = 'That video is over 50 MB. Trim it down and retry.'
+        error = recorded
+          ? 'That video is over 50 MB. Move a trim handle to shorten it, or record again.'
+          : 'That video is over 50 MB. Trim it down and retry.'
         if (duration > MIN_TRIM_SECONDS) videoToTrim = { blob: f, duration }
       } else {
         videoDuration = duration
@@ -296,13 +314,15 @@
     } catch (e) {
       if (alive) {
         error =
-          e instanceof VideoDurationUnverifiedError
-            ? mobile
-              ? "Video duration can't be verified — please record a new clip."
-              : e.message
-            : mobile
-              ? "Couldn't read that video. Record it again and retry."
-              : "Couldn't read that video. Try a different one."
+          recorded && e instanceof Error
+            ? e.message
+            : e instanceof VideoDurationUnverifiedError
+              ? mobile
+                ? "Video duration can't be verified — please record a new clip."
+                : e.message
+              : mobile
+                ? "Couldn't read that video. Record it again and retry."
+                : "Couldn't read that video. Try a different one."
       }
     }
     if (!alive) return
@@ -310,11 +330,35 @@
     stage = ''
   }
 
-  function useTrimmedVideo(blob: Blob) {
-    reset()
-    file = blob
-    previewUrl = URL.createObjectURL(blob)
-    kind = 'video'
+  async function useTrimmedVideo(blob: Blob) {
+    if (busy) return
+    const requireAudio = requiresVideoAudio
+    const trim = videoToTrim
+    busy = true
+    try {
+      const details = requireAudio
+        ? await import('../lib/trim-media').then((m) => m.verifyRecordedBlob(blob))
+        : null
+      if (!alive || videoToTrim !== trim) return
+      if (blob.size > MAX_VIDEO_BYTES || (details && details.duration > MAX_VIDEO_SECONDS)) {
+        throw new Error('The trimmed video is still over the limit. Try a shorter clip.')
+      }
+      reset()
+      requiresVideoAudio = requireAudio
+      if (details) {
+        videoDuration = details.duration
+        cameraNotice = `Recorded output: ${details.width}×${details.height}. Check orientation and sound before submitting.`
+      }
+      file = blob
+      previewUrl = URL.createObjectURL(blob)
+      kind = 'video'
+    } catch (e) {
+      if (alive && videoToTrim === trim) {
+        error = e instanceof Error ? e.message : "Couldn't verify the trimmed video. Record again."
+      }
+    } finally {
+      if (alive) busy = false
+    }
   }
 
   async function closeTrim() {
@@ -330,6 +374,7 @@
     kind = null
     error = null
     cameraNotice = ''
+    requiresVideoAudio = false
     videoDuration = 0
     videoToTrim = null
     done = false
@@ -495,9 +540,29 @@
         <VideoTrim
           blob={videoToTrim.blob}
           duration={videoToTrim.duration}
+          requireAudio={requiresVideoAudio}
           ondone={useTrimmedVideo}
           onclose={closeTrim}
         />
+      {:else if cameraOpen && iphone}
+        {#await import('./IPhoneCamera.svelte')}
+          <p role="status">Opening recorder…</p>
+        {:then module}
+          <module.default
+            onclose={() => (cameraOpen = false)}
+            ondone={(blob) => {
+              cameraOpen = false
+              void prepareVideo(blob, true)
+            }}
+          />
+        {:catch}
+          <p class="error-box" role="alert">
+            Could not open the recorder. Check your connection and try again.
+          </p>
+          <button class="btn btn-secondary" type="button" onclick={() => (cameraOpen = false)}>
+            Close
+          </button>
+        {/await}
       {:else if !file && androidFirefox}
         <p class="error-box" role="status">
           Firefox on Android opens a library picker alongside the camera. To take evidence, open
@@ -518,7 +583,7 @@
           class="btn btn-secondary"
           type="button"
           disabled={busy}
-          onclick={() => openPicker(videoInput)}
+          onclick={() => (iphone ? (cameraOpen = true) : openPicker(videoInput))}
         >
           {#if mobile}<RecordIcon /> Record video{:else}<MovieCameraIcon /> Upload video{/if}
         </button>
@@ -543,15 +608,17 @@
           onchange={onPhotoPick}
           oncancel={onPickerCancel}
         />
-        <input
-          bind:this={videoInput}
-          type="file"
-          accept="video/*"
-          capture={mobile ? 'environment' : undefined}
-          hidden
-          onchange={onVideoPick}
-          oncancel={onPickerCancel}
-        />
+        {#if !iphone}
+          <input
+            bind:this={videoInput}
+            type="file"
+            accept="video/*"
+            capture={mobile ? 'environment' : undefined}
+            hidden
+            onchange={onVideoPick}
+            oncancel={onPickerCancel}
+          />
+        {/if}
       {:else}
         <div class="preview">
           {#if kind === 'image'}
@@ -561,6 +628,7 @@
             <video src={previewUrl} controls playsinline></video>
           {/if}
         </div>
+        {#if kind === 'video' && cameraNotice}<p class="muted" role="status">{cameraNotice}</p>{/if}
         {#if kind === 'video' && videoDuration > MIN_TRIM_SECONDS}
           <button
             id="trim-evidence-video"

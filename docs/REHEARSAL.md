@@ -16,6 +16,42 @@ Two things get tested, and they are separate:
 Family-party scale only: 4 teams, ~16 people, one run. No load, uptime, or
 retention testing.
 
+## iPhone recorder prototype: production device check
+
+This recorder is a prototype. Automated browser tests use mocks and do not prove
+iPhone camera switching, audio continuity, orientation, frame rate, or actual
+camera quality. Independent review and deployment are separate steps. This
+check is to be performed after deployment on the owner's
+iPhone using the production HTTPS URL in Safari. Camera access requires a
+secure context. Do not change game settings or submit test evidence unless the
+owner intends to write to the production game.
+
+- Record the iPhone model, iOS version, browser, and production build ID.
+- Open a task and record the on-screen camera track, frame, and output sizes.
+  Check both cameras show at least 1920×1080 or 1080×1920 after settling. A
+  lower or unavailable source should show an error rather than create a clip.
+  The prototype also requires the browser to report the requested facing mode;
+  if it cannot, recording stops rather than assuming the camera switched.
+- Flip before starting, then speak continuously while flipping in both
+  directions during one recording. Play the complete result and check the
+  audio across each flip, both views, focus, correct orientation and mirroring.
+  The output orientation is fixed at recording start; rotation or a different
+  camera aspect ratio may introduce black bars and requires device validation.
+- Repeat in portrait and landscape, including rotating the phone while
+  recording. Check the final displayed output dimensions and playback; camera
+  dimensions do not by themselves prove image quality or correct orientation.
+- Record to the automatic stop and confirm the final playable clip is at most
+  60 seconds. If the encoded file exceeds 50 MiB, move a trim handle to shorten
+  it and verify the result is accepted, or discard and record again. The
+  recorder and trim converter choose their own bitrate, so size can vary.
+- Deny camera and microphone permissions separately, cancel while permissions
+  or a flip are pending, and background the app during recording. Confirm a
+  useful error or cancellation and that a new attempt works. Confirm there is
+  no iPhone video file picker.
+- With permission to write test evidence, submit one clip and verify sound and
+  playback in the feed. Separately confirm Samsung still opens native video
+  capture. Log failures before considering the prototype ready for use.
+
 ---
 
 ## 0. Pre-flight (before touching the hosted stack)

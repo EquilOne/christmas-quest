@@ -182,6 +182,7 @@ try {
   await page.addInitScript(() => {
     window.inAppCameraRequests = 0
     Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
       value: {
         getUserMedia: async () => {
           window.inAppCameraRequests++
@@ -287,13 +288,18 @@ try {
   const pickers = await probe('probeDetailPickers')
   const [android, iphone, desktop] = pickers.results
   check(
-    'mobile actions open only the native photo and video inputs, with no library affordance',
-    [android, iphone].every((row) => row.inputs === 2 && row.clicks.join() === 'image/*,video/*') &&
+    'Android uses native capture and iPhone opens the recorder without a video picker',
+    android.inputs === 2 &&
+      android.clicks.join() === 'image/*,video/*' &&
+      iphone.inputs === 1 &&
+      iphone.clicks.join() === 'image/*' &&
       android.actions.join() === 'Take a photo,Record video' &&
       iphone.actions.join() === 'Take a selfie,Record video' &&
       android.captures.join() === 'environment,environment' &&
-      iphone.captures.join() === 'user,environment' &&
-      pickers.inAppRequests === 0,
+      iphone.captures.join() === 'user' &&
+      iphone.iphoneError &&
+      iphone.iphoneNoPicker &&
+      pickers.inAppRequests === 1,
     [android, iphone]
   )
   check(
@@ -312,6 +318,18 @@ try {
     'Android Firefox never opens its library chooser and gives recovery steps',
     pickers.firefoxRecovery
   )
+  const recorder = await probe('probeIPhoneRecorder')
+  check(
+    'iPhone flips before and during one recording with stable audio and video tracks',
+    recorder.stable,
+    recorder
+  )
+  check(
+    'iPhone oversized recording opens mandatory trim and produces an acceptable clip',
+    recorder.oversized,
+    recorder
+  )
+  check('iPhone recorder cleanup stops all mock tracks', recorder.cleaned, recorder)
   const limits = await probe('probeVideoLimits')
   check(
     '60s video is uploaded unchanged',

@@ -18,11 +18,13 @@
   let {
     blob,
     duration,
+    requireAudio = false,
     ondone,
     onclose,
   }: {
     blob: Blob
     duration: number
+    requireAudio?: boolean
     ondone: (blob: Blob) => void
     onclose: () => void
   } = $props()
@@ -168,6 +170,12 @@
       })
       if (!alive || request.signal.aborted) return
       audioLost = !result.hasAudio && result.sourceHasAudio !== false
+      if (requireAudio && !result.hasAudio) {
+        phase = 'review'
+        error =
+          "This browser couldn't keep microphone audio while trimming. Try a shorter recording."
+        return
+      }
       if (audioLost && !mustTrim) {
         phase = 'review'
         error =

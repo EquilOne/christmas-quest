@@ -198,6 +198,20 @@ export async function trimChecks(page, engine, check) {
     })
   )
 
+  await check('trim: required microphone audio cannot be dropped', () =>
+    editor({ requireAudio: true, dropAudio: true }, async () => {
+      await start.press('PageUp')
+      await button('Preview trimmed clip').click()
+      await page
+        .getByText(
+          "This browser couldn't keep microphone audio while trimming. Try a shorter recording."
+        )
+        .waitFor()
+      assert.equal(await button('Use trimmed clip').count(), 0)
+      assert.equal((await events()).delivered, 0)
+    })
+  )
+
   await check('trim: real encoded preview is the blob delivered only on confirmation', () =>
     editor({}, async () => {
       await start.press('PageUp')
